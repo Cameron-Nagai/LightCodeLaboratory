@@ -52,6 +52,14 @@ describe('PowerPlanView distro section', () => {
     expect(markup).toContain('Add power supply');
   });
 
+  it('does not warn about a missing feed when the distro is fed by a power supply instance', () => {
+    const project = createExampleProject();
+    const markup = renderPowerPlan(project);
+    expect(markup).not.toContain('no power supply feeds this board');
+    const unfed = { ...project, distros: project.distros.map((distro) => ({ ...distro, psuInstanceId: undefined, psuProductId: undefined })) };
+    expect(renderPowerPlan(unfed)).toContain('no power supply feeds this board');
+  });
+
   it('shows distro output usage against the board capacity', () => {
     const project = createExampleProject();
     const markup = renderPowerPlan(project);

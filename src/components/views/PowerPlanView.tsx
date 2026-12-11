@@ -286,7 +286,7 @@ function DistroCard({ project, distroPlan, libraries }: { project: Project; dist
       </div>
 
       {distroPlan.outputOverloaded && product && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Heaviest feed is {distroPlan.maxEstimatedOutputAmps.toFixed(1)}A, above the {product.outputMaxAmps}A per-output rating.</p>}
-      {distroPlan.runIds.length > 0 && !distro.psuProductId && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Runs are assigned but no power supply feeds this board.</p>}
+      {distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Runs are assigned but no power supply feeds this board.</p>}
 
       <div className="mt-3">
         <span className="text-xs font-medium text-slate-500">Assigned runs</span>
