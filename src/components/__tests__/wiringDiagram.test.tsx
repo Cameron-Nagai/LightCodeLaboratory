@@ -33,6 +33,39 @@ function createDirectPsuProject(): Project {
   };
 }
 
+
+function createInstanceDistroProject(): Project {
+  const project = createExampleProject();
+  return {
+    ...project,
+    distros: project.distros.map((distro) => ({
+      ...distro,
+      distroLibraryId: 'distro-quinled-dig-octa-power-7',
+      label: 'Garage Power-7',
+    })),
+  };
+}
+
+function createMixedDirectDistroProject(): Project {
+  const project = createInstanceDistroProject();
+  const psu = project.psus[0];
+  const distro = project.distros[0];
+  const [first, second] = project.runs;
+  const directRun = {
+    ...first,
+    name: 'Direct PSU Run',
+    distroInstanceId: undefined,
+    psuInstanceId: psu.id,
+  };
+  const distroRun = {
+    ...second,
+    name: 'Distro Fed Run',
+    distroInstanceId: distro.id,
+    psuInstanceId: undefined,
+  };
+  return { ...project, runs: [distroRun, directRun] };
+}
+
 function renderDiagram(project: Project): string {
   const libraries = createSeedLibraries();
   const plan = calculateProjectPlan(project, libraries);
@@ -135,4 +168,45 @@ describe('WiringDiagramSvg', () => {
     expect(markup).toContain('AWG');
     expect(markup).toContain('Inj @');
   });
+
+  it('omits the power distro tier entirely when no distros exist', () => {
+    const markup = renderDiagram(createDirectPsuProject());
+    expect(markup).not.toContain('POWER DISTRO');
+    expect(markup).not.toContain('data-distro-card');
+  });
+
+  it('renders an instance-fed power distro with fused outputs and no standalone run fuses', () => {
+    const project = createInstanceDistroProject();
+    const distro = project.distros[0];
+    const markup = renderDiagram(project);
+    expect(markup).toContain('POWER DISTRO');
+    expect(markup).toContain(`data-distro-card="${distro.id}"`);
+    expect(markup).toContain('Garage Power-7');
+    expect(markup).toContain('FUSED OUT');
+    expect(markup).toContain('3×20A parallel');
+    expect(markup).toContain('O1');
+    expect(markup).toContain('O2');
+    expect(markup).toContain(`data-distro-output="${distro.id}:1"`);
+    expect(markup).toContain(`data-distro-output="${distro.id}:2"`);
+    expect(markup).not.toContain('>FUSE</text>');
+    expect(markup).toContain('DC FEEDS');
+    expect(markup).toContain('>INJ</text>');
+    expect(markup).toContain('DATA OUT');
+    expect(markup).toContain('stroke="#92400e"');
+    expect(markup).toContain('stroke="#1d4ed8"');
+    expect(markup).toContain('stroke="#15803d"');
+    expect(markup).toContain('>+</text>');
+    expect(markup).toContain('>-</text>');
+  });
+
+  it('renders mixed distro-fed and direct PSU runs in contiguous direct-then-distro order', () => {
+    const project = createMixedDirectDistroProject();
+    const markup = renderDiagram(project);
+    expect(markup).toContain('POWER DISTRO');
+    expect(markup).toContain('data-distro-card');
+    expect((markup.match(/>FUSE<\/text>/g) ?? [])).toHaveLength(1);
+    expect(markup).toContain('FUSES &amp; DC');
+    expect(markup.indexOf('Direct PSU Run')).toBeLessThan(markup.indexOf('Distro Fed Run'));
+  });
+
 });
