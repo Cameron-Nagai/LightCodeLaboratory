@@ -1,0 +1,187 @@
+import type { Libraries, Project, ValidationIssue } from '../types/models';
+import { PIXEL_WATTAGE_PRESETS } from './constants';
+import type { ProjectPlan } from './index';
+import { resolveEffectiveLedProduct } from './load';
+
+function issue(severity: ValidationIssue['severity'], code: string, message: string, suggestedFix?: string, ids: Partial<Pick<ValidationIssue, 'runId' | 'controllerId' | 'psuId' | 'distroId' | 'port'>> = {}): ValidationIssue {
+  return { severity, code, message, suggestedFix, ...ids };
+}
+
+/** Cross-checks source inputs and calculated plans, returning actionable issues instead of clamping unsafe values. */
+export function validateProjectPlan(project: Project, libraries: Libraries, plan: ProjectPlan): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const ledById = new Map(libraries.leds.map((led) => [led.id, led]));
+  const controllerById = new Map(libraries.controllers.map((controller) => [controller.id, controller]));
+  const projectDistroIds = new Set(project.distros.map((distro) => distro.id));
+  const projectPsuIds = new Set(project.psus.map((psu) => psu.id));
+  const loadByRun = new Map(plan.runLoads.map((load) => [load.runId, load]));
+  const powerByRun = new Map(plan.powerPlan.runPowerPlans.map((power) => [power.runId, power]));
+
+  for (const run of project.runs) {
+    const baseLed = ledById.get(run.ledProductId);
+    if (!baseLed) {
+      issues.push(issue('error', 'missing-led-product', `Run "${run.name}" references missing LED product ${run.ledProductId}.`, 'Select a library LED product or create the missing custom product.', { runId: run.id }));
+      continue;
+    }
+    const led = resolveEffectiveLedProduct(run, baseLed);
+    const load = loadByRun.get(run.id);
+    if (!load || load.pixels <= 0) {
+      issues.push(issue('error', 'empty-run', `Run "${run.name}" has no pixels.`, 'Enter a positive length or pixel count.', { runId: run.id }));
+    }
+    if (run.brightnessCapPercent > 100) {
+      issues.push(issue('warning', 'brightness-over-100', `Run "${run.name}" brightness cap is ${run.brightnessCapPercent}%.`, 'Use 100% or lower unless the extra value is intentional.', { runId: run.id }));
+    }
+    if (run.wattageMode === 'custom' && run.customWattsPerPixel === undefined) {
+      issues.push(issue('warning', 'missing-custom-wattage', `Run "${run.name}" uses custom wattage but no custom watts-per-pixel value.`, 'Enter a measured custom watts-per-pixel value or choose another wattage mode.', { runId: run.id }));
+    }
+    if (run.wattageMode === 'preset') {
+      const presetId = run.wattagePresetId ?? led.wattagePresetId;
+      if (!presetId || !PIXEL_WATTAGE_PRESETS[presetId]) {
+        issues.push(issue('warning', 'missing-wattage-preset', `Run "${run.name}" uses an unknown wattage preset.`, 'Choose a valid preset or use product default/custom wattage.', { runId: run.id }));
+      }
+    }
+    if (run.distroInstanceId && !projectDistroIds.has(run.distroInstanceId)) {
+      issues.push(issue('error', 'missing-distro-instance', `Run "${run.name}" references missing power distro ${run.distroInstanceId}.`, 'Reassign the run to an existing distro or clear the distro assignment.', { runId: run.id, distroId: run.distroInstanceId }));
+    }
+    if (run.psuInstanceId && !projectPsuIds.has(run.psuInstanceId)) {
+      issues.push(issue('error', 'missing-psu-instance', `Run "${run.name}" references missing power supply instance ${run.psuInstanceId}.`, 'Reassign the run to an existing power supply or clear the assignment.', { runId: run.id, psuId: run.psuInstanceId }));
+    }
+    if (run.psuInstanceId && projectPsuIds.has(run.psuInstanceId) && run.distroInstanceId && projectDistroIds.has(run.distroInstanceId)) {
+      issues.push(issue('error', 'conflicting-power-assignment', `Run "${run.name}" is assigned to both a power supply and a power distro.`, 'Power the run either directly from the supply or through the distro, not both.', { runId: run.id, psuId: run.psuInstanceId, distroId: run.distroInstanceId }));
+    }
+
+    const power = powerByRun.get(run.id);
+    if (power) {
+      if (power.voltageDrop.exceedsLimit) {
+        issues.push(issue('error', 'voltage-drop', `Run "${run.name}" voltage drop is ${power.voltageDrop.totalDropVolts.toFixed(2)}V, above its ${power.voltageDrop.limitVolts.toFixed(2)}V budget.`, 'Shorten the run, increase wire size, change feed position, or add power injection.', { runId: run.id }));
+      }
+      if (power.recommendedWire.exceedsMaxGauge) {
+        issues.push(issue('error', 'wire-gauge-capacity', `Run "${run.name}" requires more capacity than 8 AWG can provide.`, 'Split the load across more feeds or reduce the run current.', { runId: run.id }));
+      }
+      if (power.fuse.exceedsWireAmpacity) {
+        issues.push(issue('error', 'fuse-exceeds-wire-ampacity', `Run "${run.name}" fuse rating ${power.fuse.recommendedAmps}A exceeds the selected wire ampacity.`, 'Use larger wire or split the circuit so the fuse protects the wire.', { runId: run.id }));
+      }
+      if (power.injection.modeUsed === 'custom_interval' && power.injection.intervalMeters <= 0) {
+        issues.push(issue('error', 'invalid-injection-interval', `Run "${run.name}" has no usable custom injection interval.`, 'Set a positive custom interval in pixels or metres.', { runId: run.id }));
+      }
+      if (power.injection.feedDropExceedsBudget) {
+        issues.push(issue('error', 'feed-drop-exceeds-budget', `Run "${run.name}" feed-wire drop alone exceeds the total voltage-drop budget.`, 'Shorten the feed wire or use a larger conductor before evaluating injection.', { runId: run.id }));
+      }
+    }
+  }
+
+  for (const instance of project.controllers) {
+    const product = controllerById.get(instance.controllerLibraryId);
+    if (!product) {
+      issues.push(issue('error', 'missing-controller-product', `Controller "${instance.label}" references missing library product ${instance.controllerLibraryId}.`, 'Select a valid controller product.', { controllerId: instance.id }));
+      continue;
+    }
+    if (!product.protocolsSupported.includes(instance.protocol)) {
+      issues.push(issue('error', 'unsupported-controller-protocol', `Controller "${instance.label}" does not list support for ${instance.protocol}.`, 'Choose a supported protocol or a different controller.', { controllerId: instance.id }));
+    }
+  }
+
+  for (const assignment of plan.dataPlan.assignments) {
+    if (!assignment.assigned) {
+      const run = project.runs.find((candidate) => candidate.id === assignment.runId);
+      issues.push(issue('error', 'unassigned-run', `Run "${run?.name ?? assignment.runId}" is not assigned to a controller port${assignment.reason ? `: ${assignment.reason}` : '.'}`, 'Add controller capacity or correct the manual controller/port assignment.', { runId: assignment.runId }));
+    }
+  }
+
+  for (const port of plan.dataPlan.portUsage) {
+    if (port.overloaded) {
+      issues.push(issue('error', 'port-overload', `Controller port ${port.port} has ${port.pixelCount} pixels, above its ${port.maxPixelsPerPort}-pixel limit.`, 'Move runs to another port or use a higher-capacity controller.', { controllerId: port.controllerId, port: port.port }));
+    }
+    if (port.lowFpsWarning) {
+      issues.push(issue('warning', 'low-fps', `Controller port ${port.port} refresh rate is about ${port.maxFps.toFixed(1)} FPS.`, 'Reduce pixels per port or use a controller/protocol with a higher data rate.', { controllerId: port.controllerId, port: port.port }));
+    }
+  }
+
+  for (const receiverPlan of plan.controllerPlan.receiverPlans) {
+    if (!receiverPlan.valid) {
+      const instance = project.controllers.find((candidate) => candidate.id === receiverPlan.controllerId) ?? plan.effectiveProject.controllers.find((candidate) => candidate.id === receiverPlan.controllerId);
+      issues.push(issue('error', 'receiver-plan-invalid', `Long-range transmitter "${instance?.label ?? receiverPlan.controllerId}" cannot cover its active ports with receivers: ${receiverPlan.reason ?? 'unknown reason'}.`, 'Move runs to a direct-connect controller, split oversized runs, or add compatible receivers to the library.', { controllerId: receiverPlan.controllerId }));
+    }
+  }
+
+  for (const group of plan.powerPlan.psuGroups) {
+    if (group.mixedVoltage) {
+      issues.push(issue('error', 'mixed-voltage-psu-group', `PSU group ${group.groupId} contains mixed DC voltages.`, 'Split the manual PSU group by voltage.', { psuId: group.powerSupply?.id }));
+    }
+    if (!group.powerSupply) {
+      issues.push(issue('error', 'missing-power-supply', `No power supply was selected for ${group.groupId}${group.reason ? `: ${group.reason}` : ''}`, 'Add a matching supply to the library or relax PSU preferences.'));
+    } else if (group.overloaded) {
+      issues.push(issue('error', 'power-supply-overload', `${group.powerSupply.name} group is at ${group.loadPercent.toFixed(1)}% of rated capacity.`, 'Add another supply or choose a higher-wattage model to stay below the configured continuous-load factor.', { psuId: group.powerSupply.id }));
+    }
+  }
+
+  for (const distroPlan of plan.powerPlan.distroPlans) {
+    const { distro } = distroPlan;
+    const label = distro.label || distroPlan.product?.name || distro.id;
+    if (!distroPlan.product) {
+      issues.push(issue('error', 'missing-distro-product', `Power distro "${label}" references missing library product ${distro.distroLibraryId}.`, 'Select a valid distro product or add the missing product to the library.', { distroId: distro.id }));
+      continue;
+    }
+    if (distro.controllerInstanceId && !project.controllers.some((controller) => controller.id === distro.controllerInstanceId)) {
+      issues.push(issue('error', 'missing-distro-controller', `Power distro "${label}" references a missing controller instance.`, 'Choose an existing controller or clear the controller association.', { distroId: distro.id, controllerId: distro.controllerInstanceId }));
+    }
+    if (distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId) {
+      issues.push(issue('error', 'missing-distro-psu', `Power distro "${label}" feeds ${distroPlan.runIds.length} run(s) but has no power supply assigned.`, 'Assign exactly one appropriately sized PSU to this distribution board.', { distroId: distro.id }));
+    }
+    if (distro.psuInstanceId && !projectPsuIds.has(distro.psuInstanceId)) {
+      issues.push(issue('error', 'missing-distro-psu-instance', `Power distro "${label}" references missing power supply instance ${distro.psuInstanceId}.`, 'Select an existing power supply instance for this distro.', { distroId: distro.id, psuId: distro.psuInstanceId }));
+    }
+    if (!distro.psuInstanceId && distro.psuProductId && !distroPlan.powerSupply) {
+      issues.push(issue('error', 'missing-distro-psu-product', `Power distro "${label}" references missing power supply ${distro.psuProductId}.`, 'Select an existing PSU product for this distro.', { distroId: distro.id, psuId: distro.psuProductId }));
+    }
+    if (distroPlan.mixedVoltage) {
+      issues.push(issue('error', 'mixed-voltage-distro', `Power distro "${label}" has mixed-voltage runs assigned.`, 'Use separate distribution boards for each voltage.', { distroId: distro.id }));
+    }
+    if (distroPlan.unsupportedVoltage) {
+      issues.push(issue('error', 'unsupported-distro-voltage', `Power distro "${label}" does not support its assigned ${distroPlan.voltage}V load.`, 'Choose a distro rated for the run voltage or move those runs elsewhere.', { distroId: distro.id }));
+    }
+    if (distroPlan.psuVoltageMismatch) {
+      issues.push(issue('error', 'distro-psu-voltage-mismatch', `Power distro "${label}" uses a ${distroPlan.powerSupply?.voltage}V PSU for a ${distroPlan.voltage}V load.`, 'Assign a PSU matching the distro load voltage.', { distroId: distro.id, psuId: distroPlan.powerSupply?.id }));
+    }
+    if (distroPlan.inputOverloaded) {
+      issues.push(issue('error', 'distro-input-overload', `Power distro "${label}" input load is ${distroPlan.totalAmps.toFixed(1)}A, above its ${distroPlan.inputLimitAmps.toFixed(1)}A continuous input rating.`, 'Move runs to another distro or use a higher-current distribution board.', { distroId: distro.id }));
+    }
+    if (distroPlan.outputCountExceeded) {
+      issues.push(issue('error', 'distro-output-count-exceeded', `Power distro "${label}" needs ${distroPlan.outputCountRequired} fused feed output(s), above its ${distroPlan.product.outputCount}-output capacity.`, 'Reduce injection feeds, move runs to another distro, or use a board with more outputs.', { distroId: distro.id }));
+    }
+    if (distroPlan.outputOverloaded) {
+      issues.push(issue('error', 'distro-output-overload', `Power distro "${label}" has an estimated ${distroPlan.maxEstimatedOutputAmps.toFixed(1)}A feed, above its ${distroPlan.product.outputMaxAmps}A per-output rating.`, 'Split the load across more injection outputs or reduce the run current.', { distroId: distro.id }));
+    }
+    if (distroPlan.powerSupply && distroPlan.psuOverloaded) {
+      issues.push(issue('error', 'distro-psu-overload', `${distroPlan.powerSupply.name} feeding distro "${label}" is at ${distroPlan.psuLoadPercent.toFixed(1)}% of rated capacity.`, 'Use a higher-wattage PSU or move load to another PSU/distro pair.', { distroId: distro.id, psuId: distroPlan.powerSupply.id }));
+    }
+  }
+
+  for (const instancePlan of plan.powerPlan.psuInstancePlans) {
+    const { psu } = instancePlan;
+    const label = psu.label || instancePlan.product?.name || psu.id;
+    if (!instancePlan.product) {
+      issues.push(issue('error', 'missing-psu-instance-product', `Power supply "${label}" references missing library product ${psu.psuProductId}.`, 'Select a valid power supply product for this instance.', { psuId: psu.id }));
+      continue;
+    }
+    if (instancePlan.mixedVoltage) {
+      issues.push(issue('error', 'mixed-voltage-psu-instance', `Power supply "${label}" feeds mixed-voltage loads.`, 'Use separate supplies for each voltage.', { psuId: psu.id }));
+    }
+    if (instancePlan.voltageMismatch) {
+      issues.push(issue('error', 'psu-instance-voltage-mismatch', `Power supply "${label}" is a ${instancePlan.product.voltage}V supply feeding a ${instancePlan.voltage}V load.`, 'Use a supply matching the load voltage or move those loads to a matching supply.', { psuId: psu.id }));
+    }
+    if (instancePlan.overloaded) {
+      issues.push(issue('error', 'psu-instance-overload', `Power supply "${label}" is at ${instancePlan.loadPercent.toFixed(1)}% of rated capacity.`, 'Use a higher-wattage supply or move load to another supply.', { psuId: psu.id }));
+    }
+  }
+
+  if (plan.powerPlan.mains.overloaded) {
+    issues.push(issue('warning', 'breaker-overload', `Total mains load is ${plan.powerPlan.mains.mainsAmps.toFixed(1)}A, above the ${plan.powerPlan.mains.breakerLimitAmps.toFixed(1)}A continuous limit of one breaker.`, `Use at least ${plan.powerPlan.mains.circuitsNeeded} appropriately distributed circuits or reduce load.`));
+  }
+
+  if (project.controllers.length === 0 && project.runs.length > 0) {
+    issues.push(issue('warning', 'using-suggested-controllers', 'No controller instances are defined; calculations use the cheapest controller suggestion.', 'Add controller instances to control labels, IP addresses, universes, and port assignments.'));
+  }
+
+  return issues;
+}

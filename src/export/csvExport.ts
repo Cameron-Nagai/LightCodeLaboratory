@@ -1,0 +1,81 @@
+import type { ProjectPlan } from '../engine';
+import type { Project } from '../types/models';
+
+function csvCell(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+export function toCsv(rows: unknown[][]): string {
+  return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+}
+
+export function downloadTextFile(filename: string, content: string, mimeType = 'text/plain'): void {
+  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Generates an RFC 4180-style BOM CSV. Hidden audit lines are intentionally omitted. */
+export function generateBomCsv(project: Project, plan: ProjectPlan): string {
+  const rows: unknown[][] = [[
+    'Category', 'Item', 'Spec', 'Quantity', 'Unit', 'Unit Price', 'Line Total', 'Supplier Link', 'Notes',
+  ]];
+  for (const line of plan.bom.lines.filter((candidate) => !candidate.hidden)) {
+    rows.push([
+      line.category,
+      line.item,
+      line.spec,
+      line.quantity,
+      line.unit,
+      line.unitPrice.toFixed(2),
+      line.extendedPrice.toFixed(2),
+      line.supplierLink ?? '',
+      line.notes ?? '',
+    ]);
+  }
+  rows.push(
+    [],
+    ['Summary', 'Parts Subtotal', '', '', '', '', plan.bom.summary.partsSubtotal.toFixed(2), '', ''],
+    ['Summary', `Markup (${project.markupPercent}%)`, '', '', '', '', plan.bom.summary.markupAmount.toFixed(2), '', ''],
+    ['Summary', `Labor (${project.laborHours} hrs)`, '', '', '', '', plan.bom.summary.laborCost.toFixed(2), '', ''],
+    ['Summary', `Tax (${project.taxPercent}%)`, '', '', '', '', plan.bom.summary.taxAmount.toFixed(2), '', ''],
+    ['Summary', 'Grand Total', '', '', '', '', plan.bom.summary.grandTotal.toFixed(2), '', ''],
+    ['Summary', `Deposit (${project.depositPercent ?? 0}%)`, '', '', '', '', plan.bom.summary.depositAmount.toFixed(2), '', ''],
+  );
+  return toCsv(rows);
+}
+
+/** Generates the controller patch table CSV using displayed universe/channel coordinates. */
+export function generatePatchTableCsv(_project: Project, plan: ProjectPlan): string {
+  const rows: unknown[][] = [[
+    'Run', 'Controller', 'Port', 'Protocol', 'IP Address', 'Start Universe', 'Start Channel', 'End Universe', 'End Channel',
+    'Pixel Start', 'Pixel End', 'Pixel Count', 'Channels', 'Art-Net Net', 'Art-Net Subnet', 'Art-Net Universe',
+  ]];
+  for (const patch of plan.dataPlan.patchTable) {
+    rows.push([
+      patch.runName,
+      patch.controllerLabel ?? 'Unassigned',
+      patch.port ?? '',
+      patch.protocol ?? '',
+      patch.ipAddress ?? '',
+      patch.startUniverse,
+      patch.startChannel,
+      patch.endUniverse,
+      patch.endChannel,
+      patch.pixelStart,
+      patch.pixelEnd,
+      patch.pixelCount,
+      patch.channels,
+      patch.artNet.net,
+      patch.artNet.subnet,
+      patch.artNet.universe,
+    ]);
+  }
+  return toCsv(rows);
+}

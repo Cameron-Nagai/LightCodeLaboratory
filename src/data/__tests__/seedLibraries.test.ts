@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest';
+import { calculateProjectPlan } from '../../engine';
+import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
+import { librariesSchema, projectSchema } from '../../types/schemas';
+import { createExampleProject } from '../exampleProject';
+import { createSeedLibraries, SEED_ACCESSORIES, SEED_CONTROLLERS, SEED_DISTROS, SEED_LED_PRODUCTS, SEED_POWER_SUPPLIES, SEED_RECEIVERS } from '../seedLibraries';
+
+describe('seed libraries', () => {
+  it('provides the required product coverage and marks every item unverified/non-custom', () => {
+    expect(SEED_LED_PRODUCTS.length).toBeGreaterThanOrEqual(10);
+    expect(SEED_CONTROLLERS.length).toBeGreaterThanOrEqual(6);
+    expect(SEED_POWER_SUPPLIES.length).toBeGreaterThanOrEqual(23);
+    expect(SEED_ACCESSORIES.length).toBeGreaterThanOrEqual(14);
+    expect(SEED_RECEIVERS.length).toBeGreaterThanOrEqual(3);
+    for (const item of [...SEED_LED_PRODUCTS, ...SEED_CONTROLLERS, ...SEED_POWER_SUPPLIES, ...SEED_RECEIVERS, ...SEED_ACCESSORIES]) {
+      expect(item.verified).toBe(false);
+      expect(item.isCustom).toBe(false);
+    }
+  });
+
+  it('covers LED types, voltages, protocols, RGB/RGBW, and SPI', () => {
+    expect(new Set(SEED_LED_PRODUCTS.map((led) => led.type))).toEqual(new Set(['strip', 'pixel_string', 'bullet_node', 'fixture', 'matrix_panel']));
+    expect(new Set(SEED_LED_PRODUCTS.map((led) => led.voltage))).toEqual(new Set([5, 12, 24]));
+    expect(SEED_LED_PRODUCTS.some((led) => led.protocol === 'spi')).toBe(true);
+    expect(SEED_LED_PRODUCTS.some((led) => led.channelsPerPixel === 4)).toBe(true);
+  });
+
+  it('includes a GS8208 inventory item with a matching wattage preset', () => {
+    const product = SEED_LED_PRODUCTS.find((led) => led.id === 'led-gs8208-12v-60-dual-data-strip');
+    expect(product).toMatchObject({
+      chip: 'GS8208',
+      voltage: 12,
+      protocol: 'single_wire',
+      dataRateKhz: 800,
+      channelsPerPixel: 3,
+      wattagePresetId: 'gs8208-12v-std',
+    });
+    expect(PIXEL_WATTAGE_PRESETS['gs8208-12v-std'].wattsPerPixel).toBeCloseTo(0.24);
+  });
+
+  it('includes authentic Mean Well LRS, HLG, ELG, RSP, and SE models', () => {
+    const names = new Set(SEED_POWER_SUPPLIES.map((psu) => psu.modelNumber));
+    for (const model of ['LRS-350-5', 'LRS-350-12', 'LRS-350-24', 'HLG-600H-12', 'HLG-600H-24', 'ELG-150-12', 'ELG-240-24', 'RSP-320-5', 'RSP-500-12', 'SE-600-12', 'SE-600-24']) {
+      expect(names.has(model)).toBe(true);
+    }
+    expect(SEED_POWER_SUPPLIES.filter((psu) => psu.series !== 'Custom').every((psu) => psu.manufacturer === 'Mean Well')).toBe(true);
+  });
+
+  it('includes the full Advatek PixLite Mk3 controller lineup', () => {
+    const mk3 = SEED_CONTROLLERS.filter((ctrl) => ctrl.name.includes('Mk3'));
+    expect(mk3.map((ctrl) => ctrl.id).sort()).toEqual([
+      'ctrl-advatek-pixlite-a4-s-mk3',
+      'ctrl-advatek-pixlite-e16-s-mk3',
+      'ctrl-advatek-pixlite-e4-s-mk3',
+      'ctrl-advatek-pixlite-t16x-s-mk3',
+      'ctrl-advatek-pixlite-t8-s-mk3',
+    ]);
+    for (const ctrl of mk3) {
+      expect(ctrl.maxPixelsPerPort).toBe(1020);
+      expect(ctrl.protocolsSupported).toContain('Art-Net');
+      expect(ctrl.protocolsSupported).toContain('sACN');
+    }
+    expect(mk3.find((ctrl) => ctrl.id === 'ctrl-advatek-pixlite-e16-s-mk3')).toMatchObject({ ports: 16, maxPixelsTotal: 16320 });
+    expect(mk3.find((ctrl) => ctrl.id === 'ctrl-advatek-pixlite-a4-s-mk3')).toMatchObject({ ports: 4, maxPixelsTotal: 4080 });
+  });
+
+  it('links long-range transmitters to compatible seeded receivers', () => {
+    const receiverIds = new Set(SEED_RECEIVERS.map((receiver) => receiver.id));
+    const transmitters = SEED_CONTROLLERS.filter((ctrl) => ctrl.longRange);
+    expect(transmitters.map((ctrl) => ctrl.id).sort()).toEqual(['ctrl-advatek-pixlite-t16x-s-mk3', 'ctrl-advatek-pixlite-t8-s-mk3']);
+    for (const transmitter of transmitters) {
+      expect(transmitter.longRange!.receiverProductIds.length).toBeGreaterThan(0);
+      for (const id of transmitter.longRange!.receiverProductIds) expect(receiverIds.has(id)).toBe(true);
+    }
+    // R4D-S requires a full-width output: T8-S only, not T16X-S.
+    const t16x = transmitters.find((ctrl) => ctrl.id === 'ctrl-advatek-pixlite-t16x-s-mk3');
+    expect(t16x!.longRange!.receiverProductIds).not.toContain('rcvr-advatek-pixlite-r4d-s');
+    expect(SEED_RECEIVERS.find((receiver) => receiver.id === 'rcvr-advatek-pixlite-r4d-s')).toMatchObject({ outputs: 4, maxPixelsPerOutput: 510 });
+  });
+
+  it('includes the American Lighting LED-DRJ-300-12 inventory item', () => {
+    const product = SEED_POWER_SUPPLIES.find((psu) => psu.id === 'psu-led-drj-300-12');
+    expect(product).toMatchObject({
+      manufacturer: 'American Lighting',
+      series: 'Custom',
+      modelNumber: 'LED-DRJ-300-12',
+      voltage: 12,
+      wattage: 300,
+      ipRating: 'IP66',
+    });
+  });
+
+  it('includes the EMITEVER PWR-G24V 24V driver lineup in 80/200/500/600W models', () => {
+    const models = SEED_POWER_SUPPLIES.filter((psu) => psu.manufacturer === 'EMITEVER' && psu.voltage === 24);
+    expect(models.map((psu) => psu.wattage).sort((a, b) => a - b)).toEqual([80, 200, 500, 600]);
+    for (const model of models) {
+      expect(model).toMatchObject({ series: 'Custom', voltage: 24, ipRating: 'IP66' });
+      expect(model.modelNumber).toMatch(/^PWR-G24V-\d+-66-U-D-J$/);
+    }
+  });
+
+  it('includes the EMITEVER PWR-G48V 48V driver lineup in 288/384W models', () => {
+    const models = SEED_POWER_SUPPLIES.filter((psu) => psu.manufacturer === 'EMITEVER' && psu.voltage === 48);
+    expect(models.map((psu) => psu.wattage).sort((a, b) => a - b)).toEqual([288, 384]);
+    for (const model of models) {
+      expect(model).toMatchObject({ series: 'Custom', voltage: 48, ipRating: 'IP67' });
+      expect(model.modelNumber).toMatch(/^PWR-G48V-\d+-66-U-D-J$/);
+    }
+    expect(SEED_POWER_SUPPLIES.some((psu) => psu.id === 'psu-pwr-g48v-384-66-u-d-j')).toBe(true);
+  });
+
+  it('includes the QuinLED Dig-Octa Power-5 and Power-7 distribution boards with manufacturer ratings', () => {
+    const power5 = SEED_DISTROS.find((distro) => distro.id === 'distro-quinled-dig-octa-power-5');
+    const power7 = SEED_DISTROS.find((distro) => distro.id === 'distro-quinled-dig-octa-power-7');
+    expect(power5).toMatchObject({
+      supportedVoltages: [5, 12, 24],
+      continuousAmps: 50,
+      inputCount: 3,
+      inputMaxAmps: 20,
+      outputCount: 12,
+      outputMaxAmps: 10,
+    });
+    expect(power7).toMatchObject({
+      supportedVoltages: [5, 12, 24],
+      continuousAmps: 50,
+      inputCount: 3,
+      inputMaxAmps: 20,
+      outputCount: 16,
+      outputMaxAmps: 10,
+    });
+    for (const distro of SEED_DISTROS) {
+      expect(distro.verified).toBe(false);
+      expect(distro.isCustom).toBe(false);
+    }
+  });
+
+  it('passes Zod library validation', () => {
+    expect(librariesSchema.safeParse(createSeedLibraries()).success).toBe(true);
+  });
+});
+
+describe('createExampleProject', () => {
+  it('creates a schema-valid roofline project with three manually assigned runs', () => {
+    const project = createExampleProject();
+    expect(projectSchema.safeParse(project).success).toBe(true);
+    expect(project.name).toBe('House Roofline Holiday & Permanent Install');
+    expect(project.runs).toHaveLength(3);
+    expect(project.runs.every((run) => run.controllerInstanceId === project.controllers[0].id)).toBe(true);
+    expect(project.runs.map((run) => run.name)).toEqual(['Lower Eave — Front', 'Upper Gable — Peak', 'Garage Arch & Columns']);
+  });
+
+  it('can be calculated by the engine', () => {
+    const project = createExampleProject();
+    const plan = calculateProjectPlan(project, createSeedLibraries());
+    expect(plan.runLoads.map((load) => load.pixels)).toEqual([120, 150, 360]);
+    expect(plan.dataPlan.unassignedRunIds).toEqual([]);
+    expect(plan.powerPlan.distroPlans).toHaveLength(1);
+    expect(plan.powerPlan.distroPlans[0].runIds).toHaveLength(3);
+    expect(plan.powerPlan.distroPlans[0].powerSupply?.id).toBe('psu-lrs-350-12');
+    expect(plan.powerPlan.psuInstancePlans).toHaveLength(1);
+    expect(plan.powerPlan.psuInstancePlans[0].fedDistroIds).toEqual([project.distros[0].id]);
+    expect(plan.powerPlan.psuInstancePlans[0].totalWatts).toBeCloseTo(plan.powerPlan.distroPlans[0].totalWatts, 5);
+    expect(plan.powerPlan.psuInstancePlans[0].overloaded).toBe(false);
+    // The instance-fed distro must not double-count its supply in the BOM.
+    const psuLine = plan.bom.lines.find((line) => line.id === 'psu:psu-lrs-350-12');
+    expect(psuLine?.quantity).toBe(1);
+    expect(plan.validationIssues.filter((issue) => issue.code.startsWith('distro') || issue.code === 'missing-distro-psu')).toEqual([]);
+    expect(plan.bom.lines.length).toBeGreaterThan(0);
+    expect(plan.bom.lines.some((line) => line.category === 'distro')).toBe(true);
+  });
+});

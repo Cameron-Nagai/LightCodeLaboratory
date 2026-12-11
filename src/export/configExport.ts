@@ -1,0 +1,119 @@
+import type { ProjectPlan } from '../engine';
+import type { Libraries, Project } from '../types/models';
+
+const DISCLAIMER = 'Estimates for planning only. Verify against manufacturer datasheets and local electrical code before installation.';
+
+interface WledSegment {
+  id: number;
+  n: string;
+  start: number;
+  stop: number;
+  bri: number;
+}
+
+/** Builds a conservative WLED-style planning stub grouped by controller output port. */
+export function generateWledJsonConfig(project: Project, plan: ProjectPlan, libraries: Libraries): string {
+  const portMap = new Map<string, typeof plan.dataPlan.patchTable>();
+  for (const patch of plan.dataPlan.patchTable) {
+    if (!patch.controllerId || patch.port === undefined) continue;
+    const key = `${patch.controllerId}:${patch.port}`;
+    portMap.set(key, [...(portMap.get(key) ?? []), patch]);
+  }
+
+  const ins: unknown[] = [];
+  const segments: WledSegment[] = [];
+  let segmentId = 0;
+
+  for (const controller of plan.effectiveProject.controllers) {
+    const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
+    const portCount = product?.ports ?? Math.max(0, ...plan.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).map((patch) => patch.port ?? 0));
+    for (let port = 1; port <= portCount; port += 1) {
+      const patches = portMap.get(`${controller.id}:${port}`) ?? [];
+      const firstRun = patches.length > 0 ? project.runs.find((run) => run.id === patches[0].runId) : undefined;
+      const led = firstRun ? libraries.leds.find((candidate) => candidate.id === firstRun.ledProductId) : undefined;
+      const portPixels = patches.reduce((max, patch) => Math.max(max, patch.pixelEnd), 0);
+      ins.push({
+        start: 0,
+        len: portPixels,
+        pin: null,
+        gpio: null,
+        order: led?.colorOrder ?? 'GRB',
+        type: led?.chip ?? 'unknown',
+        rev: false,
+        skip: 0,
+        _controller: controller.label,
+        _port: port,
+        _note: 'GPIO/pin is intentionally blank; verify controller output wiring before use.',
+      });
+      for (const patch of patches) {
+        const run = project.runs.find((candidate) => candidate.id === patch.runId);
+        segments.push({
+          id: segmentId,
+          n: patch.runName,
+          start: Math.max(0, patch.pixelStart - 1),
+          stop: patch.pixelEnd,
+          bri: Math.round(((run?.brightnessCapPercent ?? 100) / 100) * 255),
+        });
+        segmentId += 1;
+      }
+    }
+  }
+
+  return JSON.stringify({
+    _meta: {
+      generator: 'LED Install Planner',
+      project: project.name,
+      planningStub: true,
+      note: 'Planning stub only. Verify GPIO pins, color order, power injection, and controller-specific WLED settings before installation.',
+      generatedAt: new Date().toISOString(),
+    },
+    hw: { led: { ins } },
+    seg: segments,
+  }, null, 2);
+}
+
+function pad(value: unknown, width: number): string {
+  return String(value ?? '').padEnd(width).slice(0, width);
+}
+
+/** Generates a monospace, field-readable controller/run patch report. */
+export function generatePlainTextPatchList(project: Project, plan: ProjectPlan): string {
+  const lines: string[] = [];
+  lines.push('LED INSTALL PLANNER — PATCH LIST');
+  lines.push('='.repeat(78));
+  lines.push(`Project: ${project.name}`);
+  lines.push(`Client:  ${project.client}`);
+  lines.push(`Date:    ${new Date().toLocaleDateString()}`);
+  lines.push('');
+
+  for (const controller of plan.effectiveProject.controllers) {
+    lines.push(`CONTROLLER: ${controller.label}`);
+    lines.push(`  IP: ${controller.ipAddress || 'not set'}   Protocol: ${controller.protocol}   Start Universe: ${controller.startUniverse}`);
+    const patches = plan.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).sort((a, b) => (a.port ?? 0) - (b.port ?? 0));
+    if (patches.length === 0) {
+      lines.push('  No assigned runs.');
+    } else {
+      const ports = [...new Set(patches.map((patch) => patch.port ?? 0))].sort((a, b) => a - b);
+      for (const port of ports) {
+        const usage = plan.dataPlan.portUsage.find((candidate) => candidate.controllerId === controller.id && candidate.port === port);
+        lines.push(`  PORT ${port}${usage ? ` — ${usage.pixelCount}/${usage.maxPixelsPerPort}px · ${usage.maxFps.toFixed(1)} FPS` : ''}`);
+        lines.push(`    ${pad('Run', 28)} ${pad('Universe/Ch', 18)} ${pad('Pixels', 12)} ${pad('Art-Net', 14)} Channels`);
+        lines.push(`    ${'-'.repeat(72)}`);
+        for (const patch of patches.filter((candidate) => candidate.port === port)) {
+          lines.push(`    ${pad(patch.runName, 28)} ${pad(`U${patch.startUniverse} Ch${patch.startChannel} → U${patch.endUniverse} Ch${patch.endChannel}`, 18)} ${pad(`${patch.pixelStart}–${patch.pixelEnd}`, 12)} ${pad(`${patch.artNet.net}/${patch.artNet.subnet}/${patch.artNet.universe}`, 14)} ${patch.channels}`);
+        }
+      }
+    }
+    lines.push('');
+  }
+
+  if (plan.dataPlan.unassignedRunIds.length > 0) {
+    lines.push('UNASSIGNED RUNS');
+    for (const runId of plan.dataPlan.unassignedRunIds) {
+      lines.push(`  ! ${project.runs.find((run) => run.id === runId)?.name ?? runId}`);
+    }
+    lines.push('');
+  }
+  lines.push(DISCLAIMER);
+  return lines.join('\n');
+}

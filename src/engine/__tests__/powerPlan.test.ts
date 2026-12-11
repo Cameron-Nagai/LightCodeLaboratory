@@ -1,0 +1,419 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_ASSUMPTIONS, WIRE_SPECS } from '../constants';
+import { calculateRunLoad } from '../load';
+import { calculateDistroPlans, calculateInjectionPoints, calculateMainsSummary, calculatePsuInstancePlans, calculateVoltageDrop, recommendFuse, recommendWireGauge, sizePowerSupplies, type RunPowerPlan } from '../powerPlan';
+import { distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
+
+function powerStub(runId: string, voltage: 5 | 12 | 24, watts: number): RunPowerPlan {
+  return {
+    runId,
+    voltage,
+    watts,
+    amps: watts / voltage,
+    voltageDrop: { feedDropVolts: 0, stripDropVolts: 0, totalDropVolts: 0, dropPercent: 0, limitVolts: 1, exceedsLimit: false },
+    recommendedWire: { awg: 18, feedDropVolts: 0, ampacityAmps: 10, exceedsMaxGauge: false },
+    fuse: { recommendedAmps: 5, exactRequiredAmps: 5, exceedsWireAmpacity: false },
+    injection: { modeUsed: 'common_rule', injectionCount: 0, intervalMeters: 1, intervalPixels: 1, positionsMeters: [], pixelPositions: [], feedDropExceedsBudget: false },
+  };
+}
+
+describe('calculateVoltageDrop', () => {
+  it('calculates round-trip feed drop plus triangular end-fed strip drop', () => {
+    const result = calculateVoltageDrop(2, 10, 18, 10, 0.02, 'start', 12);
+    expect(result.feedDropVolts).toBeCloseTo(0.8379, 4);
+    expect(result.stripDropVolts).toBeCloseTo(0.2, 4);
+    expect(result.totalDropVolts).toBeCloseTo(1.0379, 4);
+  });
+
+  it('treats start and end feed equivalently', () => {
+    const start = calculateVoltageDrop(2, 10, 18, 10, 0.02, 'start', 12);
+    const end = calculateVoltageDrop(2, 10, 18, 10, 0.02, 'end', 12);
+    expect(end.totalDropVolts).toBeCloseTo(start.totalDropVolts);
+  });
+
+  it('reduces worst strip drop for center and both-end feeding', () => {
+    const start = calculateVoltageDrop(2, 10, 18, 10, 0.02, 'start', 12);
+    const center = calculateVoltageDrop(2, 10, 18, 10, 0.02, 'center', 12);
+    const both = calculateVoltageDrop(2, 10, 18, 10, 0.02, 'both', 12);
+    expect(center.stripDropVolts).toBeCloseTo(start.stripDropVolts / 4);
+    expect(both.stripDropVolts).toBeCloseTo(start.stripDropVolts / 4);
+  });
+
+  it('uses a fixed 0.5V budget for 5V and 5% for 12V/24V', () => {
+    expect(calculateVoltageDrop(0, 0, 18, 0, 0, 'start', 5).limitVolts).toBeCloseTo(0.5);
+    expect(calculateVoltageDrop(0, 0, 18, 0, 0, 'start', 12).limitVolts).toBeCloseTo(0.6);
+    expect(calculateVoltageDrop(0, 0, 18, 0, 0, 'start', 24).limitVolts).toBeCloseTo(1.2);
+  });
+});
+
+describe('recommendWireGauge and recommendFuse', () => {
+  it('selects the smallest conductor satisfying both ampacity and drop', () => {
+    const result = recommendWireGauge(4, 1, 12, 0.25);
+    expect(result.awg).toBe(18);
+    expect(result.exceedsMaxGauge).toBe(false);
+  });
+
+  it('respects ampacity even when voltage drop would allow smaller wire', () => {
+    expect(recommendWireGauge(11, 0.1, 12, 1).awg).toBe(16);
+  });
+
+  it('upsizes wire for long feeds and flags loads beyond 8 AWG', () => {
+    expect(recommendWireGauge(5, 20, 12, 0.5).awg).toBe(8);
+    const impossible = recommendWireGauge(45, 1, 12, 1);
+    expect(impossible.awg).toBe(8);
+    expect(impossible.exceedsMaxGauge).toBe(true);
+  });
+
+  it('uses exact NEC Chapter 9 resistance ordering data', () => {
+    expect(WIRE_SPECS.map((spec) => [spec.awg, spec.ohmsPer1000Ft])).toEqual([
+      [22, 16.14], [20, 10.15], [18, 6.385], [16, 4.016], [14, 2.525], [12, 1.588], [10, 0.999], [8, 0.628],
+    ]);
+  });
+
+  it('rounds fuse size up to the next standard rating', () => {
+    expect(recommendFuse(4, 1.25, 18)).toMatchObject({ exactRequiredAmps: 5, recommendedAmps: 5, exceedsWireAmpacity: false });
+    expect(recommendFuse(4.1, 1.25, 18).recommendedAmps).toBe(7.5);
+  });
+
+  it('flags a fuse that does not protect the feed wire', () => {
+    expect(recommendFuse(9, 1.25, 18)).toMatchObject({ recommendedAmps: 15, exceedsWireAmpacity: true });
+  });
+});
+
+describe('calculateInjectionPoints', () => {
+  const assumptions = { ...DEFAULT_ASSUMPTIONS };
+
+  it('auto mode uses remaining voltage-drop budget and strip electrical limits', () => {
+    const product = ledProduct();
+    const run = testRun({ inputMode: 'pixels', pixelCount: 480, lengthMeters: 8 });
+    const load = calculateRunLoad(run, product);
+    const result = calculateInjectionPoints(run, product, load, assumptions, 0.1);
+    expect(result.modeUsed).toBe('auto_voltage_drop');
+    expect(result.intervalMeters).toBeCloseTo(3.3333, 3);
+    expect(result.positionsMeters).toHaveLength(2);
+    expect(result.positionsMeters[1]).toBeCloseTo(6.6667, 3);
+  });
+
+  it('auto mode caps intervals at product maximum run length', () => {
+    const product = ledProduct({ maxRunLengthBeforeInjectionMeters: 2 });
+    const run = testRun({ inputMode: 'pixels', pixelCount: 480, lengthMeters: 8 });
+    const result = calculateInjectionPoints(run, product, calculateRunLoad(run, product), assumptions, 0.1);
+    expect(result.intervalMeters).toBe(2);
+    expect(result.injectionCount).toBe(3);
+    expect(result.positionsMeters).toEqual([2, 4, 6]);
+  });
+
+  it('common rule uses 50/100/200 pixel intervals by voltage', () => {
+    const product5 = ledProduct({ voltage: 5 });
+    const product12 = ledProduct({ voltage: 12 });
+    const product24 = ledProduct({ voltage: 24 });
+    const run = testRun({ injectionModeOverride: 'common_rule', inputMode: 'pixels', pixelCount: 300, lengthMeters: 5 });
+    expect(calculateInjectionPoints(run, product5, calculateRunLoad(run, product5), assumptions, 0).intervalPixels).toBe(50);
+    expect(calculateInjectionPoints(run, product12, calculateRunLoad(run, product12), assumptions, 0).intervalPixels).toBe(100);
+    expect(calculateInjectionPoints(run, product24, calculateRunLoad(run, product24), assumptions, 0).intervalPixels).toBe(200);
+  });
+
+  it('custom interval supports pixels', () => {
+    const product = ledProduct();
+    const run = testRun({ injectionModeOverride: 'custom_interval', customInjectionIntervalPixels: 30, inputMode: 'pixels', pixelCount: 300, lengthMeters: 5 });
+    const result = calculateInjectionPoints(run, product, calculateRunLoad(run, product), assumptions, 0);
+    expect(result.intervalPixels).toBe(30);
+    expect(result.intervalMeters).toBeCloseTo(0.5);
+    expect(result.injectionCount).toBe(9);
+  });
+
+  it('custom interval supports metres from project assumptions', () => {
+    const product = ledProduct();
+    const run = testRun({ injectionModeOverride: 'custom_interval', inputMode: 'pixels', pixelCount: 300, lengthMeters: 5 });
+    const result = calculateInjectionPoints(run, product, calculateRunLoad(run, product), { ...assumptions, customInjectionIntervalMeters: 1 }, 0);
+    expect(result.intervalMeters).toBe(1);
+    expect(result.intervalPixels).toBe(60);
+    expect(result.injectionCount).toBe(4);
+  });
+});
+
+describe('sizePowerSupplies', () => {
+  const supplies = [
+    psuProduct({ id: 'psu-100', wattage: 100, price: 20 }),
+    psuProduct({ id: 'psu-200', wattage: 200, price: 35, modelNumber: 'LRS-200-5' }),
+  ];
+  const libraries = { leds: [], controllers: [], powerSupplies: supplies, distros: [], receivers: [], accessories: [] };
+
+  it('selects the cheapest supply combination respecting the 80% load factor', () => {
+    const groups = sizePowerSupplies([powerStub('run-a', 5, 150)], libraries, DEFAULT_ASSUMPTIONS);
+    expect(groups[0].powerSupply?.id).toBe('psu-200');
+    expect(groups[0].count).toBe(1);
+    expect(groups[0].loadPercent).toBeCloseTo(75);
+    expect(groups[0].overloaded).toBe(false);
+  });
+
+  it('uses multiple supplies when one cannot stay below the continuous-load factor', () => {
+    const groups = sizePowerSupplies([powerStub('run-a', 5, 170)], libraries, DEFAULT_ASSUMPTIONS);
+    expect(groups[0].powerSupply?.id).toBe('psu-100');
+    expect(groups[0].count).toBe(3);
+    expect(groups[0].loadPercent).toBeCloseTo(56.667, 2);
+  });
+
+  it('detects mixed voltages in a manual PSU group', () => {
+    const runs = [testRun({ id: 'run-a', psuGroupId: 'shared' }), testRun({ id: 'run-b', psuGroupId: 'shared' })];
+    const groups = sizePowerSupplies([powerStub('run-a', 5, 20), powerStub('run-b', 12, 20)], libraries, DEFAULT_ASSUMPTIONS, runs);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].mixedVoltage).toBe(true);
+    expect(groups[0].reason).toMatch(/mixed voltages/i);
+  });
+
+  it('honors series and IP preferences when candidates exist', () => {
+    const preferredLibraries = {
+      ...libraries,
+      powerSupplies: [
+        ...supplies,
+        psuProduct({ id: 'psu-hlg', series: 'HLG', ipRating: 'IP67', wattage: 240, price: 80 }),
+      ],
+    };
+    const groups = sizePowerSupplies([powerStub('run-a', 5, 100)], preferredLibraries, { ...DEFAULT_ASSUMPTIONS, preferredPsuSeries: 'HLG', preferredPsuIpRating: 'IP67' });
+    expect(groups[0].powerSupply?.id).toBe('psu-hlg');
+  });
+
+  it('excludes distro-powered runs so their load is not double-counted', () => {
+    const runs = [testRun({ id: 'run-a' }), testRun({ id: 'run-b' })];
+    const groups = sizePowerSupplies([powerStub('run-a', 5, 100), powerStub('run-b', 5, 50)], libraries, DEFAULT_ASSUMPTIONS, runs, new Set(['run-a']));
+    expect(groups).toHaveLength(1);
+    expect(groups[0].runIds).toEqual(['run-b']);
+    expect(groups[0].groupWatts).toBe(50);
+  });
+});
+
+describe('calculateDistroPlans', () => {
+  const psu = psuProduct({ id: 'psu-300-5', voltage: 5, wattage: 300 });
+  const distro = distroProduct();
+  const libraries = testLibraries({ powerSupplies: [psu], distros: [distro] });
+
+  function projectWithDistro(runs: ReturnType<typeof testRun>[], distroOverrides: Record<string, unknown> = {}) {
+    return testProject({
+      distros: [{ id: 'distro-instance-1', distroLibraryId: distro.id, label: 'Distro A', psuProductId: psu.id, ...distroOverrides }],
+      runs,
+    });
+  }
+
+  function injectedPower(runId: string, voltage: 5 | 12 | 24, watts: number, injectionCount: number): RunPowerPlan {
+    const stub = powerStub(runId, voltage, watts);
+    return {
+      ...stub,
+      injection: { ...stub.injection, injectionCount, pixelPositions: Array.from({ length: injectionCount }, (_, index) => (index + 1) * 100) },
+    };
+  }
+
+  it('allocates one fused output per primary feed plus one per injection point', () => {
+    const runs = [testRun({ id: 'run-a', distroInstanceId: 'distro-instance-1' })];
+    const project = projectWithDistro(runs);
+    const [plan] = calculateDistroPlans([injectedPower('run-a', 5, 45, 2)], project, libraries);
+    expect(plan.outputAssignments).toHaveLength(3);
+    expect(plan.outputAssignments.map((output) => [output.output, output.kind])).toEqual([[1, 'primary'], [2, 'injection'], [3, 'injection']]);
+    expect(plan.outputAssignments[0].amps).toBeCloseTo(3);
+    expect(plan.outputCountRequired).toBe(3);
+    expect(plan.outputCountExceeded).toBe(false);
+  });
+
+  it('ignores runs assigned to other distros or no distro', () => {
+    const runs = [
+      testRun({ id: 'run-a', distroInstanceId: 'distro-instance-1' }),
+      testRun({ id: 'run-b' }),
+      testRun({ id: 'run-c', distroInstanceId: 'other-distro' }),
+    ];
+    const project = projectWithDistro(runs);
+    const [plan] = calculateDistroPlans([powerStub('run-a', 5, 25), powerStub('run-b', 5, 25), powerStub('run-c', 5, 25)], project, libraries);
+    expect(plan.runIds).toEqual(['run-a']);
+    expect(plan.totalWatts).toBe(25);
+  });
+
+  it('uses the lower of continuous board amps and combined input terminal ratings', () => {
+    const runs = [testRun({ id: 'run-a', distroInstanceId: 'distro-instance-1' })];
+    const project = projectWithDistro(runs);
+    const [plan] = calculateDistroPlans([powerStub('run-a', 5, 25)], project, libraries);
+    expect(plan.inputLimitAmps).toBe(50);
+    const limitedLibraries = testLibraries({ powerSupplies: [psu], distros: [distroProduct({ inputCount: 1, inputMaxAmps: 20 })] });
+    const [limited] = calculateDistroPlans([powerStub('run-a', 5, 25)], project, limitedLibraries);
+    expect(limited.inputLimitAmps).toBe(20);
+  });
+
+  it('flags input overload beyond the continuous board rating', () => {
+    const runs = [testRun({ id: 'run-a', distroInstanceId: 'distro-instance-1' })];
+    const project = projectWithDistro(runs);
+    const [plan] = calculateDistroPlans([injectedPower('run-a', 5, 300, 5)], project, libraries);
+    expect(plan.totalAmps).toBeCloseTo(60);
+    expect(plan.inputOverloaded).toBe(true);
+    expect(plan.inputLoadPercent).toBeCloseTo(120);
+  });
+
+  it('flags outputs exceeding count and per-output current ratings', () => {
+    const runs = [testRun({ id: 'run-a', distroInstanceId: 'distro-instance-1' })];
+    const project = projectWithDistro(runs);
+    const smallLibraries = testLibraries({ powerSupplies: [psu], distros: [distroProduct({ outputCount: 2 })] });
+    const [counted] = calculateDistroPlans([injectedPower('run-a', 5, 15, 2)], project, smallLibraries);
+    expect(counted.outputCountRequired).toBe(3);
+    expect(counted.outputCountExceeded).toBe(true);
+
+    const [overAmped] = calculateDistroPlans([powerStub('run-a', 5, 60)], project, libraries);
+    expect(overAmped.maxEstimatedOutputAmps).toBeCloseTo(12);
+    expect(overAmped.outputOverloaded).toBe(true);
+  });
+
+  it('computes feeding PSU load and flags overload beyond the continuous-load factor', () => {
+    const runs = [testRun({ id: 'run-a', distroInstanceId: 'distro-instance-1' })];
+    const project = projectWithDistro(runs);
+    const [ok] = calculateDistroPlans([powerStub('run-a', 5, 200)], project, libraries);
+    expect(ok.psuLoadPercent).toBeCloseTo(66.667, 2);
+    expect(ok.psuOverloaded).toBe(false);
+    const [over] = calculateDistroPlans([powerStub('run-a', 5, 270)], project, libraries);
+    expect(over.psuLoadPercent).toBeCloseTo(90);
+    expect(over.psuOverloaded).toBe(true);
+  });
+
+  it('detects mixed voltages, unsupported voltages, and PSU voltage mismatches', () => {
+    const runs = [
+      testRun({ id: 'run-a', distroInstanceId: 'distro-instance-1' }),
+      testRun({ id: 'run-b', distroInstanceId: 'distro-instance-1' }),
+    ];
+    const project = projectWithDistro(runs);
+    const [mixed] = calculateDistroPlans([powerStub('run-a', 5, 25), powerStub('run-b', 12, 25)], project, libraries);
+    expect(mixed.mixedVoltage).toBe(true);
+    expect(mixed.voltage).toBeUndefined();
+
+    const fiveOnlyLibraries = testLibraries({ powerSupplies: [psu], distros: [distroProduct({ supportedVoltages: [5] })] });
+    const runs12 = [testRun({ id: 'run-a', distroInstanceId: 'distro-instance-1' })];
+    const [unsupported] = calculateDistroPlans([powerStub('run-a', 12, 25)], projectWithDistro(runs12), fiveOnlyLibraries);
+    expect(unsupported.unsupportedVoltage).toBe(true);
+
+    const mismatchedLibraries = testLibraries({ powerSupplies: [psuProduct({ id: 'psu-300-5', voltage: 12, wattage: 300 })], distros: [distroProduct()] });
+    const [mismatch] = calculateDistroPlans([powerStub('run-a', 5, 25)], projectWithDistro(runs12), mismatchedLibraries);
+    expect(mismatch.psuVoltageMismatch).toBe(true);
+  });
+
+  it('handles missing library products and unassigned PSUs without crashing', () => {
+    const runs = [testRun({ id: 'run-a', distroInstanceId: 'distro-instance-1' })];
+    const project = projectWithDistro(runs, { psuProductId: undefined });
+    const [plan] = calculateDistroPlans([powerStub('run-a', 5, 25)], project, libraries);
+    expect(plan.powerSupply).toBeUndefined();
+    expect(plan.psuLoadPercent).toBe(0);
+    expect(plan.psuOverloaded).toBe(false);
+
+    const emptyLibraries = testLibraries({ powerSupplies: [], distros: [] });
+    const [missing] = calculateDistroPlans([powerStub('run-a', 5, 25)], project, emptyLibraries);
+    expect(missing.product).toBeUndefined();
+    expect(missing.inputOverloaded).toBe(false);
+    expect(missing.outputCountExceeded).toBe(false);
+  });
+});
+
+describe('calculateMainsSummary', () => {
+  it('accounts for PSU efficiency and the 80% breaker continuous-load limit at 120V', () => {
+    const result = calculateMainsSummary(1056, testProject());
+    expect(result.acWatts).toBeCloseTo(1200);
+    expect(result.mainsAmps).toBeCloseTo(10);
+    expect(result.breakerLimitAmps).toBeCloseTo(12);
+    expect(result.loadPercent).toBeCloseTo(83.333, 2);
+    expect(result.circuitsNeeded).toBe(1);
+    expect(result.overloaded).toBe(false);
+  });
+
+  it('halves current at 240V for the same power', () => {
+    const result = calculateMainsSummary(1056, testProject({ mainsVoltage: 240 }));
+    expect(result.mainsAmps).toBeCloseTo(5);
+  });
+
+  it('uses the configured 20A breaker rating and identifies when multiple circuits are needed', () => {
+    const project = testProject({ breakerRatingAmps: 20 });
+    const result = calculateMainsSummary(2600, project);
+    expect(result.breakerLimitAmps).toBeCloseTo(16);
+    expect(result.mainsAmps).toBeGreaterThan(16);
+    expect(result.circuitsNeeded).toBe(2);
+    expect(result.overloaded).toBe(true);
+  });
+});
+
+describe('calculatePsuInstancePlans', () => {
+  const psu = psuProduct({ id: 'psu-300-5', voltage: 5, wattage: 300 });
+  const distro = distroProduct();
+  const libraries = testLibraries({ powerSupplies: [psu], distros: [distro] });
+
+  function projectWithPsu(runs: ReturnType<typeof testRun>[], distros: { id: string; distroLibraryId: string; label: string; psuInstanceId?: string }[] = []) {
+    return testProject({
+      psus: [{ id: 'inst-1', psuProductId: psu.id, label: 'Main Supply' }],
+      distros,
+      runs,
+    });
+  }
+
+  function distroPlansFor(project: ReturnType<typeof testProject>, plans: RunPowerPlan[]) {
+    return calculateDistroPlans(plans, project, libraries);
+  }
+
+  it('aggregates direct runs and distro-fed loads onto one supply', () => {
+    const runs = [
+      testRun({ id: 'run-a', psuInstanceId: 'inst-1' }),
+      testRun({ id: 'run-b', distroInstanceId: 'distro-1' }),
+    ];
+    const project = projectWithPsu(runs, [{ id: 'distro-1', distroLibraryId: distro.id, label: 'D', psuInstanceId: 'inst-1' }]);
+    const power = [powerStub('run-a', 5, 100), powerStub('run-b', 5, 150)];
+    const distroPlans = distroPlansFor(project, power);
+    const [plan] = calculatePsuInstancePlans(power, distroPlans, project, libraries);
+    expect(plan.directRunIds).toEqual(['run-a']);
+    expect(plan.fedDistroIds).toEqual(['distro-1']);
+    expect(plan.directWatts).toBe(100);
+    expect(plan.distroWatts).toBe(150);
+    expect(plan.totalWatts).toBe(250);
+    expect(plan.loadPercent).toBeCloseTo(83.333, 2);
+    expect(plan.overloaded).toBe(true);
+    expect(plan.voltage).toBe(5);
+    expect(plan.voltageMismatch).toBe(false);
+  });
+
+  it('does not count a conflicting run toward both the supply and the distro', () => {
+    const runs = [testRun({ id: 'run-a', psuInstanceId: 'inst-1', distroInstanceId: 'distro-1' })];
+    const project = projectWithPsu(runs, [{ id: 'distro-1', distroLibraryId: distro.id, label: 'D' }]);
+    const power = [powerStub('run-a', 5, 100)];
+    const distroPlans = distroPlansFor(project, power);
+    const [plan] = calculatePsuInstancePlans(power, distroPlans, project, libraries);
+    expect(plan.directRunIds).toEqual([]);
+    expect(distroPlans[0].runIds).toEqual(['run-a']);
+  });
+
+  it('detects voltage mismatch and mixed voltages', () => {
+    const mismatchProject = projectWithPsu([testRun({ id: 'run-a', psuInstanceId: 'inst-1' })]);
+    const [mismatch] = calculatePsuInstancePlans([powerStub('run-a', 12, 50)], [], mismatchProject, libraries);
+    expect(mismatch.voltageMismatch).toBe(true);
+
+    const mixedProject = projectWithPsu([
+      testRun({ id: 'run-a', psuInstanceId: 'inst-1' }),
+      testRun({ id: 'run-b', psuInstanceId: 'inst-1' }),
+    ]);
+    const [mixed] = calculatePsuInstancePlans([powerStub('run-a', 5, 50), powerStub('run-b', 12, 50)], [], mixedProject, libraries);
+    expect(mixed.mixedVoltage).toBe(true);
+    expect(mixed.voltage).toBeUndefined();
+    expect(mixed.voltageMismatch).toBe(false);
+  });
+
+  it('resolves a distro feed through the instance and stays under load when combined load is small', () => {
+    const runs = [testRun({ id: 'run-a', distroInstanceId: 'distro-1' })];
+    const project = projectWithPsu(runs, [{ id: 'distro-1', distroLibraryId: distro.id, label: 'D', psuInstanceId: 'inst-1' }]);
+    const power = [powerStub('run-a', 5, 100)];
+    const distroPlans = distroPlansFor(project, power);
+    expect(distroPlans[0].powerSupply?.id).toBe('psu-300-5');
+    const [plan] = calculatePsuInstancePlans(power, distroPlans, project, libraries);
+    expect(plan.totalWatts).toBe(100);
+    expect(plan.overloaded).toBe(false);
+  });
+
+  it('handles missing products and empty supplies without crashing', () => {
+    const emptyProject = projectWithPsu([]);
+    const [empty] = calculatePsuInstancePlans([], [], emptyProject, libraries);
+    expect(empty.totalWatts).toBe(0);
+    expect(empty.loadPercent).toBe(0);
+    expect(empty.overloaded).toBe(false);
+
+    const missingLibraries = testLibraries({ powerSupplies: [], distros: [distro] });
+    const [missing] = calculatePsuInstancePlans([], [], emptyProject, missingLibraries);
+    expect(missing.product).toBeUndefined();
+    expect(missing.loadPercent).toBe(0);
+  });
+});

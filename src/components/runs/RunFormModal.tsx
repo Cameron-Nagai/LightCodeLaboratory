@@ -1,0 +1,311 @@
+import { useEffect, useMemo, useState } from 'react';
+import { RotateCcw, X } from 'lucide-react';
+import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
+import { calculateRunLoad, resolveEffectiveLedProduct } from '../../engine/load';
+import { feetToMeters, metersToFeet } from '../../engine/units';
+import type { FeedPosition, InjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
+import { useAppStore } from '../../store/useAppStore';
+
+interface RunFormModalProps {
+  open: boolean;
+  onClose: () => void;
+  project: Project;
+  libraries: Libraries;
+  unitSystem: UnitSystem;
+  run?: Run;
+}
+
+const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
+const labelClass = 'block text-xs font-medium text-slate-600 dark:text-slate-400';
+
+function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: React.ReactNode }) {
+  return <label htmlFor={htmlFor} className={labelClass}><span className="mb-1 block">{label}</span>{children}</label>;
+}
+
+function lengthFromInput(value: number, units: UnitSystem): number {
+  return units === 'imperial' ? feetToMeters(value) : value;
+}
+
+function lengthToInput(meters: number, units: UnitSystem): number {
+  return units === 'imperial' ? metersToFeet(meters) : meters;
+}
+
+function defaultRun(project: Project, libraries: Libraries): Run {
+  return {
+    id: crypto.randomUUID(),
+    projectId: project.id,
+    name: `Run ${project.runs.length + 1}`,
+    ledProductId: libraries.leds[0]?.id ?? '',
+    inputMode: 'length',
+    lengthMeters: 5,
+    pixelCount: 0,
+    brightnessCapPercent: 100,
+    wattageMode: 'product_default',
+    feedPosition: 'start',
+    feedWireLengthMeters: 3,
+  };
+}
+
+export function RunFormModal({ open, onClose, project, libraries, unitSystem, run }: RunFormModalProps) {
+  const updateRun = useAppStore((state) => state.updateRun);
+  const addRun = useAppStore((state) => state.addRun);
+  const [draft, setDraft] = useState<Run>(() => run ? structuredClone(run) : defaultRun(project, libraries));
+
+  useEffect(() => {
+    if (open) setDraft(run ? structuredClone(run) : defaultRun(project, libraries));
+  }, [open, run, project, libraries]);
+
+  useEffect(() => {
+    if (!open) return;
+    const listener = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, [open, onClose]);
+
+  const led = libraries.leds.find((product) => product.id === draft.ledProductId);
+  const effectiveLed = useMemo(() => led ? resolveEffectiveLedProduct(draft, led) : undefined, [draft, led]);
+  const load = useMemo(() => led ? calculateRunLoad(draft, led) : undefined, [draft, led]);
+  const selectedControllerProduct = (controllerLibraryId: string) => libraries.controllers.find((controller) => controller.id === controllerLibraryId);
+  const unitLabel = unitSystem === 'imperial' ? 'ft' : 'm';
+
+  if (!open) return null;
+
+  const set = <K extends keyof Run>(field: K, value: Run[K]) => setDraft((current) => ({ ...current, [field]: value }));
+  const setSpecOverride = (field: 'ledTypeOverride' | 'voltageOverride' | 'pixelsPerMeterOverride' | 'ledsPerPixelOverride', value: LedType | Voltage | number, productValue: LedType | Voltage | number | undefined) => {
+    setDraft((current) => ({ ...current, [field]: value === productValue ? undefined : value }));
+  };
+  const resetSpecOverrides = () => setDraft((current) => ({
+    ...current,
+    ledTypeOverride: undefined,
+    voltageOverride: undefined,
+    pixelsPerMeterOverride: undefined,
+    ledsPerPixelOverride: undefined,
+  }));
+  const hasSpecOverrides = Boolean(draft.ledTypeOverride || draft.voltageOverride || draft.pixelsPerMeterOverride || draft.ledsPerPixelOverride);
+  const assignmentValue = draft.controllerInstanceId && draft.controllerPort ? `${draft.controllerInstanceId}:${draft.controllerPort}` : 'auto';
+
+  const save = () => {
+    const normalized = { ...draft };
+    if (led) {
+      if (normalized.ledTypeOverride === led.type) normalized.ledTypeOverride = undefined;
+      if (normalized.voltageOverride === led.voltage) normalized.voltageOverride = undefined;
+      if (normalized.pixelsPerMeterOverride === led.pixelsPerUnit) normalized.pixelsPerMeterOverride = undefined;
+      if (normalized.ledsPerPixelOverride === (led.ledsPerPixel ?? 1)) normalized.ledsPerPixelOverride = undefined;
+    }
+    if (run) updateRun(project.id, run.id, normalized);
+    else addRun(project.id, normalized);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="run-form-title" className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        <header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
+          <div>
+            <h2 id="run-form-title" className="text-lg font-semibold text-slate-900 dark:text-slate-100">{run ? 'Edit Run' : 'Add Run'}</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Lengths are entered in {unitLabel}; calculations store metres internally.</p>
+          </div>
+          <button type="button" aria-label="Close run editor" className="rounded p-2 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onClose}><X size={18} /></button>
+        </header>
+
+        <div className="grid gap-5 p-5 lg:grid-cols-[1fr_280px]">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Field label="Run name" htmlFor="run-name"><input id="run-name" className={inputClass} value={draft.name} onChange={(event) => set('name', event.target.value)} /></Field>
+            <Field label="Group tag (optional)" htmlFor="run-group"><input id="run-group" className={inputClass} value={draft.group ?? ''} onChange={(event) => set('group', event.target.value || undefined)} /></Field>
+
+            <div className="md:col-span-2">
+              <Field label="LED product" htmlFor="run-led-product">
+                <select id="run-led-product" className={inputClass} value={draft.ledProductId} onChange={(event) => set('ledProductId', event.target.value)}>
+                  {libraries.leds.map((product) => (
+                    <option key={product.id} value={product.id}>
+                      {product.name} — {product.voltage}V {product.chip}{product.verified ? '' : ' (verify datasheet)'}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            {led && effectiveLed && (
+              <section className="md:col-span-2 rounded-lg border border-sky-200 bg-sky-50/60 p-3 dark:border-sky-900 dark:bg-sky-950/20" aria-labelledby="led-spec-config-title">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 id="led-spec-config-title" className="text-sm font-semibold text-slate-900 dark:text-slate-100">LED Spec Configuration</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">Run-specific values override the library product only when changed.</p>
+                  </div>
+                  {hasSpecOverrides && <button type="button" className="inline-flex items-center gap-1 rounded border border-sky-300 px-2 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:text-sky-300 dark:hover:bg-sky-950" onClick={resetSpecOverrides}><RotateCcw size={13} />Reset to product defaults</button>}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <Field label="Type" htmlFor="spec-type">
+                    <select id="spec-type" className={inputClass} value={effectiveLed.type} onChange={(event) => setSpecOverride('ledTypeOverride', event.target.value as LedType, led.type)}>
+                      <option value="strip">strip</option><option value="pixel_string">pixel_string</option><option value="bullet_node">bullet_node</option><option value="fixture">fixture</option><option value="matrix_panel">matrix_panel</option>
+                    </select>
+                  </Field>
+                  <Field label="Voltage" htmlFor="spec-voltage">
+                    <select id="spec-voltage" className={inputClass} value={effectiveLed.voltage} onChange={(event) => setSpecOverride('voltageOverride', Number(event.target.value) as Voltage, led.voltage)}>
+                      <option value="5">5V</option><option value="12">12V</option><option value="24">24V</option>
+                    </select>
+                  </Field>
+                  <Field label="Pixel density (px/m)" htmlFor="spec-density">
+                    <input id="spec-density" type="number" min="0.1" step="any" className={inputClass} value={effectiveLed.pixelsPerUnit} onChange={(event) => {
+                      const value = Number(event.target.value);
+                      if (value > 0) setSpecOverride('pixelsPerMeterOverride', value, led.pixelsPerUnit);
+                    }} />
+                  </Field>
+                  <Field label="LEDs / pixel" htmlFor="spec-leds-per-pixel">
+                    <input id="spec-leds-per-pixel" type="number" min="1" step="1" className={inputClass} value={effectiveLed.ledsPerPixel ?? 1} onChange={(event) => {
+                      const value = Math.round(Number(event.target.value));
+                      if (value > 0) setSpecOverride('ledsPerPixelOverride', value, led.ledsPerPixel ?? 1);
+                    }} />
+                  </Field>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2 text-xs tabular-nums">
+                  <span className="rounded-full bg-white px-2.5 py-1 dark:bg-slate-900">LEDs/m: <strong>{(effectiveLed.pixelsPerUnit * (effectiveLed.ledsPerPixel ?? 1)).toFixed(1)}</strong></span>
+                  <span className="rounded-full bg-white px-2.5 py-1 dark:bg-slate-900">Total LEDs: <strong>{load?.totalLeds ?? 0}</strong></span>
+                  {hasSpecOverrides && <span className="rounded-full bg-sky-600 px-2.5 py-1 font-medium text-white">Customized for this run</span>}
+                </div>
+              </section>
+            )}
+
+            <div className="md:col-span-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+              <span className="mb-2 block text-xs font-medium text-slate-600 dark:text-slate-400">Input mode</span>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Input mode">
+                {(['length', 'pixels'] as const).map((mode) => (
+                  <button key={mode} type="button" className={`rounded px-3 py-1.5 text-sm ${draft.inputMode === mode ? 'bg-sky-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}`} onClick={() => {
+                    setDraft((current) => ({ ...current, inputMode: mode, lengthMeters: mode === 'pixels' ? 0 : current.lengthMeters || 5 }));
+                  }}>{mode === 'length' ? `By Length (${unitLabel})` : 'By Pixel Count'}</button>
+                ))}
+              </div>
+              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                {draft.inputMode === 'length' ? (
+                  <Field label={`Length (${unitLabel})`} htmlFor="run-length"><input id="run-length" type="number" min="0" step="any" className={inputClass} value={lengthToInput(draft.lengthMeters, unitSystem)} onChange={(event) => set('lengthMeters', lengthFromInput(Number(event.target.value), unitSystem))} /></Field>
+                ) : (
+                  <Field label="Pixel count" htmlFor="run-pixels"><input id="run-pixels" type="number" min="0" step="1" className={inputClass} value={draft.pixelCount} onChange={(event) => set('pixelCount', Math.max(0, Math.round(Number(event.target.value))))} /></Field>
+                )}
+                <div className="rounded bg-slate-100 p-3 text-sm tabular-nums dark:bg-slate-800">
+                  <span className="block text-xs text-slate-500 dark:text-slate-400">Calculated counterpart</span>
+                  {draft.inputMode === 'length'
+                    ? <strong>{load?.pixels ?? 0} px</strong>
+                    : <strong>{load ? lengthToInput(load.lengthMeters, unitSystem).toFixed(2) : '0'} {unitLabel}</strong>}
+                </div>
+              </div>
+            </div>
+
+            <div className="md:col-span-2">
+              <label htmlFor="brightness-slider" className={labelClass}><span className="mb-1 block">Brightness cap: <span className="tabular-nums">{draft.brightnessCapPercent}%</span></span></label>
+              <div className="flex items-center gap-3">
+                <input id="brightness-slider" type="range" min="1" max="100" className="flex-1" value={draft.brightnessCapPercent} onChange={(event) => set('brightnessCapPercent', Number(event.target.value))} />
+                <input aria-label="Brightness percent" type="number" min="1" max="100" className={`${inputClass} w-24`} value={draft.brightnessCapPercent} onChange={(event) => set('brightnessCapPercent', Math.min(100, Math.max(1, Number(event.target.value))))} />
+              </div>
+            </div>
+
+            <Field label="Wattage calculation mode" htmlFor="wattage-mode">
+              <select id="wattage-mode" className={inputClass} value={draft.wattageMode} onChange={(event) => set('wattageMode', event.target.value as WattageMode)}>
+                <option value="product_default">Product default</option>
+                <option value="preset">Pixel wattage preset</option>
+                <option value="custom">Custom W/pixel</option>
+              </select>
+            </Field>
+            {draft.wattageMode === 'preset' && (
+              <Field label="Wattage preset" htmlFor="wattage-preset">
+                <select id="wattage-preset" className={inputClass} value={draft.wattagePresetId ?? ''} onChange={(event) => set('wattagePresetId', event.target.value || undefined)}>
+                  <option value="">Select preset…</option>
+                  {Object.values(PIXEL_WATTAGE_PRESETS).map((preset) => <option key={preset.id} value={preset.id}>{preset.label} — {preset.wattsPerPixel} W/px</option>)}
+                </select>
+              </Field>
+            )}
+            {draft.wattageMode === 'custom' && (
+              <Field label="Custom watts per pixel" htmlFor="custom-watts"><input id="custom-watts" type="number" min="0" step="0.01" className={inputClass} value={draft.customWattsPerPixel ?? ''} onChange={(event) => set('customWattsPerPixel', Number(event.target.value) || undefined)} /></Field>
+            )}
+
+            <Field label="Feed position" htmlFor="feed-position">
+              <select id="feed-position" className={inputClass} value={draft.feedPosition} onChange={(event) => set('feedPosition', event.target.value as FeedPosition)}>
+                <option value="start">Start</option><option value="end">End</option><option value="center">Center</option><option value="both">Both ends</option>
+              </select>
+            </Field>
+            <Field label={`Feed wire length (${unitLabel})`} htmlFor="feed-wire-length"><input id="feed-wire-length" type="number" min="0" step="any" className={inputClass} value={lengthToInput(draft.feedWireLengthMeters, unitSystem)} onChange={(event) => set('feedWireLengthMeters', lengthFromInput(Number(event.target.value), unitSystem))} /></Field>
+            <Field label="Manual wire gauge override (blank = Auto)" htmlFor="wire-gauge"><input id="wire-gauge" type="number" min="8" max="22" step="2" className={inputClass} value={draft.feedWireGaugeAwg ?? ''} onChange={(event) => set('feedWireGaugeAwg', Number(event.target.value) || undefined)} placeholder="Auto" /></Field>
+
+            <Field label="Injection mode" htmlFor="injection-mode">
+              <select id="injection-mode" className={inputClass} value={draft.injectionModeOverride ?? 'inherit'} onChange={(event) => set('injectionModeOverride', event.target.value === 'inherit' ? undefined : event.target.value as InjectionMode)}>
+                <option value="inherit">Inherit project default</option>
+                <option value="auto_voltage_drop">Auto voltage drop</option>
+                <option value="common_rule">Common pixel rule</option>
+                <option value="custom_interval">Custom interval</option>
+              </select>
+            </Field>
+            {draft.injectionModeOverride === 'custom_interval' && (
+              <>
+                <Field label="Custom interval (pixels)" htmlFor="custom-interval-pixels"><input id="custom-interval-pixels" type="number" min="1" className={inputClass} value={draft.customInjectionIntervalPixels ?? ''} onChange={(event) => set('customInjectionIntervalPixels', Number(event.target.value) || undefined)} /></Field>
+                <Field label={`Custom interval (${unitLabel})`} htmlFor="custom-interval-length"><input id="custom-interval-length" type="number" min="0" step="any" className={inputClass} value={draft.customInjectionIntervalMeters ? lengthToInput(draft.customInjectionIntervalMeters, unitSystem) : ''} onChange={(event) => set('customInjectionIntervalMeters', lengthFromInput(Number(event.target.value), unitSystem) || undefined)} /></Field>
+              </>
+            )}
+
+            <Field label="Controller & port assignment" htmlFor="controller-assignment">
+              <select id="controller-assignment" className={inputClass} value={assignmentValue} onChange={(event) => {
+                if (event.target.value === 'auto') {
+                  setDraft((current) => ({ ...current, controllerInstanceId: undefined, controllerPort: undefined }));
+                } else {
+                  const [controllerId, port] = event.target.value.split(':');
+                  setDraft((current) => ({ ...current, controllerInstanceId: controllerId, controllerPort: Number(port) }));
+                }
+              }}>
+                <option value="auto">Auto-assign</option>
+                {project.controllers.flatMap((controller) => {
+                  const product = selectedControllerProduct(controller.controllerLibraryId);
+                  return Array.from({ length: product?.ports ?? 1 }, (_, index) => (
+                    <option key={`${controller.id}:${index + 1}`} value={`${controller.id}:${index + 1}`}>{controller.label} — Port {index + 1}</option>
+                  ));
+                })}
+              </select>
+            </Field>
+            <Field label="Manual PSU group ID (optional)" htmlFor="psu-group"><input id="psu-group" className={inputClass} value={draft.psuGroupId ?? ''} onChange={(event) => set('psuGroupId', event.target.value || undefined)} /></Field>
+            <Field label="Preferred Mean Well PSU override" htmlFor="preferred-psu">
+              <select id="preferred-psu" className={inputClass} value={draft.preferredPsuId ?? ''} onChange={(event) => set('preferredPsuId', event.target.value || undefined)}>
+                <option value="">No override</option>
+                {libraries.powerSupplies.filter((psu) => !effectiveLed || psu.voltage === effectiveLed.voltage).map((psu) => <option key={psu.id} value={psu.id}>{psu.name} — {psu.wattage}W</option>)}
+              </select>
+            </Field>
+            <Field label="Power supply (direct feed)" htmlFor="psu-instance-assignment">
+              <select id="psu-instance-assignment" className={inputClass} value={draft.psuInstanceId ?? ''} onChange={(event) => setDraft((current) => ({ ...current, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : current.distroInstanceId }))}>
+                <option value="">None — automatic grouping</option>
+                {project.psus.map((psu) => <option key={psu.id} value={psu.id}>{psu.label}</option>)}
+              </select>
+            </Field>
+            <Field label="Power distro (feeds this run)" htmlFor="distro-assignment">
+              <select id="distro-assignment" className={inputClass} value={draft.distroInstanceId ?? ''} onChange={(event) => setDraft((current) => ({ ...current, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : current.psuInstanceId }))}>
+                <option value="">None — automatic grouping</option>
+                {project.distros.map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}
+              </select>
+            </Field>
+            <label htmlFor="run-notes" className={`${labelClass} md:col-span-2`}><span className="mb-1 block">Notes</span><textarea id="run-notes" className={`${inputClass} min-h-20`} value={draft.notes ?? ''} onChange={(event) => set('notes', event.target.value)} /></label>
+          </div>
+
+          <aside className="h-fit rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Live electrical preview</h3>
+            {led && load ? (
+              <dl className="mt-3 space-y-2 text-sm tabular-nums">
+                <div className="flex justify-between"><dt className="text-slate-500">Pixels</dt><dd>{load.pixels}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Channels</dt><dd>{load.pixels * (effectiveLed?.channelsPerPixel ?? led.channelsPerPixel)}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">LEDs/m</dt><dd>{effectiveLed ? (effectiveLed.pixelsPerUnit * (effectiveLed.ledsPerPixel ?? 1)).toFixed(1) : '—'}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Total LEDs</dt><dd>{load.totalLeds}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Watts</dt><dd>{load.watts.toFixed(1)} W</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Amps</dt><dd>{load.amps.toFixed(2)} A</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">W/pixel</dt><dd>{load.effectiveWattsPerPixel.toFixed(2)} W</dd></div>
+              </dl>
+            ) : <p className="mt-2 text-sm text-slate-500">Select an LED product.</p>}
+            {led && !led.verified && <p className="mt-4 rounded bg-amber-100 p-2 text-xs text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">Verify against datasheet before ordering.</p>}
+          </aside>
+        </div>
+
+        <footer className="sticky bottom-0 flex justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
+          <button type="button" className="rounded border border-slate-300 px-4 py-2 text-sm dark:border-slate-700" onClick={onClose}>Cancel</button>
+          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500" onClick={save}>{run ? 'Save Changes' : 'Add Run'}</button>
+        </footer>
+      </section>
+    </div>
+  );
+}

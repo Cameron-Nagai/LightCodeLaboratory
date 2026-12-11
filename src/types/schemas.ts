@@ -1,0 +1,230 @@
+import { z } from 'zod';
+
+const voltageSchema = z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]);
+const protocolTypeSchema = z.enum(['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED']);
+const artNetIndexingSchema = z.enum(['zero_based', 'one_based']);
+const injectionModeSchema = z.enum(['auto_voltage_drop', 'common_rule', 'custom_interval']);
+const meanWellSeriesSchema = z.enum(['LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom']);
+const ipRatingSchema = z.enum(['IP20', 'IP65', 'IP66', 'IP67']);
+
+export const calculationAssumptionsSchema = z.object({
+  channelsPerUniverse: z.union([z.literal(512), z.literal(510)]),
+  artNetUniverseIndexing: artNetIndexingSchema,
+  defaultStartUniverse: z.number().int().nonnegative(),
+  psuMaxLoadFactor: z.number().positive(),
+  psuEfficiency: z.number().positive(),
+  breakerMaxLoadFactor: z.number().positive(),
+  fuseMultiplier: z.number().positive(),
+  wireSlackFactor: z.number().nonnegative(),
+  voltageDropLimitPercent: z.number().positive(),
+  voltageDropLimit5V: z.number().positive(),
+  feedDropBudgetRatio: z.number().positive(),
+  minFpsWarning: z.number().positive(),
+  injectionMode: injectionModeSchema,
+  commonInjectionPixels5V: z.number().positive(),
+  commonInjectionPixels12V: z.number().positive(),
+  commonInjectionPixels24V: z.number().positive(),
+  customInjectionIntervalPixels: z.number().positive().optional(),
+  customInjectionIntervalMeters: z.number().positive().optional(),
+  preferredPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
+  preferredPsuIpRating: z.union([ipRatingSchema, z.literal('any')]).optional(),
+});
+
+const libraryItemBase = {
+  id: z.string().min(1),
+  name: z.string().min(1),
+  supplierLink: z.string(),
+  notes: z.string().optional(),
+  verified: z.boolean().default(false),
+  isCustom: z.boolean(),
+};
+
+export const ledProductSchema = z.object({
+  ...libraryItemBase,
+  type: z.enum(['strip', 'pixel_string', 'bullet_node', 'fixture', 'matrix_panel']),
+  chip: z.enum(['WS2811', 'WS2812B', 'SK6812', 'WS2815', 'APA102', 'TM1814', 'UCS2904', 'GS8208', 'custom']),
+  voltage: voltageSchema,
+  protocol: z.enum(['single_wire', 'spi']),
+  dataRateKhz: z.number().positive(),
+  colorOrder: z.enum(['RGB', 'GRB', 'BRG', 'RGBW', 'GRBW', 'WRGB']),
+  channelsPerPixel: z.union([z.literal(3), z.literal(4)]),
+  unitMode: z.enum(['per_meter', 'per_unit']),
+  pixelsPerUnit: z.number().positive(),
+  ledsPerPixel: z.number().positive().default(1),
+  cutLengthMeters: z.number().positive(),
+  reelLengthMeters: z.number().nonnegative(),
+  maxWattsPerUnit: z.number().nonnegative(),
+  wattagePresetId: z.string().optional(),
+  stripResistanceOhmsPerMeter: z.number().nonnegative(),
+  maxRunLengthBeforeInjectionMeters: z.number().positive(),
+  pricePerReelOrUnit: z.number().nonnegative(),
+});
+
+export const controllerProductSchema = z.object({
+  ...libraryItemBase,
+  ports: z.number().int().positive(),
+  maxPixelsPerPort: z.number().int().positive(),
+  maxPixelsTotal: z.number().int().positive(),
+  protocolsSupported: z.array(protocolTypeSchema),
+  outputVoltages: z.array(voltageSchema),
+  price: z.number().nonnegative(),
+  longRange: z.object({
+    maxReceivers: z.number().int().positive(),
+    receiverProductIds: z.array(z.string()),
+  }).optional(),
+});
+
+export const receiverProductSchema = z.object({
+  ...libraryItemBase,
+  outputs: z.number().int().positive(),
+  maxPixelsPerOutput: z.number().int().positive(),
+  price: z.number().nonnegative(),
+});
+
+export const powerSupplyProductSchema = z.object({
+  ...libraryItemBase,
+  manufacturer: z.string(),
+  series: meanWellSeriesSchema,
+  modelNumber: z.string(),
+  voltage: voltageSchema,
+  wattage: z.number().positive(),
+  efficiency: z.number().positive(),
+  ipRating: ipRatingSchema,
+  price: z.number().nonnegative(),
+});
+
+export const distroProductSchema = z.object({
+  ...libraryItemBase,
+  supportedVoltages: z.array(voltageSchema).min(1),
+  continuousAmps: z.number().positive(),
+  inputCount: z.number().int().positive(),
+  inputMaxAmps: z.number().positive(),
+  outputCount: z.number().int().positive(),
+  outputMaxAmps: z.number().positive(),
+  price: z.number().nonnegative(),
+});
+
+export const accessoryProductSchema = z.object({
+  ...libraryItemBase,
+  category: z.enum(['wire', 'connector', 'fuse', 'fuse_holder', 'enclosure', 'mounting_clip', 'other']),
+  spec: z.string(),
+  awg: z.number().int().optional(),
+  unit: z.enum(['ft', 'm', 'each']),
+  price: z.number().nonnegative(),
+  quantityRule: z.enum(['per_run', 'per_injection', 'per_controller', 'per_psu', 'per_meter', 'per_wire_length', 'manual']),
+  quantityMultiplier: z.number().nonnegative(),
+});
+
+export const projectControllerSchema = z.object({
+  id: z.string().min(1),
+  controllerLibraryId: z.string().min(1),
+  label: z.string(),
+  protocol: protocolTypeSchema,
+  ipAddress: z.string(),
+  startUniverse: z.number().int().nonnegative(),
+  artNetIndexingOverride: artNetIndexingSchema.optional(),
+});
+
+export const projectPsuSchema = z.object({
+  id: z.string().min(1),
+  psuProductId: z.string().min(1),
+  label: z.string(),
+  notes: z.string().optional(),
+});
+
+export const projectDistroSchema = z.object({
+  id: z.string().min(1),
+  distroLibraryId: z.string().min(1),
+  label: z.string(),
+  psuInstanceId: z.string().optional(),
+  psuProductId: z.string().optional(),
+  controllerInstanceId: z.string().optional(),
+  notes: z.string().optional(),
+});
+
+export const runSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  name: z.string(),
+  group: z.string().optional(),
+  ledProductId: z.string().min(1),
+  ledTypeOverride: z.enum(['strip', 'pixel_string', 'bullet_node', 'fixture', 'matrix_panel']).optional(),
+  voltageOverride: voltageSchema.optional(),
+  pixelsPerMeterOverride: z.number().positive().optional(),
+  ledsPerPixelOverride: z.number().positive().optional(),
+  inputMode: z.enum(['length', 'pixels']),
+  lengthMeters: z.number().nonnegative(),
+  pixelCount: z.number().int().nonnegative(),
+  brightnessCapPercent: z.number().min(0),
+  wattageMode: z.enum(['product_default', 'preset', 'custom']),
+  wattagePresetId: z.string().optional(),
+  customWattsPerPixel: z.number().positive().optional(),
+  feedPosition: z.enum(['start', 'end', 'center', 'both']),
+  feedWireLengthMeters: z.number().nonnegative(),
+  feedWireGaugeAwg: z.number().int().optional(),
+  injectionModeOverride: injectionModeSchema.optional(),
+  customInjectionIntervalPixels: z.number().positive().optional(),
+  customInjectionIntervalMeters: z.number().positive().optional(),
+  controllerInstanceId: z.string().optional(),
+  controllerPort: z.number().int().positive().optional(),
+  psuGroupId: z.string().optional(),
+  preferredPsuId: z.string().optional(),
+  psuInstanceId: z.string().optional(),
+  distroInstanceId: z.string().optional(),
+  notes: z.string().optional(),
+});
+
+export const bomLineOverrideSchema = z.object({
+  quantity: z.number().nonnegative().optional(),
+  unitPrice: z.number().nonnegative().optional(),
+  notes: z.string().optional(),
+  supplierLink: z.string().optional(),
+  hidden: z.boolean().optional(),
+});
+
+export const customBomLineSchema = z.object({
+  id: z.string().min(1),
+  item: z.string(),
+  spec: z.string(),
+  quantity: z.number().nonnegative(),
+  unitPrice: z.number().nonnegative(),
+  supplierLink: z.string().optional(),
+  notes: z.string().optional(),
+});
+
+export const projectSchema = z.object({
+  id: z.string().min(1),
+  schemaVersion: z.number().int().positive(),
+  userId: z.string().optional(),
+  orgId: z.string().optional(),
+  name: z.string(),
+  client: z.string(),
+  siteNotes: z.string(),
+  mainsVoltage: z.union([z.literal(120), z.literal(240)]),
+  breakerRatingAmps: z.union([z.literal(15), z.literal(20)]),
+  currency: z.enum(['USD', 'CAD', 'EUR', 'GBP']),
+  markupPercent: z.number().nonnegative(),
+  laborHours: z.number().nonnegative(),
+  laborRate: z.number().nonnegative(),
+  taxPercent: z.number().nonnegative(),
+  depositPercent: z.number().nonnegative().optional(),
+  affiliateTag: z.string().optional(),
+  assumptions: calculationAssumptionsSchema,
+  controllers: z.array(projectControllerSchema),
+  psus: z.array(projectPsuSchema).default([]),
+  distros: z.array(projectDistroSchema).default([]),
+  runs: z.array(runSchema),
+  bomOverrides: z.record(z.string(), bomLineOverrideSchema),
+  customBomLines: z.array(customBomLineSchema),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const librariesSchema = z.object({
+  leds: z.array(ledProductSchema),
+  controllers: z.array(controllerProductSchema),
+  powerSupplies: z.array(powerSupplyProductSchema),
+  distros: z.array(distroProductSchema).default([]),
+  receivers: z.array(receiverProductSchema).default([]),
+  accessories: z.array(accessoryProductSchema),
+});

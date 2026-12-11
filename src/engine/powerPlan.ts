@@ -1,0 +1,520 @@
+import type { CalculationAssumptions, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectDistro, ProjectPsu, Run, Voltage } from '../types/models';
+import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
+import { resolveEffectiveLedProduct, type RunLoad } from './load';
+
+export interface VoltageDropResult {
+  feedDropVolts: number;
+  stripDropVolts: number;
+  totalDropVolts: number;
+  dropPercent: number;
+  limitVolts: number;
+  exceedsLimit: boolean;
+}
+
+export interface WireRecommendation {
+  awg: number;
+  feedDropVolts: number;
+  ampacityAmps: number;
+  exceedsMaxGauge: boolean;
+}
+
+export interface FuseRecommendation {
+  recommendedAmps: number;
+  exactRequiredAmps: number;
+  exceedsWireAmpacity: boolean;
+}
+
+export interface InjectionPlan {
+  modeUsed: 'auto_voltage_drop' | 'common_rule' | 'custom_interval';
+  injectionCount: number;
+  intervalMeters: number;
+  intervalPixels: number;
+  positionsMeters: number[];
+  pixelPositions: number[];
+  feedDropExceedsBudget: boolean;
+}
+
+export interface RunPowerPlan {
+  runId: string;
+  voltage: Voltage;
+  watts: number;
+  amps: number;
+  voltageDrop: VoltageDropResult;
+  recommendedWire: WireRecommendation;
+  fuse: FuseRecommendation;
+  injection: InjectionPlan;
+}
+
+export interface PsuGroupPlan {
+  groupId: string;
+  voltage?: Voltage;
+  runIds: string[];
+  groupWatts: number;
+  mixedVoltage: boolean;
+  powerSupply?: PowerSupplyProduct;
+  count: number;
+  loadPercent: number;
+  overloaded: boolean;
+  reason?: string;
+}
+
+export interface DistroOutputAssignment {
+  output: number;
+  runId: string;
+  feedIndex: number;
+  kind: 'primary' | 'injection';
+  amps: number;
+  pixelPosition?: number;
+}
+
+export interface DistroPlan {
+  distro: ProjectDistro;
+  product?: DistroProduct;
+  powerSupply?: PowerSupplyProduct;
+  voltage?: Voltage;
+  runIds: string[];
+  totalWatts: number;
+  totalAmps: number;
+  outputAssignments: DistroOutputAssignment[];
+  outputCountRequired: number;
+  maxEstimatedOutputAmps: number;
+  inputLimitAmps: number;
+  inputLoadPercent: number;
+  inputOverloaded: boolean;
+  outputCountExceeded: boolean;
+  outputOverloaded: boolean;
+  psuLoadPercent: number;
+  psuOverloaded: boolean;
+  mixedVoltage: boolean;
+  unsupportedVoltage: boolean;
+  psuVoltageMismatch: boolean;
+}
+
+export interface PsuInstancePlan {
+  psu: ProjectPsu;
+  product?: PowerSupplyProduct;
+  /** Runs wired directly to this supply (distro-fed runs are never counted here). */
+  directRunIds: string[];
+  fedDistroIds: string[];
+  directWatts: number;
+  distroWatts: number;
+  totalWatts: number;
+  totalAmps: number;
+  voltage?: Voltage;
+  mixedVoltage: boolean;
+  voltageMismatch: boolean;
+  loadPercent: number;
+  overloaded: boolean;
+}
+
+export interface MainsSummary {
+  acWatts: number;
+  mainsAmps: number;
+  breakerRatingAmps: number;
+  breakerLimitAmps: number;
+  loadPercent: number;
+  circuitsNeeded: number;
+  overloaded: boolean;
+}
+
+function wireSpec(awg: number | undefined): WireSpec | undefined {
+  return WIRE_SPECS.find((spec) => spec.awg === awg);
+}
+
+export function voltageDropLimitVolts(nominalVoltage: Voltage, assumptions: Pick<CalculationAssumptions, 'voltageDropLimit5V' | 'voltageDropLimitPercent'>): number {
+  return nominalVoltage === 5 ? assumptions.voltageDropLimit5V : nominalVoltage * (assumptions.voltageDropLimitPercent / 100);
+}
+
+/**
+ * Lumped voltage-drop estimate. Feed cable drop is I × 2L × Rwire (round trip).
+ * Strip current is treated as uniformly distributed: an end-fed run has triangular
+ * current and worst drop I×Rstrip/2; center or dual-end feeding reduces the worst
+ * drop to I×Rstrip/8. stripResistanceOhmsPerMeter is the loop resistance per metre.
+ */
+export function calculateVoltageDrop(
+  amps: number,
+  feedWireLengthMeters: number,
+  feedAwg: number,
+  runLengthMeters: number,
+  stripOhmsPerMeter: number,
+  feedPosition: Run['feedPosition'],
+  nominalVoltage: Voltage,
+): VoltageDropResult {
+  const spec = wireSpec(feedAwg);
+  const wireOhmsPerMeter = spec?.ohmsPerMeter ?? Number.POSITIVE_INFINITY;
+  const feedDropVolts = amps * 2 * feedWireLengthMeters * wireOhmsPerMeter;
+  const stripFactor = feedPosition === 'center' || feedPosition === 'both' ? 0.125 : 0.5;
+  const stripDropVolts = amps * stripOhmsPerMeter * runLengthMeters * stripFactor;
+  const totalDropVolts = feedDropVolts + stripDropVolts;
+  const limitVolts = nominalVoltage === 5 ? 0.5 : nominalVoltage * 0.05;
+  return {
+    feedDropVolts,
+    stripDropVolts,
+    totalDropVolts,
+    dropPercent: (totalDropVolts / nominalVoltage) * 100,
+    limitVolts,
+    exceedsLimit: totalDropVolts > limitVolts,
+  };
+}
+
+/**
+ * Selects the highest-AWG-number (smallest conductor) wire that satisfies both
+ * ampacity and the one-way-feed round-trip voltage-drop budget. If none satisfies
+ * both, returns 8 AWG with exceedsMaxGauge rather than pretending it is adequate.
+ */
+export function recommendWireGauge(
+  amps: number,
+  feedWireLengthMeters: number,
+  _nominalVoltage: Voltage,
+  feedDropBudgetVolts: number,
+): WireRecommendation {
+  const candidates = [...WIRE_SPECS].sort((a, b) => b.awg - a.awg);
+  for (const spec of candidates) {
+    const drop = amps * 2 * feedWireLengthMeters * spec.ohmsPerMeter;
+    if (spec.ampacityAmps >= amps && drop <= feedDropBudgetVolts) {
+      return { awg: spec.awg, feedDropVolts: drop, ampacityAmps: spec.ampacityAmps, exceedsMaxGauge: false };
+    }
+  }
+  const largest = WIRE_SPECS[WIRE_SPECS.length - 1];
+  return {
+    awg: largest.awg,
+    feedDropVolts: amps * 2 * feedWireLengthMeters * largest.ohmsPerMeter,
+    ampacityAmps: largest.ampacityAmps,
+    exceedsMaxGauge: true,
+  };
+}
+
+/** Sizes a fuse at fuseMultiplier times load, choosing the next standard rating; flags ratings above wire ampacity. */
+export function recommendFuse(amps: number, fuseMultiplier: number, feedWireAwg: number): FuseRecommendation {
+  const exactRequiredAmps = amps * fuseMultiplier;
+  const standard = STANDARD_FUSE_RATINGS.find((rating) => rating >= exactRequiredAmps);
+  const recommendedAmps = standard ?? exactRequiredAmps;
+  const ampacity = wireSpec(feedWireAwg)?.ampacityAmps ?? 0;
+  return {
+    recommendedAmps,
+    exactRequiredAmps,
+    exceedsWireAmpacity: recommendedAmps > ampacity,
+  };
+}
+
+/**
+ * Determines additional power-injection points (not counting the initial feed).
+ * Auto mode solves uniform end-fed strip drop I(L)R(L)/2 <= remaining budget:
+ * Lmax = sqrt(2·Vbudget·Vnominal / (wattsPerMeter·ohmPerMeter)), then applies the
+ * product's maximum run length cap. Common mode uses voltage-specific pixel rules;
+ * custom mode uses a run/assumption pixel or metre interval.
+ */
+export function calculateInjectionPoints(
+  run: Run,
+  baseProduct: LedProduct,
+  load: RunLoad,
+  assumptions: CalculationAssumptions,
+  feedDropVolts: number,
+): InjectionPlan {
+  const product = resolveEffectiveLedProduct(run, baseProduct);
+  const modeUsed = run.injectionModeOverride ?? assumptions.injectionMode;
+  let intervalPixels = load.pixels;
+  let intervalMeters = load.lengthMeters;
+
+  if (modeUsed === 'common_rule') {
+    intervalPixels = product.voltage === 5
+      ? assumptions.commonInjectionPixels5V
+      : product.voltage === 12
+        ? assumptions.commonInjectionPixels12V
+        : assumptions.commonInjectionPixels24V;
+    intervalMeters = intervalPixels / load.pixelsPerMeter;
+  } else if (modeUsed === 'custom_interval') {
+    const pixelsInterval = run.customInjectionIntervalPixels ?? assumptions.customInjectionIntervalPixels;
+    const metersInterval = run.customInjectionIntervalMeters ?? assumptions.customInjectionIntervalMeters;
+    if (pixelsInterval !== undefined) {
+      intervalPixels = pixelsInterval;
+      intervalMeters = intervalPixels / load.pixelsPerMeter;
+    } else if (metersInterval !== undefined) {
+      intervalMeters = metersInterval;
+      intervalPixels = intervalMeters * load.pixelsPerMeter;
+    } else {
+      intervalPixels = 0;
+      intervalMeters = 0;
+    }
+  } else {
+    const totalBudget = voltageDropLimitVolts(product.voltage, assumptions);
+    const remainingStripBudget = totalBudget - feedDropVolts;
+    const denominator = load.wattsPerMeter * product.stripResistanceOhmsPerMeter;
+    const electricalMax = remainingStripBudget > 0 && denominator > 0
+      ? Math.sqrt((2 * remainingStripBudget * product.voltage) / denominator)
+      : remainingStripBudget > 0 && denominator === 0
+        ? Number.POSITIVE_INFINITY
+        : 0;
+    intervalMeters = Math.min(electricalMax, product.maxRunLengthBeforeInjectionMeters);
+    intervalPixels = intervalMeters * load.pixelsPerMeter;
+  }
+
+  if (!Number.isFinite(intervalMeters)) intervalMeters = Math.max(load.lengthMeters, product.maxRunLengthBeforeInjectionMeters);
+  if (intervalMeters <= 0) {
+    return { modeUsed, injectionCount: 0, intervalMeters: 0, intervalPixels: 0, positionsMeters: [], pixelPositions: [], feedDropExceedsBudget: true };
+  }
+
+  const positionsMeters: number[] = [];
+  const pixelPositions: number[] = [];
+  for (let position = intervalMeters; position < load.lengthMeters - 1e-9; position += intervalMeters) {
+    positionsMeters.push(position);
+    pixelPositions.push(Math.ceil(position * load.pixelsPerMeter));
+  }
+
+  return {
+    modeUsed,
+    injectionCount: positionsMeters.length,
+    intervalMeters,
+    intervalPixels,
+    positionsMeters,
+    pixelPositions,
+    feedDropExceedsBudget: feedDropVolts > voltageDropLimitVolts(product.voltage, assumptions),
+  };
+}
+
+/** Builds per-run power plans using an explicitly selected or recommended feed-wire gauge. */
+export function calculateRunPowerPlan(run: Run, baseProduct: LedProduct, load: RunLoad, assumptions: CalculationAssumptions): RunPowerPlan {
+  const product = resolveEffectiveLedProduct(run, baseProduct);
+  const totalBudget = voltageDropLimitVolts(product.voltage, assumptions);
+  const feedBudget = totalBudget * assumptions.feedDropBudgetRatio;
+  const recommended = run.feedWireGaugeAwg !== undefined
+    ? (() => {
+        const spec = wireSpec(run.feedWireGaugeAwg);
+        const drop = ampsDrop(load.amps, run.feedWireLengthMeters, spec);
+        return {
+          awg: run.feedWireGaugeAwg,
+          feedDropVolts: drop,
+          ampacityAmps: spec?.ampacityAmps ?? 0,
+          exceedsMaxGauge: spec === undefined,
+        };
+      })()
+    : recommendWireGauge(load.amps, run.feedWireLengthMeters, product.voltage, feedBudget);
+  const voltageDrop = calculateVoltageDrop(
+    load.amps,
+    run.feedWireLengthMeters,
+    recommended.awg,
+    load.lengthMeters,
+    product.stripResistanceOhmsPerMeter,
+    run.feedPosition,
+    product.voltage,
+  );
+  voltageDrop.limitVolts = totalBudget;
+  voltageDrop.exceedsLimit = voltageDrop.totalDropVolts > totalBudget;
+  const fuse = recommendFuse(load.amps, assumptions.fuseMultiplier, recommended.awg);
+  const injection = calculateInjectionPoints(run, product, load, assumptions, voltageDrop.feedDropVolts);
+  return { runId: run.id, voltage: product.voltage, watts: load.watts, amps: load.amps, voltageDrop, recommendedWire: recommended, fuse, injection };
+}
+
+function ampsDrop(amps: number, length: number, spec: WireSpec | undefined): number {
+  return amps * 2 * length * (spec?.ohmsPerMeter ?? Number.POSITIVE_INFINITY);
+}
+
+/**
+ * Calculates loading for physical power-distribution board instances. Each primary
+ * feed and each injection feed is allocated one fused output in project run order;
+ * run current is distributed evenly across its feeds as a planning estimate.
+ */
+export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Project, libraries: Libraries): DistroPlan[] {
+  const powerByRun = new Map(runPowerPlans.map((plan) => [plan.runId, plan]));
+  const distroProducts = new Map(libraries.distros.map((product) => [product.id, product]));
+  const powerSupplies = new Map(libraries.powerSupplies.map((product) => [product.id, product]));
+
+  return project.distros.map((distro) => {
+    const product = distroProducts.get(distro.distroLibraryId);
+    const feedingInstance = distro.psuInstanceId ? project.psus.find((candidate) => candidate.id === distro.psuInstanceId) : undefined;
+    const powerSupply = distro.psuInstanceId
+      ? (feedingInstance ? powerSupplies.get(feedingInstance.psuProductId) : undefined)
+      : distro.psuProductId ? powerSupplies.get(distro.psuProductId) : undefined;
+    const assignedRuns = project.runs.filter((run) => run.distroInstanceId === distro.id);
+    const plans = assignedRuns.flatMap((run) => {
+      const plan = powerByRun.get(run.id);
+      return plan ? [plan] : [];
+    });
+    const voltages = new Set(plans.map((plan) => plan.voltage));
+    const mixedVoltage = voltages.size > 1;
+    const voltage = mixedVoltage ? undefined : plans[0]?.voltage;
+    const totalWatts = plans.reduce((sum, plan) => sum + plan.watts, 0);
+    const totalAmps = plans.reduce((sum, plan) => sum + plan.amps, 0);
+    const outputAssignments: DistroOutputAssignment[] = [];
+
+    for (const plan of plans) {
+      const feedCount = 1 + plan.injection.injectionCount;
+      const ampsPerFeed = feedCount > 0 ? plan.amps / feedCount : plan.amps;
+      for (let feedIndex = 0; feedIndex < feedCount; feedIndex += 1) {
+        outputAssignments.push({
+          output: outputAssignments.length + 1,
+          runId: plan.runId,
+          feedIndex,
+          kind: feedIndex === 0 ? 'primary' : 'injection',
+          amps: ampsPerFeed,
+          pixelPosition: feedIndex === 0 ? undefined : plan.injection.pixelPositions[feedIndex - 1],
+        });
+      }
+    }
+
+    const inputLimitAmps = product ? Math.min(product.continuousAmps, product.inputCount * product.inputMaxAmps) : 0;
+    const inputLoadPercent = inputLimitAmps > 0 ? (totalAmps / inputLimitAmps) * 100 : 0;
+    const maxEstimatedOutputAmps = outputAssignments.reduce((max, output) => Math.max(max, output.amps), 0);
+    const psuLoadPercent = powerSupply ? (totalWatts / powerSupply.wattage) * 100 : 0;
+
+    return {
+      distro,
+      product,
+      powerSupply,
+      voltage,
+      runIds: plans.map((plan) => plan.runId),
+      totalWatts,
+      totalAmps,
+      outputAssignments,
+      outputCountRequired: outputAssignments.length,
+      maxEstimatedOutputAmps,
+      inputLimitAmps,
+      inputLoadPercent,
+      inputOverloaded: product ? totalAmps > inputLimitAmps : false,
+      outputCountExceeded: product ? outputAssignments.length > product.outputCount : false,
+      outputOverloaded: product ? maxEstimatedOutputAmps > product.outputMaxAmps : false,
+      psuLoadPercent,
+      psuOverloaded: powerSupply ? psuLoadPercent > project.assumptions.psuMaxLoadFactor * 100 : false,
+      mixedVoltage,
+      unsupportedVoltage: product !== undefined && voltage !== undefined && !product.supportedVoltages.includes(voltage),
+      psuVoltageMismatch: powerSupply !== undefined && voltage !== undefined && powerSupply.voltage !== voltage,
+    };
+  });
+}
+
+/**
+ * Calculates loading for physical power-supply instances. A supply's load is its
+ * directly wired runs plus every distro fed by it; a run assigned to both a valid
+ * distro and a supply counts toward the distro only. Voltage mismatch/mixed-voltage
+ * states are reported rather than silently combined.
+ */
+export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroPlans: DistroPlan[], project: Project, libraries: Libraries): PsuInstancePlan[] {
+  const powerByRun = new Map(runPowerPlans.map((plan) => [plan.runId, plan]));
+  const distroPlanById = new Map(distroPlans.map((plan) => [plan.distro.id, plan]));
+  const distroIds = new Set(project.distros.map((distro) => distro.id));
+  const powerSupplies = new Map(libraries.powerSupplies.map((product) => [product.id, product]));
+
+  return project.psus.map((psu) => {
+    const product = powerSupplies.get(psu.psuProductId);
+    const directRuns = project.runs.filter((run) => run.psuInstanceId === psu.id && !(run.distroInstanceId && distroIds.has(run.distroInstanceId)));
+    const directPlans = directRuns.flatMap((run) => {
+      const plan = powerByRun.get(run.id);
+      return plan ? [plan] : [];
+    });
+    const fedDistros = project.distros.filter((distro) => distro.psuInstanceId === psu.id);
+    const fedDistroPlans = fedDistros.flatMap((distro) => {
+      const plan = distroPlanById.get(distro.id);
+      return plan ? [plan] : [];
+    });
+
+    const directWatts = directPlans.reduce((sum, plan) => sum + plan.watts, 0);
+    const distroWatts = fedDistroPlans.reduce((sum, plan) => sum + plan.totalWatts, 0);
+    const totalWatts = directWatts + distroWatts;
+    const totalAmps = directPlans.reduce((sum, plan) => sum + plan.amps, 0) + fedDistroPlans.reduce((sum, plan) => sum + plan.totalAmps, 0);
+    const voltages = new Set<Voltage>();
+    for (const plan of directPlans) voltages.add(plan.voltage);
+    let fedDistroMixed = false;
+    for (const plan of fedDistroPlans) {
+      if (plan.voltage !== undefined) voltages.add(plan.voltage);
+      if (plan.mixedVoltage) fedDistroMixed = true;
+    }
+    const mixedVoltage = voltages.size > 1 || fedDistroMixed;
+    const voltage = mixedVoltage ? undefined : [...voltages][0];
+    const loadPercent = product ? (totalWatts / product.wattage) * 100 : 0;
+
+    return {
+      psu,
+      product,
+      directRunIds: directPlans.map((plan) => plan.runId),
+      fedDistroIds: fedDistros.map((distro) => distro.id),
+      directWatts,
+      distroWatts,
+      totalWatts,
+      totalAmps,
+      voltage,
+      mixedVoltage,
+      voltageMismatch: product !== undefined && voltage !== undefined && product.voltage !== voltage,
+      loadPercent,
+      overloaded: product ? loadPercent > project.assumptions.psuMaxLoadFactor * 100 : false,
+    };
+  });
+}
+
+/**
+ * Sizes Mean Well-style supplies by manual psuGroupId or voltage. Candidate count is
+ * ceil(groupWatts / (ratedWatts·maxLoadFactor)); the lowest total-cost candidate wins,
+ * with lower wattage/count breaking ties. Mixed-voltage manual groups are reported,
+ * not silently combined.
+ */
+export function sizePowerSupplies(runPowerPlans: RunPowerPlan[], libraries: Libraries, assumptions: CalculationAssumptions, runs: Run[] = [], excludedRunIds: ReadonlySet<string> = new Set()): PsuGroupPlan[] {
+  const runById = new Map(runs.map((run) => [run.id, run]));
+  const groups = new Map<string, RunPowerPlan[]>();
+  for (const plan of runPowerPlans) {
+    if (excludedRunIds.has(plan.runId)) continue;
+    const manualGroup = runById.get(plan.runId)?.psuGroupId;
+    const key = manualGroup ? `manual:${manualGroup}` : `voltage:${plan.voltage}`;
+    groups.set(key, [...(groups.get(key) ?? []), plan]);
+  }
+
+  return [...groups.entries()].map(([key, plans]) => {
+    const voltages = new Set(plans.map((plan) => plan.voltage));
+    const mixedVoltage = voltages.size > 1;
+    const voltage = mixedVoltage ? undefined : plans[0]?.voltage;
+    const groupWatts = plans.reduce((sum, plan) => sum + plan.watts, 0);
+    const preferredPsuId = plans.map((plan) => runById.get(plan.runId)?.preferredPsuId).find(Boolean);
+    let candidates = libraries.powerSupplies.filter((psu) => voltage !== undefined && psu.voltage === voltage);
+
+    if (preferredPsuId) {
+      candidates = candidates.filter((psu) => psu.id === preferredPsuId);
+    } else {
+      if (assumptions.preferredPsuSeries && assumptions.preferredPsuSeries !== 'any') {
+        candidates = candidates.filter((psu) => psu.series === assumptions.preferredPsuSeries);
+      }
+      if (assumptions.preferredPsuIpRating && assumptions.preferredPsuIpRating !== 'any') {
+        candidates = candidates.filter((psu) => psu.ipRating === assumptions.preferredPsuIpRating);
+      }
+    }
+
+    let best: { psu: PowerSupplyProduct; count: number; cost: number } | undefined;
+    for (const psu of candidates) {
+      const count = Math.ceil(groupWatts / (psu.wattage * assumptions.psuMaxLoadFactor));
+      if (count <= 0) continue;
+      const cost = count * psu.price;
+      if (!best || cost < best.cost || (cost === best.cost && (psu.wattage < best.psu.wattage || count < best.count))) {
+        best = { psu, count, cost };
+      }
+    }
+
+    const rated = best ? best.psu.wattage * best.count : 0;
+    const loadPercent = rated > 0 ? (groupWatts / rated) * 100 : 0;
+    return {
+      groupId: key,
+      voltage,
+      runIds: plans.map((plan) => plan.runId),
+      groupWatts,
+      mixedVoltage,
+      powerSupply: best?.psu,
+      count: best?.count ?? 0,
+      loadPercent,
+      overloaded: best ? loadPercent > assumptions.psuMaxLoadFactor * 100 : true,
+      reason: mixedVoltage ? 'Manual PSU group contains mixed voltages' : best ? undefined : 'No matching power supply in library',
+    };
+  });
+}
+
+/** Converts DC load to AC input using psuEfficiency, then applies the configured breaker continuous-load factor. */
+export function calculateMainsSummary(totalDcWatts: number, project: Project): MainsSummary {
+  const acWatts = totalDcWatts / project.assumptions.psuEfficiency;
+  const mainsAmps = acWatts / project.mainsVoltage;
+  const breakerLimitAmps = project.breakerRatingAmps * project.assumptions.breakerMaxLoadFactor;
+  const loadPercent = (mainsAmps / breakerLimitAmps) * 100;
+  return {
+    acWatts,
+    mainsAmps,
+    breakerRatingAmps: project.breakerRatingAmps,
+    breakerLimitAmps,
+    loadPercent,
+    circuitsNeeded: Math.ceil(mainsAmps / breakerLimitAmps),
+    overloaded: mainsAmps > breakerLimitAmps,
+  };
+}

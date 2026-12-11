@@ -1,0 +1,380 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AlertTriangle, CheckCircle2, Copy, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import type { AccessoryProduct, ControllerProduct, DistroProduct, LedProduct, PowerSupplyProduct, ReceiverProduct } from '../types/models';
+import { useAppStore } from '../store/useAppStore';
+
+type LibraryCategory = 'leds' | 'controllers' | 'powerSupplies' | 'distros' | 'receivers' | 'accessories';
+type Draft = LedProduct | ControllerProduct | PowerSupplyProduct | DistroProduct | ReceiverProduct | AccessoryProduct;
+
+interface LibraryEditorModalProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+const categories: Array<{ id: LibraryCategory; label: string }> = [
+  { id: 'leds', label: 'LEDs' },
+  { id: 'controllers', label: 'Controllers' },
+  { id: 'powerSupplies', label: 'Power Supplies' },
+  { id: 'distros', label: 'Distros' },
+  { id: 'receivers', label: 'Receivers' },
+  { id: 'accessories', label: 'Accessories' },
+];
+
+function newId(prefix: string): string {
+  return `${prefix}-${crypto.randomUUID()}`;
+}
+
+function blankLed(): LedProduct {
+  return {
+    id: newId('custom-led'), name: 'New Custom LED Product', type: 'strip', chip: 'custom', voltage: 12,
+    protocol: 'single_wire', dataRateKhz: 800, colorOrder: 'RGB', channelsPerPixel: 3,
+    unitMode: 'per_meter', pixelsPerUnit: 30, ledsPerPixel: 1, cutLengthMeters: 0.033, reelLengthMeters: 5,
+    maxWattsPerUnit: 9, stripResistanceOhmsPerMeter: 0.02, maxRunLengthBeforeInjectionMeters: 5,
+    pricePerReelOrUnit: 0, supplierLink: '', notes: '', verified: false, isCustom: true,
+  };
+}
+
+function blankController(): ControllerProduct {
+  return {
+    id: newId('custom-controller'), name: 'New Custom Controller', ports: 4, maxPixelsPerPort: 500,
+    maxPixelsTotal: 2000, protocolsSupported: ['Art-Net'], outputVoltages: [5, 12, 24], price: 0,
+    supplierLink: '', notes: '', verified: false, isCustom: true,
+  };
+}
+
+function blankPowerSupply(): PowerSupplyProduct {
+  return {
+    id: newId('custom-psu'), name: 'New Custom Power Supply', manufacturer: '', series: 'Custom', modelNumber: '',
+    voltage: 12, wattage: 100, efficiency: 0.88, ipRating: 'IP20', price: 0, supplierLink: '', notes: '',
+    verified: false, isCustom: true,
+  };
+}
+
+function blankDistro(): DistroProduct {
+  return {
+    id: newId('custom-distro'), name: 'New Custom Distro', supportedVoltages: [5, 12, 24], continuousAmps: 50,
+    inputCount: 1, inputMaxAmps: 50, outputCount: 8, outputMaxAmps: 10, price: 0,
+    supplierLink: '', notes: '', verified: false, isCustom: true,
+  };
+}
+
+function blankReceiver(): ReceiverProduct {
+  return {
+    id: newId('custom-receiver'), name: 'New Custom Receiver', outputs: 2, maxPixelsPerOutput: 1020, price: 0,
+    supplierLink: '', notes: '', verified: false, isCustom: true,
+  };
+}
+
+function blankAccessory(): AccessoryProduct {
+  return {
+    id: newId('custom-accessory'), name: 'New Custom Accessory', category: 'other', spec: '', unit: 'each', price: 0,
+    quantityRule: 'manual', quantityMultiplier: 1, supplierLink: '', notes: '', verified: false, isCustom: true,
+  };
+}
+
+function VerifiedBadge({ verified }: { verified: boolean }) {
+  if (verified) {
+    return <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300"><CheckCircle2 size={13} />Verified</span>;
+  }
+  return <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300"><AlertTriangle size={13} />Verify against datasheet</span>;
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1 text-xs font-medium text-slate-400">
+      {label}
+      {children}
+    </label>
+  );
+}
+
+const inputClass = 'rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 outline-none focus:border-sky-500';
+const selectClass = inputClass;
+
+function TextInput({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return <Field label={label}><input className={inputClass} value={value} onChange={(event) => onChange(event.target.value)} /></Field>;
+}
+
+function NumberInput({ label, value, step = 'any', onChange }: { label: string; value: number; step?: string; onChange: (value: number) => void }) {
+  return <Field label={label}><input className={inputClass} type="number" step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} /></Field>;
+}
+
+function SelectInput<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: readonly T[]; onChange: (value: T) => void }) {
+  return (
+    <Field label={label}>
+      <select className={selectClass} value={String(value)} onChange={(event) => {
+        const raw = event.target.value;
+        onChange((typeof value === 'number' ? Number(raw) : raw) as T);
+      }}>
+        {options.map((option) => <option key={String(option)} value={String(option)}>{option}</option>)}
+      </select>
+    </Field>
+  );
+}
+
+function setField<T extends Draft>(draft: T, field: string, value: unknown): T {
+  return { ...draft, [field]: value } as T;
+}
+
+export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
+  const libraries = useAppStore((state) => state.libraries);
+  const upsertLed = useAppStore((state) => state.upsertLed);
+  const deleteLed = useAppStore((state) => state.deleteLed);
+  const upsertController = useAppStore((state) => state.upsertController);
+  const deleteController = useAppStore((state) => state.deleteController);
+  const upsertPowerSupply = useAppStore((state) => state.upsertPowerSupply);
+  const deletePowerSupply = useAppStore((state) => state.deletePowerSupply);
+  const upsertDistro = useAppStore((state) => state.upsertDistro);
+  const deleteDistro = useAppStore((state) => state.deleteDistro);
+  const upsertAccessory = useAppStore((state) => state.upsertAccessory);
+  const deleteAccessory = useAppStore((state) => state.deleteAccessory);
+  const upsertReceiver = useAppStore((state) => state.upsertReceiver);
+  const deleteReceiver = useAppStore((state) => state.deleteReceiver);
+  const resetLibrariesToDefaults = useAppStore((state) => state.resetLibrariesToDefaults);
+
+  const [category, setCategory] = useState<LibraryCategory>('leds');
+  const [selectedId, setSelectedId] = useState<string>();
+  const [search, setSearch] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+
+  const items = libraries[category] as Draft[];
+  const filteredItems = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return query ? items.filter((item) => item.name.toLowerCase().includes(query)) : items;
+  }, [items, search]);
+
+  useEffect(() => {
+    if (!open) return;
+    const first = items[0];
+    const selected = items.find((item) => item.id === selectedId) ?? first;
+    setSelectedId(selected?.id);
+    setDraft(selected ? structuredClone(selected) : null);
+  }, [open, category]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const saveDraft = () => {
+    if (!draft) return;
+    if ('pixelsPerUnit' in draft) upsertLed(draft);
+    else if ('maxPixelsPerPort' in draft) upsertController(draft);
+    else if ('outputCount' in draft) upsertDistro(draft);
+    else if ('maxPixelsPerOutput' in draft) upsertReceiver(draft);
+    else if ('wattage' in draft) upsertPowerSupply(draft);
+    else upsertAccessory(draft);
+  };
+
+  const addItem = () => {
+    const product = category === 'leds' ? blankLed() : category === 'controllers' ? blankController() : category === 'powerSupplies' ? blankPowerSupply() : category === 'distros' ? blankDistro() : category === 'receivers' ? blankReceiver() : blankAccessory();
+    if ('pixelsPerUnit' in product) upsertLed(product);
+    else if ('maxPixelsPerPort' in product) upsertController(product);
+    else if ('outputCount' in product) upsertDistro(product);
+    else if ('maxPixelsPerOutput' in product) upsertReceiver(product);
+    else if ('wattage' in product) upsertPowerSupply(product);
+    else upsertAccessory(product);
+    setSelectedId(product.id);
+    setDraft(product);
+  };
+
+  const duplicateItem = () => {
+    if (!draft) return;
+    const copy = { ...structuredClone(draft), id: newId(`custom-${category}`), name: `${draft.name} Copy`, isCustom: true, verified: false } as Draft;
+    if ('pixelsPerUnit' in copy) upsertLed(copy);
+    else if ('maxPixelsPerPort' in copy) upsertController(copy);
+    else if ('outputCount' in copy) upsertDistro(copy);
+    else if ('maxPixelsPerOutput' in copy) upsertReceiver(copy);
+    else if ('wattage' in copy) upsertPowerSupply(copy);
+    else upsertAccessory(copy);
+    setSelectedId(copy.id);
+    setDraft(copy);
+  };
+
+  const deleteItem = () => {
+    if (!draft || !window.confirm(`Delete "${draft.name}" from the library?`)) return;
+    if ('pixelsPerUnit' in draft) deleteLed(draft.id);
+    else if ('maxPixelsPerPort' in draft) deleteController(draft.id);
+    else if ('outputCount' in draft) deleteDistro(draft.id);
+    else if ('maxPixelsPerOutput' in draft) deleteReceiver(draft.id);
+    else if ('wattage' in draft) deletePowerSupply(draft.id);
+    else deleteAccessory(draft.id);
+    setSelectedId(undefined);
+    setDraft(null);
+  };
+
+  const update = (field: string, value: unknown) => {
+    setDraft((current) => current ? setField(current, field, value) : current);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="presentation" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="library-editor-title" className="flex h-[85vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+        <header className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+          <div>
+            <h2 id="library-editor-title" className="text-lg font-semibold text-slate-100">Library Editor</h2>
+            <p className="text-xs text-slate-400">Seeded values are estimates. Confirm specifications before ordering or installation.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" className="inline-flex items-center gap-1 rounded border border-slate-700 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800" onClick={() => {
+              if (window.confirm('Reset all libraries to seeded defaults? Custom items will be removed.')) resetLibrariesToDefaults();
+            }}><RotateCcw size={15} />Reset defaults</button>
+            <button type="button" aria-label="Close library editor" className="rounded p-2 text-slate-300 hover:bg-slate-800" onClick={onClose}><X size={18} /></button>
+          </div>
+        </header>
+
+        <div className="flex min-h-0 flex-1">
+          <aside className="flex w-80 flex-col border-r border-slate-800">
+            <div className="flex flex-wrap gap-1 border-b border-slate-800 p-3">
+              {categories.map((entry) => (
+                <button key={entry.id} type="button" onClick={() => setCategory(entry.id)} className={`rounded px-2 py-1 text-xs font-medium ${category === entry.id ? 'bg-sky-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}>
+                  {entry.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2 p-3">
+              <input aria-label="Search library" className={`${inputClass} min-w-0 flex-1`} placeholder="Search…" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <button type="button" className="rounded bg-sky-600 p-2 text-white hover:bg-sky-500" aria-label="Add library item" onClick={addItem}><Plus size={16} /></button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {filteredItems.map((item) => (
+                <button key={item.id} type="button" onClick={() => { setSelectedId(item.id); setDraft(structuredClone(item)); }} className={`block w-full border-b border-slate-800 px-3 py-2 text-left hover:bg-slate-800 ${selectedId === item.id ? 'bg-slate-800' : ''}`}>
+                  <span className="block truncate text-sm font-medium text-slate-100">{item.name}</span>
+                  <span className="mt-1 flex items-center gap-2"><VerifiedBadge verified={item.verified} />{item.isCustom && <span className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300">Custom</span>}</span>
+                </button>
+              ))}
+              {filteredItems.length === 0 && <p className="p-4 text-sm text-slate-500">No matching items.</p>}
+            </div>
+          </aside>
+
+          <main className="min-w-0 flex-1 overflow-y-auto p-5">
+            {draft ? (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-xl font-semibold text-slate-100">{draft.name}</h3>
+                    <div className="mt-2 flex items-center gap-2"><VerifiedBadge verified={draft.verified} />{draft.isCustom && <span className="rounded bg-slate-700 px-2 py-0.5 text-xs text-slate-300">Custom</span>}</div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" className="inline-flex items-center gap-1 rounded border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800" onClick={duplicateItem}><Copy size={15} />Duplicate</button>
+                    <button type="button" className="inline-flex items-center gap-1 rounded border border-red-800 px-3 py-1.5 text-sm text-red-300 hover:bg-red-950" onClick={deleteItem}><Trash2 size={15} />Delete</button>
+                    <button type="button" className="rounded bg-sky-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-sky-500" onClick={saveDraft}>Save</button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <TextInput label="Name" value={draft.name} onChange={(value) => update('name', value)} />
+                  <TextInput label="Supplier link" value={draft.supplierLink} onChange={(value) => update('supplierLink', value)} />
+                  {'price' in draft && <NumberInput label="Price" value={draft.price} onChange={(value) => update('price', value)} />}
+                  {'pricePerReelOrUnit' in draft && <NumberInput label="Price per reel/unit" value={draft.pricePerReelOrUnit} onChange={(value) => update('pricePerReelOrUnit', value)} />}
+                  <label className="flex items-center gap-2 pt-5 text-sm text-slate-300">
+                    <input type="checkbox" checked={draft.verified} onChange={(event) => update('verified', event.target.checked)} /> Verified against datasheet
+                  </label>
+                </div>
+
+                {'pixelsPerUnit' in draft && (
+                  <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
+                    <h4 className="col-span-full text-sm font-semibold text-slate-200">LED electrical and physical specifications</h4>
+                    <SelectInput label="Type" value={draft.type} options={['strip', 'pixel_string', 'bullet_node', 'fixture', 'matrix_panel'] as const} onChange={(value) => update('type', value)} />
+                    <SelectInput label="Chip" value={draft.chip} options={['WS2811', 'WS2812B', 'SK6812', 'WS2815', 'APA102', 'TM1814', 'UCS2904', 'GS8208', 'custom'] as const} onChange={(value) => update('chip', value)} />
+                    <SelectInput label="Voltage" value={draft.voltage} options={[5, 12, 24, 48] as const} onChange={(value) => update('voltage', value)} />
+                    <SelectInput label="Protocol" value={draft.protocol} options={['single_wire', 'spi'] as const} onChange={(value) => update('protocol', value)} />
+                    <NumberInput label="Data rate (kHz)" value={draft.dataRateKhz} onChange={(value) => update('dataRateKhz', value)} />
+                    <SelectInput label="Color order" value={draft.colorOrder} options={['RGB', 'GRB', 'BRG', 'RGBW', 'GRBW', 'WRGB'] as const} onChange={(value) => update('colorOrder', value)} />
+                    <SelectInput label="Channels/pixel" value={draft.channelsPerPixel} options={[3, 4] as const} onChange={(value) => update('channelsPerPixel', value)} />
+                    <SelectInput label="Unit mode" value={draft.unitMode} options={['per_meter', 'per_unit'] as const} onChange={(value) => update('unitMode', value)} />
+                    <NumberInput label={draft.unitMode === 'per_meter' ? 'Pixel density (pixels/m)' : 'Pixels per unit'} value={draft.pixelsPerUnit} onChange={(value) => update('pixelsPerUnit', value)} />
+                    <NumberInput label="LEDs / pixel" value={draft.ledsPerPixel ?? 1} step="1" onChange={(value) => update('ledsPerPixel', Math.max(1, value))} />
+                    {draft.unitMode === 'per_meter' && (
+                      <div className="rounded border border-slate-800 bg-slate-950 p-3 text-sm tabular-nums text-slate-300">
+                        <span className="block text-xs text-slate-500">Computed LED density</span>
+                        <strong>{(draft.pixelsPerUnit * (draft.ledsPerPixel ?? 1)).toFixed(1)} LEDs/m</strong>
+                      </div>
+                    )}
+                    <NumberInput label="Cut length (m)" value={draft.cutLengthMeters} onChange={(value) => update('cutLengthMeters', value)} />
+                    <NumberInput label="Reel length (m; 0 = not reeled)" value={draft.reelLengthMeters} onChange={(value) => update('reelLengthMeters', value)} />
+                    <NumberInput label="Max watts per metre/unit" value={draft.maxWattsPerUnit} onChange={(value) => update('maxWattsPerUnit', value)} />
+                    <NumberInput label="Loop resistance (Ω/m)" value={draft.stripResistanceOhmsPerMeter} onChange={(value) => update('stripResistanceOhmsPerMeter', value)} />
+                    <NumberInput label="Max length before injection (m)" value={draft.maxRunLengthBeforeInjectionMeters} onChange={(value) => update('maxRunLengthBeforeInjectionMeters', value)} />
+                    <TextInput label="Wattage preset ID (optional)" value={draft.wattagePresetId ?? ''} onChange={(value) => update('wattagePresetId', value || undefined)} />
+                  </section>
+                )}
+
+                {'maxPixelsPerPort' in draft && (
+                  <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
+                    <h4 className="col-span-full text-sm font-semibold text-slate-200">Controller capabilities</h4>
+                    <NumberInput label="Ports" value={draft.ports} onChange={(value) => update('ports', Math.round(value))} />
+                    <NumberInput label="Max pixels/port" value={draft.maxPixelsPerPort} onChange={(value) => update('maxPixelsPerPort', Math.round(value))} />
+                    <NumberInput label="Max total pixels" value={draft.maxPixelsTotal} onChange={(value) => update('maxPixelsTotal', Math.round(value))} />
+                    <Field label="Protocols (comma separated)"><input className={inputClass} value={draft.protocolsSupported.join(', ')} onChange={(event) => update('protocolsSupported', event.target.value.split(',').map((value) => value.trim()).filter(Boolean))} /></Field>
+                    <Field label="Output voltages (comma separated)"><input className={inputClass} value={draft.outputVoltages.join(', ')} onChange={(event) => update('outputVoltages', event.target.value.split(',').map((value) => Number(value.trim())).filter((value) => [5, 12, 24, 48].includes(value)))} /></Field>
+                  </section>
+                )}
+
+                {'wattage' in draft && (
+                  <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
+                    <h4 className="col-span-full text-sm font-semibold text-slate-200">Power supply specifications</h4>
+                    <TextInput label="Manufacturer" value={draft.manufacturer} onChange={(value) => update('manufacturer', value)} />
+                    <SelectInput label="Series" value={draft.series} options={['LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom'] as const} onChange={(value) => update('series', value)} />
+                    <TextInput label="Model number" value={draft.modelNumber} onChange={(value) => update('modelNumber', value)} />
+                    <SelectInput label="Voltage" value={draft.voltage} options={[5, 12, 24, 48] as const} onChange={(value) => update('voltage', value)} />
+                    <NumberInput label="Wattage" value={draft.wattage} onChange={(value) => update('wattage', value)} />
+                    <NumberInput label="Efficiency (0–1)" value={draft.efficiency} onChange={(value) => update('efficiency', value)} />
+                    <SelectInput label="IP rating" value={draft.ipRating} options={['IP20', 'IP65', 'IP66', 'IP67'] as const} onChange={(value) => update('ipRating', value)} />
+                  </section>
+                )}
+
+                {'outputCount' in draft && (
+                  <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
+                    <h4 className="col-span-full text-sm font-semibold text-slate-200">Power distribution specifications</h4>
+                    <Field label="Supported voltages (comma separated)"><input className={inputClass} value={draft.supportedVoltages.join(', ')} onChange={(event) => update('supportedVoltages', event.target.value.split(',').map((value) => Number(value.trim())).filter((value) => [5, 12, 24, 48].includes(value)))} /></Field>
+                    <NumberInput label="Continuous board amps" value={draft.continuousAmps} onChange={(value) => update('continuousAmps', value)} />
+                    <NumberInput label="Input terminal count" value={draft.inputCount} step="1" onChange={(value) => update('inputCount', Math.max(1, Math.round(value)))} />
+                    <NumberInput label="Max amps per input" value={draft.inputMaxAmps} onChange={(value) => update('inputMaxAmps', value)} />
+                    <NumberInput label="Number of outputs" value={draft.outputCount} step="1" onChange={(value) => update('outputCount', Math.max(1, Math.round(value)))} />
+                    <NumberInput label="Max amps per output" value={draft.outputMaxAmps} onChange={(value) => update('outputMaxAmps', value)} />
+                  </section>
+                )}
+
+                {'maxPixelsPerOutput' in draft && (
+                  <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
+                    <h4 className="col-span-full text-sm font-semibold text-slate-200">Receiver capabilities</h4>
+                    <NumberInput label="Pixel outputs" value={draft.outputs} onChange={(value) => update('outputs', Math.round(value))} />
+                    <NumberInput label="Max pixels/output" value={draft.maxPixelsPerOutput} onChange={(value) => update('maxPixelsPerOutput', Math.round(value))} />
+                  </section>
+                )}
+
+                {'quantityRule' in draft && (
+                  <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
+                    <h4 className="col-span-full text-sm font-semibold text-slate-200">Accessory quantity rules</h4>
+                    <SelectInput label="Category" value={draft.category} options={['wire', 'connector', 'fuse', 'fuse_holder', 'enclosure', 'mounting_clip', 'other'] as const} onChange={(value) => update('category', value)} />
+                    <TextInput label="Specification" value={draft.spec} onChange={(value) => update('spec', value)} />
+                    <NumberInput label="AWG (0 for none)" value={draft.awg ?? 0} onChange={(value) => update('awg', value > 0 ? Math.round(value) : undefined)} />
+                    <SelectInput label="Unit" value={draft.unit} options={['ft', 'm', 'each'] as const} onChange={(value) => update('unit', value)} />
+                    <SelectInput label="Quantity rule" value={draft.quantityRule} options={['per_run', 'per_injection', 'per_controller', 'per_psu', 'per_meter', 'per_wire_length', 'manual'] as const} onChange={(value) => update('quantityRule', value)} />
+                    <NumberInput label="Quantity multiplier" value={draft.quantityMultiplier} onChange={(value) => update('quantityMultiplier', value)} />
+                  </section>
+                )}
+
+                <label className="flex flex-col gap-1 text-xs font-medium text-slate-400">
+                  Notes
+                  <textarea className={`${inputClass} min-h-24`} value={draft.notes ?? ''} onChange={(event) => update('notes', event.target.value)} />
+                </label>
+              </div>
+            ) : (
+              <div className="flex h-full items-center justify-center text-slate-500">Select or add a library item.</div>
+            )}
+          </main>
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,290 @@
+export type Voltage = 5 | 12 | 24 | 48;
+export type CurrencyCode = 'USD' | 'CAD' | 'EUR' | 'GBP';
+export type UnitSystem = 'imperial' | 'metric';
+export type ProtocolType = 'Art-Net' | 'sACN' | 'DDP' | 'E1.31' | 'WLED';
+export type LedType = 'strip' | 'pixel_string' | 'bullet_node' | 'fixture' | 'matrix_panel';
+export type ChipType =
+  | 'WS2811'
+  | 'WS2812B'
+  | 'SK6812'
+  | 'WS2815'
+  | 'APA102'
+  | 'TM1814'
+  | 'UCS2904'
+  | 'GS8208'
+  | 'custom';
+export type ColorOrder = 'RGB' | 'GRB' | 'BRG' | 'RGBW' | 'GRBW' | 'WRGB';
+export type FeedPosition = 'start' | 'end' | 'center' | 'both';
+export type ArtNetIndexing = 'zero_based' | 'one_based';
+export type WattageMode = 'product_default' | 'preset' | 'custom';
+export type InjectionMode = 'auto_voltage_drop' | 'common_rule' | 'custom_interval';
+export type MeanWellSeries = 'LRS' | 'HLG' | 'ELG' | 'RSP' | 'SE' | 'Custom';
+
+export interface CalculationAssumptions {
+  channelsPerUniverse: 512 | 510;
+  artNetUniverseIndexing: ArtNetIndexing;
+  defaultStartUniverse: number;
+  psuMaxLoadFactor: number;
+  psuEfficiency: number;
+  breakerMaxLoadFactor: number;
+  fuseMultiplier: number;
+  wireSlackFactor: number;
+  voltageDropLimitPercent: number;
+  voltageDropLimit5V: number;
+  feedDropBudgetRatio: number;
+  minFpsWarning: number;
+  injectionMode: InjectionMode;
+  commonInjectionPixels5V: number;
+  commonInjectionPixels12V: number;
+  commonInjectionPixels24V: number;
+  customInjectionIntervalPixels?: number;
+  customInjectionIntervalMeters?: number;
+  preferredPsuSeries?: MeanWellSeries | 'any';
+  preferredPsuIpRating?: 'IP20' | 'IP65' | 'IP66' | 'IP67' | 'any';
+}
+
+export interface LedProduct {
+  id: string;
+  name: string;
+  type: LedType;
+  chip: ChipType;
+  voltage: Voltage;
+  protocol: 'single_wire' | 'spi';
+  dataRateKhz: number;
+  colorOrder: ColorOrder;
+  channelsPerPixel: 3 | 4;
+  unitMode: 'per_meter' | 'per_unit';
+  pixelsPerUnit: number;
+  ledsPerPixel?: number;
+  cutLengthMeters: number;
+  reelLengthMeters: number;
+  maxWattsPerUnit: number;
+  wattagePresetId?: string;
+  stripResistanceOhmsPerMeter: number;
+  maxRunLengthBeforeInjectionMeters: number;
+  pricePerReelOrUnit: number;
+  supplierLink: string;
+  notes?: string;
+  verified: boolean;
+  isCustom: boolean;
+}
+
+export interface ControllerLongRangeSpec {
+  /** Number of transmitter outputs (RJ45 runs) available to drive receivers. */
+  maxReceivers: number;
+  /** Receiver library product ids compatible with this transmitter. */
+  receiverProductIds: string[];
+}
+
+export interface ControllerProduct {
+  id: string;
+  name: string;
+  ports: number;
+  maxPixelsPerPort: number;
+  maxPixelsTotal: number;
+  protocolsSupported: ProtocolType[];
+  outputVoltages: Voltage[];
+  price: number;
+  supplierLink: string;
+  notes?: string;
+  /** Present when the controller is a long-range transmitter requiring receivers near the fixtures. */
+  longRange?: ControllerLongRangeSpec;
+  verified: boolean;
+  isCustom: boolean;
+}
+
+export interface ReceiverProduct {
+  id: string;
+  name: string;
+  outputs: number;
+  maxPixelsPerOutput: number;
+  price: number;
+  supplierLink: string;
+  notes?: string;
+  verified: boolean;
+  isCustom: boolean;
+}
+
+export interface PowerSupplyProduct {
+  id: string;
+  name: string;
+  manufacturer: string;
+  series: MeanWellSeries;
+  modelNumber: string;
+  voltage: Voltage;
+  wattage: number;
+  efficiency: number;
+  ipRating: 'IP20' | 'IP65' | 'IP66' | 'IP67';
+  price: number;
+  supplierLink: string;
+  notes?: string;
+  verified: boolean;
+  isCustom: boolean;
+}
+
+export interface DistroProduct {
+  id: string;
+  name: string;
+  supportedVoltages: Voltage[];
+  /** Continuous whole-board current rating. */
+  continuousAmps: number;
+  /** Number of input terminals intended to be fed in parallel from one power supply. */
+  inputCount: number;
+  /** Maximum current allowed through each input terminal. */
+  inputMaxAmps: number;
+  outputCount: number;
+  /** Maximum current allowed through each output terminal. */
+  outputMaxAmps: number;
+  price: number;
+  supplierLink: string;
+  notes?: string;
+  verified: boolean;
+  isCustom: boolean;
+}
+
+export interface AccessoryProduct {
+  id: string;
+  name: string;
+  category: 'wire' | 'connector' | 'fuse' | 'fuse_holder' | 'enclosure' | 'mounting_clip' | 'other';
+  spec: string;
+  awg?: number;
+  unit: 'ft' | 'm' | 'each';
+  price: number;
+  quantityRule: 'per_run' | 'per_injection' | 'per_controller' | 'per_psu' | 'per_meter' | 'per_wire_length' | 'manual';
+  quantityMultiplier: number;
+  supplierLink: string;
+  notes?: string;
+  verified: boolean;
+  isCustom: boolean;
+}
+
+export interface ProjectController {
+  id: string;
+  controllerLibraryId: string;
+  label: string;
+  protocol: ProtocolType;
+  ipAddress: string;
+  startUniverse: number;
+  artNetIndexingOverride?: ArtNetIndexing;
+}
+
+export interface ProjectPsu {
+  id: string;
+  psuProductId: string;
+  label: string;
+  notes?: string;
+}
+
+export interface ProjectDistro {
+  id: string;
+  distroLibraryId: string;
+  label: string;
+  /** Project PSU instance feeding this distribution board; takes precedence over psuProductId. Dig-style boards accept exactly one PSU. */
+  psuInstanceId?: string;
+  /** Library power supply feeding this distribution board directly, without a project PSU instance. */
+  psuProductId?: string;
+  /** Optional controller physically associated with this distro/stack. */
+  controllerInstanceId?: string;
+  notes?: string;
+}
+
+export interface Run {
+  id: string;
+  projectId: string;
+  name: string;
+  group?: string;
+  ledProductId: string;
+  ledTypeOverride?: LedType;
+  voltageOverride?: Voltage;
+  pixelsPerMeterOverride?: number;
+  ledsPerPixelOverride?: number;
+  inputMode: 'length' | 'pixels';
+  lengthMeters: number;
+  pixelCount: number;
+  brightnessCapPercent: number;
+  wattageMode: WattageMode;
+  wattagePresetId?: string;
+  customWattsPerPixel?: number;
+  feedPosition: FeedPosition;
+  feedWireLengthMeters: number;
+  feedWireGaugeAwg?: number;
+  injectionModeOverride?: InjectionMode;
+  customInjectionIntervalPixels?: number;
+  customInjectionIntervalMeters?: number;
+  controllerInstanceId?: string;
+  controllerPort?: number;
+  psuGroupId?: string;
+  preferredPsuId?: string;
+  /** Project PSU instance feeding this run directly. Mutually exclusive with distroInstanceId. */
+  psuInstanceId?: string;
+  /** Power distribution board instance feeding this run's primary and injection power. */
+  distroInstanceId?: string;
+  notes?: string;
+}
+
+export interface BomLineOverride {
+  quantity?: number;
+  unitPrice?: number;
+  notes?: string;
+  supplierLink?: string;
+  hidden?: boolean;
+}
+
+export interface CustomBomLine {
+  id: string;
+  item: string;
+  spec: string;
+  quantity: number;
+  unitPrice: number;
+  supplierLink?: string;
+  notes?: string;
+}
+
+export interface Project {
+  id: string;
+  schemaVersion: number;
+  userId?: string;
+  orgId?: string;
+  name: string;
+  client: string;
+  siteNotes: string;
+  mainsVoltage: 120 | 240;
+  breakerRatingAmps: 15 | 20;
+  currency: CurrencyCode;
+  markupPercent: number;
+  laborHours: number;
+  laborRate: number;
+  taxPercent: number;
+  depositPercent?: number;
+  affiliateTag?: string;
+  assumptions: CalculationAssumptions;
+  controllers: ProjectController[];
+  psus: ProjectPsu[];
+  distros: ProjectDistro[];
+  runs: Run[];
+  bomOverrides: Record<string, BomLineOverride>;
+  customBomLines: CustomBomLine[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Libraries {
+  leds: LedProduct[];
+  controllers: ControllerProduct[];
+  powerSupplies: PowerSupplyProduct[];
+  distros: DistroProduct[];
+  receivers: ReceiverProduct[];
+  accessories: AccessoryProduct[];
+}
+
+export interface ValidationIssue {
+  severity: 'error' | 'warning';
+  code: string;
+  message: string;
+  suggestedFix?: string;
+  runId?: string;
+  controllerId?: string;
+  psuId?: string;
+  distroId?: string;
+  port?: number;
+}

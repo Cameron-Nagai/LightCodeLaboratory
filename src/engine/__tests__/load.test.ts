@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { calculateProjectPlan } from '../index';
+import { calculateRunLoad, resolveEffectiveLedProduct } from '../load';
+import { ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
+
+describe('calculateRunLoad', () => {
+  it('derives pixels and load from length using product default wattage', () => {
+    const load = calculateRunLoad(testRun({ lengthMeters: 5 }), ledProduct());
+    expect(load.pixels).toBe(300);
+    expect(load.effectiveWattsPerPixel).toBeCloseTo(0.3);
+    expect(load.maxWattsFullWhite).toBeCloseTo(90);
+    expect(load.watts).toBeCloseTo(90);
+    expect(load.amps).toBeCloseTo(18);
+    expect(load.voltage).toBe(5);
+  });
+
+  it('uses pixel count directly in pixels mode and applies brightness linearly', () => {
+    const load = calculateRunLoad(testRun({ inputMode: 'pixels', pixelCount: 100, lengthMeters: 2, brightnessCapPercent: 50 }), ledProduct());
+    expect(load.pixels).toBe(100);
+    expect(load.lengthMeters).toBe(2);
+    expect(load.maxWattsFullWhite).toBeCloseTo(30);
+    expect(load.watts).toBeCloseTo(15);
+    expect(load.amps).toBeCloseTo(3);
+  });
+
+  it('uses preset wattage when selected', () => {
+    const load = calculateRunLoad(testRun({ wattageMode: 'preset', wattagePresetId: 'sk6812-5v-rgbw', inputMode: 'pixels', pixelCount: 10 }), ledProduct({ channelsPerPixel: 4 }));
+    expect(load.effectiveWattsPerPixel).toBeCloseTo(0.4);
+    expect(load.watts).toBeCloseTo(4);
+  });
+
+  it('uses custom watts per pixel when provided', () => {
+    const load = calculateRunLoad(testRun({ wattageMode: 'custom', customWattsPerPixel: 0.12, inputMode: 'pixels', pixelCount: 20 }), ledProduct());
+    expect(load.effectiveWattsPerPixel).toBeCloseTo(0.12);
+    expect(load.watts).toBeCloseTo(2.4);
+  });
+
+
+  it('tracks LEDs per pixel and total physical LEDs', () => {
+    const load = calculateRunLoad(testRun({ inputMode: 'pixels', pixelCount: 100 }), ledProduct({ ledsPerPixel: 3 }));
+    expect(load.ledsPerPixel).toBe(3);
+    expect(load.totalLeds).toBe(300);
+  });
+
+  it('resolves all per-run LED specification overrides without mutating the library product', () => {
+    const product = ledProduct({ voltage: 12, pixelsPerUnit: 20, ledsPerPixel: 3 });
+    const run = testRun({
+      ledTypeOverride: 'fixture',
+      voltageOverride: 24,
+      pixelsPerMeterOverride: 10,
+      ledsPerPixelOverride: 6,
+    });
+    const effective = resolveEffectiveLedProduct(run, product);
+    expect(effective.type).toBe('fixture');
+    expect(effective.voltage).toBe(24);
+    expect(effective.pixelsPerUnit).toBe(10);
+    expect(effective.ledsPerPixel).toBe(6);
+    expect(product.voltage).toBe(12);
+    expect(product.pixelsPerUnit).toBe(20);
+  });
+
+  it('flows voltage and density overrides through run load and project PSU grouping', () => {
+    const led = ledProduct({ voltage: 12, pixelsPerUnit: 20, maxWattsPerUnit: 14.4 });
+    const run = testRun({ lengthMeters: 2, voltageOverride: 24, pixelsPerMeterOverride: 10 });
+    const load = calculateRunLoad(run, led);
+    expect(load.pixels).toBe(20);
+    expect(load.voltage).toBe(24);
+    expect(load.amps).toBeCloseTo(load.watts / 24);
+
+    const libraries = testLibraries({
+      leds: [led],
+      powerSupplies: [psuProduct({ id: 'psu-24', voltage: 24, modelNumber: 'LRS-100-24' })],
+    });
+    const project = testProject({ runs: [run] });
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.runPowerPlans[0].voltage).toBe(24);
+    expect(plan.powerPlan.psuGroups[0].voltage).toBe(24);
+    expect(plan.runLoads[0].pixels).toBe(20);
+  });
+});

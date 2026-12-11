@@ -1,0 +1,41 @@
+import { useEffect, useMemo, useState } from 'react';
+import { calculateProjectPlan } from './engine';
+import { DisclaimerBanner } from './components/common/DisclaimerBanner';
+import { EmptyState } from './components/common/EmptyState';
+import { CenterWorkspace } from './components/layout/CenterWorkspace';
+import { HeaderBar } from './components/layout/HeaderBar';
+import { ValidationPanel } from './components/layout/ValidationPanel';
+import { LibraryEditorModal } from './components/LibraryEditorModal';
+import { useAppStore } from './store/useAppStore';
+
+export default function App() {
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const projects = useAppStore((state) => state.projects);
+  const activeProjectId = useAppStore((state) => state.activeProjectId);
+  const libraries = useAppStore((state) => state.libraries);
+  const theme = useAppStore((state) => state.theme);
+  const unitSystem = useAppStore((state) => state.unitSystem);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
+  const activeProject = useMemo(() => projects.find((project) => project.id === activeProjectId), [projects, activeProjectId]);
+  const plan = useMemo(() => activeProject ? calculateProjectPlan(activeProject, libraries) : undefined, [activeProject, libraries]);
+
+  return (
+    <div className="flex min-h-screen flex-col bg-white text-slate-900 lg:h-screen lg:overflow-hidden dark:bg-slate-950 dark:text-slate-100">
+      <HeaderBar onOpenLibrary={() => setLibraryOpen(true)} />
+      <DisclaimerBanner />
+      {!activeProject || !plan ? (
+        <EmptyState />
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          <CenterWorkspace project={activeProject} plan={plan} libraries={libraries} unitSystem={unitSystem} />
+          <ValidationPanel issues={plan.validationIssues} />
+        </div>
+      )}
+      <LibraryEditorModal open={libraryOpen} onClose={() => setLibraryOpen(false)} />
+    </div>
+  );
+}

@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { calculateProjectPlan } from '../../engine';
+import { createExampleProject } from '../../data/exampleProject';
+import { createSeedLibraries } from '../../data/seedLibraries';
+import { PowerPlanView } from '../views/PowerPlanView';
+import type { Project } from '../../types/models';
+
+function renderPowerPlan(project: Project): string {
+  const libraries = createSeedLibraries();
+  const plan = calculateProjectPlan(project, libraries);
+  return renderToStaticMarkup(<PowerPlanView project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
+}
+
+describe('PowerPlanView distro section', () => {
+  it('renders distro cards with PSU/controller assignment controls and run chips', () => {
+    const project = createExampleProject();
+    const markup = renderPowerPlan(project);
+    expect(markup).toContain('Power Distribution Boards');
+    expect(markup).toContain('Garage Power-5');
+    expect(markup).toContain('Feeding power supply');
+    expect(markup).toContain('Associated controller');
+    expect(markup).toContain('LRS-350-12');
+    expect(markup).toContain('Dig-Octa Power-5');
+    expect(markup).toContain('Dig-Octa Power-7');
+    expect(markup).toContain('Board input load');
+    // All three example runs are assigned to the distro and shown as chips.
+    expect(markup).toContain('Lower Eave — Front');
+    expect(markup).toContain('Upper Gable — Peak');
+    expect(markup).toContain('Garage Arch &amp; Columns');
+    expect(markup).toContain('Fused output allocation');
+  });
+
+  it('renders power supply instance cards with product selector and fed distro chips', () => {
+    const project = createExampleProject();
+    const markup = renderPowerPlan(project);
+    expect(markup).toContain('Power Supplies');
+    expect(markup).toContain('Garage LRS-350-12');
+    expect(markup).toContain('Power supply product');
+    expect(markup).toContain('Assigned strips');
+    expect(markup).toContain('Feeds distros');
+    expect(markup).toContain('Continuous load');
+    // The distro feed selector offers the project instance.
+    expect(markup).toContain('Power supplies in this project');
+  });
+
+  it('renders the power supply empty state when no instances exist', () => {
+    const example = createExampleProject();
+    const project = { ...example, psus: [], distros: example.distros.map((distro) => ({ ...distro, psuInstanceId: undefined, psuProductId: 'psu-lrs-350-12' })) };
+    const markup = renderPowerPlan(project);
+    expect(markup).toContain('No power supplies added yet');
+    expect(markup).toContain('Add power supply');
+  });
+
+  it('shows distro output usage against the board capacity', () => {
+    const project = createExampleProject();
+    const markup = renderPowerPlan(project);
+    expect(markup).toContain('Outputs used');
+    expect(markup).toContain('/ 12');
+  });
+
+  it('renders the empty state with guidance when no distros exist', () => {
+    const project = { ...createExampleProject(), distros: [], runs: createExampleProject().runs.map((run) => ({ ...run, distroInstanceId: undefined })) };
+    const markup = renderPowerPlan(project);
+    expect(markup).toContain('No distribution boards yet');
+    expect(markup).toContain('Add distro');
+  });
+});

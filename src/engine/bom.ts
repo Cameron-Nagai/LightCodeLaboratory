@@ -1,0 +1,212 @@
+import type { AccessoryProduct, Libraries, Project } from '../types/models';
+import { metersToFeet } from './units';
+import type { ControllerPlan } from './controllerPlan';
+import type { DistroPlan, PsuGroupPlan, PsuInstancePlan, RunPowerPlan } from './powerPlan';
+import { resolveEffectiveLedProduct, type RunLoad } from './load';
+
+export interface BomLine {
+  id: string;
+  category: 'led' | 'power_supply' | 'distro' | 'controller' | 'wire' | 'fuse' | 'accessory' | 'custom';
+  item: string;
+  spec: string;
+  quantity: number;
+  unit: string;
+  unitPrice: number;
+  extendedPrice: number;
+  supplierLink?: string;
+  notes?: string;
+  hidden: boolean;
+  sourceId?: string;
+}
+
+export interface BomCostSummary {
+  partsSubtotal: number;
+  markupAmount: number;
+  laborCost: number;
+  taxableSubtotal: number;
+  taxAmount: number;
+  grandTotal: number;
+  depositAmount: number;
+}
+
+export interface BomResult {
+  lines: BomLine[];
+  summary: BomCostSummary;
+}
+
+export interface BomPlanInput {
+  runLoads: RunLoad[];
+  runPowerPlans: RunPowerPlan[];
+  psuGroups: PsuGroupPlan[];
+  distroPlans: DistroPlan[];
+  psuInstancePlans: PsuInstancePlan[];
+  controllerPlan: ControllerPlan;
+}
+
+function line(id: string, category: BomLine['category'], item: string, spec: string, quantity: number, unit: string, unitPrice: number, supplierLink?: string, notes?: string, sourceId?: string): BomLine {
+  return { id, category, item, spec, quantity, unit, unitPrice, extendedPrice: quantity * unitPrice, supplierLink, notes, hidden: false, sourceId };
+}
+
+function accessoryQuantity(rule: AccessoryProduct['quantityRule'], multiplier: number, bases: Record<AccessoryProduct['quantityRule'], number>): number {
+  return bases[rule] * multiplier;
+}
+
+/**
+ * Generates the bill of materials. Per-meter LED products are rounded up to whole
+ * reels when reelLengthMeters is positive; discrete products are rounded up to whole
+ * units. Wire lengths include feed plus one same-length injection lead per injection
+ * point, multiplied by (1 + wireSlackFactor), then rounded up. Overrides are applied
+ * by BOM line id; hidden lines remain visible for audit but are excluded from cost.
+ */
+export function calculateBom(project: Project, libraries: Libraries, plan: BomPlanInput): BomResult {
+  const lines: BomLine[] = [];
+  const ledById = new Map(libraries.leds.map((led) => [led.id, led]));
+  const loadByRun = new Map(plan.runLoads.map((load) => [load.runId, load]));
+
+  for (const run of project.runs) {
+    const baseLed = ledById.get(run.ledProductId);
+    const load = loadByRun.get(run.id);
+    if (!baseLed || !load) continue;
+    const led = resolveEffectiveLedProduct(run, baseLed);
+    let quantity: number;
+    let unit: string;
+    if (led.unitMode === 'per_meter') {
+      if (led.reelLengthMeters > 0) {
+        quantity = Math.ceil(load.lengthMeters / led.reelLengthMeters);
+        unit = 'reel';
+      } else {
+        quantity = Math.ceil(load.lengthMeters);
+        unit = 'm';
+      }
+    } else {
+      quantity = Math.ceil(load.pixels / led.pixelsPerUnit);
+      unit = 'unit';
+    }
+    lines.push(line(`led:${run.id}`, 'led', led.name, `${led.chip} ${led.voltage}V — ${run.name}`, quantity, unit, led.pricePerReelOrUnit, led.supplierLink, led.notes, led.id));
+  }
+
+  const psuCounts = new Map<string, { quantity: number; supplierLink: string; name: string; spec: string; price: number }>();
+  const addPsu = (psu: { id: string; supplierLink: string; name: string; modelNumber: string; voltage: number; wattage: number; price: number }, quantity: number) => {
+    const existing = psuCounts.get(psu.id);
+    if (existing) existing.quantity += quantity;
+    else psuCounts.set(psu.id, { quantity, supplierLink: psu.supplierLink, name: psu.name, spec: `${psu.modelNumber} ${psu.voltage}V ${psu.wattage}W`, price: psu.price });
+  };
+  for (const group of plan.psuGroups) {
+    if (group.powerSupply) addPsu(group.powerSupply, group.count);
+  }
+  for (const instancePlan of plan.psuInstancePlans) {
+    if (instancePlan.product) addPsu(instancePlan.product, 1);
+  }
+  for (const distroPlan of plan.distroPlans) {
+    // Instance-fed distros draw from a supply already counted as a project PSU instance.
+    if (!distroPlan.powerSupply || distroPlan.distro.psuInstanceId) continue;
+    addPsu(distroPlan.powerSupply, 1);
+  }
+  for (const [id, psu] of psuCounts) {
+    lines.push(line(`psu:${id}`, 'power_supply', psu.name, psu.spec, psu.quantity, 'each', psu.price, psu.supplierLink, undefined, id));
+  }
+
+  const distroCounts = new Map<string, number>();
+  for (const distroPlan of plan.distroPlans) {
+    if (distroPlan.product) distroCounts.set(distroPlan.product.id, (distroCounts.get(distroPlan.product.id) ?? 0) + 1);
+  }
+  for (const [id, quantity] of distroCounts) {
+    const distro = libraries.distros.find((candidate) => candidate.id === id);
+    if (distro) lines.push(line(`distro:${id}`, 'distro', distro.name, `${distro.outputCount} fused outputs · ${distro.continuousAmps}A max · ${distro.supportedVoltages.join('/') }V`, quantity, 'each', distro.price, distro.supplierLink, distro.notes, distro.id));
+  }
+
+  const controllerCounts = new Map<string, number>();
+  if (project.controllers.length > 0) {
+    for (const instance of project.controllers) controllerCounts.set(instance.controllerLibraryId, (controllerCounts.get(instance.controllerLibraryId) ?? 0) + 1);
+  } else {
+    for (const selection of plan.controllerPlan.suggestion.selections) controllerCounts.set(selection.controller.id, selection.quantity);
+  }
+  for (const [id, quantity] of controllerCounts) {
+    const controller = libraries.controllers.find((candidate) => candidate.id === id);
+    if (controller) lines.push(line(`controller:${id}`, 'controller', controller.name, `${controller.ports} ports`, quantity, 'each', controller.price, controller.supplierLink, controller.notes, id));
+  }
+
+  const receiverCounts = new Map<string, number>();
+  for (const receiverPlan of plan.controllerPlan.receiverPlans) {
+    for (const selection of receiverPlan.selections) receiverCounts.set(selection.receiver.id, (receiverCounts.get(selection.receiver.id) ?? 0) + selection.quantity);
+  }
+  for (const [id, quantity] of receiverCounts) {
+    const receiver = libraries.receivers.find((candidate) => candidate.id === id);
+    if (receiver) lines.push(line(`receiver:${id}`, 'controller', receiver.name, `${receiver.outputs}-output long-range receiver`, quantity, 'each', receiver.price, receiver.supplierLink, receiver.notes, receiver.id));
+  }
+
+  const powerByRun = new Map(plan.runPowerPlans.map((power) => [power.runId, power]));
+  const wireByAwg = new Map<number, number>();
+  const fuseCounts = new Map<number, number>();
+  let injectionTotal = 0;
+  for (const run of project.runs) {
+    const power = powerByRun.get(run.id);
+    if (!power) continue;
+    injectionTotal += power.injection.injectionCount;
+    const physicalMeters = run.feedWireLengthMeters * (1 + power.injection.injectionCount);
+    const withSlack = physicalMeters * (1 + project.assumptions.wireSlackFactor);
+    wireByAwg.set(power.recommendedWire.awg, (wireByAwg.get(power.recommendedWire.awg) ?? 0) + withSlack);
+    fuseCounts.set(power.fuse.recommendedAmps, (fuseCounts.get(power.fuse.recommendedAmps) ?? 0) + 1 + power.injection.injectionCount);
+  }
+
+  for (const [awg, meters] of wireByAwg) {
+    const wireAccessory = libraries.accessories.find((accessory) => accessory.category === 'wire' && accessory.awg === awg);
+    const quantity = wireAccessory?.unit === 'ft' ? Math.ceil(metersToFeet(meters)) : Math.ceil(meters);
+    const unit = wireAccessory?.unit === 'ft' ? 'ft' : 'm';
+    lines.push(line(`wire:${awg}`, 'wire', wireAccessory?.name ?? `${awg} AWG wire`, `${awg} AWG feed/injection wire`, quantity, unit, wireAccessory?.price ?? 0, wireAccessory?.supplierLink, wireAccessory?.notes, wireAccessory?.id));
+  }
+
+  const fuseAccessory = libraries.accessories.find((accessory) => accessory.category === 'fuse');
+  for (const [rating, quantity] of fuseCounts) {
+    lines.push(line(`fuse:${rating}`, 'fuse', fuseAccessory?.name ?? `${rating}A fuse`, `${rating} A fuse`, quantity, 'each', fuseAccessory?.price ?? 0, fuseAccessory?.supplierLink, fuseAccessory?.notes, fuseAccessory?.id));
+  }
+
+  const totalWireMeters = [...wireByAwg.values()].reduce((sum, value) => sum + value, 0);
+  const controllerTotal = [...controllerCounts.values()].reduce((sum, value) => sum + value, 0);
+  const psuTotal = plan.psuGroups.reduce((sum, group) => sum + group.count, 0)
+    + plan.psuInstancePlans.filter((instancePlan) => instancePlan.product).length
+    + plan.distroPlans.filter((distroPlan) => distroPlan.powerSupply && !distroPlan.distro.psuInstanceId).length;
+  const totalLedMeters = plan.runLoads.reduce((sum, load) => sum + load.lengthMeters, 0);
+  const bases: Record<AccessoryProduct['quantityRule'], number> = {
+    per_run: project.runs.length,
+    per_injection: injectionTotal,
+    per_controller: controllerTotal,
+    per_psu: psuTotal,
+    per_meter: totalLedMeters,
+    per_wire_length: totalWireMeters,
+    manual: 1,
+  };
+  for (const accessory of libraries.accessories) {
+    if (accessory.category === 'wire' || accessory.category === 'fuse') continue;
+    const quantity = Math.ceil(accessoryQuantity(accessory.quantityRule, accessory.quantityMultiplier, bases));
+    if (quantity > 0) lines.push(line(`accessory:${accessory.id}`, 'accessory', accessory.name, accessory.spec, quantity, accessory.unit, accessory.price, accessory.supplierLink, accessory.notes, accessory.id));
+  }
+
+  for (const custom of project.customBomLines) {
+    lines.push(line(`custom:${custom.id}`, 'custom', custom.item, custom.spec, custom.quantity, 'each', custom.unitPrice, custom.supplierLink, custom.notes, custom.id));
+  }
+
+  for (const bomLine of lines) {
+    const override = project.bomOverrides[bomLine.id] ?? (bomLine.sourceId ? project.bomOverrides[bomLine.sourceId] : undefined);
+    if (!override) continue;
+    if (override.quantity !== undefined) bomLine.quantity = override.quantity;
+    if (override.unitPrice !== undefined) bomLine.unitPrice = override.unitPrice;
+    if (override.notes !== undefined) bomLine.notes = override.notes;
+    if (override.supplierLink !== undefined) bomLine.supplierLink = override.supplierLink;
+    bomLine.hidden = override.hidden ?? false;
+    bomLine.extendedPrice = bomLine.quantity * bomLine.unitPrice;
+  }
+
+  const partsSubtotal = lines.filter((bomLine) => !bomLine.hidden).reduce((sum, bomLine) => sum + bomLine.extendedPrice, 0);
+  const markupAmount = partsSubtotal * (project.markupPercent / 100);
+  const laborCost = project.laborHours * project.laborRate;
+  const taxableSubtotal = partsSubtotal + markupAmount + laborCost;
+  const taxAmount = taxableSubtotal * (project.taxPercent / 100);
+  const grandTotal = taxableSubtotal + taxAmount;
+  const depositAmount = grandTotal * ((project.depositPercent ?? 0) / 100);
+
+  return {
+    lines,
+    summary: { partsSubtotal, markupAmount, laborCost, taxableSubtotal, taxAmount, grandTotal, depositAmount },
+  };
+}

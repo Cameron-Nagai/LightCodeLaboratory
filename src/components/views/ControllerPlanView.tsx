@@ -1,0 +1,210 @@
+import { useState } from 'react';
+import { Plus, Trash2, Wand2 } from 'lucide-react';
+import type { ProjectPlan } from '../../engine';
+import { resolveEffectiveLedProduct } from '../../engine/load';
+import type { ArtNetIndexing, Libraries, Project, ProtocolType } from '../../types/models';
+import { useAppStore } from '../../store/useAppStore';
+
+const inputClass = 'rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
+
+interface ControllerPlanViewProps {
+  project: Project;
+  plan: ProjectPlan;
+  libraries: Libraries;
+}
+
+export function ControllerPlanView({ project, plan, libraries }: ControllerPlanViewProps) {
+  const addProjectController = useAppStore((state) => state.addProjectController);
+  const updateProjectController = useAppStore((state) => state.updateProjectController);
+  const deleteProjectController = useAppStore((state) => state.deleteProjectController);
+  const applySuggestedControllers = useAppStore((state) => state.applySuggestedControllers);
+  const updateRun = useAppStore((state) => state.updateRun);
+  const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
+  const [selectedLibraryId, setSelectedLibraryId] = useState(libraries.controllers[0]?.id ?? '');
+  const suggestion = plan.controllerPlan.suggestion;
+
+  const addController = () => {
+    if (!selectedLibraryId) return;
+    const instanceId = addProjectController(project.id, { controllerLibraryId: selectedLibraryId });
+    const product = libraries.controllers.find((controller) => controller.id === selectedLibraryId);
+    if (product) updateProjectController(project.id, instanceId, { label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net' });
+  };
+
+  return (
+    <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
+      <section className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <label className="text-xs font-medium text-slate-500">Library controller
+          <select aria-label="Library controller" className={`${inputClass} mt-1 block w-72`} value={selectedLibraryId} onChange={(event) => setSelectedLibraryId(event.target.value)}>
+            {libraries.controllers.map((controller) => <option key={controller.id} value={controller.id}>{controller.name} — ${controller.price}</option>)}
+          </select>
+        </label>
+        <button type="button" className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500" onClick={addController}><Plus size={15} />Add Controller</button>
+      </section>
+
+      <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold">Suggest Cheapest Set</h2>
+            <p className="text-sm text-slate-500">Demand: {plan.controllerPlan.requiredPorts} runs · {plan.controllerPlan.requiredPixels} pixels · largest run {plan.controllerPlan.largestRunPixels} px</p>
+          </div>
+          <button type="button" className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-50 dark:border-slate-700" disabled={!suggestion.valid || suggestion.selections.length === 0} onClick={() => applySuggestedControllers(project.id)}><Wand2 size={15} />Apply Suggested Controllers</button>
+        </div>
+        {suggestion.valid && suggestion.selections.length > 0 ? (
+          <div className="mt-3 grid gap-2 md:grid-cols-3">
+            {suggestion.selections.map((selection) => <div key={selection.controller.id} className="rounded bg-slate-100 p-3 text-sm dark:bg-slate-800"><strong>{selection.quantity}× {selection.controller.name}</strong><div className="text-xs text-slate-500">${selection.cost.toFixed(2)}</div></div>)}
+            <div className="rounded bg-emerald-100 p-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"><strong>Total ${suggestion.totalCost.toFixed(2)}</strong><div className="text-xs">{suggestion.totalPorts} ports · {suggestion.totalPixelCapacity} px capacity</div></div>
+          </div>
+        ) : <p className="mt-3 text-sm text-amber-600 dark:text-amber-300">{suggestion.reason ?? 'No valid controller suggestion.'}</p>}
+      </section>
+
+      {plan.controllerPlan.receiverPlans.length > 0 && (
+        <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="font-semibold">Long-Range Receivers</h2>
+          <p className="text-sm text-slate-500">Long-range transmitters need receivers near the fixtures (up to 300 m away). Quantities follow current port assignments and are included in the BOM.</p>
+          <div className="mt-3 grid gap-2 md:grid-cols-2">
+            {plan.controllerPlan.receiverPlans.map((receiverPlan) => {
+              const instance = plan.effectiveProject.controllers.find((candidate) => candidate.id === receiverPlan.controllerId);
+              return (
+                <div key={receiverPlan.controllerId} className="rounded bg-slate-100 p-3 text-sm dark:bg-slate-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <strong>{instance?.label ?? receiverPlan.controllerId}</strong>
+                    <span className="text-xs tabular-nums text-slate-500">{receiverPlan.receiversUsed}/{receiverPlan.maxReceivers} receiver outputs used</span>
+                  </div>
+                  {!receiverPlan.valid ? (
+                    <div className="mt-1 text-xs text-red-600 dark:text-red-400">{receiverPlan.reason}</div>
+                  ) : receiverPlan.selections.length === 0 ? (
+                    <div className="mt-1 text-xs text-slate-500">No active ports — no receivers needed yet.</div>
+                  ) : (
+                    <ul className="mt-1 space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
+                      {receiverPlan.selections.map((selection) => (
+                        <li key={selection.receiver.id} className="flex justify-between gap-2">
+                          <span>{selection.quantity}× {selection.receiver.name}</span>
+                          <span className="tabular-nums">${selection.cost.toFixed(2)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {receiverPlan.valid && receiverPlan.totalCost > 0 && <div className="mt-1 text-xs font-medium tabular-nums">Receiver cost ${receiverPlan.totalCost.toFixed(2)}</div>}
+                </div>
+              );
+            })}
+          </div>
+          {plan.controllerPlan.receiverCost > 0 && (
+            <div className="mt-3 rounded bg-emerald-100 p-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"><strong>Total receivers ${plan.controllerPlan.receiverCost.toFixed(2)}</strong><div className="text-xs">Add to controller hardware cost when comparing long-range vs direct-connect.</div></div>
+          )}
+        </section>
+      )}
+
+      <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold">Assign Strips / Runs to Controllers</h2>
+            <p className="text-sm text-slate-500">Choose a controller and optional port. Port Auto uses the first suitable port on the selected controller.</p>
+          </div>
+          <button type="button" className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={() => bulkUpdateRuns(project.id, project.runs.map((run) => run.id), { controllerInstanceId: undefined, controllerPort: undefined })}>Reset All to Auto</button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[860px] text-left text-sm">
+            <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800">
+              <tr><th className="py-2 pr-3">Run & LED spec</th><th className="py-2 pr-3">Controller</th><th className="py-2 pr-3">Port</th><th className="py-2">Resolved Assignment</th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {project.runs.map((run) => {
+                const baseLed = libraries.leds.find((candidate) => candidate.id === run.ledProductId);
+                const led = baseLed ? resolveEffectiveLedProduct(run, baseLed) : undefined;
+                const load = plan.runLoads.find((candidate) => candidate.runId === run.id);
+                const patch = plan.dataPlan.patchTable.find((candidate) => candidate.runId === run.id);
+                const selectedController = project.controllers.find((candidate) => candidate.id === run.controllerInstanceId);
+                const selectedProduct = selectedController ? libraries.controllers.find((candidate) => candidate.id === selectedController.controllerLibraryId) : undefined;
+                const mode = run.controllerInstanceId && run.controllerPort ? 'Manual' : run.controllerInstanceId ? 'Controller Auto-port' : 'Auto';
+                return (
+                  <tr key={run.id}>
+                    <td className="py-2 pr-3">
+                      <strong>{run.name}</strong>
+                      <div className="text-xs text-slate-500 tabular-nums">{led?.voltage ?? '?'}V · {load?.pixels ?? 0}px · {led?.type.replace('_', ' ') ?? 'missing LED'}</div>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <select aria-label={`Controller for ${run.name}`} className={`${inputClass} w-52`} value={run.controllerInstanceId ?? 'auto'} onChange={(event) => {
+                        const controllerId = event.target.value;
+                        updateRun(project.id, run.id, controllerId === 'auto' ? { controllerInstanceId: undefined, controllerPort: undefined } : { controllerInstanceId: controllerId, controllerPort: undefined });
+                      }}>
+                        <option value="auto">Auto-assign</option>
+                        {project.controllers.map((controller) => <option key={controller.id} value={controller.id}>{controller.label}</option>)}
+                      </select>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <select aria-label={`Port for ${run.name}`} className={`${inputClass} w-32`} disabled={!run.controllerInstanceId} value={run.controllerPort?.toString() ?? 'auto'} onChange={(event) => updateRun(project.id, run.id, { controllerPort: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
+                        <option value="auto">Auto</option>
+                        {Array.from({ length: selectedProduct?.ports ?? 0 }, (_, index) => index + 1).map((port) => <option key={port} value={port}>Port {port}</option>)}
+                      </select>
+                    </td>
+                    <td className="py-2">
+                      {patch ? (
+                        <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">{mode}: {patch.controllerLabel} P{patch.port}</span>
+                      ) : (
+                        <span className="inline-flex rounded-full bg-red-100 px-2.5 py-1 text-xs font-medium text-red-700 dark:bg-red-950 dark:text-red-300">Unassigned — add a controller</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {project.runs.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-slate-500">No runs to assign.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="grid gap-4 xl:grid-cols-2">
+        {project.controllers.map((instance) => {
+          const product = libraries.controllers.find((controller) => controller.id === instance.controllerLibraryId);
+          const ports = plan.dataPlan.portUsage.filter((port) => port.controllerId === instance.id);
+          const usedPixels = ports.reduce((sum, port) => sum + port.pixelCount, 0);
+          const maxPixels = product?.maxPixelsTotal ?? 0;
+          const totalPercent = maxPixels > 0 ? Math.min(100, (usedPixels / maxPixels) * 100) : 0;
+          const overloaded = maxPixels > 0 && usedPixels > maxPixels;
+          const universes = ports.reduce((sum, port) => sum + port.universesUsed, 0);
+          return (
+            <article key={instance.id} className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-start justify-between gap-3">
+                <div className="grid flex-1 gap-3 sm:grid-cols-2">
+                  <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1 w-full`} value={instance.label} onChange={(event) => updateProjectController(project.id, instance.id, { label: event.target.value })} /></label>
+                  <label className="text-xs font-medium text-slate-500">Library model<select className={`${inputClass} mt-1 w-full`} value={instance.controllerLibraryId} onChange={(event) => updateProjectController(project.id, instance.id, { controllerLibraryId: event.target.value })}>{libraries.controllers.map((controller) => <option key={controller.id} value={controller.id}>{controller.name}</option>)}</select></label>
+                  <label className="text-xs font-medium text-slate-500">Protocol<select className={`${inputClass} mt-1 w-full`} value={instance.protocol} onChange={(event) => updateProjectController(project.id, instance.id, { protocol: event.target.value as ProtocolType })}>{['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED'].map((protocol) => <option key={protocol}>{protocol}</option>)}</select></label>
+                  <label className="text-xs font-medium text-slate-500">IP address<input className={`${inputClass} mt-1 w-full font-mono`} value={instance.ipAddress} onChange={(event) => updateProjectController(project.id, instance.id, { ipAddress: event.target.value })} /></label>
+                  <label className="text-xs font-medium text-slate-500">Start universe<input type="number" min="0" className={`${inputClass} mt-1 w-full`} value={instance.startUniverse} onChange={(event) => updateProjectController(project.id, instance.id, { startUniverse: Math.max(0, Math.round(Number(event.target.value))) })} /></label>
+                  <label className="text-xs font-medium text-slate-500">Art-Net indexing<select className={`${inputClass} mt-1 w-full`} value={instance.artNetIndexingOverride ?? 'inherit'} onChange={(event) => updateProjectController(project.id, instance.id, { artNetIndexingOverride: event.target.value === 'inherit' ? undefined : event.target.value as ArtNetIndexing })}><option value="inherit">Inherit project default</option><option value="zero_based">0-based</option><option value="one_based">1-based</option></select></label>
+                </div>
+                <button type="button" aria-label={`Delete ${instance.label}`} className="rounded p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950" onClick={() => {
+                  if (window.confirm(`Delete controller "${instance.label}"?`)) deleteProjectController(project.id, instance.id);
+                }}><Trash2 size={17} /></button>
+              </div>
+
+              <div className="mt-4">
+                <div className="flex justify-between text-xs tabular-nums"><span>Total pixel usage</span><strong className={overloaded ? 'text-red-500' : ''}>{usedPixels} / {maxPixels || '—'} px · {universes} universes</strong></div>
+                <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div className={`h-full ${overloaded ? 'bg-red-500' : 'bg-sky-500'}`} style={{ width: `${totalPercent}%` }} /></div>
+              </div>
+
+              <div className="mt-4 space-y-3">
+                {Array.from({ length: product?.ports ?? 0 }, (_, index) => index + 1).map((portNumber) => {
+                  const usage = ports.find((port) => port.port === portNumber);
+                  const pixels = usage?.pixelCount ?? 0;
+                  const maxPerPort = product?.maxPixelsPerPort ?? 1;
+                  const percent = Math.min(100, (pixels / maxPerPort) * 100);
+                  const names = usage?.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ') || 'No assigned runs';
+                  return (
+                    <div key={portNumber} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>Port {portNumber}</strong><span className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${usage?.lowFpsWarning ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{usage ? `${usage.maxFps.toFixed(1)} FPS` : 'idle'}</span></div>
+                      <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div className={`h-full ${usage?.overloaded ? 'bg-red-500' : 'bg-sky-500'}`} style={{ width: `${percent}%` }} /></div>
+                      <div className="mt-1 flex justify-between gap-2 text-xs tabular-nums text-slate-500"><span className={usage?.overloaded ? 'font-semibold text-red-500' : ''}>{pixels} / {maxPerPort} px</span><span className="min-w-0 truncate text-right">{names}</span></div>
+                    </div>
+                  );
+                })}
+              </div>
+            </article>
+          );
+        })}
+        {project.controllers.length === 0 && <div className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500 dark:border-slate-700">No controller instances. Add one or apply the cheapest suggested set.</div>}
+      </section>
+    </div>
+  );
+}
