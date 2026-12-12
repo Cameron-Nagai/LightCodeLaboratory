@@ -1,0 +1,27 @@
+import type { Libraries, Project, Run } from '../../types/models';
+
+export function buildNewRunInput(project: Project, libraries: Libraries, lastUsedRunId?: string): Partial<Run> {
+  if (project.runs.length === 0) {
+    return {
+      name: 'Run 1',
+      ledProductId: libraries.leds[0]?.id ?? '',
+      inputMode: 'length',
+      lengthMeters: 5,
+      pixelCount: 0,
+      brightnessCapPercent: 100,
+      wattageMode: 'product_default',
+      feedPosition: 'start',
+      feedWireLengthMeters: 3,
+    };
+  }
+
+  const template = project.runs.find((run) => run.id === lastUsedRunId) ?? project.runs[project.runs.length - 1];
+  const { id: _id, controllerInstanceId: _controllerInstanceId, controllerPort: _controllerPort, ...parameters } = template;
+  return {
+    ...parameters,
+    projectId: project.id,
+    name: `Run ${project.runs.length + 1}`,
+    controllerInstanceId: undefined,
+    controllerPort: undefined,
+  };
+}

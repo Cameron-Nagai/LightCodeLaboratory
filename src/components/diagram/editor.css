@@ -1,0 +1,42 @@
+.wiring-toolbar button {
+  @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-sky-50 hover:text-sky-700 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-sky-300;
+}
+.wiring-toolbar .mode {
+  @apply bg-slate-900 text-white hover:bg-sky-700 hover:text-white dark:bg-sky-700 dark:hover:bg-sky-600;
+}
+.wiring-canvas .react-flow {
+  --xy-background-color: transparent;
+  background: radial-gradient(ellipse at 50% 35%, #fff, #edf3f9);
+}
+.dark .wiring-canvas .react-flow {
+  background: radial-gradient(ellipse at 50% 35%, #14243a, #081321);
+}
+.wiring-canvas .react-flow__controls {
+  @apply overflow-hidden rounded-lg border border-slate-200 shadow-md dark:border-slate-700;
+}
+.hardware-card {
+  --accent: #64748b;
+  @apply w-[244px] rounded-2xl border border-slate-300 bg-white px-4 py-3 text-slate-800 shadow-md transition-shadow hover:shadow-lg dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100;
+  background-image: linear-gradient(125deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 60%);
+}
+.hardware-psu, .hardware-dedicated, .hardware-group { --accent: #ca760f; }
+.hardware-distro { --accent: #dd5c32; }
+.hardware-controller { --accent: #008e83; }
+.hardware-run { --accent: #247ac4; }
+.hardware-card header { color: var(--accent); }
+.dark .hardware-card header { color: color-mix(in srgb, var(--accent) 65%, white); }
+.hardware-card.is-selected, .react-flow__node-hardware:focus-visible .hardware-card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent), 0 10px 25px #0b24401a;
+}
+.hardware-card .react-flow__handle {
+  @apply h-4 w-4 rounded-full border-[3px] border-white shadow-sm dark:border-slate-900;
+}
+.hardware-card .react-flow__handle.connectable:hover,
+.hardware-card .react-flow__handle.valid {
+  box-shadow: 0 0 0 5px #38bdf840;
+}
+.hardware-fields > label > :is(input,textarea,select),
+.hardware-fields > .grid > label > input {
+  @apply mt-1 block w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-sm font-normal text-slate-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100;
+}

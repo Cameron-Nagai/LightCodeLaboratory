@@ -76,6 +76,21 @@ function fixture() {
 }
 
 describe('calculateBom', () => {
+  function withOptionalCategories(project: ReturnType<typeof testProject>, categories: Array<'wire' | 'fuse' | 'connector' | 'enclosure'>) {
+    return { ...project, bomIncludedCategories: categories };
+  }
+
+  it('includes core items by default while omitting optional wire, fuse, and accessory lines', () => {
+    const { project, libraries, plan } = fixture();
+    const bom = calculateBom(project, libraries, plan);
+    expect(bom.lines.some((line) => line.id === 'led:run-1')).toBe(true);
+    expect(bom.lines.some((line) => line.id === 'psu:psu-100-5')).toBe(true);
+    expect(bom.lines.some((line) => line.id === 'controller:controller-1')).toBe(true);
+    expect(bom.lines.some((line) => line.category === 'wire')).toBe(false);
+    expect(bom.lines.some((line) => line.category === 'fuse')).toBe(false);
+    expect(bom.lines.some((line) => line.category === 'accessory')).toBe(false);
+  });
+
   it('rounds per-meter LED purchases up to whole reels', () => {
     const { project, libraries, plan } = fixture();
     const bom = calculateBom(project, libraries, plan);
@@ -84,7 +99,7 @@ describe('calculateBom', () => {
 
   it('includes PSU, controller, wire, fuse, and rule-based accessory lines', () => {
     const { project, libraries, plan } = fixture();
-    const bom = calculateBom(project, libraries, plan);
+    const bom = calculateBom(withOptionalCategories(project, ['wire', 'fuse', 'connector']), libraries, plan);
     expect(bom.lines.find((line) => line.id === 'psu:psu-100-5')).toMatchObject({ quantity: 2, extendedPrice: 40 });
     expect(bom.lines.find((line) => line.id === 'controller:controller-1')).toMatchObject({ quantity: 1, extendedPrice: 200 });
     expect(bom.lines.find((line) => line.id === 'wire:18')).toMatchObject({ quantity: 22, unit: 'm', extendedPrice: 44 });
@@ -94,7 +109,7 @@ describe('calculateBom', () => {
 
   it('computes markup, labor, tax, grand total, and deposit in order', () => {
     const { project, libraries, plan } = fixture();
-    const bom = calculateBom(project, libraries, plan);
+    const bom = calculateBom(withOptionalCategories(project, ['wire', 'fuse', 'connector']), libraries, plan);
     expect(bom.summary.partsSubtotal).toBeCloseTo(387);
     expect(bom.summary.markupAmount).toBeCloseTo(77.4);
     expect(bom.summary.laborCost).toBeCloseTo(150);
@@ -156,6 +171,7 @@ describe('calculateBom', () => {
       psu: distroProject.psus[0],
       product: libraries.powerSupplies[0],
       directRunIds: [],
+      poweredControllerIds: [],
       fedDistroIds: ['distro-instance-1'],
       directWatts: 0,
       distroWatts: 90,
@@ -173,6 +189,19 @@ describe('calculateBom', () => {
     expect(bom.lines.find((line) => line.id === 'distro:distro-1')).toMatchObject({ quantity: 1 });
   });
 
+  it('includes only the selected optional accessory category', () => {
+    const { project, libraries, plan } = fixture();
+    const enclosure = accessory({ id: 'enclosure-1', name: 'PVC enclosure', category: 'enclosure', price: 12, quantityRule: 'per_controller' });
+    const mount = accessory({ id: 'mount-1', name: 'Mounting clip', category: 'mounting_clip', price: 0.25, quantityRule: 'per_meter' });
+    const withAccessories = testLibraries({ ...libraries, accessories: [...libraries.accessories, enclosure, mount] });
+    const bom = calculateBom({ ...project, bomIncludedCategories: ['enclosure'] }, withAccessories, plan);
+    expect(bom.lines.find((line) => line.id === 'accessory:enclosure-1')).toMatchObject({ quantity: 1, extendedPrice: 12 });
+    expect(bom.lines.some((line) => line.id === 'accessory:mount-1')).toBe(false);
+    expect(bom.lines.some((line) => line.id === 'accessory:connector')).toBe(false);
+    expect(bom.lines.some((line) => line.category === 'wire')).toBe(false);
+    expect(bom.lines.some((line) => line.category === 'fuse')).toBe(false);
+  });
+
   it('appends custom BOM lines', () => {
     const { project, libraries, plan } = fixture();
     const withCustom = {
@@ -186,7 +215,7 @@ describe('calculateBom', () => {
   it('applies quantity and price overrides and excludes hidden lines from subtotal', () => {
     const { project, libraries, plan } = fixture();
     const overridden = {
-      ...project,
+      ...withOptionalCategories(project, ['wire', 'fuse', 'connector']),
       bomOverrides: {
         'led:run-1': { quantity: 3, unitPrice: 40 },
         'wire:18': { hidden: true },

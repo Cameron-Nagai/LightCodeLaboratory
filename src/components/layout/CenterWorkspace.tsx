@@ -32,7 +32,7 @@ export function CenterWorkspace({ project, plan, libraries, unitSystem }: Center
   const content = activeTab === 'setup'
     ? <ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} />
     : activeTab === 'data'
-      ? <DataPlanView project={project} plan={plan} libraries={libraries} />
+      ? <DataPlanView project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} />
       : activeTab === 'power'
         ? <PowerPlanView project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} />
         : activeTab === 'controllers'

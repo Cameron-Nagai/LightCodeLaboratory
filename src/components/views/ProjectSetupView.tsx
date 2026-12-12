@@ -1,15 +1,15 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Copy, Cpu, GripVertical, Pencil, Plus, RotateCcw, Settings2, Trash2, Wand2 } from 'lucide-react';
+import { ChevronsDownUp, ChevronsUpDown, Cpu, Plus, Settings2, Trash2, Wand2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
-import { resolveEffectiveLedProduct } from '../../engine/load';
+import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
-import type { LedType, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
+import type { Libraries, Project, UnitSystem } from '../../types/models';
 import { BulkEditModal } from '../runs/BulkEditModal';
-import { RunFormModal } from '../runs/RunFormModal';
+import { buildNewRunInput } from '../runs/runDefaults';
+import { RunCard } from '../runs/RunCard';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
-const compactInputClass = 'w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 const smallButtonClass = 'inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
 
 interface ProjectSetupViewProps {
@@ -28,93 +28,9 @@ function SummaryCard({ label, value }: { label: string; value: string | number }
   );
 }
 
-function QuickField({ label, htmlFor, children }: { label: string; htmlFor: string; children: React.ReactNode }) {
-  return (
-    <label htmlFor={htmlFor} className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-      <span className="mb-0.5 block truncate" title={label}>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function RunQuickEdit({ project, run, unitSystem }: { project: Project; run: Run; unitSystem: UnitSystem }) {
-  const updateRun = useAppStore((state) => state.updateRun);
-  const libraries = useAppStore((state) => state.libraries);
-  const baseLed = libraries.leds.find((product) => product.id === run.ledProductId);
-  const led = baseLed ? resolveEffectiveLedProduct(run, baseLed) : undefined;
-  const unitLabel = unitSystem === 'imperial' ? 'ft' : 'm';
-  const toInput = (meters: number) => unitSystem === 'imperial' ? metersToFeet(meters) : meters;
-  const fromInput = (value: number) => unitSystem === 'imperial' ? feetToMeters(value) : value;
-  const round = (value: number, digits = 2) => Number(value.toFixed(digits));
-
-  if (!baseLed || !led) return null;
-
-  const setOverride = <K extends 'ledTypeOverride' | 'voltageOverride' | 'pixelsPerMeterOverride' | 'ledsPerPixelOverride'>(field: K, value: NonNullable<Run[K]>, productValue: NonNullable<Run[K]>) => {
-    updateRun(project.id, run.id, { [field]: value === productValue ? undefined : value });
-  };
-  const hasOverrides = Boolean(run.ledTypeOverride || run.voltageOverride || run.pixelsPerMeterOverride || run.ledsPerPixelOverride);
-  const resetOverrides = () => updateRun(project.id, run.id, { ledTypeOverride: undefined, voltageOverride: undefined, pixelsPerMeterOverride: undefined, ledsPerPixelOverride: undefined });
-
-  return (
-    <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50/50 p-2.5 dark:border-sky-900 dark:bg-sky-950/20" onClick={(event) => event.stopPropagation()}>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">LED Spec & Wiring{hasOverrides && <span className="ml-1.5 rounded-full bg-sky-600 px-1.5 py-0.5 text-[9px] font-medium normal-case text-white">custom</span>}</span>
-        {hasOverrides && (
-          <button type="button" className="inline-flex items-center gap-1 rounded border border-sky-300 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:text-sky-300 dark:hover:bg-sky-950" onClick={resetOverrides} title="Reset spec overrides to product defaults"><RotateCcw size={10} />Reset specs</button>
-        )}
-      </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-        <QuickField label="Type" htmlFor={`qe-type-${run.id}`}>
-          <select id={`qe-type-${run.id}`} className={compactInputClass} value={led.type} onChange={(event) => setOverride('ledTypeOverride', event.target.value as LedType, baseLed.type)}>
-            <option value="strip">strip</option><option value="pixel_string">pixel string</option><option value="bullet_node">bullet node</option><option value="fixture">fixture</option><option value="matrix_panel">matrix panel</option>
-          </select>
-        </QuickField>
-        <QuickField label="Voltage" htmlFor={`qe-voltage-${run.id}`}>
-          <select id={`qe-voltage-${run.id}`} className={compactInputClass} value={led.voltage} onChange={(event) => setOverride('voltageOverride', Number(event.target.value) as Voltage, baseLed.voltage)}>
-            <option value="5">5V</option><option value="12">12V</option><option value="24">24V</option>
-          </select>
-        </QuickField>
-        <QuickField label="Px / m" htmlFor={`qe-density-${run.id}`}>
-          <input id={`qe-density-${run.id}`} type="number" min="0.1" step="any" className={compactInputClass} value={led.pixelsPerUnit} onChange={(event) => {
-            const value = Number(event.target.value);
-            if (value > 0) setOverride('pixelsPerMeterOverride', value, baseLed.pixelsPerUnit);
-          }} />
-        </QuickField>
-        <QuickField label="LEDs / px" htmlFor={`qe-ledspx-${run.id}`}>
-          <input id={`qe-ledspx-${run.id}`} type="number" min="1" step="1" className={compactInputClass} value={led.ledsPerPixel ?? 1} onChange={(event) => {
-            const value = Math.round(Number(event.target.value));
-            if (value > 0) setOverride('ledsPerPixelOverride', value, baseLed.ledsPerPixel ?? 1);
-          }} />
-        </QuickField>
-        <QuickField label={run.inputMode === 'length' ? `Length (${unitLabel})` : 'Pixel count'} htmlFor={`qe-length-${run.id}`}>
-          {run.inputMode === 'length' ? (
-            <input id={`qe-length-${run.id}`} type="number" min="0" step="any" className={compactInputClass} value={round(toInput(run.lengthMeters))} onChange={(event) => {
-              const value = Number(event.target.value);
-              if (value >= 0) updateRun(project.id, run.id, { lengthMeters: fromInput(value) });
-            }} />
-          ) : (
-            <input id={`qe-length-${run.id}`} type="number" min="0" step="1" className={compactInputClass} value={run.pixelCount} onChange={(event) => {
-              const value = Math.round(Number(event.target.value));
-              if (value >= 0) updateRun(project.id, run.id, { pixelCount: value });
-            }} />
-          )}
-        </QuickField>
-        <QuickField label={`Feed wire (${unitLabel})`} htmlFor={`qe-feed-${run.id}`}>
-          <input id={`qe-feed-${run.id}`} type="number" min="0" step="any" className={compactInputClass} value={round(toInput(run.feedWireLengthMeters))} onChange={(event) => {
-            const value = Number(event.target.value);
-            if (value >= 0) updateRun(project.id, run.id, { feedWireLengthMeters: fromInput(value) });
-          }} />
-        </QuickField>
-      </div>
-    </div>
-  );
-}
-
 export function ProjectSetupView({ project, plan, libraries, unitSystem }: ProjectSetupViewProps) {
   const updateProject = useAppStore((state) => state.updateProject);
-  const updateRun = useAppStore((state) => state.updateRun);
-  const duplicateRun = useAppStore((state) => state.duplicateRun);
-  const deleteRun = useAppStore((state) => state.deleteRun);
+  const addRun = useAppStore((state) => state.addRun);
   const addProjectController = useAppStore((state) => state.addProjectController);
   const updateProjectController = useAppStore((state) => state.updateProjectController);
   const deleteProjectController = useAppStore((state) => state.deleteProjectController);
@@ -123,14 +39,11 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
   const reorderRuns = useAppStore((state) => state.reorderRuns);
   const setActiveTab = useAppStore((state) => state.setActiveTab);
-  const [runModalOpen, setRunModalOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [editingRun, setEditingRun] = useState<Run | undefined>();
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [quickControllerId, setQuickControllerId] = useState(libraries.controllers[0]?.id ?? '');
-  const [renamingRunId, setRenamingRunId] = useState<string | undefined>();
-  const [renameValue, setRenameValue] = useState('');
+  const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
 
   const loadByRun = useMemo(() => new Map(plan.runLoads.map((load) => [load.runId, load])), [plan.runLoads]);
   const patchByRun = useMemo(() => new Map(plan.dataPlan.patchTable.map((patch) => [patch.runId, patch])), [plan.dataPlan.patchTable]);
@@ -149,15 +62,6 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
     amps: plan.runLoads.reduce((sum, load) => sum + load.amps, 0),
   }), [plan.runLoads]);
 
-  const openAdd = () => {
-    setEditingRun(undefined);
-    setRunModalOpen(true);
-  };
-  const openEdit = (run: Run) => {
-    setEditingRun(run);
-    setRunModalOpen(true);
-  };
-
   const quickAddController = (libraryId = quickControllerId || libraries.controllers[0]?.id || '') => {
     if (!libraryId) return;
     const instanceId = addProjectController(project.id, { controllerLibraryId: libraryId });
@@ -166,6 +70,16 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   };
 
   const suggestHelpful = project.controllers.length === 0 || plan.dataPlan.unassignedRunIds.length > 0;
+  const allRunsExpanded = project.runs.length > 0 && project.runs.every((run) => expandedRuns[run.id]);
+  const toggleAllRuns = () => setExpandedRuns(Object.fromEntries(project.runs.map((run) => [run.id, !allRunsExpanded] as const)));
+  const addRunInline = () => {
+    const newId = addRun(project.id, buildNewRunInput(project, libraries, selectedRunId));
+    setExpandedRuns((current) => ({ ...current, [newId]: true }));
+  };
+  const unitLabel = unitSystem === 'imperial' ? 'ft' : 'm';
+  const dataLineInput = (meters: number) => Math.round((unitSystem === 'imperial' ? metersToFeet(meters) : meters) * 10) / 10;
+  const dataLineFromInput = (value: string) => value === '' ? undefined : unitSystem === 'imperial' ? feetToMeters(Number(value)) : Number(value);
+  const updateAssumptions = (updates: Partial<Project['assumptions']>) => updateProject(project.id, { assumptions: { ...project.assumptions, ...updates } });
 
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
@@ -201,6 +115,14 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                 </label>
                 <label htmlFor="currency" className="text-xs font-medium text-slate-500">Currency
                   <select id="currency" className={`${inputClass} mt-1`} value={project.currency} onChange={(event) => updateProject(project.id, { currency: event.target.value as Project['currency'] })}><option>USD</option><option>CAD</option><option>EUR</option><option>GBP</option></select>
+                </label>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label htmlFor="project-data-line-warn" className="text-xs font-medium text-slate-500">Data line warning ({unitLabel})
+                  <input id="project-data-line-warn" type="number" min="0" step="0.1" className={`${inputClass} mt-1`} value={dataLineInput(project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576)} onChange={(event) => updateAssumptions({ dataLineWarningLengthMeters: dataLineFromInput(event.target.value) })} />
+                </label>
+                <label htmlFor="project-data-line-max" className="text-xs font-medium text-slate-500">Max data line ({unitLabel})
+                  <input id="project-data-line-max" type="number" min="0" step="0.1" className={`${inputClass} mt-1`} value={dataLineInput(project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768)} onChange={(event) => updateAssumptions({ dataLineMaxLengthMeters: dataLineFromInput(event.target.value) })} />
                 </label>
               </div>
               <label htmlFor="site-notes" className="text-xs font-medium text-slate-500">Site notes
@@ -271,8 +193,11 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
               {project.runs.length > 1 && <p className="mt-0.5 text-xs text-slate-500">Drag to reorder daisy-chain order</p>}
             </div>
             <div className="flex gap-2">
-              <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500" onClick={openAdd}><Plus size={14} />Add Run</button>
+              <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500" onClick={addRunInline}><Plus size={14} />Add Run</button>
               <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={() => setBulkOpen(true)}>Bulk Edit</button>
+              <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={toggleAllRuns} title={allRunsExpanded ? 'Collapse all run cards' : 'Expand all run cards'}>
+                {allRunsExpanded ? <span className="inline-flex items-center gap-1"><ChevronsDownUp size={13} />Collapse all</span> : <span className="inline-flex items-center gap-1"><ChevronsUpDown size={13} />Expand all</span>}
+              </button>
             </div>
           </header>
 
@@ -281,150 +206,54 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
               <div className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">No runs yet. Add your first LED run.</div>
             ) : (
               <div className="space-y-3">
-                {project.runs.map((run, index) => {
-                  const baseLed = libraries.leds.find((product) => product.id === run.ledProductId);
-                  const led = baseLed ? resolveEffectiveLedProduct(run, baseLed) : undefined;
-                  const load = loadByRun.get(run.id);
-                  const patch = patchByRun.get(run.id);
-                  const chain = chainByRunId.get(run.id);
-                  const selected = selectedRunId === run.id;
-                  const dragging = dragIndex === index;
-                  const dropBefore = dragOverIndex === index && dragIndex !== null && dragIndex > index;
-                  const dropAfter = dragOverIndex === index && dragIndex !== null && dragIndex < index;
-                  return (
-                    <article
-                      key={run.id}
-                      draggable
-                      className={`cursor-pointer rounded-lg border p-4 transition ${selected ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/30' : 'border-slate-200 hover:border-slate-400 dark:border-slate-800 dark:hover:border-slate-600'} ${dragging ? 'opacity-50' : ''} ${dropBefore ? 'border-t-2 border-t-sky-500' : ''} ${dropAfter ? 'border-b-2 border-b-sky-500' : ''}`}
-                      onClick={() => setSelectedRunId(run.id)}
-                      onDragStart={(event) => {
-                        setDragIndex(index);
-                        event.dataTransfer.effectAllowed = 'move';
-                        event.dataTransfer.setData('text/plain', run.id);
-                      }}
-                      onDragOver={(event) => {
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = 'move';
-                        setDragOverIndex(index);
-                      }}
-                      onDrop={(event) => {
-                        event.preventDefault();
-                        if (dragIndex !== null && dragIndex !== index) reorderRuns(project.id, dragIndex, index);
-                        setDragIndex(null);
-                        setDragOverIndex(null);
-                      }}
-                      onDragEnd={() => {
-                        setDragIndex(null);
-                        setDragOverIndex(null);
-                      }}
-                    >
-                      <div className="flex gap-3">
-                        <div className="mt-1 shrink-0 cursor-grab text-slate-400 active:cursor-grabbing" title="Drag to reorder (sets daisy-chain order)"><GripVertical size={16} /></div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {renamingRunId === run.id ? (
-                                  <input
-                                    aria-label={`Rename ${run.name}`}
-                                    className="w-48 rounded border border-sky-500 bg-white px-1.5 py-0.5 text-sm font-semibold text-slate-900 outline-none dark:bg-slate-950 dark:text-slate-100"
-                                    value={renameValue}
-                                    autoFocus
-                                    onFocus={(event) => event.currentTarget.select()}
-                                    onChange={(event) => setRenameValue(event.target.value)}
-                                    onClick={(event) => event.stopPropagation()}
-                                    onDoubleClick={(event) => event.stopPropagation()}
-                                    onBlur={() => {
-                                      const trimmed = renameValue.trim();
-                                      if (trimmed && trimmed !== run.name) updateRun(project.id, run.id, { name: trimmed });
-                                      setRenamingRunId(undefined);
-                                    }}
-                                    onKeyDown={(event) => {
-                                      if (event.key === 'Enter') event.currentTarget.blur();
-                                      else if (event.key === 'Escape') {
-                                        setRenameValue(run.name);
-                                        setRenamingRunId(undefined);
-                                      }
-                                    }}
-                                  />
-                                ) : (
-                                  <h3
-                                    className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100"
-                                    title="Double-click to rename"
-                                    onDoubleClick={(event) => {
-                                      event.stopPropagation();
-                                      setRenamingRunId(run.id);
-                                      setRenameValue(run.name);
-                                    }}
-                                  >{run.name}</h3>
-                                )}
-                                {run.group && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] dark:bg-slate-700">{run.group}</span>}
-                                {chain && (
-                                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${chain.chainLength > 1 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300'}`}>
-                                    {chain.chainLength > 1 ? `P${chain.port} · #${chain.chainIndex + 1}/${chain.chainLength}` : `P${chain.port}`}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="mt-1 text-xs text-slate-500">{led?.name ?? 'Missing LED product'} <span className="rounded bg-slate-200 px-1 dark:bg-slate-700">{led?.voltage ?? '?'}V</span> <span className="rounded bg-slate-200 px-1 dark:bg-slate-700">{led?.type.replace('_', ' ') ?? 'unknown'}</span></p>
-                            </div>
-                            <div className="flex shrink-0 gap-1" onClick={(event) => event.stopPropagation()}>
-                              <button type="button" aria-label={`Move ${run.name} up`} disabled={index === 0} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index - 1)}><ChevronUp size={14} /></button>
-                              <button type="button" aria-label={`Move ${run.name} down`} disabled={index === project.runs.length - 1} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index + 1)}><ChevronDown size={14} /></button>
-                            </div>
-                          </div>
-
-                          <div className="mt-3 flex flex-wrap gap-1.5" onClick={(event) => event.stopPropagation()}>
-                            <button type="button" className={smallButtonClass} onClick={() => openEdit(run)}><Pencil size={12} />Edit</button>
-                            <button type="button" className={smallButtonClass} onClick={() => duplicateRun(project.id, run.id)}><Copy size={12} />Duplicate</button>
-                            <button type="button" className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950" onClick={() => {
-                              if (window.confirm(`Delete run "${run.name}"?`)) deleteRun(project.id, run.id);
-                            }}><Trash2 size={12} />Delete</button>
-                          </div>
-
-                          {load && led && (
-                            <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs tabular-nums sm:grid-cols-4">
-                              <div className="rounded bg-slate-100 p-2 dark:bg-slate-800"><div className="text-[10px] text-slate-500">pixels</div><strong className="text-sm">{load.pixels}</strong></div>
-                              <div className="rounded bg-slate-100 p-2 dark:bg-slate-800"><div className="text-[10px] text-slate-500">channels</div><strong className="text-sm">{load.pixels * led.channelsPerPixel}</strong></div>
-                              <div className="rounded bg-slate-100 p-2 dark:bg-slate-800"><div className="text-[10px] text-slate-500">watts</div><strong className="text-sm">{load.watts.toFixed(1)}</strong></div>
-                              <div className="rounded bg-slate-100 p-2 dark:bg-slate-800"><div className="text-[10px] text-slate-500">amps</div><strong className="text-sm">{load.amps.toFixed(1)}</strong></div>
-                            </div>
-                          )}
-
-                          <RunQuickEdit project={project} run={run} unitSystem={unitSystem} />
-
-                          <div className="mt-3" onClick={(event) => event.stopPropagation()}>
-                            <label htmlFor={`assignment-${run.id}`} className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500">Controller & Port</label>
-                            <select id={`assignment-${run.id}`} className={`${inputClass} text-xs`} value={run.controllerInstanceId && run.controllerPort ? `${run.controllerInstanceId}:${run.controllerPort}` : 'auto'} onChange={(event) => {
-                              if (event.target.value === 'auto') updateRun(project.id, run.id, { controllerInstanceId: undefined, controllerPort: undefined });
-                              else {
-                                const [controllerId, port] = event.target.value.split(':');
-                                updateRun(project.id, run.id, { controllerInstanceId: controllerId, controllerPort: Number(port) });
-                              }
-                            }}>
-                              <option value="auto">Auto-assign{patch ? ` (resolved: ${patch.controllerLabel} P${patch.port})` : project.controllers.length === 0 ? ' — no controllers yet' : ''}</option>
-                              {project.controllers.flatMap((controller) => {
-                                const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
-                                return Array.from({ length: product?.ports ?? 1 }, (_, portIndex) => portIndex + 1).map((port) => (
-                                  <option key={`${controller.id}:${port}`} value={`${controller.id}:${port}`}>{controller.label} — Port {port}</option>
-                                ));
-                              })}
-                            </select>
-                            {project.controllers.length === 0 && (
-                              <button type="button" className="mt-1.5 text-left text-xs font-medium text-amber-600 hover:underline dark:text-amber-300" onClick={() => quickAddController()}>No controllers exist — quick-add the selected library controller</button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
+                {project.runs.map((run, index) => (
+                  <RunCard
+                    key={run.id}
+                    project={project}
+                    run={run}
+                    index={index}
+                    runCount={project.runs.length}
+                    libraries={libraries}
+                    unitSystem={unitSystem}
+                    load={loadByRun.get(run.id)}
+                    patch={patchByRun.get(run.id)}
+                    chain={chainByRunId.get(run.id)}
+                    selected={selectedRunId === run.id}
+                    expanded={Boolean(expandedRuns[run.id])}
+                    dragging={dragIndex === index}
+                    dropBefore={dragOverIndex === index && dragIndex !== null && dragIndex > index}
+                    dropAfter={dragOverIndex === index && dragIndex !== null && dragIndex < index}
+                    onToggleExpanded={() => setExpandedRuns((current) => ({ ...current, [run.id]: !current[run.id] }))}
+                    onSelect={() => setSelectedRunId(run.id)}
+                    onDragStart={(event) => {
+                      setDragIndex(index);
+                      event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setData('text/plain', run.id);
+                    }}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                      setDragOverIndex(index);
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      if (dragIndex !== null && dragIndex !== index) reorderRuns(project.id, dragIndex, index);
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    onQuickAddController={() => quickAddController()}
+                  />
+                ))}
               </div>
             )}
           </div>
         </section>
       </div>
 
-      <RunFormModal open={runModalOpen} onClose={() => setRunModalOpen(false)} project={project} libraries={libraries} unitSystem={unitSystem} run={editingRun} />
       <BulkEditModal open={bulkOpen} onClose={() => setBulkOpen(false)} project={project} libraries={libraries} />
     </div>
   );

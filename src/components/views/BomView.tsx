@@ -1,10 +1,20 @@
 import { ExternalLink, Eye, EyeOff, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import { formatCurrency } from '../../engine/units';
-import type { BomLineOverride, CustomBomLine, Project } from '../../types/models';
+import type { BomLineOverride, BomOptionalCategory, CustomBomLine, Project } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 
 const inputClass = 'rounded border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
+
+const optionalCategories: Array<{ key: BomOptionalCategory; label: string }> = [
+  { key: 'wire', label: 'Wire' },
+  { key: 'fuse', label: 'Fuses' },
+  { key: 'fuse_holder', label: 'Fuse Holders' },
+  { key: 'connector', label: 'Connectors' },
+  { key: 'enclosure', label: 'Enclosures' },
+  { key: 'mounting_clip', label: 'Mounting Clips' },
+  { key: 'other', label: 'Other' },
+];
 
 interface BomViewProps {
   project: Project;
@@ -43,6 +53,16 @@ export function BomView({ project, plan }: BomViewProps) {
   const updateCustomBomLine = useAppStore((state) => state.updateCustomBomLine);
   const deleteCustomBomLine = useAppStore((state) => state.deleteCustomBomLine);
   const summary = plan.bom.summary;
+  const includedCategories = new Set<BomOptionalCategory>(project.bomIncludedCategories ?? []);
+  const persistIncludedCategories = (next: Set<BomOptionalCategory>) => {
+    updateProject(project.id, { bomIncludedCategories: optionalCategories.map(({ key }) => key).filter((key) => next.has(key)) });
+  };
+  const toggleCategory = (key: BomOptionalCategory) => {
+    const next = new Set(includedCategories);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    persistIncludedCategories(next);
+  };
 
   const overrideFor = (lineId: string, sourceId?: string): { key: string; override: BomLineOverride } | undefined => {
     if (project.bomOverrides[lineId]) return { key: lineId, override: project.bomOverrides[lineId] };
@@ -63,6 +83,22 @@ export function BomView({ project, plan }: BomViewProps) {
           <div><h2 className="font-semibold">Bill of Materials</h2><p className="text-xs text-slate-500">{plan.bom.lines.length} lines · hidden lines remain visible but excluded from totals</p></div>
           <button type="button" className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500" onClick={() => addCustomBomLine(project.id)}><Plus size={15} />Add Custom Line</button>
         </header>
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/70">
+          <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Include Optional Materials</span>
+          {optionalCategories.map(({ key, label }) => {
+            const isIncluded = includedCategories.has(key);
+            return (
+              <label key={key} className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${isIncluded ? 'border-sky-300 bg-sky-100 text-sky-800 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-200' : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600'}`}>
+                <input type="checkbox" className="h-3.5 w-3.5 accent-sky-600" checked={isIncluded} onChange={() => toggleCategory(key)} />
+                {label}
+              </label>
+            );
+          })}
+          <div className="ml-auto flex gap-1.5">
+            <button type="button" className="rounded-full border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800" onClick={() => persistIncludedCategories(new Set(optionalCategories.map(({ key }) => key)))}>All</button>
+            <button type="button" className="rounded-full border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800" onClick={() => persistIncludedCategories(new Set())}>None</button>
+          </div>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1450px] text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Category</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Spec</th><th className="px-3 py-2">Quantity</th><th className="px-3 py-2">Unit Price</th><th className="px-3 py-2">Line Total</th><th className="px-3 py-2">Supplier Link</th><th className="px-3 py-2">Notes</th><th className="px-3 py-2">Actions</th></tr></thead>

@@ -223,3 +223,146 @@ describe('validateProjectPlan', () => {
     expect(codes(missingController)).toContain('missing-distro-controller');
   });
 });
+
+describe('controller power and common DC ground validation', () => {
+  function multiPsuProject(topology?: 'none' | 'bridge_psu' | 'busbar_psu') {
+    const base = testProject();
+    const controller = base.controllers[0];
+    return testProject({
+      dcGroundTopology: topology,
+      psus: [
+        { id: 'psu-a', psuProductId: 'psu-100-5', label: 'PSU A' },
+        { id: 'psu-b', psuProductId: 'psu-100-5', label: 'PSU B' },
+      ],
+      runs: [
+        testRun({ id: 'run-a', psuInstanceId: 'psu-a', controllerInstanceId: controller.id, controllerPort: 1 }),
+        testRun({ id: 'run-b', psuInstanceId: 'psu-b', controllerInstanceId: controller.id, controllerPort: 2 }),
+      ],
+    });
+  }
+
+  it('reports missing and conflicting controller power assignments', () => {
+    const base = testProject();
+    const missingPsu = testProject({ controllers: [{ ...base.controllers[0], powerPsuInstanceId: 'missing-psu' }] });
+    const missingDistro = testProject({ controllers: [{ ...base.controllers[0], powerDistroInstanceId: 'missing-distro' }] });
+    const conflicting = testProject({
+      psus: [{ id: 'psu-a', psuProductId: 'psu-100-5', label: 'PSU A' }],
+      distros: [{ id: 'distro-a', distroLibraryId: 'distro-1', label: 'Distro A' }],
+      controllers: [{ ...base.controllers[0], powerPsuInstanceId: 'psu-a', powerDistroInstanceId: 'distro-a' }],
+    });
+    expect(codes(missingPsu)).toContain('missing-controller-power-psu');
+    expect(codes(missingDistro)).toContain('missing-controller-power-distro');
+    expect(codes(conflicting)).toContain('conflicting-controller-power');
+  });
+
+  it('warns when controller power voltage is unsupported', () => {
+    const libraries = testLibraries({
+      controllers: [{ ...testLibraries().controllers[0], outputVoltages: [5] }],
+      powerSupplies: [psuProduct({ id: 'psu-12', voltage: 12 })],
+    });
+    const base = testProject();
+    const project = testProject({
+      psus: [{ id: 'psu-a', psuProductId: 'psu-12', label: '12V PSU' }],
+      controllers: [{ ...base.controllers[0], powerPsuInstanceId: 'psu-a' }],
+    });
+    expect(codes(project, libraries)).toContain('controller-power-voltage-mismatch');
+  });
+
+  it('warns for a multi-supply controller with no common ground and clears when bonded', () => {
+    expect(codes(multiPsuProject())).toContain('missing-common-dc-ground');
+    expect(codes(multiPsuProject('none'))).toContain('missing-common-dc-ground');
+    expect(codes(multiPsuProject('bridge_psu'))).not.toContain('missing-common-dc-ground');
+    expect(codes(multiPsuProject('busbar_psu'))).not.toContain('missing-common-dc-ground');
+  });
+});
+
+describe('data line length validation', () => {
+  function issuesFor(project: ReturnType<typeof testProject>, libraries = testLibraries()) {
+    return calculateProjectPlan(project, libraries).validationIssues;
+  }
+
+  it('does not report a data-line issue below the default 12 ft warning length', () => {
+    const project = testProject({ runs: [testRun({ feedWireLengthMeters: 11 / 3.280839895 })] });
+    const issueCodes = issuesFor(project).map((issue) => issue.code);
+    expect(issueCodes).not.toContain('data-line-length-warning');
+    expect(issueCodes).not.toContain('data-line-length-exceeded');
+  });
+
+  it.each([12, 14])('warns at %i ft when below the default 16 ft maximum', (feet) => {
+    const project = testProject({ runs: [testRun({ feedWireLengthMeters: feet / 3.280839895 })] });
+    const issue = issuesFor(project).find((candidate) => candidate.code === 'data-line-length-warning');
+    expect(issue?.severity).toBe('warning');
+    expect(issue?.runId).toBe('run-1');
+    expect(issue?.message).toContain(`${feet.toFixed(1)} ft`);
+    expect(issuesFor(project).some((candidate) => candidate.code === 'data-line-length-exceeded')).toBe(false);
+  });
+
+  it.each([16, 20])('errors at %i ft because it is at or above the default 16 ft maximum', (feet) => {
+    const project = testProject({ runs: [testRun({ feedWireLengthMeters: feet / 3.280839895 })] });
+    const issue = issuesFor(project).find((candidate) => candidate.code === 'data-line-length-exceeded');
+    expect(issue?.severity).toBe('error');
+    expect(issue?.message).toContain(`${feet.toFixed(1)} ft`);
+    expect(issuesFor(project).some((candidate) => candidate.code === 'data-line-length-warning')).toBe(false);
+  });
+
+  it('uses custom warning and maximum thresholds from project assumptions', () => {
+    const base = testProject();
+    const project = testProject({
+      assumptions: {
+        ...base.assumptions,
+        dataLineWarningLengthMeters: 1,
+        dataLineMaxLengthMeters: 2,
+      },
+      runs: [testRun({ feedWireLengthMeters: 1.5 })],
+    });
+    const issueList = issuesFor(project);
+    expect(issueList.some((issue) => issue.code === 'data-line-length-warning')).toBe(true);
+    expect(issueList.some((issue) => issue.code === 'data-line-length-exceeded')).toBe(false);
+
+    const errorProject = { ...project, runs: [testRun({ feedWireLengthMeters: 2.5 })] };
+    expect(issuesFor(errorProject).some((issue) => issue.code === 'data-line-length-exceeded')).toBe(true);
+  });
+
+  it('uses an explicit data wire length instead of the feed wire length', () => {
+    const shorterDataLead = testProject({
+      runs: [testRun({ feedWireLengthMeters: 20 / 3.280839895, dataWireLengthMeters: 8 / 3.280839895 })],
+    });
+    const shorterCodes = issuesFor(shorterDataLead).map((issue) => issue.code);
+    expect(shorterCodes).not.toContain('data-line-length-warning');
+    expect(shorterCodes).not.toContain('data-line-length-exceeded');
+
+    const longerDataLead = testProject({
+      runs: [testRun({ feedWireLengthMeters: 8 / 3.280839895, dataWireLengthMeters: 12 / 3.280839895 })],
+    });
+    expect(issuesFor(longerDataLead).some((issue) => issue.code === 'data-line-length-warning')).toBe(true);
+  });
+
+  it('skips implicit length checks for daisy-chained secondary runs but validates explicit overrides', () => {
+    const base = testProject();
+    const controllerId = base.controllers[0].id;
+    const chainedProject = testProject({
+      runs: [
+        testRun({ id: 'run-primary', name: 'Primary', controllerInstanceId: controllerId, controllerPort: 1 }),
+        testRun({ id: 'run-secondary', name: 'Secondary', feedWireLengthMeters: 20 / 3.280839895, controllerInstanceId: controllerId, controllerPort: 1 }),
+      ],
+    });
+    const issueList = issuesFor(chainedProject);
+    expect(issueList.some((issue) => issue.code === 'data-line-length-exceeded' && issue.runId === 'run-secondary')).toBe(false);
+    expect(issueList.some((issue) => issue.code === 'data-line-length-exceeded' && issue.runId === 'run-primary')).toBe(false);
+
+    const explicitProject = {
+      ...chainedProject,
+      runs: chainedProject.runs.map((run) => run.id === 'run-secondary' ? { ...run, dataWireLengthMeters: 20 / 3.280839895 } : run),
+    };
+    expect(issuesFor(explicitProject).some((issue) => issue.code === 'data-line-length-exceeded' && issue.runId === 'run-secondary')).toBe(true);
+  });
+
+  it('skips implicit length checks for long-range controller runs but validates explicit overrides', () => {
+    const libraries = testLibraries({ controllers: [{ ...testLibraries().controllers[0], longRange: { maxReceivers: 2, receiverProductIds: ['receiver-1'] } }] });
+    const project = testProject({ runs: [testRun({ feedWireLengthMeters: 20 / 3.280839895 })] });
+    expect(issuesFor(project, libraries).some((issue) => issue.code === 'data-line-length-exceeded')).toBe(false);
+
+    const explicitProject = testProject({ runs: [testRun({ feedWireLengthMeters: 1, dataWireLengthMeters: 20 / 3.280839895 })] });
+    expect(issuesFor(explicitProject, libraries).some((issue) => issue.code === 'data-line-length-exceeded')).toBe(true);
+  });
+});

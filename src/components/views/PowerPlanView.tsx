@@ -2,8 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import type { DistroPlan, ProjectPlan, PsuInstancePlan } from '../../engine';
-import { metersToFeet } from '../../engine/units';
-import type { CalculationAssumptions, InjectionMode, Libraries, MeanWellSeries, Project, UnitSystem } from '../../types/models';
+import { feetToMeters, metersToFeet } from '../../engine/units';
+import type { CalculationAssumptions, DcGroundTopology, InjectionMode, Libraries, MeanWellSeries, Project, UnitSystem } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
@@ -67,6 +67,15 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
       </tr>
     );
   };
+
+  const dataLengthAssumption = (key: 'dataLineWarningLengthMeters' | 'dataLineMaxLengthMeters', label: string, defaultMeters: number, defaultValue: string, explanation: string) => (
+    <tr key={key} className="border-t border-slate-200 dark:border-slate-800">
+      <td className="px-3 py-2 font-medium">{label}</td>
+      <td className="px-3 py-2"><input aria-label={label} type="number" min="0" step="any" className={inputClass} value={project.assumptions[key] !== undefined ? Math.round(length(project.assumptions[key] as number) * 10) / 10 : ''} placeholder={(Math.round(length(defaultMeters) * 10) / 10).toFixed(1)} onChange={(event) => updateAssumptions({ [key]: event.target.value === '' ? undefined : unitSystem === 'imperial' ? feetToMeters(Number(event.target.value)) : Number(event.target.value) } as Partial<CalculationAssumptions>)} /></td>
+      <td className="px-3 py-2 text-slate-500 tabular-nums">{defaultValue}</td>
+      <td className="px-3 py-2 text-xs text-slate-500">{explanation}</td>
+    </tr>
+  );
 
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
@@ -136,6 +145,35 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
 
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-end gap-3">
+          <div className="mr-auto">
+            <h2 className="font-semibold">Common DC Grounding</h2>
+            <p className="text-sm text-slate-500">Bond DC negative terminals when controller data crosses multiple supply domains.</p>
+          </div>
+          <label className="text-xs font-medium text-slate-500">Topology
+            <select aria-label="Common DC ground topology" className={`${inputClass} mt-1 block w-80`} value={plan.commonGround.topology} onChange={(event) => updateProject(project.id, { dcGroundTopology: event.target.value as DcGroundTopology })}>
+              <option value="none">None (isolated supplies)</option>
+              <option value="bridge_psu">Bridge DC - between PSUs</option>
+              <option value="bridge_distro">Bridge DC - between Distros</option>
+              <option value="busbar_psu">Spiderweb Common Ground Bus Bar (from PSUs)</option>
+              <option value="busbar_distro">Spiderweb Common Ground Bus Bar (from Distros)</option>
+            </select>
+          </label>
+        </div>
+        <div className="mt-3 text-sm">
+          {plan.commonGround.required && plan.commonGround.topology === 'none' ? (
+            <p className="rounded bg-amber-100 px-3 py-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Warning: {plan.commonGround.groups.map((group) => group.controllerLabel).join(', ')} spans multiple power supplies without a common DC ground.</p>
+          ) : plan.commonGround.required && (plan.commonGround.insufficientDistros || plan.commonGround.insufficientPsus) ? (
+            <p className="rounded bg-amber-100 px-3 py-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Warning: selected grounding topology does not have at least 2 target devices to bond.</p>
+          ) : plan.commonGround.topology !== 'none' && ((plan.commonGround.participatingPsuIds.length >= 2) || (plan.commonGround.participatingDistroIds.length >= 2)) ? (
+            <p className="rounded bg-emerald-100 px-3 py-2 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Common DC negative bonded across {Math.max(plan.commonGround.participatingPsuIds.length, plan.commonGround.participatingDistroIds.length)} devices.</p>
+          ) : (
+            <p className="rounded bg-slate-100 px-3 py-2 text-slate-600 dark:bg-slate-800 dark:text-slate-300">All current controller data runs share a single supply domain. You may still pre-select a grounding topology.</p>
+          )}
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-end gap-3">
           <h2 className="mr-auto font-semibold">Automatic PSU Grouping — Unassigned Strips</h2>
           <label className="text-xs font-medium text-slate-500">Preferred series
             <select className={`${inputClass} mt-1 block w-36`} value={project.assumptions.preferredPsuSeries ?? 'any'} onChange={(event) => updateAssumptions({ preferredPsuSeries: event.target.value as MeanWellSeries | 'any' })}>
@@ -200,6 +238,8 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                   {numberAssumption('commonInjectionPixels24V', 'Common rule pixels — 24V', '200 px', 'Pixels between injections for 24V common-rule mode.')}
                   {numberAssumption('customInjectionIntervalPixels', 'Custom interval pixels', 'blank', 'Optional custom injection interval in pixels.')}
                   <tr className="border-t border-slate-200 dark:border-slate-800"><td className="px-3 py-2 font-medium">Custom interval length</td><td className="px-3 py-2"><input aria-label="Custom interval length" type="number" step="any" className={inputClass} value={project.assumptions.customInjectionIntervalMeters ? length(project.assumptions.customInjectionIntervalMeters) : ''} onChange={(event) => updateAssumptions({ customInjectionIntervalMeters: Number(event.target.value) ? (unitSystem === 'imperial' ? Number(event.target.value) / 3.280839895 : Number(event.target.value)) : undefined })} /></td><td className="px-3 py-2 text-slate-500">blank</td><td className="px-3 py-2 text-xs text-slate-500">Optional custom injection interval in {lengthUnit}.</td></tr>
+                  {dataLengthAssumption('dataLineWarningLengthMeters', 'Data line warning length', DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576, unitSystem === 'imperial' ? '12 ft' : '3.7 m', 'Warn when a single-ended data lead exceeds this length.')}
+                  {dataLengthAssumption('dataLineMaxLengthMeters', 'Max data line length', DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768, unitSystem === 'imperial' ? '16 ft' : '4.9 m', 'Error when a single-ended data lead exceeds this length without a booster or differential receiver.')}
                 </tbody>
               </table>
             </div>
@@ -324,11 +364,12 @@ function DistroCard({ project, distroPlan, libraries }: { project: Project; dist
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {distroPlan.outputAssignments.map((output) => {
                 const run = project.runs.find((candidate) => candidate.id === output.runId);
+                const controller = project.controllers.find((candidate) => candidate.id === output.controllerId);
                 const overloaded = output.amps > product.outputMaxAmps;
                 return (
                   <tr key={output.output}>
                     <td className="py-1 pr-2 font-medium">Out {output.output}</td>
-                    <td className="py-1 pr-2">{run?.name ?? output.runId} — {output.kind}{output.pixelPosition !== undefined ? ` @ px ${output.pixelPosition}` : ''}</td>
+                    <td className="py-1 pr-2">{output.kind === 'controller' ? `Controller "${controller?.label ?? output.controllerId}" — controller power` : `${run?.name ?? output.runId} — ${output.kind}${output.pixelPosition !== undefined ? ` @ px ${output.pixelPosition}` : ''}`}</td>
                     <td className={`py-1 text-right ${overloaded ? 'font-semibold text-red-500' : ''}`}>{output.amps.toFixed(1)} A</td>
                   </tr>
                 );

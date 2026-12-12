@@ -25,6 +25,32 @@ describe('seed libraries', () => {
     expect(SEED_LED_PRODUCTS.some((led) => led.channelsPerPixel === 4)).toBe(true);
   });
 
+  it('uses the datasheet-verified BGR color order for APA102', () => {
+    expect(SEED_LED_PRODUCTS.find((led) => led.id === 'led-apa102-5v-60-spi-strip')?.colorOrder).toBe('BGR');
+  });
+
+  it('includes the missing comparison-spreadsheet pixel chips with key datasheet specs', () => {
+    const expectations: Record<string, Partial<(typeof SEED_LED_PRODUCTS)[number]>> = {
+      'led-sk6812-rgb-5v-60-strip': { chip: 'SK6812', colorOrder: 'GRB', channelsPerPixel: 3, maxWattsPerUnit: 18 },
+      'led-sk6812-wwa-5v-60-strip': { chip: 'SK6812', colorOrder: 'RGB', channelsPerPixel: 3, maxWattsPerUnit: 18 },
+      'led-ws2813-5v-60-dual-data-strip': { chip: 'WS2813', colorOrder: 'GRB', maxWattsPerUnit: 16.2 },
+      'led-ws2815-rgbw-12v-60-dual-data-strip': { chip: 'WS2815', colorOrder: 'GRBW', channelsPerPixel: 4, voltage: 12 },
+      'led-ws2816-5v-60-16bit-strip': { chip: 'WS2816', maxWattsPerUnit: 15, dataRateKhz: 800 },
+      'led-sk9822-5v-60-spi-strip': { chip: 'SK9822', protocol: 'spi', colorOrder: 'BGR' },
+      'led-hd107s-5v-60-spi-strip': { chip: 'HD107S', protocol: 'spi', colorOrder: 'BGR', maxWattsPerUnit: 16.2 },
+      'led-hd108-5v-60-16bit-spi-strip': { chip: 'HD108', protocol: 'spi', colorOrder: 'RGB' },
+      'led-cs8812-12v-60-dual-data-strip': { chip: 'CS8812', voltage: 12, maxWattsPerUnit: 12.6 },
+      'led-apa106-5v-thruhole-50': { chip: 'APA106', type: 'pixel_string', pixelsPerUnit: 50, maxWattsPerUnit: 15 },
+      'led-pl9823-5v-thruhole-50': { chip: 'PL9823', type: 'pixel_string', pixelsPerUnit: 50, maxWattsPerUnit: 14 },
+    };
+    for (const [id, expected] of Object.entries(expectations)) {
+      const product = SEED_LED_PRODUCTS.find((led) => led.id === id);
+      expect(product, id).toBeDefined();
+      expect(product).toMatchObject(expected);
+    }
+    expect(librariesSchema.safeParse({ ...createSeedLibraries(), leds: SEED_LED_PRODUCTS.filter((led) => expectations[led.id]) }).success).toBe(true);
+  });
+
   it('includes a GS8208 inventory item with a matching wattage preset', () => {
     const product = SEED_LED_PRODUCTS.find((led) => led.id === 'led-gs8208-12v-60-dual-data-strip');
     expect(product).toMatchObject({

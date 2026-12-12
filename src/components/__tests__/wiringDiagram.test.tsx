@@ -160,6 +160,27 @@ describe('WiringDiagramSvg', () => {
     expect((markup.match(/Falcon F16V5/g) ?? [])).toHaveLength(1);
   });
 
+  it('places run power input and DIN on the left edge with DOUT on the right edge', () => {
+    const project = createDirectPsuProject();
+    const firstRunName = project.runs[0].name;
+    const secondRunName = project.runs[1].name;
+    const markup = renderDiagram(project);
+    const start = markup.indexOf(firstRunName);
+    const end = markup.indexOf(secondRunName, start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const section = markup.slice(start, end > start ? end : undefined);
+    const xFor = (label: string) => section.match(new RegExp(`<text x="([0-9.]+)"[^>]*>${label}<\\/text>`))?.[1];
+    const plusX = xFor('\\+');
+    const minusX = xFor('-');
+    const dinX = xFor('DIN');
+    const doutX = xFor('DOUT');
+    expect(plusX).toBeDefined();
+    expect(minusX).toBe(plusX);
+    expect(dinX).toBe(plusX);
+    expect(doutX).toBeDefined();
+    expect(Number(doutX)).toBeGreaterThan(Number(plusX));
+  });
+
   it('uses active units and includes injection markers when present', () => {
     const project = createExampleProject();
     const libraries = createSeedLibraries();
@@ -209,4 +230,83 @@ describe('WiringDiagramSvg', () => {
     expect(markup.indexOf('Direct PSU Run')).toBeLessThan(markup.indexOf('Distro Fed Run'));
   });
 
+});
+
+describe('WiringDiagramSvg controller power and common DC grounding', () => {
+  function createMultiPsuDirectProject(topology: Project['dcGroundTopology']): Project {
+    const base = createExampleProject();
+    const controller = base.controllers[0];
+    const psuA = base.psus[0];
+    const psuB = { ...psuA, id: 'psu-b-test', label: 'PSU B' };
+    const [runA, runB] = base.runs;
+    return {
+      ...base,
+      dcGroundTopology: topology,
+      distros: [],
+      psus: [psuA, psuB],
+      controllers: [{ ...controller, powerPsuInstanceId: psuA.id }],
+      runs: [
+        { ...runA, name: 'PSU A Run', distroInstanceId: undefined, psuInstanceId: psuA.id, controllerInstanceId: controller.id, controllerPort: 1 },
+        { ...runB, name: 'PSU B Run', distroInstanceId: undefined, psuInstanceId: psuB.id, controllerInstanceId: controller.id, controllerPort: 2 },
+      ],
+    };
+  }
+
+  function createMultiDistroProject(topology: Project['dcGroundTopology']): Project {
+    const base = createExampleProject();
+    const controller = base.controllers[0];
+    const psuA = base.psus[0];
+    const psuB = { ...psuA, id: 'psu-b-test', label: 'PSU B' };
+    const distroA = { ...base.distros[0], label: 'Distro 1' };
+    const distroB = { ...base.distros[0], id: 'distro-b-test', label: 'Distro 2', psuInstanceId: psuB.id };
+    const [runA, runB] = base.runs;
+    return {
+      ...base,
+      dcGroundTopology: topology,
+      psus: [psuA, psuB],
+      distros: [distroA, distroB],
+      controllers: [{ ...controller, powerDistroInstanceId: distroA.id }],
+      runs: [
+        { ...runA, name: 'Distro 1 Run', distroInstanceId: distroA.id, psuInstanceId: undefined, controllerInstanceId: controller.id, controllerPort: 1 },
+        { ...runB, name: 'Distro 2 Run', distroInstanceId: distroB.id, psuInstanceId: undefined, controllerInstanceId: controller.id, controllerPort: 2 },
+      ],
+    };
+  }
+
+  it('renders PSU-powered controller input and a bridge_psu common ground', () => {
+    const project = createMultiPsuDirectProject('bridge_psu');
+    const controller = project.controllers[0];
+    const markup = renderDiagram(project);
+    expect(markup).toContain(`data-controller-power="${controller.id}"`);
+    expect(markup).toContain('CTRL PWR');
+    expect(markup).toContain('data-common-ground="bridge_psu"');
+    expect(markup).toContain('COMMON - GND');
+    expect(markup).toContain('>GND</text>');
+  });
+
+  it('renders busbar_psu with a spiderweb ground bus bar', () => {
+    const markup = renderDiagram(createMultiPsuDirectProject('busbar_psu'));
+    expect(markup).toContain('data-common-ground="busbar_psu"');
+    expect(markup).toContain('data-ground-busbar="true"');
+    expect(markup).toContain('GND BUS BAR');
+  });
+
+  it('renders distro-powered controller input and busbar_distro common ground', () => {
+    const project = createMultiDistroProject('busbar_distro');
+    const controller = project.controllers[0];
+    const markup = renderDiagram(project);
+    expect(markup).toContain(`data-controller-power="${controller.id}"`);
+    expect(markup).toContain('CTRL PWR');
+    expect(markup).toContain('data-common-ground="busbar_distro"');
+    expect(markup).toContain('data-ground-busbar="true"');
+    expect(markup).toContain('GND BUS BAR');
+    expect(markup).toContain('COMMON - GND');
+  });
+
+  it('renders bridge_distro common ground bonding', () => {
+    const markup = renderDiagram(createMultiDistroProject('bridge_distro'));
+    expect(markup).toContain('data-common-ground="bridge_distro"');
+    expect(markup).toContain('COMMON - GND');
+    expect(markup).toContain('>GND</text>');
+  });
 });

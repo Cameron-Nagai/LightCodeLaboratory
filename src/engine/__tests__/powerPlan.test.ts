@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_ASSUMPTIONS, WIRE_SPECS } from '../constants';
+import { calculateProjectPlan } from '../index';
 import { calculateRunLoad } from '../load';
 import { calculateDistroPlans, calculateInjectionPoints, calculateMainsSummary, calculatePsuInstancePlans, calculateVoltageDrop, recommendFuse, recommendWireGauge, sizePowerSupplies, type RunPowerPlan } from '../powerPlan';
 import { distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
@@ -415,5 +416,42 @@ describe('calculatePsuInstancePlans', () => {
     const [missing] = calculatePsuInstancePlans([], [], emptyProject, missingLibraries);
     expect(missing.product).toBeUndefined();
     expect(missing.loadPercent).toBe(0);
+  });
+});
+
+describe('controller power and common DC grounding', () => {
+  it('allocates one zero-amp fused distro output to a distro-powered controller', () => {
+    const project = testProject({
+      psus: [{ id: 'psu-a', psuProductId: 'psu-100-5', label: 'PSU A' }],
+      distros: [{ id: 'distro-a', distroLibraryId: 'distro-1', label: 'Distro A', psuInstanceId: 'psu-a' }],
+      controllers: [{ ...testProject().controllers[0], powerDistroInstanceId: 'distro-a' }],
+      runs: [testRun({ distroInstanceId: 'distro-a' })],
+    });
+    const libraries = testLibraries();
+    const plans = calculateDistroPlans([powerStub('run-1', 5, 25)], project, libraries);
+    const plan = plans.find((candidate) => candidate.distro.id === 'distro-a');
+    expect(plan?.poweredControllerIds).toEqual(['controller-instance-1']);
+    expect(plan?.outputAssignments.some((output) => output.kind === 'controller' && output.controllerId === 'controller-instance-1' && output.amps === 0)).toBe(true);
+    expect(plan?.outputCountRequired).toBe((plan?.outputAssignments.filter((output) => output.kind !== 'controller').length ?? 0) + 1);
+  });
+
+  it('detects a controller whose data outputs span multiple PSU domains', () => {
+    const base = testProject();
+    const controller = base.controllers[0];
+    const project = testProject({
+      psus: [
+        { id: 'psu-a', psuProductId: 'psu-100-5', label: 'PSU A' },
+        { id: 'psu-b', psuProductId: 'psu-100-5', label: 'PSU B' },
+      ],
+      runs: [
+        testRun({ id: 'run-a', psuInstanceId: 'psu-a', controllerInstanceId: controller.id, controllerPort: 1 }),
+        testRun({ id: 'run-b', psuInstanceId: 'psu-b', controllerInstanceId: controller.id, controllerPort: 2 }),
+      ],
+    });
+    const plan = calculateProjectPlan(project, testLibraries());
+    expect(plan.commonGround.required).toBe(true);
+    expect(plan.commonGround.groups).toHaveLength(1);
+    expect(plan.commonGround.groups[0].psuSourceIds).toEqual(['instance:psu-a', 'instance:psu-b']);
+    expect(plan.commonGround.participatingPsuIds).toEqual(['instance:psu-a', 'instance:psu-b']);
   });
 });

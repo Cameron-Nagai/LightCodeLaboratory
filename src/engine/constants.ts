@@ -57,6 +57,19 @@ export const PIXEL_WATTAGE_PRESETS: Record<string, PixelWattagePreset> = {
   'apa102-5v-std': { id: 'apa102-5v-std', label: 'APA102 5V SPI RGB', wattsPerPixel: 0.3, milliampsPerPixel: 60, voltage: 5 },
   'seed-pixel-5v': { id: 'seed-pixel-5v', label: '5V Seed / Pebble Pixel', wattsPerPixel: 0.15, milliampsPerPixel: 30, voltage: 5 },
   'seed-pixel-12v': { id: 'seed-pixel-12v', label: '12V Seed / Pebble Pixel', wattsPerPixel: 0.24, milliampsPerPixel: 20, voltage: 12 },
+  'sk6812-5v-rgb': { id: 'sk6812-5v-rgb', label: 'SK6812 5V RGB', wattsPerPixel: 0.3, milliampsPerPixel: 60, voltage: 5 },
+  'ws2813-5v-std': { id: 'ws2813-5v-std', label: 'WS2813 5V Dual-Data RGB', wattsPerPixel: 0.27, milliampsPerPixel: 54, voltage: 5 },
+  'ws2816-5v-std': { id: 'ws2816-5v-std', label: 'WS2816 5V 16-Bit RGB', wattsPerPixel: 0.25, milliampsPerPixel: 50, voltage: 5 },
+  'ws2815-12v-rgbw': { id: 'ws2815-12v-rgbw', label: 'WS2815B 12V RGBW', wattsPerPixel: 0.24, milliampsPerPixel: 20, voltage: 12 },
+  'sk9822-5v-std': { id: 'sk9822-5v-std', label: 'SK9822 5V SPI RGB', wattsPerPixel: 0.3, milliampsPerPixel: 60, voltage: 5 },
+  'hd107s-5v-std': { id: 'hd107s-5v-std', label: 'HD107S 5V High-Speed SPI RGB', wattsPerPixel: 0.27, milliampsPerPixel: 54, voltage: 5 },
+  'cs8812-12v-std': { id: 'cs8812-12v-std', label: 'CS8812 12V Dual-Data RGB', wattsPerPixel: 0.21, milliampsPerPixel: 17.5, voltage: 12 },
+  'lc8808b-12v-std': { id: 'lc8808b-12v-std', label: 'LC8808B 12V Dual-Data RGB', wattsPerPixel: 0.18, milliampsPerPixel: 15, voltage: 12 },
+  'ns8808-12v-std': { id: 'ns8808-12v-std', label: 'NS8808 12V Dual-Data RGB', wattsPerPixel: 0.143, milliampsPerPixel: 11.9, voltage: 12 },
+  'apa102c-5v-std': { id: 'apa102c-5v-std', label: 'APA102C/APA107 5V SPI RGB', wattsPerPixel: 0.33, milliampsPerPixel: 66, voltage: 5 },
+  'ws2851-12v-std': { id: 'ws2851-12v-std', label: 'WS2851 12V RGB', wattsPerPixel: 0.24, milliampsPerPixel: 20, voltage: 12 },
+  'sk6813-hv-12v-std': { id: 'sk6813-hv-12v-std', label: 'SK6813 HV 12V Dual-Data RGB', wattsPerPixel: 0.18, milliampsPerPixel: 15, voltage: 12 },
+  'pl9823-5v-thruhole': { id: 'pl9823-5v-thruhole', label: 'PL9823 5V Thru-Hole RGB', wattsPerPixel: 0.28, milliampsPerPixel: 56, voltage: 5 },
 };
 
 export const DEFAULT_ASSUMPTIONS: CalculationAssumptions = {
@@ -72,6 +85,8 @@ export const DEFAULT_ASSUMPTIONS: CalculationAssumptions = {
   voltageDropLimit5V: 0.5,
   feedDropBudgetRatio: 0.5,
   minFpsWarning: 30,
+  dataLineWarningLengthMeters: 3.6576,
+  dataLineMaxLengthMeters: 4.8768,
   injectionMode: 'auto_voltage_drop',
   commonInjectionPixels5V: 50,
   commonInjectionPixels12V: 100,

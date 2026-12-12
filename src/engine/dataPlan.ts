@@ -33,6 +33,7 @@ export interface PatchEntry {
   pixelCount: number;
   channels: number;
   protocol?: ProtocolType;
+  protocolDetail?: string;
   ipAddress?: string;
   artNet: ArtNetAddress;
 }
@@ -259,6 +260,24 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
       const endUniverse = Math.floor(absoluteEndInclusive / cpu);
       const indexing = controller.artNetIndexingOverride ?? project.assumptions.artNetUniverseIndexing;
 
+      const artNet = toArtNetAddress(startUniverse, indexing);
+      let protocolDetail: string;
+      switch (controller.protocol) {
+        case 'sACN':
+        case 'E1.31':
+          protocolDetail = controller.multicast !== false ? `Multicast U${startUniverse}` : `Unicast ${controller.ipAddress}`;
+          break;
+        case 'Art-Net':
+          protocolDetail = `Net ${artNet.net} / Subnet ${artNet.subnet} / Universe ${artNet.universe}`;
+          break;
+        case 'DDP':
+          protocolDetail = 'Raw pixel stream (no universes)';
+          break;
+        case 'WLED':
+          protocolDetail = 'Native WLED segment';
+          break;
+      }
+
       patchTable.push({
         runId: run.id,
         runName: run.name,
@@ -274,8 +293,9 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
         pixelCount: load.pixels,
         channels,
         protocol: controller.protocol,
+        protocolDetail,
         ipAddress: controller.ipAddress,
-        artNet: toArtNetAddress(startUniverse, indexing),
+        artNet,
       });
 
       portChannelOffset += channels;

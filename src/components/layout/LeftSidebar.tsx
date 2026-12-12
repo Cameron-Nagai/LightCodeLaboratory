@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, ChevronUp, Copy, Cpu, GripVertical, Pencil, Plus, Settings2, Trash2, Wand2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Copy, Cpu, GripVertical, Link2, Pencil, Plus, Settings2, Trash2, Wand2 } from 'lucide-react';
 import type { Libraries, Project, Run } from '../../types/models';
 import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
+import { formatLength } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
 import { BulkEditModal } from '../runs/BulkEditModal';
 import { RunFormModal } from '../runs/RunFormModal';
@@ -38,6 +39,19 @@ export function LeftSidebar({ project, plan, libraries, unitSystem }: LeftSideba
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [quickControllerId, setQuickControllerId] = useState(libraries.controllers[0]?.id ?? '');
+  const [expandedRunIds, setExpandedRunIds] = useState<Record<string, boolean>>({});
+
+  const allRunsExpanded = project.runs.length > 0 && project.runs.every((run) => expandedRunIds[run.id]);
+  const toggleAllRuns = () => {
+    setExpandedRunIds(
+      allRunsExpanded
+        ? {}
+        : Object.fromEntries(project.runs.map((run) => [run.id, true])),
+    );
+  };
+  const toggleRunExpanded = (runId: string) => {
+    setExpandedRunIds((current) => ({ ...current, [runId]: !current[runId] }));
+  };
 
   const loadByRun = useMemo(() => new Map(plan.runLoads.map((load) => [load.runId, load])), [plan.runLoads]);
   const patchByRun = useMemo(() => new Map(plan.dataPlan.patchTable.map((patch) => [patch.runId, patch])), [plan.dataPlan.patchTable]);
@@ -147,12 +161,20 @@ export function LeftSidebar({ project, plan, libraries, unitSystem }: LeftSideba
       <section className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div>
-            <h2 className="text-sm font-semibold">Runs</h2>
-            {project.runs.length > 1 && <p className="text-[10px] text-slate-500">Drag to reorder chain</p>}
+            <h2 className="inline-flex items-center gap-2 text-sm font-semibold">Runs{project.runs.length > 0 && <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">{project.runs.length}</span>}</h2>
+            {project.runs.length > 1 && (
+              <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                <Link2 size={12} className="text-slate-700 dark:text-slate-200" aria-hidden />
+                Drag to reorder daisy-chain order
+              </p>
+            )}
           </div>
           <div className="flex gap-1.5">
             <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500" onClick={openAdd}><Plus size={14} />Add Run</button>
             <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={() => setBulkOpen(true)}>Bulk Edit</button>
+            <button type="button" className="inline-flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={toggleAllRuns}>
+              <ChevronsUpDown size={13} />{allRunsExpanded ? 'Collapse all' : 'Expand all'}
+            </button>
           </div>
         </div>
 
@@ -169,6 +191,17 @@ export function LeftSidebar({ project, plan, libraries, unitSystem }: LeftSideba
             const dragging = dragIndex === index;
             const dropBefore = dragOverIndex === index && dragIndex !== null && dragIndex > index;
             const dropAfter = dragOverIndex === index && dragIndex !== null && dragIndex < index;
+            const expanded = Boolean(expandedRunIds[run.id]);
+            const summaryLength = load && load.lengthMeters > 0 ? formatLength(load.lengthMeters, unitSystem, 1) : undefined;
+            const summaryParts = [
+              led?.name ?? 'Missing LED product',
+              led ? led.type.replace(/_/g, ' ') : undefined,
+              led ? `${led.voltage}V` : undefined,
+              led && led.unitMode === 'per_meter' ? `${led.pixelsPerUnit} px/m` : undefined,
+              summaryLength,
+              load && load.pixels > 0 ? `${load.pixels} px` : undefined,
+              load && load.watts > 0 ? `${load.watts.toFixed(1)} W` : undefined,
+            ].filter(Boolean);
             return (
               <article
                 key={run.id}
@@ -197,62 +230,85 @@ export function LeftSidebar({ project, plan, libraries, unitSystem }: LeftSideba
                 }}
               >
                 <div className="flex gap-2">
-                  <div className="mt-1 shrink-0 cursor-grab text-slate-400 active:cursor-grabbing" title="Drag to reorder (sets daisy-chain order)"><GripVertical size={15} /></div>
+                  <div className="mt-1 shrink-0 cursor-grab text-slate-600 active:cursor-grabbing dark:text-slate-300" title="Drag to reorder (sets daisy-chain order)"><GripVertical size={15} /></div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <h3 className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{run.name}</h3>
-                          {run.group && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] dark:bg-slate-700">{run.group}</span>}
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            aria-label={expanded ? `Collapse details for ${run.name}` : `Expand details for ${run.name}`}
+                            className="flex items-center gap-0.5 rounded text-left focus:outline-none focus:ring-2 focus:ring-sky-500"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              toggleRunExpanded(run.id);
+                            }}
+                          >
+                            {expanded ? <ChevronDown size={15} className="text-slate-700 dark:text-slate-200" /> : <ChevronRight size={15} className="text-slate-700 dark:text-slate-200" />}
+                            <h3 className="truncate text-sm font-bold text-slate-950 dark:text-white">{run.name}</h3>
+                          </button>
+                          {run.group && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-800 dark:bg-slate-700 dark:text-slate-100">{run.group}</span>}
                           {chain && (
-                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${chain.chainLength > 1 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300'}`}>
+                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${chain.chainLength > 1 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' : 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200'}`}>
                               {chain.chainLength > 1 ? `P${chain.port} · #${chain.chainIndex + 1}/${chain.chainLength}` : `P${chain.port}`}
                             </span>
                           )}
                         </div>
-                        <p className="mt-1 truncate text-xs text-slate-500">{led?.name ?? 'Missing LED product'} <span className="rounded bg-slate-200 px-1 dark:bg-slate-700">{led?.voltage ?? '?'}V</span> <span className="rounded bg-slate-200 px-1 dark:bg-slate-700">{led?.type.replace('_', ' ') ?? 'unknown'}</span></p>
+                        <p className="mt-1.5 text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100" title={summaryParts.join(' · ')}>
+                          {summaryParts.map((part, partIndex) => (
+                            <span key={partIndex} className={partIndex === 0 ? 'font-semibold' : ''}>
+                              {partIndex > 0 && <span className="mx-1.5 font-bold text-sky-700 dark:text-sky-300">·</span>}
+                              {part}
+                            </span>
+                          ))}
+                        </p>
                       </div>
                       <div className="flex shrink-0 gap-1" onClick={(event) => event.stopPropagation()}>
-                        <button type="button" aria-label={`Move ${run.name} up`} disabled={index === 0} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index - 1)}><ChevronUp size={14} /></button>
-                        <button type="button" aria-label={`Move ${run.name} down`} disabled={index === project.runs.length - 1} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index + 1)}><ChevronDown size={14} /></button>
+                        <button type="button" aria-label={`Move ${run.name} up`} disabled={index === 0} className="rounded p-1.5 text-slate-700 hover:bg-slate-200 disabled:opacity-35 dark:text-slate-200 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index - 1)}><ChevronUp size={14} /></button>
+                        <button type="button" aria-label={`Move ${run.name} down`} disabled={index === project.runs.length - 1} className="rounded p-1.5 text-slate-700 hover:bg-slate-200 disabled:opacity-35 dark:text-slate-200 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index + 1)}><ChevronDown size={14} /></button>
                       </div>
                     </div>
-                    <div className="mt-3 flex flex-wrap gap-1.5" onClick={(event) => event.stopPropagation()}>
-                      <button type="button" className={smallButtonClass} onClick={() => openEdit(run)}><Pencil size={12} />Edit</button>
-                      <button type="button" className={smallButtonClass} onClick={() => duplicateRun(project.id, run.id)}><Copy size={12} />Duplicate</button>
-                      <button type="button" className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950" onClick={() => {
-                        if (window.confirm(`Delete run "${run.name}"?`)) deleteRun(project.id, run.id);
-                      }}><Trash2 size={12} />Delete</button>
-                    </div>
-                    {load && led && (
-                      <div className="mt-3 grid grid-cols-4 gap-1 text-center text-xs tabular-nums">
-                        <div className="rounded bg-slate-100 p-1.5 dark:bg-slate-800"><div className="text-[10px] text-slate-500">pixels</div><strong>{load.pixels}</strong></div>
-                        <div className="rounded bg-slate-100 p-1.5 dark:bg-slate-800"><div className="text-[10px] text-slate-500">channels</div><strong>{load.pixels * led.channelsPerPixel}</strong></div>
-                        <div className="rounded bg-slate-100 p-1.5 dark:bg-slate-800"><div className="text-[10px] text-slate-500">watts</div><strong>{load.watts.toFixed(1)}</strong></div>
-                        <div className="rounded bg-slate-100 p-1.5 dark:bg-slate-800"><div className="text-[10px] text-slate-500">amps</div><strong>{load.amps.toFixed(1)}</strong></div>
-                      </div>
+                    {expanded && (
+                      <>
+                        <div className="mt-3 flex flex-wrap gap-1.5" onClick={(event) => event.stopPropagation()}>
+                          <button type="button" className={smallButtonClass} onClick={() => openEdit(run)}><Pencil size={12} />Edit</button>
+                          <button type="button" className={smallButtonClass} onClick={() => duplicateRun(project.id, run.id)}><Copy size={12} />Duplicate</button>
+                          <button type="button" className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950" onClick={() => {
+                            if (window.confirm(`Delete run "${run.name}"?`)) deleteRun(project.id, run.id);
+                          }}><Trash2 size={12} />Delete</button>
+                        </div>
+                        {load && led && (
+                          <div className="mt-3 grid grid-cols-4 gap-1 text-center text-xs tabular-nums">
+                            <div className="rounded bg-slate-100 p-1.5 dark:bg-slate-800"><div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">pixels</div><strong className="text-slate-950 dark:text-white">{load.pixels}</strong></div>
+                            <div className="rounded bg-slate-100 p-1.5 dark:bg-slate-800"><div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">channels</div><strong className="text-slate-950 dark:text-white">{load.pixels * led.channelsPerPixel}</strong></div>
+                            <div className="rounded bg-slate-100 p-1.5 dark:bg-slate-800"><div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">watts</div><strong className="text-slate-950 dark:text-white">{load.watts.toFixed(1)}</strong></div>
+                            <div className="rounded bg-slate-100 p-1.5 dark:bg-slate-800"><div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">amps</div><strong className="text-slate-950 dark:text-white">{load.amps.toFixed(1)}</strong></div>
+                          </div>
+                        )}
+                        <div className="mt-3" onClick={(event) => event.stopPropagation()}>
+                          <label htmlFor={`assignment-${run.id}`} className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Controller & Port</label>
+                          <select id={`assignment-${run.id}`} className={`${inputClass} text-xs`} value={run.controllerInstanceId && run.controllerPort ? `${run.controllerInstanceId}:${run.controllerPort}` : 'auto'} onChange={(event) => {
+                            if (event.target.value === 'auto') updateRun(project.id, run.id, { controllerInstanceId: undefined, controllerPort: undefined });
+                            else {
+                              const [controllerId, port] = event.target.value.split(':');
+                              updateRun(project.id, run.id, { controllerInstanceId: controllerId, controllerPort: Number(port) });
+                            }
+                          }}>
+                            <option value="auto">Auto-assign{patch ? ` (resolved: ${patch.controllerLabel} P${patch.port})` : project.controllers.length === 0 ? ' — no controllers yet' : ''}</option>
+                            {project.controllers.flatMap((controller) => {
+                              const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
+                              return Array.from({ length: product?.ports ?? 1 }, (_, portIndex) => portIndex + 1).map((port) => (
+                                <option key={`${controller.id}:${port}`} value={`${controller.id}:${port}`}>{controller.label} — Port {port}</option>
+                              ));
+                            })}
+                          </select>
+                          {project.controllers.length === 0 && (
+                            <button type="button" className="mt-1.5 text-left text-xs font-medium text-amber-600 hover:underline dark:text-amber-300" onClick={() => quickAddController()}>No controllers exist — quick-add the selected library controller</button>
+                          )}
+                        </div>
+                      </>
                     )}
-                    <div className="mt-3" onClick={(event) => event.stopPropagation()}>
-                      <label htmlFor={`assignment-${run.id}`} className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500">Controller & Port</label>
-                      <select id={`assignment-${run.id}`} className={`${inputClass} text-xs`} value={run.controllerInstanceId && run.controllerPort ? `${run.controllerInstanceId}:${run.controllerPort}` : 'auto'} onChange={(event) => {
-                        if (event.target.value === 'auto') updateRun(project.id, run.id, { controllerInstanceId: undefined, controllerPort: undefined });
-                        else {
-                          const [controllerId, port] = event.target.value.split(':');
-                          updateRun(project.id, run.id, { controllerInstanceId: controllerId, controllerPort: Number(port) });
-                        }
-                      }}>
-                        <option value="auto">Auto-assign{patch ? ` (resolved: ${patch.controllerLabel} P${patch.port})` : project.controllers.length === 0 ? ' — no controllers yet' : ''}</option>
-                        {project.controllers.flatMap((controller) => {
-                          const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
-                          return Array.from({ length: product?.ports ?? 1 }, (_, portIndex) => portIndex + 1).map((port) => (
-                            <option key={`${controller.id}:${port}`} value={`${controller.id}:${port}`}>{controller.label} — Port {port}</option>
-                          ));
-                        })}
-                      </select>
-                      {project.controllers.length === 0 && (
-                        <button type="button" className="mt-1.5 text-left text-xs font-medium text-amber-600 hover:underline dark:text-amber-300" onClick={() => quickAddController()}>No controllers exist — quick-add the selected library controller</button>
-                      )}
-                    </div>
                   </div>
                 </div>
               </article>

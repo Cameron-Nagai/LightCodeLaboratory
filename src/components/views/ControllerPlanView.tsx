@@ -169,10 +169,32 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                 <div className="grid flex-1 gap-3 sm:grid-cols-2">
                   <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1 w-full`} value={instance.label} onChange={(event) => updateProjectController(project.id, instance.id, { label: event.target.value })} /></label>
                   <label className="text-xs font-medium text-slate-500">Library model<select className={`${inputClass} mt-1 w-full`} value={instance.controllerLibraryId} onChange={(event) => updateProjectController(project.id, instance.id, { controllerLibraryId: event.target.value })}>{libraries.controllers.map((controller) => <option key={controller.id} value={controller.id}>{controller.name}</option>)}</select></label>
-                  <label className="text-xs font-medium text-slate-500">Protocol<select className={`${inputClass} mt-1 w-full`} value={instance.protocol} onChange={(event) => updateProjectController(project.id, instance.id, { protocol: event.target.value as ProtocolType })}>{['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED'].map((protocol) => <option key={protocol}>{protocol}</option>)}</select></label>
+                  <label className="text-xs font-medium text-slate-500">Protocol<select className={`${inputClass} mt-1 w-full`} value={instance.protocol} onChange={(event) => updateProjectController(project.id, instance.id, { protocol: event.target.value as ProtocolType })}>{(product?.protocolsSupported ?? []).map((protocol) => <option key={protocol}>{protocol}</option>)}</select></label>
                   <label className="text-xs font-medium text-slate-500">IP address<input className={`${inputClass} mt-1 w-full font-mono`} value={instance.ipAddress} onChange={(event) => updateProjectController(project.id, instance.id, { ipAddress: event.target.value })} /></label>
                   <label className="text-xs font-medium text-slate-500">Start universe<input type="number" min="0" className={`${inputClass} mt-1 w-full`} value={instance.startUniverse} onChange={(event) => updateProjectController(project.id, instance.id, { startUniverse: Math.max(0, Math.round(Number(event.target.value))) })} /></label>
                   <label className="text-xs font-medium text-slate-500">Art-Net indexing<select className={`${inputClass} mt-1 w-full`} value={instance.artNetIndexingOverride ?? 'inherit'} onChange={(event) => updateProjectController(project.id, instance.id, { artNetIndexingOverride: event.target.value === 'inherit' ? undefined : event.target.value as ArtNetIndexing })}><option value="inherit">Inherit project default</option><option value="zero_based">0-based</option><option value="one_based">1-based</option></select></label>
+                  <label className="text-xs font-medium text-slate-500">Powered by
+                    <select aria-label={`Power source for ${instance.label}`} className={`${inputClass} mt-1 w-full`} value={instance.powerPsuInstanceId ? `psu:${instance.powerPsuInstanceId}` : instance.powerDistroInstanceId ? `distro:${instance.powerDistroInstanceId}` : ''} onChange={(event) => {
+                      const value = event.target.value;
+                      if (value.startsWith('psu:')) updateProjectController(project.id, instance.id, { powerPsuInstanceId: value.slice(4), powerDistroInstanceId: undefined });
+                      else if (value.startsWith('distro:')) updateProjectController(project.id, instance.id, { powerDistroInstanceId: value.slice(7), powerPsuInstanceId: undefined });
+                      else updateProjectController(project.id, instance.id, { powerPsuInstanceId: undefined, powerDistroInstanceId: undefined });
+                    }}>
+                      <option value="">Separate / unassigned</option>
+                      <optgroup label="Power supplies in this project">
+                        {project.psus.map((psu) => {
+                          const psuProduct = libraries.powerSupplies.find((candidate) => candidate.id === psu.psuProductId);
+                          return <option key={psu.id} value={`psu:${psu.id}`}>{psu.label}{psuProduct ? ` — ${psuProduct.modelNumber} ${psuProduct.voltage}V` : ''}</option>;
+                        })}
+                      </optgroup>
+                      <optgroup label="Power distribution boards">
+                        {project.distros.map((distro) => {
+                          const distroProduct = libraries.distros.find((candidate) => candidate.id === distro.distroLibraryId);
+                          return <option key={distro.id} value={`distro:${distro.id}`}>{distro.label}{distroProduct ? ` — ${distroProduct.name}` : ''} (uses 1 fused output)</option>;
+                        })}
+                      </optgroup>
+                    </select>
+                  </label>
                 </div>
                 <button type="button" aria-label={`Delete ${instance.label}`} className="rounded p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950" onClick={() => {
                   if (window.confirm(`Delete controller "${instance.label}"?`)) deleteProjectController(project.id, instance.id);

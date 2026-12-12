@@ -5,6 +5,7 @@ import { calculateRunLoad, resolveEffectiveLedProduct } from '../../engine/load'
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { FeedPosition, InjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
+import { LedProductPicker } from './LedProductPicker';
 
 interface RunFormModalProps {
   open: boolean;
@@ -119,13 +120,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
 
             <div className="md:col-span-2">
               <Field label="LED product" htmlFor="run-led-product">
-                <select id="run-led-product" className={inputClass} value={draft.ledProductId} onChange={(event) => set('ledProductId', event.target.value)}>
-                  {libraries.leds.map((product) => (
-                    <option key={product.id} value={product.id}>
-                      {product.name} — {product.voltage}V {product.chip}{product.verified ? '' : ' (verify datasheet)'}
-                    </option>
-                  ))}
-                </select>
+                <LedProductPicker id="run-led-product" ariaLabel="LED product" leds={libraries.leds} value={draft.ledProductId} onChange={(ledProductId) => set('ledProductId', ledProductId)} />
               </Field>
             </div>
 
@@ -227,6 +222,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
               </select>
             </Field>
             <Field label={`Feed wire length (${unitLabel})`} htmlFor="feed-wire-length"><input id="feed-wire-length" type="number" min="0" step="any" className={inputClass} value={lengthToInput(draft.feedWireLengthMeters, unitSystem)} onChange={(event) => set('feedWireLengthMeters', lengthFromInput(Number(event.target.value), unitSystem))} /></Field>
+            <Field label={`Data wire length (${unitLabel})`} htmlFor="data-wire-length"><input id="data-wire-length" type="number" min="0" step="any" className={inputClass} value={draft.dataWireLengthMeters === undefined ? '' : lengthToInput(draft.dataWireLengthMeters, unitSystem)} placeholder="Same as feed" onChange={(event) => set('dataWireLengthMeters', event.target.value === '' ? undefined : lengthFromInput(Number(event.target.value), unitSystem))} /></Field>
             <Field label="Manual wire gauge override (blank = Auto)" htmlFor="wire-gauge"><input id="wire-gauge" type="number" min="8" max="22" step="2" className={inputClass} value={draft.feedWireGaugeAwg ?? ''} onChange={(event) => set('feedWireGaugeAwg', Number(event.target.value) || undefined)} placeholder="Auto" /></Field>
 
             <Field label="Injection mode" htmlFor="injection-mode">

@@ -3,7 +3,8 @@ import autoTable from 'jspdf-autotable';
 import 'svg2pdf.js';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ProjectPlan } from '../engine';
-import { formatCurrency, formatLength } from '../engine/units';
+import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
+import { formatCurrency, formatLength, metersToFeet } from '../engine/units';
 import type { Libraries, Project, UnitSystem } from '../types/models';
 import { WiringDiagramSvg } from '../components/diagram/WiringDiagramSvg';
 
@@ -245,6 +246,7 @@ function addAssumptionsTable(doc: jsPDF, project: Project, startY: number): void
       ['Voltage-drop limit 12/24V', `${assumptions.voltageDropLimitPercent}%`],
       ['Voltage-drop limit 5V', `${assumptions.voltageDropLimit5V}V`],
       ['Injection mode', assumptions.injectionMode],
+      ['Data line warning / max', `${metersToFeet(assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576).toFixed(1)} ft / ${metersToFeet(assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768).toFixed(1)} ft`],
     ],
     theme: 'plain',
     styles: { fontSize: 7.5, cellPadding: 2 },

@@ -73,4 +73,44 @@ describe('PowerPlanView distro section', () => {
     expect(markup).toContain('No distribution boards yet');
     expect(markup).toContain('Add distro');
   });
+
+  it('labels distro outputs used for controller power', () => {
+    const example = createExampleProject();
+    const controller = example.controllers[0];
+    const distro = example.distros[0];
+    const project = { ...example, controllers: [{ ...controller, powerDistroInstanceId: distro.id }] };
+    const markup = renderPowerPlan(project);
+    expect(markup).toContain('controller power');
+    expect(markup).toContain(controller.label);
+  });
+});
+
+describe('PowerPlanView common DC grounding', () => {
+  it('renders the topology selector and neutral single-supply status', () => {
+    const markup = renderPowerPlan(createExampleProject());
+    expect(markup).toContain('Common DC Grounding');
+    expect(markup).toContain('aria-label="Common DC ground topology"');
+    expect(markup).toContain('None (isolated supplies)');
+    expect(markup).toContain('Spiderweb Common Ground Bus Bar (from Distros)');
+    expect(markup).toContain('share a single supply domain');
+  });
+
+  it('shows a warning when a controller spans multiple supplies without grounding', () => {
+    const example = createExampleProject();
+    const controller = example.controllers[0];
+    const psuA = example.psus[0];
+    const psuB = { ...psuA, id: 'psu-b-test', label: 'PSU B' };
+    const [runA, runB] = example.runs;
+    const project: Project = {
+      ...example,
+      distros: [],
+      psus: [psuA, psuB],
+      runs: [
+        { ...runA, distroInstanceId: undefined, psuInstanceId: psuA.id, controllerInstanceId: controller.id, controllerPort: 1 },
+        { ...runB, distroInstanceId: undefined, psuInstanceId: psuB.id, controllerInstanceId: controller.id, controllerPort: 2 },
+      ],
+    };
+    const markup = renderPowerPlan(project);
+    expect(markup).toContain('spans multiple power supplies without a common DC ground');
+  });
 });

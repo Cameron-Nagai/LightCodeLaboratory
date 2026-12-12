@@ -1,4 +1,5 @@
-import type { CalculationAssumptions, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectDistro, ProjectPsu, Run, Voltage } from '../types/models';
+import type { CalculationAssumptions, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectDistro, ProjectPsu, Run, Voltage } from '../types/models';
+import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
 
@@ -60,9 +61,10 @@ export interface PsuGroupPlan {
 
 export interface DistroOutputAssignment {
   output: number;
-  runId: string;
+  runId?: string;
+  controllerId?: string;
   feedIndex: number;
-  kind: 'primary' | 'injection';
+  kind: 'primary' | 'injection' | 'controller';
   amps: number;
   pixelPosition?: number;
 }
@@ -76,6 +78,7 @@ export interface DistroPlan {
   totalWatts: number;
   totalAmps: number;
   outputAssignments: DistroOutputAssignment[];
+  poweredControllerIds: string[];
   outputCountRequired: number;
   maxEstimatedOutputAmps: number;
   inputLimitAmps: number;
@@ -96,6 +99,7 @@ export interface PsuInstancePlan {
   /** Runs wired directly to this supply (distro-fed runs are never counted here). */
   directRunIds: string[];
   fedDistroIds: string[];
+  poweredControllerIds: string[];
   directWatts: number;
   distroWatts: number;
   totalWatts: number;
@@ -352,6 +356,19 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
       }
     }
 
+    const poweredControllerIds = project.controllers
+      .filter((controller) => controller.powerDistroInstanceId === distro.id)
+      .map((controller) => controller.id);
+    for (const controllerId of poweredControllerIds) {
+      outputAssignments.push({
+        output: outputAssignments.length + 1,
+        controllerId,
+        feedIndex: 0,
+        kind: 'controller',
+        amps: 0,
+      });
+    }
+
     const inputLimitAmps = product ? Math.min(product.continuousAmps, product.inputCount * product.inputMaxAmps) : 0;
     const inputLoadPercent = inputLimitAmps > 0 ? (totalAmps / inputLimitAmps) * 100 : 0;
     const maxEstimatedOutputAmps = outputAssignments.reduce((max, output) => Math.max(max, output.amps), 0);
@@ -366,6 +383,7 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
       totalWatts,
       totalAmps,
       outputAssignments,
+      poweredControllerIds,
       outputCountRequired: outputAssignments.length,
       maxEstimatedOutputAmps,
       inputLimitAmps,
@@ -407,6 +425,9 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
       return plan ? [plan] : [];
     });
 
+    const poweredControllerIds = project.controllers
+      .filter((controller) => controller.powerPsuInstanceId === psu.id && !(controller.powerDistroInstanceId && distroIds.has(controller.powerDistroInstanceId)))
+      .map((controller) => controller.id);
     const directWatts = directPlans.reduce((sum, plan) => sum + plan.watts, 0);
     const distroWatts = fedDistroPlans.reduce((sum, plan) => sum + plan.totalWatts, 0);
     const totalWatts = directWatts + distroWatts;
@@ -427,6 +448,7 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
       product,
       directRunIds: directPlans.map((plan) => plan.runId),
       fedDistroIds: fedDistros.map((distro) => distro.id),
+      poweredControllerIds,
       directWatts,
       distroWatts,
       totalWatts,
@@ -500,6 +522,113 @@ export function sizePowerSupplies(runPowerPlans: RunPowerPlan[], libraries: Libr
       reason: mixedVoltage ? 'Manual PSU group contains mixed voltages' : best ? undefined : 'No matching power supply in library',
     };
   });
+}
+
+
+export interface CommonGroundGroup {
+  controllerId: string;
+  controllerLabel: string;
+  psuSourceIds: string[];
+  distroIds: string[];
+}
+
+export interface CommonGroundPlan {
+  topology: DcGroundTopology;
+  required: boolean;
+  groups: CommonGroundGroup[];
+  participatingPsuIds: string[];
+  participatingDistroIds: string[];
+  insufficientDistros: boolean;
+  insufficientPsus: boolean;
+}
+
+interface PowerPlanForGrounding {
+  psuGroups: PsuGroupPlan[];
+  distroPlans: DistroPlan[];
+  psuInstancePlans: PsuInstancePlan[];
+}
+
+/** Analyzes whether any controller's data outputs span multiple DC supply domains. */
+export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlanForGrounding, dataPlan: DataPlan): CommonGroundPlan {
+  const distroById = new Map(project.distros.map((distro) => [distro.id, distro]));
+  const psuIds = new Set(project.psus.map((psu) => psu.id));
+  const projectControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
+  const patchLabelByController = new Map(dataPlan.patchTable.flatMap((patch) => patch.controllerId && patch.controllerLabel ? [[patch.controllerId, patch.controllerLabel]] : []));
+
+  const resolveDistroSource = (distro: ProjectDistro): { sourceId?: string; distroId: string } => {
+    if (distro.psuInstanceId && psuIds.has(distro.psuInstanceId)) return { sourceId: `instance:${distro.psuInstanceId}`, distroId: distro.id };
+    return { sourceId: `distro:${distro.id}`, distroId: distro.id };
+  };
+  const resolveRunSource = (runId: string): { sourceId?: string; distroId?: string } => {
+    const run = project.runs.find((candidate) => candidate.id === runId);
+    if (!run) return {};
+    const distro = run.distroInstanceId ? distroById.get(run.distroInstanceId) : undefined;
+    if (distro) return resolveDistroSource(distro);
+    if (run.psuInstanceId && psuIds.has(run.psuInstanceId)) return { sourceId: `instance:${run.psuInstanceId}` };
+    const group = powerPlan.psuGroups.find((candidate) => candidate.runIds.includes(runId));
+    return { sourceId: group?.groupId };
+  };
+
+  const controllerIds = new Set<string>([
+    ...project.controllers.map((controller) => controller.id),
+    ...dataPlan.portUsage.map((usage) => usage.controllerId),
+  ]);
+  const groups: CommonGroundGroup[] = [];
+  for (const controllerId of controllerIds) {
+    const sourceIds = new Set<string>();
+    const distroIds = new Set<string>();
+    for (const usage of dataPlan.portUsage.filter((candidate) => candidate.controllerId === controllerId)) {
+      for (const runId of usage.runIds) {
+        const resolved = resolveRunSource(runId);
+        if (resolved.sourceId) sourceIds.add(resolved.sourceId);
+        if (resolved.distroId) distroIds.add(resolved.distroId);
+      }
+    }
+    const controller = projectControllerById.get(controllerId);
+    if (controller?.powerPsuInstanceId && psuIds.has(controller.powerPsuInstanceId)) {
+      sourceIds.add(`instance:${controller.powerPsuInstanceId}`);
+    }
+    if (controller?.powerDistroInstanceId) {
+      const distro = distroById.get(controller.powerDistroInstanceId);
+      if (distro) {
+        const resolved = resolveDistroSource(distro);
+        if (resolved.sourceId) sourceIds.add(resolved.sourceId);
+        distroIds.add(distro.id);
+      }
+    }
+    if (sourceIds.size >= 2) {
+      groups.push({
+        controllerId,
+        controllerLabel: controller?.label ?? patchLabelByController.get(controllerId) ?? controllerId,
+        psuSourceIds: [...sourceIds].sort(),
+        distroIds: [...distroIds].sort(),
+      });
+    }
+  }
+
+  const topology = project.dcGroundTopology ?? 'none';
+  const availablePsuIds = [
+    ...powerPlan.psuGroups.map((group) => group.groupId),
+    ...powerPlan.psuInstancePlans.map((instance) => `instance:${instance.psu.id}`),
+    ...powerPlan.distroPlans.filter((distro) => !distro.distro.psuInstanceId && distro.powerSupply).map((distro) => `distro:${distro.distro.id}`),
+  ];
+  const allDistroIds = powerPlan.distroPlans.map((distro) => distro.distro.id);
+  const required = groups.length > 0;
+  const participatingPsuIds = required
+    ? [...new Set(groups.flatMap((group) => group.psuSourceIds))].sort()
+    : topology === 'bridge_psu' || topology === 'busbar_psu' ? [...new Set(availablePsuIds)].sort() : [];
+  const participatingDistroIds = required
+    ? [...new Set(groups.flatMap((group) => group.distroIds))].sort()
+    : topology === 'bridge_distro' || topology === 'busbar_distro' ? allDistroIds : [];
+  return {
+    topology,
+    required,
+    groups,
+    participatingPsuIds,
+    participatingDistroIds,
+    insufficientDistros: (topology === 'bridge_distro' || topology === 'busbar_distro') && participatingDistroIds.length < 2,
+    insufficientPsus: (topology === 'bridge_psu' || topology === 'busbar_psu') && participatingPsuIds.length < 2,
+  };
 }
 
 /** Converts DC load to AC input using psuEfficiency, then applies the configured breaker continuous-load factor. */

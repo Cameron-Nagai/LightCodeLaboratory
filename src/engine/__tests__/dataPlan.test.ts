@@ -35,6 +35,22 @@ describe('calculatePortFps', () => {
 });
 
 describe('calculateDataPlan', () => {
+  it.each([
+    { protocol: 'sACN', multicast: undefined, detail: 'Multicast U5' },
+    { protocol: 'sACN', multicast: true, detail: 'Multicast U5' },
+    { protocol: 'sACN', multicast: false, detail: 'Unicast 192.168.1.50' },
+    { protocol: 'E1.31', multicast: true, detail: 'Multicast U5' },
+    { protocol: 'E1.31', multicast: false, detail: 'Unicast 192.168.1.50' },
+    { protocol: 'Art-Net', multicast: undefined, detail: 'Net 0 / Subnet 0 / Universe 5' },
+    { protocol: 'DDP', multicast: undefined, detail: 'Raw pixel stream (no universes)' },
+    { protocol: 'WLED', multicast: undefined, detail: 'Native WLED segment' },
+  ] as const)('describes $protocol transport (multicast=$multicast)', ({ protocol, multicast, detail }) => {
+    const controller = { ...testProject().controllers[0], protocol, multicast, startUniverse: 5, ipAddress: '192.168.1.50' };
+    const plan = planFor(undefined, { controllers: [controller] });
+    expect(plan.patchTable[0].protocolDetail).toBe(detail);
+    expect(plan.patchTable[0].artNet).toMatchObject({ net: 0, subnet: 0, universe: 5 });
+  });
+
   it('patches 171 RGB pixels across a 512-channel universe boundary', () => {
     const plan = planFor();
     expect(plan.patchTable[0]).toMatchObject({ startUniverse: 0, startChannel: 1, endUniverse: 1, endChannel: 1, channels: 513 });

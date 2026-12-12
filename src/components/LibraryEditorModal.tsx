@@ -284,11 +284,11 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
                   <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
                     <h4 className="col-span-full text-sm font-semibold text-slate-200">LED electrical and physical specifications</h4>
                     <SelectInput label="Type" value={draft.type} options={['strip', 'pixel_string', 'bullet_node', 'fixture', 'matrix_panel'] as const} onChange={(value) => update('type', value)} />
-                    <SelectInput label="Chip" value={draft.chip} options={['WS2811', 'WS2812B', 'SK6812', 'WS2815', 'APA102', 'TM1814', 'UCS2904', 'GS8208', 'custom'] as const} onChange={(value) => update('chip', value)} />
+                    <SelectInput label="Chip" value={draft.chip} options={['WS2811', 'WS2812B', 'SK6812', 'WS2815', 'APA102', 'TM1814', 'UCS2904', 'GS8208', 'APA102C', 'APA104', 'APA105', 'APA106', 'APA107', 'APA109', 'CS8812', 'HD107S', 'HD108', 'LC2823', 'LC8808B', 'LC8823', 'NS107S', 'NS108', 'NS108E', 'NS8808', 'PL9823', 'SK6813', 'SK6818', 'SK6822', 'SK9822', 'SK9826', 'WS2813', 'WS2816', 'WS2851', 'custom'] as const} onChange={(value) => update('chip', value)} />
                     <SelectInput label="Voltage" value={draft.voltage} options={[5, 12, 24, 48] as const} onChange={(value) => update('voltage', value)} />
                     <SelectInput label="Protocol" value={draft.protocol} options={['single_wire', 'spi'] as const} onChange={(value) => update('protocol', value)} />
                     <NumberInput label="Data rate (kHz)" value={draft.dataRateKhz} onChange={(value) => update('dataRateKhz', value)} />
-                    <SelectInput label="Color order" value={draft.colorOrder} options={['RGB', 'GRB', 'BRG', 'RGBW', 'GRBW', 'WRGB'] as const} onChange={(value) => update('colorOrder', value)} />
+                    <SelectInput label="Color order" value={draft.colorOrder} options={['RGB', 'GRB', 'BRG', 'BGR', 'RGBW', 'GRBW', 'WRGB', 'BGRW'] as const} onChange={(value) => update('colorOrder', value)} />
                     <SelectInput label="Channels/pixel" value={draft.channelsPerPixel} options={[3, 4] as const} onChange={(value) => update('channelsPerPixel', value)} />
                     <SelectInput label="Unit mode" value={draft.unitMode} options={['per_meter', 'per_unit'] as const} onChange={(value) => update('unitMode', value)} />
                     <NumberInput label={draft.unitMode === 'per_meter' ? 'Pixel density (pixels/m)' : 'Pixels per unit'} value={draft.pixelsPerUnit} onChange={(value) => update('pixelsPerUnit', value)} />

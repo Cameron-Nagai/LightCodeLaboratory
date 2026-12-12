@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import type { FeedPosition, Libraries, Project, Run, WattageMode } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
+import { LedProductPicker } from './LedProductPicker';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -127,9 +128,7 @@ export function BulkEditModal({ open, onClose, project, libraries }: BulkEditMod
             <label className="flex items-center gap-3 rounded border border-slate-200 p-3 dark:border-slate-800">
               <input type="checkbox" checked={ledEnabled} onChange={(event) => setLedEnabled(event.target.checked)} />
               <span className="w-40 text-sm">LED product</span>
-              <select aria-label="Bulk LED product" className={inputClass} value={ledProductId} disabled={!ledEnabled} onChange={(event) => setLedProductId(event.target.value)}>
-                {libraries.leds.map((led) => <option key={led.id} value={led.id}>{led.name}</option>)}
-              </select>
+              <span className="min-w-0 flex-1"><LedProductPicker ariaLabel="Bulk LED product" leds={libraries.leds} value={ledProductId} disabled={!ledEnabled} onChange={setLedProductId} /></span>
             </label>
 
             <div className="rounded border border-slate-200 p-3 dark:border-slate-800">

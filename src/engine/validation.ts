@@ -1,7 +1,8 @@
-import type { Libraries, Project, ValidationIssue } from '../types/models';
-import { PIXEL_WATTAGE_PRESETS } from './constants';
+import type { Libraries, Project, ValidationIssue, Voltage } from '../types/models';
+import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
+import { metersToFeet } from './units';
 
 function issue(severity: ValidationIssue['severity'], code: string, message: string, suggestedFix?: string, ids: Partial<Pick<ValidationIssue, 'runId' | 'controllerId' | 'psuId' | 'distroId' | 'port'>> = {}): ValidationIssue {
   return { severity, code, message, suggestedFix, ...ids };
@@ -16,6 +17,12 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   const projectPsuIds = new Set(project.psus.map((psu) => psu.id));
   const loadByRun = new Map(plan.runLoads.map((load) => [load.runId, load]));
   const powerByRun = new Map(plan.powerPlan.runPowerPlans.map((power) => [power.runId, power]));
+  const patchByRun = new Map(plan.dataPlan.patchTable.map((patch) => [patch.runId, patch]));
+  const chainedSecondaryRunIds = new Set(plan.dataPlan.portUsage.flatMap((usage) => usage.runIds.slice(1)));
+  const effectiveControllerById = new Map(plan.effectiveProject.controllers.map((controller) => [controller.id, controller]));
+  const dataWarnMeters = project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576;
+  const dataMaxMeters = project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768;
+  const DATA_LENGTH_EPS = 1e-4;
 
   for (const run of project.runs) {
     const baseLed = ledById.get(run.ledProductId);
@@ -68,9 +75,32 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         issues.push(issue('error', 'feed-drop-exceeds-budget', `Run "${run.name}" feed-wire drop alone exceeds the total voltage-drop budget.`, 'Shorten the feed wire or use a larger conductor before evaluating injection.', { runId: run.id }));
       }
     }
+
+    const patch = patchByRun.get(run.id);
+    const controller = patch?.controllerId ? effectiveControllerById.get(patch.controllerId) : undefined;
+    const controllerProduct = controller ? controllerById.get(controller.controllerLibraryId) : undefined;
+    const isLongRange = Boolean(controllerProduct?.longRange);
+    let effectiveDataMeters: number | undefined;
+    if (run.dataWireLengthMeters !== undefined) effectiveDataMeters = run.dataWireLengthMeters;
+    else if (!chainedSecondaryRunIds.has(run.id) && !isLongRange) effectiveDataMeters = run.feedWireLengthMeters;
+    if (effectiveDataMeters !== undefined && dataMaxMeters > 0 && effectiveDataMeters >= dataMaxMeters - DATA_LENGTH_EPS) {
+      issues.push(issue('error', 'data-line-length-exceeded', `Run "${run.name}" data line length (${metersToFeet(effectiveDataMeters).toFixed(1)} ft / ${effectiveDataMeters.toFixed(1)} m) is at or above the ${metersToFeet(dataMaxMeters).toFixed(1)} ft (${dataMaxMeters.toFixed(1)} m) max data run limit.`, 'Move the controller closer, add a data booster / null pixel (F-Amp), or switch to a long-range differential receiver.', { runId: run.id }));
+    } else if (effectiveDataMeters !== undefined && dataWarnMeters > 0 && effectiveDataMeters >= dataWarnMeters - DATA_LENGTH_EPS) {
+      issues.push(issue('warning', 'data-line-length-warning', `Run "${run.name}" data line length (${metersToFeet(effectiveDataMeters).toFixed(1)} ft / ${effectiveDataMeters.toFixed(1)} m) is at or above the ${metersToFeet(dataWarnMeters).toFixed(1)} ft (${dataWarnMeters.toFixed(1)} m) warning threshold.`, 'Consider a data booster / null pixel (F-Amp) or shorter data lead to prevent flickering.', { runId: run.id }));
+    }
   }
 
   for (const instance of project.controllers) {
+    if (instance.powerPsuInstanceId && !projectPsuIds.has(instance.powerPsuInstanceId)) {
+      issues.push(issue('error', 'missing-controller-power-psu', `Controller "${instance.label}" references missing power supply ${instance.powerPsuInstanceId} for controller power.`, 'Select an existing project power supply or clear the controller power assignment.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId }));
+    }
+    if (instance.powerDistroInstanceId && !projectDistroIds.has(instance.powerDistroInstanceId)) {
+      issues.push(issue('error', 'missing-controller-power-distro', `Controller "${instance.label}" references missing power distro ${instance.powerDistroInstanceId} for controller power.`, 'Select an existing project power distro or clear the controller power assignment.', { controllerId: instance.id, distroId: instance.powerDistroInstanceId }));
+    }
+    if (instance.powerPsuInstanceId && instance.powerDistroInstanceId) {
+      issues.push(issue('error', 'conflicting-controller-power', `Controller "${instance.label}" is assigned power from both a power supply and a power distro.`, 'Power the controller from either the supply or the distro, not both.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
+    }
+
     const product = controllerById.get(instance.controllerLibraryId);
     if (!product) {
       issues.push(issue('error', 'missing-controller-product', `Controller "${instance.label}" references missing library product ${instance.controllerLibraryId}.`, 'Select a valid controller product.', { controllerId: instance.id }));
@@ -78,6 +108,17 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
     if (!product.protocolsSupported.includes(instance.protocol)) {
       issues.push(issue('error', 'unsupported-controller-protocol', `Controller "${instance.label}" does not list support for ${instance.protocol}.`, 'Choose a supported protocol or a different controller.', { controllerId: instance.id }));
+    }
+
+    let supplyVoltage: Voltage | undefined;
+    if (instance.powerPsuInstanceId) {
+      supplyVoltage = plan.powerPlan.psuInstancePlans.find((candidate) => candidate.psu.id === instance.powerPsuInstanceId)?.product?.voltage;
+    } else if (instance.powerDistroInstanceId) {
+      const distroPlan = plan.powerPlan.distroPlans.find((candidate) => candidate.distro.id === instance.powerDistroInstanceId);
+      supplyVoltage = distroPlan?.powerSupply?.voltage ?? distroPlan?.voltage;
+    }
+    if (supplyVoltage !== undefined && product.outputVoltages.length > 0 && !product.outputVoltages.includes(supplyVoltage)) {
+      issues.push(issue('warning', 'controller-power-voltage-mismatch', `Controller "${instance.label}" is powered from a ${supplyVoltage}V source but only supports ${product.outputVoltages.join('/')}V input.`, 'Choose a power source whose voltage is supported by the controller.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
     }
   }
 
@@ -177,6 +218,15 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
 
   if (plan.powerPlan.mains.overloaded) {
     issues.push(issue('warning', 'breaker-overload', `Total mains load is ${plan.powerPlan.mains.mainsAmps.toFixed(1)}A, above the ${plan.powerPlan.mains.breakerLimitAmps.toFixed(1)}A continuous limit of one breaker.`, `Use at least ${plan.powerPlan.mains.circuitsNeeded} appropriately distributed circuits or reduce load.`));
+  }
+
+  if (plan.commonGround.required && plan.commonGround.topology === 'none') {
+    for (const group of plan.commonGround.groups) {
+      issues.push(issue('warning', 'missing-common-dc-ground', `Controller "${group.controllerLabel}" sends data to strips across ${group.psuSourceIds.length} power supplies without a common DC ground.`, 'Select a bridge or spiderweb common DC ground topology in the Power Plan tab.', { controllerId: group.controllerId }));
+    }
+  }
+  if (plan.commonGround.required && (plan.commonGround.insufficientDistros || plan.commonGround.insufficientPsus)) {
+    issues.push(issue('warning', 'incomplete-common-dc-ground', 'The selected common DC ground topology does not have at least 2 target devices to bond.', 'Choose a grounding topology with at least two participating supplies or distribution boards.'));
   }
 
   if (project.controllers.length === 0 && project.runs.length > 0) {

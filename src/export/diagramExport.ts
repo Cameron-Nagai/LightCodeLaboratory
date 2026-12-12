@@ -1,0 +1,94 @@
+import { toCanvas } from 'html-to-image';
+
+export type DiagramFormat = 'PDF' | 'PNG';
+
+// Keep large projects within browser canvas dimension and memory limits.
+function pixelRatio(width: number, height: number) {
+  return Math.min(2, 8192 / Math.max(width, height), Math.sqrt(16_000_000 / (width * height)));
+}
+
+async function editorCanvas(viewport: HTMLElement) {
+  // Measure paths too: a wire can curve outside the outermost cards.
+  const origin = viewport.getBoundingClientRect();
+  const zoom = new DOMMatrix(getComputedStyle(viewport).transform).a;
+  const items = viewport.querySelectorAll('.react-flow__node, .react-flow__edge');
+  if (!items.length || !zoom) throw new Error('Diagram is not ready.');
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const item of items) {
+    const rect = item.getBoundingClientRect();
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+  const padding = 40;
+  const width = Math.ceil((right - left) / zoom) + padding * 2;
+  const height = Math.ceil((bottom - top) / zoom) + padding * 2;
+  const x = padding + (origin.left - left) / zoom;
+  const y = padding + (origin.top - top) / zoom;
+  return toCanvas(viewport, {
+    width, height, pixelRatio: pixelRatio(width, height),
+    style: { transform: `translate(${x}px, ${y}px)`, transformOrigin: '0 0' },
+    backgroundColor: viewport.closest('.dark') ? '#0f1e32' : '#f8fafc',
+    filter: element => !element.classList?.contains('lucide-grip-vertical'),
+  });
+}
+
+async function schematicCanvas(svg: SVGSVGElement) {
+  const { width, height } = svg.viewBox.baseVal;
+  const ratio = pixelRatio(width, height);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(width * ratio);
+  canvas.height = Math.ceil(height * ratio);
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Canvas unavailable.');
+  const source = new XMLSerializer().serializeToString(svg);
+  const url = URL.createObjectURL(new Blob([source], { type: 'image/svg+xml' }));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function downloadDiagram(source: HTMLElement | SVGSVGElement, projectName: string, format: DiagramFormat) {
+  const schematic = source instanceof SVGSVGElement;
+  const name = projectName.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'project';
+  const filename = `${name}-${schematic ? 'wiring-schematic' : 'wiring-layout'}`;
+  const output = schematic ? source : await editorCanvas(source);
+  if (format === 'PDF') {
+    const { jsPDF } = await import('jspdf');
+    const { width, height } = output instanceof SVGSVGElement ? output.viewBox.baseVal : output;
+    const doc = new jsPDF({ unit: 'pt', format: 'a4', orientation: width >= height ? 'landscape' : 'portrait', compress: true });
+    const page = doc.internal.pageSize;
+    const scale = Math.min((page.width - 40) / width, (page.height - 40) / height);
+    const w = width * scale, h = height * scale;
+    const x = (page.width - w) / 2, y = (page.height - h) / 2;
+    if (output instanceof SVGSVGElement) {
+      const { svg2pdf } = await import('svg2pdf.js');
+      // jsPDF's built-in fonts lack Greek delta and semibold. Keep the live SVG untouched.
+      const printable = output.cloneNode(true) as SVGSVGElement;
+      for (const text of printable.querySelectorAll('text')) {
+        if (text.getAttribute('font-weight') === '600') text.setAttribute('font-weight', '700');
+        if (/^ΔV \d/.test(text.textContent ?? '')) text.textContent = text.textContent!.replace(/^ΔV /, 'Drop ');
+      }
+      await svg2pdf(printable, doc, { x, y, width: w, height: h });
+    } else {
+      doc.addImage(output, 'PNG', x, y, w, h);
+    }
+    doc.save(`${filename}.pdf`);
+    return;
+  }
+  const image = output instanceof SVGSVGElement ? await schematicCanvas(output) : output;
+  const blob = await new Promise<Blob | null>(resolve => image.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('Could not encode PNG.');
+  const anchor = document.createElement('a');
+  anchor.href = URL.createObjectURL(blob);
+  anchor.download = `${filename}.png`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
+}

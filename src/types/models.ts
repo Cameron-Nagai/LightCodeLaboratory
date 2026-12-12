@@ -12,13 +12,40 @@ export type ChipType =
   | 'TM1814'
   | 'UCS2904'
   | 'GS8208'
+  | 'APA102C'
+  | 'APA104'
+  | 'APA105'
+  | 'APA106'
+  | 'APA107'
+  | 'APA109'
+  | 'CS8812'
+  | 'HD107S'
+  | 'HD108'
+  | 'LC2823'
+  | 'LC8808B'
+  | 'LC8823'
+  | 'NS107S'
+  | 'NS108'
+  | 'NS108E'
+  | 'NS8808'
+  | 'PL9823'
+  | 'SK6813'
+  | 'SK6818'
+  | 'SK6822'
+  | 'SK9822'
+  | 'SK9826'
+  | 'WS2813'
+  | 'WS2816'
+  | 'WS2851'
   | 'custom';
-export type ColorOrder = 'RGB' | 'GRB' | 'BRG' | 'RGBW' | 'GRBW' | 'WRGB';
+export type ColorOrder = 'RGB' | 'GRB' | 'BRG' | 'BGR' | 'RGBW' | 'GRBW' | 'WRGB' | 'BGRW';
 export type FeedPosition = 'start' | 'end' | 'center' | 'both';
 export type ArtNetIndexing = 'zero_based' | 'one_based';
 export type WattageMode = 'product_default' | 'preset' | 'custom';
 export type InjectionMode = 'auto_voltage_drop' | 'common_rule' | 'custom_interval';
 export type MeanWellSeries = 'LRS' | 'HLG' | 'ELG' | 'RSP' | 'SE' | 'Custom';
+export type DcGroundTopology = 'none' | 'bridge_psu' | 'bridge_distro' | 'busbar_psu' | 'busbar_distro';
+export type BomOptionalCategory = AccessoryProduct['category'];
 
 export interface CalculationAssumptions {
   channelsPerUniverse: 512 | 510;
@@ -33,6 +60,8 @@ export interface CalculationAssumptions {
   voltageDropLimit5V: number;
   feedDropBudgetRatio: number;
   minFpsWarning: number;
+  dataLineWarningLengthMeters?: number;
+  dataLineMaxLengthMeters?: number;
   injectionMode: InjectionMode;
   commonInjectionPixels5V: number;
   commonInjectionPixels12V: number;
@@ -165,7 +194,11 @@ export interface ProjectController {
   protocol: ProtocolType;
   ipAddress: string;
   startUniverse: number;
+  multicast?: boolean;
+  sacnPriority?: number;
   artNetIndexingOverride?: ArtNetIndexing;
+  powerPsuInstanceId?: string;
+  powerDistroInstanceId?: string;
 }
 
 export interface ProjectPsu {
@@ -207,6 +240,7 @@ export interface Run {
   customWattsPerPixel?: number;
   feedPosition: FeedPosition;
   feedWireLengthMeters: number;
+  dataWireLengthMeters?: number;
   feedWireGaugeAwg?: number;
   injectionModeOverride?: InjectionMode;
   customInjectionIntervalPixels?: number;
@@ -258,6 +292,9 @@ export interface Project {
   depositPercent?: number;
   affiliateTag?: string;
   assumptions: CalculationAssumptions;
+  dcGroundTopology?: DcGroundTopology;
+  diagramPositions?: Record<string, { x: number; y: number }>;
+  bomIncludedCategories?: BomOptionalCategory[];
   controllers: ProjectController[];
   psus: ProjectPsu[];
   distros: ProjectDistro[];

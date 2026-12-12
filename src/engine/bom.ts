@@ -60,6 +60,7 @@ function accessoryQuantity(rule: AccessoryProduct['quantityRule'], multiplier: n
  */
 export function calculateBom(project: Project, libraries: Libraries, plan: BomPlanInput): BomResult {
   const lines: BomLine[] = [];
+  const includedCategories = new Set<AccessoryProduct['category']>(project.bomIncludedCategories ?? []);
   const ledById = new Map(libraries.leds.map((led) => [led.id, led]));
   const loadByRun = new Map(plan.runLoads.map((load) => [load.runId, load]));
 
@@ -149,7 +150,7 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
     fuseCounts.set(power.fuse.recommendedAmps, (fuseCounts.get(power.fuse.recommendedAmps) ?? 0) + 1 + power.injection.injectionCount);
   }
 
-  for (const [awg, meters] of wireByAwg) {
+  if (includedCategories.has('wire')) for (const [awg, meters] of wireByAwg) {
     const wireAccessory = libraries.accessories.find((accessory) => accessory.category === 'wire' && accessory.awg === awg);
     const quantity = wireAccessory?.unit === 'ft' ? Math.ceil(metersToFeet(meters)) : Math.ceil(meters);
     const unit = wireAccessory?.unit === 'ft' ? 'ft' : 'm';
@@ -157,7 +158,7 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
   }
 
   const fuseAccessory = libraries.accessories.find((accessory) => accessory.category === 'fuse');
-  for (const [rating, quantity] of fuseCounts) {
+  if (includedCategories.has('fuse')) for (const [rating, quantity] of fuseCounts) {
     lines.push(line(`fuse:${rating}`, 'fuse', fuseAccessory?.name ?? `${rating}A fuse`, `${rating} A fuse`, quantity, 'each', fuseAccessory?.price ?? 0, fuseAccessory?.supplierLink, fuseAccessory?.notes, fuseAccessory?.id));
   }
 
@@ -178,6 +179,7 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
   };
   for (const accessory of libraries.accessories) {
     if (accessory.category === 'wire' || accessory.category === 'fuse') continue;
+    if (!includedCategories.has(accessory.category)) continue;
     const quantity = Math.ceil(accessoryQuantity(accessory.quantityRule, accessory.quantityMultiplier, bases));
     if (quantity > 0) lines.push(line(`accessory:${accessory.id}`, 'accessory', accessory.name, accessory.spec, quantity, accessory.unit, accessory.price, accessory.supplierLink, accessory.notes, accessory.id));
   }

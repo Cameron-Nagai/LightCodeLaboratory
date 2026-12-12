@@ -3,7 +3,7 @@ import { calculateBom, type BomResult } from './bom';
 import { calculateControllerPlan, suggestCheapestControllers, type ControllerPlan } from './controllerPlan';
 import { calculateDataPlan, type DataPlan } from './dataPlan';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './load';
-import { calculateDistroPlans, calculateMainsSummary, calculatePsuInstancePlans, calculateRunPowerPlan, sizePowerSupplies, type DistroPlan, type MainsSummary, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
+import { calculateCommonGroundPlan, calculateDistroPlans, calculateMainsSummary, calculatePsuInstancePlans, calculateRunPowerPlan, sizePowerSupplies, type CommonGroundPlan, type DistroPlan, type MainsSummary, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
 import { validateProjectPlan } from './validation';
 
 export interface PowerPlan {
@@ -18,6 +18,7 @@ export interface ProjectPlan {
   runLoads: RunLoad[];
   dataPlan: DataPlan;
   powerPlan: PowerPlan;
+  commonGround: CommonGroundPlan;
   controllerPlan: ControllerPlan;
   bom: BomResult;
   validationIssues: ValidationIssue[];
@@ -67,10 +68,12 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const psuGroups = sizePowerSupplies(runPowerPlans, libraries, project.assumptions, project.runs, instancePoweredRunIds);
   const mains = calculateMainsSummary(runPowerPlans.reduce((sum, plan) => sum + plan.watts, 0), project);
   const powerPlan = { runPowerPlans, psuGroups, distroPlans, psuInstancePlans, mains };
+  const commonGround = calculateCommonGroundPlan(project, powerPlan, dataPlan);
   const preValidationPlan = {
     runLoads,
     dataPlan,
     powerPlan,
+    commonGround,
     controllerPlan,
     bom: { lines: [], summary: { partsSubtotal: 0, markupAmount: 0, laborCost: 0, taxableSubtotal: 0, taxAmount: 0, grandTotal: 0, depositAmount: 0 } },
     validationIssues: [],

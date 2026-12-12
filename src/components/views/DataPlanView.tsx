@@ -1,7 +1,9 @@
 import { AlertTriangle, Wand2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
-import type { Libraries, Project } from '../../types/models';
+import type { Libraries, Project, ProtocolType, UnitSystem } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
+import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
+import { feetToMeters, metersToFeet } from '../../engine/units';
 
 const inputClass = 'rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -9,6 +11,7 @@ interface DataPlanViewProps {
   project: Project;
   plan: ProjectPlan;
   libraries: Libraries;
+  unitSystem?: UnitSystem;
 }
 
 function SummaryCard({ label, value, danger = false }: { label: string; value: string | number; danger?: boolean }) {
@@ -20,8 +23,9 @@ function SummaryCard({ label, value, danger = false }: { label: string; value: s
   );
 }
 
-export function DataPlanView({ project, plan }: DataPlanViewProps) {
+export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial' }: DataPlanViewProps) {
   const updateProject = useAppStore((state) => state.updateProject);
+  const updateProjectController = useAppStore((state) => state.updateProjectController);
   const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
   const selectedRunId = useAppStore((state) => state.selectedRunId);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
@@ -29,6 +33,9 @@ export function DataPlanView({ project, plan }: DataPlanViewProps) {
   const updateAssumptions = (updates: Partial<Project['assumptions']>) => {
     updateProject(project.id, { assumptions: { ...project.assumptions, ...updates } });
   };
+  const unitLabel = unitSystem === 'imperial' ? 'ft' : 'm';
+  const dataLengthInput = (meters: number) => Math.round((unitSystem === 'imperial' ? metersToFeet(meters) : meters) * 10) / 10;
+  const dataLengthFromInput = (value: string) => value === '' ? undefined : unitSystem === 'imperial' ? feetToMeters(Number(value)) : Number(value);
 
   const totalPixels = plan.runLoads.reduce((sum, load) => sum + load.pixels, 0);
   const totalChannels = plan.dataPlan.patchTable.reduce((sum, patch) => sum + patch.channels, 0);
@@ -61,9 +68,54 @@ export function DataPlanView({ project, plan }: DataPlanViewProps) {
         <label htmlFor="min-fps" className="text-xs font-medium text-slate-500">Min FPS warning
           <input id="min-fps" type="number" min="1" className={`${inputClass} mt-1 w-24`} value={project.assumptions.minFpsWarning} onChange={(event) => updateAssumptions({ minFpsWarning: Math.max(1, Number(event.target.value)) })} />
         </label>
+        <label htmlFor="data-line-warn" className="text-xs font-medium text-slate-500">Data warn ({unitLabel})
+          <input id="data-line-warn" type="number" min="0" step="0.1" className={`${inputClass} mt-1 w-24`} value={dataLengthInput(project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576)} onChange={(event) => updateAssumptions({ dataLineWarningLengthMeters: dataLengthFromInput(event.target.value) })} />
+        </label>
+        <label htmlFor="data-line-max" className="text-xs font-medium text-slate-500">Max data ({unitLabel})
+          <input id="data-line-max" type="number" min="0" step="0.1" className={`${inputClass} mt-1 w-24`} value={dataLengthInput(project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768)} onChange={(event) => updateAssumptions({ dataLineMaxLengthMeters: dataLengthFromInput(event.target.value) })} />
+        </label>
         <button type="button" className="ml-auto inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500" onClick={() => bulkUpdateRuns(project.id, project.runs.map((run) => run.id), { controllerInstanceId: undefined, controllerPort: undefined })}>
           <Wand2 size={15} />Auto-Assign Ports
         </button>
+      </section>
+
+      <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <h2 className="font-semibold">Protocol Settings</h2>
+        {project.controllers.length === 0 ? <p className="mt-3 text-sm text-slate-500">Add a controller in the Controllers tab</p> : (
+          <div className="mt-3 divide-y divide-slate-200 dark:divide-slate-800">
+            {project.controllers.map((controller) => {
+              const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
+              const isSacn = controller.protocol === 'sACN' || controller.protocol === 'E1.31';
+              return (
+                <div key={controller.id} className="flex flex-wrap items-end gap-4 py-3">
+                  <div className="mr-auto self-center"><strong className="text-sm">{controller.label}</strong><div className="text-xs text-slate-500">{product?.name ?? 'Missing library model'}</div></div>
+                  <label className="text-xs font-medium text-slate-500">Protocol
+                    <select className={`${inputClass} mt-1 block`} value={controller.protocol} onChange={(event) => updateProjectController(project.id, controller.id, { protocol: event.target.value as ProtocolType })}>
+                      {(product?.protocolsSupported ?? []).map((protocol) => <option key={protocol} value={protocol}>{protocol}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs font-medium text-slate-500">Start universe
+                    <input type="number" min="0" step="1" className={`${inputClass} mt-1 block w-28`} value={controller.startUniverse} onChange={(event) => updateProjectController(project.id, controller.id, { startUniverse: Math.max(0, Math.round(Number(event.target.value))) })} />
+                  </label>
+                  {isSacn && <>
+                    <div>
+                      <span className="mb-1 block text-xs font-medium text-slate-500">Transport</span>
+                      <div className="flex overflow-hidden rounded-md border border-slate-300 dark:border-slate-700" role="group" aria-label={`Transport for ${controller.label}`}>
+                        {[true, false].map((multicast) => <button key={String(multicast)} type="button" aria-pressed={(controller.multicast !== false) === multicast} className={`px-3 py-1.5 text-sm ${(controller.multicast !== false) === multicast ? 'bg-sky-600 text-white' : 'bg-white dark:bg-slate-950'}`} onClick={() => updateProjectController(project.id, controller.id, { multicast })}>{multicast ? 'Multicast' : 'Unicast'}</button>)}
+                      </div>
+                    </div>
+                    <label className="text-xs font-medium text-slate-500">sACN Priority
+                      <input type="number" min="0" max="200" placeholder="100" className={`${inputClass} mt-1 block w-28`} value={controller.sacnPriority ?? 100} onChange={(event) => updateProjectController(project.id, controller.id, { sacnPriority: event.target.value === '' ? undefined : Math.min(200, Math.max(0, Number(event.target.value))) })} />
+                    </label>
+                  </>}
+                  {controller.protocol === 'Art-Net' && <p className="w-full text-xs text-slate-500">Addressing follows the Art-Net indexing setting above (0-based or 1-based)</p>}
+                  {controller.protocol === 'DDP' && <p className="w-full text-xs text-slate-500">No universe addressing — uses sequential pixel data from the configured start offset</p>}
+                  {controller.protocol === 'WLED' && <p className="w-full text-xs text-slate-500">Segment-based; export via WLED config</p>}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -82,7 +134,7 @@ export function DataPlanView({ project, plan }: DataPlanViewProps) {
           <table className="w-full min-w-[1000px] text-left text-sm tabular-nums">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950 dark:text-slate-400">
               <tr>
-                <th className="px-3 py-2">Run</th><th className="px-3 py-2">Controller</th><th className="px-3 py-2">Port</th><th className="px-3 py-2">Universe Range</th><th className="px-3 py-2">Pixel Range</th><th className="px-3 py-2">Channels</th><th className="px-3 py-2">Protocol</th><th className="px-3 py-2">IP</th><th className="px-3 py-2">Art-Net Net/Sub/Uni</th>
+                <th className="px-3 py-2">Run</th><th className="px-3 py-2">Controller</th><th className="px-3 py-2">Port</th><th className="px-3 py-2">Universe Range</th><th className="px-3 py-2">Pixel Range</th><th className="px-3 py-2">Channels</th><th className="px-3 py-2">Protocol</th><th className="px-3 py-2">Transport / Detail</th><th className="px-3 py-2">IP</th><th className="px-3 py-2">Art-Net Net/Sub/Uni</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -95,11 +147,12 @@ export function DataPlanView({ project, plan }: DataPlanViewProps) {
                   <td className="px-3 py-2">{patch.pixelStart}–{patch.pixelEnd}</td>
                   <td className="px-3 py-2">{patch.channels}</td>
                   <td className="px-3 py-2">{patch.protocol ?? '—'}</td>
+                  <td className="px-3 py-2 font-mono text-xs">{patch.protocolDetail ?? '—'}</td>
                   <td className="px-3 py-2 font-mono text-xs">{patch.ipAddress || '—'}</td>
-                  <td className="px-3 py-2 font-mono text-xs">{patch.artNet.net} / {patch.artNet.subnet} / {patch.artNet.universe}</td>
+                  <td className="px-3 py-2 font-mono text-xs">{patch.protocol === 'Art-Net' ? `${patch.artNet.net} / ${patch.artNet.subnet} / ${patch.artNet.universe}` : '—'}</td>
                 </tr>
               ))}
-              {plan.dataPlan.patchTable.length === 0 && <tr><td colSpan={9} className="px-3 py-8 text-center text-slate-500">No assigned patch entries.</td></tr>}
+              {plan.dataPlan.patchTable.length === 0 && <tr><td colSpan={10} className="px-3 py-8 text-center text-slate-500">No assigned patch entries.</td></tr>}
             </tbody>
           </table>
         </div>

@@ -331,6 +331,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         mutateProject(projectId, (project) => ({
           ...project,
           controllers: project.controllers.filter((controller) => controller.id !== controllerId),
+          distros: project.distros.map((distro) => distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro),
           runs: project.runs.map((run) => run.controllerInstanceId === controllerId ? { ...run, controllerInstanceId: undefined, controllerPort: undefined } : run),
         }));
       },
@@ -389,6 +390,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           psus: project.psus.filter((psu) => psu.id !== psuId),
           runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined } : run),
           distros: project.distros.map((distro) => distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined } : distro),
+          controllers: project.controllers.map((controller) => controller.powerPsuInstanceId === psuId ? { ...controller, powerPsuInstanceId: undefined } : controller),
         }));
       },
 
@@ -418,6 +420,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           ...project,
           distros: project.distros.filter((distro) => distro.id !== distroId),
           runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined } : run),
+          controllers: project.controllers.map((controller) => controller.powerDistroInstanceId === distroId ? { ...controller, powerDistroInstanceId: undefined } : controller),
         }));
       },
 

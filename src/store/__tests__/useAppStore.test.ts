@@ -108,11 +108,13 @@ describe('useAppStore', () => {
     store.getState().updateProjectDistro(projectId, distroId, { label: 'Renamed', psuProductId: psuId });
     expect(store.getState().projects[0].distros[0]).toMatchObject({ id: distroId, label: 'Renamed', psuProductId: psuId });
 
+    const controllerId = store.getState().addProjectController(projectId, { powerDistroInstanceId: distroId });
     store.getState().updateRun(projectId, runId, { distroInstanceId: distroId });
     store.getState().deleteProjectDistro(projectId, distroId);
     const project = store.getState().projects[0];
     expect(project.distros).toHaveLength(0);
     expect(project.runs[0].distroInstanceId).toBeUndefined();
+    expect(project.controllers.find((controller) => controller.id === controllerId)?.powerDistroInstanceId).toBeUndefined();
   });
 
   it('manages PSU instances and clears run and distro references on delete', () => {
@@ -130,6 +132,7 @@ describe('useAppStore', () => {
     store.getState().updateProjectPsu(projectId, psuId, { label: 'Renamed', psuProductId: productId });
     expect(store.getState().projects[0].psus[0]).toMatchObject({ id: psuId, label: 'Renamed', psuProductId: productId });
 
+    const controllerId = store.getState().addProjectController(projectId, { powerPsuInstanceId: psuId });
     store.getState().updateRun(projectId, runId, { psuInstanceId: psuId });
     store.getState().updateProjectDistro(projectId, distroId, { psuInstanceId: psuId });
     store.getState().deleteProjectPsu(projectId, psuId);
@@ -137,6 +140,7 @@ describe('useAppStore', () => {
     expect(project.psus).toHaveLength(0);
     expect(project.runs[0].psuInstanceId).toBeUndefined();
     expect(project.distros[0].psuInstanceId).toBeUndefined();
+    expect(project.controllers.find((controller) => controller.id === controllerId)?.powerPsuInstanceId).toBeUndefined();
   });
 
   it('upserts and deletes distro library products', () => {
