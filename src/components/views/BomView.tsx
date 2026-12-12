@@ -1,4 +1,5 @@
-import { ExternalLink, Eye, EyeOff, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { ExternalLink, Eye, EyeOff, FileDown, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import { formatCurrency } from '../../engine/units';
 import type { BomLineOverride, BomOptionalCategory, CustomBomLine, Project } from '../../types/models';
@@ -52,6 +53,8 @@ export function BomView({ project, plan }: BomViewProps) {
   const addCustomBomLine = useAppStore((state) => state.addCustomBomLine);
   const updateCustomBomLine = useAppStore((state) => state.updateCustomBomLine);
   const deleteCustomBomLine = useAppStore((state) => state.deleteCustomBomLine);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string>();
   const summary = plan.bom.summary;
   const includedCategories = new Set<BomOptionalCategory>(project.bomIncludedCategories ?? []);
   const persistIncludedCategories = (next: Set<BomOptionalCategory>) => {
@@ -76,12 +79,28 @@ export function BomView({ project, plan }: BomViewProps) {
 
   const customSource = (customId: string | undefined): CustomBomLine | undefined => project.customBomLines.find((line) => line.id === customId);
 
+  async function downloadPdf() {
+    setExporting(true);
+    setExportError(undefined);
+    try {
+      (await import('../../export/pdfExport')).exportBomPdf(project, plan);
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Could not export the BOM PDF.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <div className="grid min-h-full gap-4 p-4 text-slate-900 xl:grid-cols-[1fr_340px] dark:text-slate-100">
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div><h2 className="font-semibold">Bill of Materials</h2><p className="text-xs text-slate-500">{plan.bom.lines.length} lines · hidden lines remain visible but excluded from totals</p></div>
-          <button type="button" className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500" onClick={() => addCustomBomLine(project.id)}><Plus size={15} />Add Custom Line</button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={exporting} className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={downloadPdf}><FileDown size={15} />{exporting ? 'Preparing PDF...' : 'Export PDF'}</button>
+            <button type="button" className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500" onClick={() => addCustomBomLine(project.id)}><Plus size={15} />Add Custom Line</button>
+            {exportError && <p role="alert" className="text-sm text-red-500">{exportError}</p>}
+          </div>
         </header>
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/70">
           <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Include Optional Materials</span>

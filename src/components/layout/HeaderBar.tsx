@@ -54,7 +54,7 @@ export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
     downloadTextFile(exportFileName(activeProject.name, 'json'), json, 'application/json');
   };
 
-  const runExport = async (kind: 'client-pdf' | 'installer-pdf' | 'bom-csv' | 'patch-csv' | 'wled-json' | 'patch-txt' | 'backup-json') => {
+  const runExport = async (kind: 'client-pdf' | 'installer-pdf' | 'bom-pdf' | 'bom-csv' | 'patch-csv' | 'wled-json' | 'patch-txt' | 'backup-json') => {
     if (!activeProject || exporting) return;
     setExportOpen(false);
     setExportError(undefined);
@@ -66,7 +66,8 @@ export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
       }
       const plan = calculateProjectPlan(activeProject, libraries);
       const base = exportFileName(activeProject.name, '').slice(0, -1);
-      if (kind === 'client-pdf') await (await import('../../export/pdfExport')).exportClientPdf(activeProject, plan, libraries, unitSystem);
+      if (kind === 'bom-pdf') (await import('../../export/pdfExport')).exportBomPdf(activeProject, plan);
+      else if (kind === 'client-pdf') await (await import('../../export/pdfExport')).exportClientPdf(activeProject, plan, libraries, unitSystem);
       else if (kind === 'installer-pdf') await (await import('../../export/pdfExport')).exportInstallerPdf(activeProject, plan, libraries, unitSystem);
       else if (kind === 'bom-csv') downloadTextFile(`${base}-bom.csv`, generateBomCsv(activeProject, plan), 'text/csv');
       else if (kind === 'patch-csv') downloadTextFile(`${base}-patch-table.csv`, generatePatchTableCsv(activeProject, plan), 'text/csv');
@@ -87,6 +88,7 @@ export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
   const exportItems: { kind: Parameters<typeof runExport>[0]; label: string }[] = [
     { kind: 'client-pdf', label: 'Client-Ready PDF (.pdf)' },
     { kind: 'installer-pdf', label: 'Installer Field PDF — No Pricing (.pdf)' },
+    { kind: 'bom-pdf', label: 'BOM (.pdf)' },
     { kind: 'bom-csv', label: 'BOM (.csv)' },
     { kind: 'patch-csv', label: 'Patch Table (.csv)' },
     { kind: 'wled-json', label: 'WLED Config Stub (.json)' },

@@ -268,10 +268,15 @@ function addClientBom(doc: jsPDF, project: Project, plan: ProjectPlan, startY: n
       line.notes ?? '',
     ]),
     theme: 'striped',
+    rowPageBreak: 'avoid',
     styles: { fontSize: 7.2, cellPadding: 2.2 },
     headStyles: { fillColor: [5, 150, 105] },
   });
-  const y = ((doc as PdfWithAutoTable).lastAutoTable?.finalY ?? startY) + 12;
+  let y = ((doc as PdfWithAutoTable).lastAutoTable?.finalY ?? startY) + 12;
+  if (y + 165 > pageSize(doc).height - MARGIN) {
+    doc.addPage();
+    y = MARGIN;
+  }
   keyValueRows(doc, [
     ['Parts Subtotal', money(project, plan.bom.summary.partsSubtotal)],
     [`Markup (${project.markupPercent}%)`, money(project, plan.bom.summary.markupAmount)],
@@ -281,6 +286,110 @@ function addClientBom(doc: jsPDF, project: Project, plan: ProjectPlan, startY: n
     ['GRAND TOTAL', money(project, plan.bom.summary.grandTotal)],
     [`Deposit Due (${project.depositPercent ?? 0}%)`, money(project, plan.bom.summary.depositAmount)],
   ], MARGIN, y, 300);
+}
+
+/** Creates and downloads a standalone priced bill-of-materials PDF. */
+export function exportBomPdf(project: Project, plan: ProjectPlan): void {
+  const doc = new jsPDF({ unit: 'pt', format: 'a4', orientation: 'portrait' });
+  const width = pageSize(doc).width - 2 * MARGIN;
+  doc.setProperties({ title: `Bill of Materials - ${project.name}`, author: 'LightCode Laboratory' });
+  const { height } = pageSize(doc);
+  const right = MARGIN + width;
+  const ink = '#10283B';
+  const teal = '#007D78';
+  const muted = '#496174';
+  const line = '#D9E4E8';
+  function text(value: string, x: number, y: number, size: number, color = ink, bold = false, align: 'left' | 'right' = 'left') {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(size);
+    doc.setTextColor(color);
+    doc.text(value, x, y, { align });
+  }
+  const date = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  const ref = project.id.slice(0, 8).toUpperCase();
+  const items = plan.bom.lines.filter((l) => !l.hidden);
+  // Wrap client and project labels, even for unusually long names.
+  autoTable(doc, {
+    startY: 124,
+    margin: { left: MARGIN, right: MARGIN, top: 76, bottom: 62 },
+    theme: 'plain',
+    head: [['PROJECT', 'PREPARED FOR']],
+    body: [[project.name, project.client || 'Not specified']],
+    styles: { font: 'helvetica', cellPadding: { left: 0, right: 12, top: 3, bottom: 3 }, textColor: ink, fontSize: 12, fontStyle: 'bold' },
+    headStyles: { fontSize: 8, textColor: teal },
+    columnStyles: { 0: { cellWidth: width * 0.6 } },
+  });
+  const start = ((doc as PdfWithAutoTable).lastAutoTable?.finalY ?? 168) + 17;
+  autoTable(doc, {
+    startY: start,
+    margin: { left: MARGIN, right: MARGIN, top: 76, bottom: 62 },
+    theme: 'plain',
+    rowPageBreak: 'avoid',
+    showHead: 'everyPage',
+    head: [['MATERIAL / SPECIFICATION', 'QUANTITY', 'UNIT PRICE', 'AMOUNT']],
+    body: items.length
+      ? items.map((l) => [[l.item, l.spec, l.notes].filter(Boolean).join('\n'), `${l.quantity} ${l.unit}`, money(project, l.unitPrice), money(project, l.extendedPrice)])
+      : [['No materials included', '', '', '']],
+    styles: { font: 'helvetica', fontSize: 9, cellPadding: 9, textColor: ink, halign: 'right', valign: 'middle', lineColor: line, lineWidth: { bottom: 0.45 } },
+    headStyles: { fillColor: ink, textColor: '#ffffff', fontStyle: 'bold', fontSize: 8, cellPadding: 9 },
+    alternateRowStyles: { fillColor: '#F3F7F8' },
+    columnStyles: { 0: { cellWidth: width - 264, halign: 'left' }, 1: { cellWidth: 74 }, 2: { cellWidth: 90 }, 3: { cellWidth: 100, fontStyle: 'bold' } },
+    didParseCell: ({ section, column, cell }) => {
+      if (column.index === 0) cell.styles.halign = 'left';
+      if (section === 'body' && column.index === 0 && cell.text.length > 1) cell.styles.textColor = muted;
+    },
+  });
+  let y = ((doc as PdfWithAutoTable).lastAutoTable?.finalY ?? start) + 20;
+  const s = plan.bom.summary;
+  const deposit = (project.depositPercent ?? 0) > 0;
+  if (y + (deposit ? 178 : 150) > height - 58) {
+    doc.addPage();
+    y = 80;
+  }
+  const x = right - 283;
+  text('COST SUMMARY', MARGIN, y + 12, 8, teal, true);
+  text(`${items.length} ${items.length === 1 ? 'line item' : 'line items'}  /  ${project.currency}`, MARGIN, y + 30, 10, muted);
+  const totals: [string, number][] = [
+    ['Parts subtotal', s.partsSubtotal],
+    [`Markup (${project.markupPercent}%)`, s.markupAmount],
+    [`Labor (${project.laborHours} hrs x ${money(project, project.laborRate)})`, s.laborCost],
+    ['Taxable subtotal', s.taxableSubtotal],
+    [`Tax (${project.taxPercent}%)`, s.taxAmount],
+  ];
+  for (const [name, amount] of totals) {
+    text(name, x + 10, y + 12, 9, muted);
+    text(money(project, amount), right - 10, y + 12, 9, ink, true, 'right');
+    y += 19;
+  }
+  y += 4;
+  doc.setFillColor(teal);
+  doc.roundedRect(x, y, 283, 38, 4, 4, 'F');
+  text('Grand total', x + 10, y + 24, 12, '#ffffff', true);
+  text(money(project, s.grandTotal), right - 10, y + 25, 16, '#ffffff', true, 'right');
+  if (deposit) {
+    text(`Deposit due (${project.depositPercent}%)`, x + 10, y + 57, 10, teal, true);
+    text(money(project, s.depositAmount), right - 10, y + 57, 11, teal, true, 'right');
+  }
+  const pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i);
+    doc.setFillColor(teal);
+    doc.rect(0, 0, pageSize(doc).width, 5, 'F');
+    doc.roundedRect(MARGIN, 26, 29, 29, 5, 5, 'F');
+    text('LC', MARGIN + 6, 45, 12, '#ffffff', true);
+    text('LightCode Laboratory', MARGIN + 39, 45, 14, ink, true);
+    text(`QUOTE  /  ${ref}`, right, 36, 9, teal, true, 'right');
+    text(`${date}  |  ${project.currency}`, right, 51, 9, muted, false, 'right');
+    if (i === 1) {
+      text('Bill of Materials', MARGIN, 101, 29, ink, true);
+      text('PROJECT ESTIMATE', right, 99, 9, teal, true, 'right');
+    }
+    doc.setDrawColor(line);
+    doc.line(MARGIN, height - 48, right, height - 48);
+    text(DISCLAIMER, MARGIN, height - 29, 7, muted);
+    text(`${i} / ${pages}`, right, height - 29, 8, ink, true, 'right');
+  }
+  doc.save(`${safeName(project.name)}-bom.pdf`);
 }
 
 /** Creates and downloads the client-facing priced proposal PDF. */
