@@ -91,6 +91,14 @@ describe('calculateBom', () => {
     expect(bom.lines.some((line) => line.category === 'accessory')).toBe(false);
   });
 
+  it('uses the individual injection length instead of duplicating the main feed length', () => {
+    const { project, libraries, plan } = fixture();
+    project.runs[0].injectionLengthsMeters = { 180: 2, 300: 99 };
+    const bom = calculateBom(withOptionalCategories(project, ['wire']), libraries, plan);
+    // Only the injection at pixel 180 is present: (10 + 2) m with 10% slack.
+    expect(bom.lines.find(line => line.id === 'wire:18')?.quantity).toBe(14);
+  });
+
   it('rounds per-meter LED purchases up to whole reels', () => {
     const { project, libraries, plan } = fixture();
     const bom = calculateBom(project, libraries, plan);

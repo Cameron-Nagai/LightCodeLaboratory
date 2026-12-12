@@ -1,18 +1,12 @@
 import { FileJson, FolderOpen, Plus } from 'lucide-react';
 import { useRef } from 'react';
 import { useAppStore } from '../../store/useAppStore';
+import { importFile } from './importProjectFile';
 
 export function EmptyState() {
   const createProject = useAppStore((state) => state.createProject);
   const loadExampleProject = useAppStore((state) => state.loadExampleProject);
-  const importProjectJson = useAppStore((state) => state.importProjectJson);
   const fileInput = useRef<HTMLInputElement>(null);
-
-  const importFile = async (file: File | undefined) => {
-    if (!file) return;
-    const result = importProjectJson(await file.text());
-    if (!result.success) window.alert(`Import failed: ${result.error}`);
-  };
 
   return (
     <main className="flex min-h-full flex-1 items-center justify-center bg-slate-50 p-8 text-slate-900 dark:bg-slate-950 dark:text-slate-100">

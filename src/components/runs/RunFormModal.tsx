@@ -85,10 +85,11 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
     ledsPerPixelOverride: undefined,
   }));
   const hasSpecOverrides = Boolean(draft.ledTypeOverride || draft.voltageOverride || draft.pixelsPerMeterOverride || draft.ledsPerPixelOverride);
-  const assignmentValue = draft.controllerInstanceId && draft.controllerPort ? `${draft.controllerInstanceId}:${draft.controllerPort}` : 'auto';
+  const assignmentValue = draft.dataDisconnected ? 'off' : draft.controllerInstanceId && draft.controllerPort ? `${draft.controllerInstanceId}:${draft.controllerPort}` : 'auto';
 
   const save = () => {
     const normalized = { ...draft };
+    if (draft.distroInstanceId !== run?.distroInstanceId) delete normalized.distroOutput;
     if (led) {
       if (normalized.ledTypeOverride === led.type) normalized.ledTypeOverride = undefined;
       if (normalized.voltageOverride === led.voltage) normalized.voltageOverride = undefined;
@@ -243,12 +244,13 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
             <Field label="Controller & port assignment" htmlFor="controller-assignment">
               <select id="controller-assignment" className={inputClass} value={assignmentValue} onChange={(event) => {
                 if (event.target.value === 'auto') {
-                  setDraft((current) => ({ ...current, controllerInstanceId: undefined, controllerPort: undefined }));
+                  setDraft((current) => ({ ...current, dataDisconnected: undefined, controllerInstanceId: undefined, controllerPort: undefined }));
                 } else {
                   const [controllerId, port] = event.target.value.split(':');
-                  setDraft((current) => ({ ...current, controllerInstanceId: controllerId, controllerPort: Number(port) }));
+                  setDraft((current) => ({ ...current, dataDisconnected: undefined, controllerInstanceId: controllerId, controllerPort: Number(port) }));
                 }
               }}>
+                {draft.dataDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="auto">Auto-assign</option>
                 {project.controllers.flatMap((controller) => {
                   const product = selectedControllerProduct(controller.controllerLibraryId);
@@ -266,13 +268,15 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
               </select>
             </Field>
             <Field label="Power supply (direct feed)" htmlFor="psu-instance-assignment">
-              <select id="psu-instance-assignment" className={inputClass} value={draft.psuInstanceId ?? ''} onChange={(event) => setDraft((current) => ({ ...current, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : current.distroInstanceId }))}>
+              <select id="psu-instance-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.psuInstanceId ?? ''} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : current.distroInstanceId }))}>
+                {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="">None — automatic grouping</option>
                 {project.psus.map((psu) => <option key={psu.id} value={psu.id}>{psu.label}</option>)}
               </select>
             </Field>
             <Field label="Power distro (feeds this run)" htmlFor="distro-assignment">
-              <select id="distro-assignment" className={inputClass} value={draft.distroInstanceId ?? ''} onChange={(event) => setDraft((current) => ({ ...current, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : current.psuInstanceId }))}>
+              <select id="distro-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.distroInstanceId ?? ''} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : current.psuInstanceId }))}>
+                {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="">None — automatic grouping</option>
                 {project.distros.map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}
               </select>

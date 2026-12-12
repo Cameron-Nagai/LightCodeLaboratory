@@ -124,10 +124,11 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                       <div className="text-xs text-slate-500 tabular-nums">{led?.voltage ?? '?'}V · {load?.pixels ?? 0}px · {led?.type.replace('_', ' ') ?? 'missing LED'}</div>
                     </td>
                     <td className="py-2 pr-3">
-                      <select aria-label={`Controller for ${run.name}`} className={`${inputClass} w-52`} value={run.controllerInstanceId ?? 'auto'} onChange={(event) => {
+                      <select aria-label={`Controller for ${run.name}`} className={`${inputClass} w-52`} value={run.dataDisconnected ? 'off' : run.controllerInstanceId ?? 'auto'} onChange={(event) => {
                         const controllerId = event.target.value;
                         updateRun(project.id, run.id, controllerId === 'auto' ? { controllerInstanceId: undefined, controllerPort: undefined } : { controllerInstanceId: controllerId, controllerPort: undefined });
                       }}>
+                        {run.dataDisconnected && <option disabled value="off">Disconnected</option>}
                         <option value="auto">Auto-assign</option>
                         {project.controllers.map((controller) => <option key={controller.id} value={controller.id}>{controller.label}</option>)}
                       </select>

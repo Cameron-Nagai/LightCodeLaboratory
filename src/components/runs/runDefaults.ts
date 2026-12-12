@@ -23,5 +23,9 @@ export function buildNewRunInput(project: Project, libraries: Libraries, lastUse
     name: `Run ${project.runs.length + 1}`,
     controllerInstanceId: undefined,
     controllerPort: undefined,
+    distroOutput: undefined,
+    dataDisconnected: undefined,
+    powerDisconnected: undefined,
+    omittedInjectionPixels: undefined,
   };
 }

@@ -54,7 +54,7 @@ function accessoryQuantity(rule: AccessoryProduct['quantityRule'], multiplier: n
 /**
  * Generates the bill of materials. Per-meter LED products are rounded up to whole
  * reels when reelLengthMeters is positive; discrete products are rounded up to whole
- * units. Wire lengths include feed plus one same-length injection lead per injection
+ * units. Wire lengths include the feed plus one lead (defaulting to feed length) per injection
  * point, multiplied by (1 + wireSlackFactor), then rounded up. Overrides are applied
  * by BOM line id; hidden lines remain visible for audit but are excluded from cost.
  */
@@ -142,9 +142,12 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
   let injectionTotal = 0;
   for (const run of project.runs) {
     const power = powerByRun.get(run.id);
-    if (!power) continue;
+    if (!power || run.powerDisconnected) continue;
     injectionTotal += power.injection.injectionCount;
-    const physicalMeters = run.feedWireLengthMeters * (1 + power.injection.injectionCount);
+    const physicalMeters = power.injection.pixelPositions.reduce(
+      (total, pixel) => total + (run.injectionLengthsMeters?.[pixel] ?? run.feedWireLengthMeters),
+      run.feedWireLengthMeters,
+    );
     const withSlack = physicalMeters * (1 + project.assumptions.wireSlackFactor);
     wireByAwg.set(power.recommendedWire.awg, (wireByAwg.get(power.recommendedWire.awg) ?? 0) + withSlack);
     fuseCounts.set(power.fuse.recommendedAmps, (fuseCounts.get(power.fuse.recommendedAmps) ?? 0) + 1 + power.injection.injectionCount);

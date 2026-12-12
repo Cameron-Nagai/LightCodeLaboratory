@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import type { AccessoryProduct, ControllerProduct, DistroProduct, LedProduct, PowerSupplyProduct, ReceiverProduct } from '../types/models';
 import { useAppStore } from '../store/useAppStore';
+import { controllerProductSchema, distroProductSchema, powerSupplyProductSchema } from '../types/schemas';
 
 type LibraryCategory = 'leds' | 'controllers' | 'powerSupplies' | 'distros' | 'receivers' | 'accessories';
 type Draft = LedProduct | ControllerProduct | PowerSupplyProduct | DistroProduct | ReceiverProduct | AccessoryProduct;
@@ -9,6 +10,11 @@ type Draft = LedProduct | ControllerProduct | PowerSupplyProduct | DistroProduct
 interface LibraryEditorModalProps {
   open: boolean;
   onClose: () => void;
+  createModel?: {
+    kind: 'controller' | 'psu' | 'distro';
+    label: string;
+    onApply: (product: ControllerProduct | PowerSupplyProduct | DistroProduct, label: string) => void;
+  };
 }
 
 const categories: Array<{ id: LibraryCategory; label: string }> = [
@@ -88,7 +94,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const inputClass = 'rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 outline-none focus:border-sky-500';
+const inputClass = 'min-w-0 rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 outline-none focus:border-sky-500';
 const selectClass = inputClass;
 
 function TextInput({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
@@ -116,7 +122,23 @@ function setField<T extends Draft>(draft: T, field: string, value: unknown): T {
   return { ...draft, [field]: value } as T;
 }
 
-export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
+function Choices<T extends string | number>({ label, values, options, change }: {
+  label: string; values: T[]; options: readonly T[]; change: (values: T[]) => void;
+}) {
+  return <fieldset className="col-span-full flex flex-wrap gap-2">
+    <legend className="mb-2 text-xs font-medium text-slate-400">{label}</legend>
+    {options.map(option => {
+      const active = values.includes(option);
+      return <button key={option} type="button" aria-pressed={active}
+        className={`rounded-md border px-3 py-1.5 text-xs font-medium ${active ? 'border-sky-500 bg-sky-950 text-sky-200' : 'border-slate-700 text-slate-400 hover:border-slate-500'}`}
+        onClick={() => change(active ? values.filter(v => v !== option) : [...values, option])}>
+        {option}{typeof option === 'number' ? ' V' : ''}
+      </button>;
+    })}
+  </fieldset>;
+}
+
+export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditorModalProps) {
   const libraries = useAppStore((state) => state.libraries);
   const upsertLed = useAppStore((state) => state.upsertLed);
   const deleteLed = useAppStore((state) => state.deleteLed);
@@ -136,6 +158,9 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
   const [selectedId, setSelectedId] = useState<string>();
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [label, setLabel] = useState(createModel?.label ?? '');
+  const [error, setError] = useState('');
+  const modelKind = createModel?.kind;
 
   const items = libraries[category] as Draft[];
   const filteredItems = useMemo(() => {
@@ -145,11 +170,16 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
 
   useEffect(() => {
     if (!open) return;
+    if (modelKind) {
+      const product = modelKind === 'controller' ? blankController() : modelKind === 'psu' ? blankPowerSupply() : blankDistro();
+      setDraft({ ...product, name: '' });
+      return;
+    }
     const first = items[0];
     const selected = items.find((item) => item.id === selectedId) ?? first;
     setSelectedId(selected?.id);
     setDraft(selected ? structuredClone(selected) : null);
-  }, [open, category]);
+  }, [open, category, modelKind]);
 
   useEffect(() => {
     if (!open) return;
@@ -164,6 +194,31 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
 
   const saveDraft = () => {
     if (!draft) return;
+    if (createModel) {
+      const name = draft.name.trim();
+      if (!name) return setError('Enter a model name.');
+      const product = { ...draft, name };
+      if ('wattage' in product) {
+        product.modelNumber = product.modelNumber.trim() || name;
+        if (product.efficiency > 1) return setError('Efficiency must be greater than 0 and at most 1.');
+      }
+      if ('maxPixelsPerPort' in product && (!product.protocolsSupported.length || !product.outputVoltages.length)) {
+        return setError('Select at least one protocol and one output voltage.');
+      }
+      const result = 'wattage' in product ? powerSupplyProductSchema.safeParse(product)
+        : 'outputCount' in product ? distroProductSchema.safeParse(product) : controllerProductSchema.safeParse(product);
+      if (!result.success) {
+        const issue = result.error.issues[0];
+        return setError(`${issue.path.join(' ').replace(/([A-Z])/g, ' $1')}: ${issue.message}`);
+      }
+      const model = result.data;
+      if ('wattage' in model) upsertPowerSupply(model);
+      else if ('outputCount' in model) upsertDistro(model);
+      else upsertController(model);
+      createModel.onApply(model, label.trim() || name);
+      onClose();
+      return;
+    }
     if ('pixelsPerUnit' in draft) upsertLed(draft);
     else if ('maxPixelsPerPort' in draft) upsertController(draft);
     else if ('outputCount' in draft) upsertDistro(draft);
@@ -210,6 +265,7 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
   };
 
   const update = (field: string, value: unknown) => {
+    setError('');
     setDraft((current) => current ? setField(current, field, value) : current);
   };
 
@@ -217,22 +273,22 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose();
     }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="library-editor-title" className="flex h-[85vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <section role="dialog" aria-modal="true" aria-labelledby="library-editor-title" className={`flex w-full flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl ${createModel ? 'max-h-[92dvh] max-w-3xl' : 'h-[85vh] max-w-6xl'}`}>
         <header className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div>
-            <h2 id="library-editor-title" className="text-lg font-semibold text-slate-100">Library Editor</h2>
+            <h2 id="library-editor-title" className="text-lg font-semibold text-slate-100">{createModel ? `Add custom ${modelKind === 'psu' ? 'power supply' : modelKind === 'distro' ? 'distribution board' : 'controller'}` : 'Library Editor'}</h2>
             <p className="text-xs text-slate-400">Seeded values are estimates. Confirm specifications before ordering or installation.</p>
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" className="inline-flex items-center gap-1 rounded border border-slate-700 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800" onClick={() => {
+            {!createModel && <button type="button" className="inline-flex items-center gap-1 rounded border border-slate-700 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800" onClick={() => {
               if (window.confirm('Reset all libraries to seeded defaults? Custom items will be removed.')) resetLibrariesToDefaults();
-            }}><RotateCcw size={15} />Reset defaults</button>
+            }}><RotateCcw size={15} />Reset defaults</button>}
             <button type="button" aria-label="Close library editor" className="rounded p-2 text-slate-300 hover:bg-slate-800" onClick={onClose}><X size={18} /></button>
           </div>
         </header>
 
         <div className="flex min-h-0 flex-1">
-          <aside className="flex w-80 flex-col border-r border-slate-800">
+          {!createModel && <aside className="flex w-80 flex-col border-r border-slate-800">
             <div className="flex flex-wrap gap-1 border-b border-slate-800 p-3">
               {categories.map((entry) => (
                 <button key={entry.id} type="button" onClick={() => setCategory(entry.id)} className={`rounded px-2 py-1 text-xs font-medium ${category === entry.id ? 'bg-sky-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}>
@@ -253,12 +309,12 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
               ))}
               {filteredItems.length === 0 && <p className="p-4 text-sm text-slate-500">No matching items.</p>}
             </div>
-          </aside>
+          </aside>}
 
           <main className="min-w-0 flex-1 overflow-y-auto p-5">
             {draft ? (
               <div className="space-y-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
+                {!createModel && <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h3 className="text-xl font-semibold text-slate-100">{draft.name}</h3>
                     <div className="mt-2 flex items-center gap-2"><VerifiedBadge verified={draft.verified} />{draft.isCustom && <span className="rounded bg-slate-700 px-2 py-0.5 text-xs text-slate-300">Custom</span>}</div>
@@ -268,10 +324,11 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
                     <button type="button" className="inline-flex items-center gap-1 rounded border border-red-800 px-3 py-1.5 text-sm text-red-300 hover:bg-red-950" onClick={deleteItem}><Trash2 size={15} />Delete</button>
                     <button type="button" className="rounded bg-sky-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-sky-500" onClick={saveDraft}>Save</button>
                   </div>
-                </div>
+                </div>}
 
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                  <TextInput label="Name" value={draft.name} onChange={(value) => update('name', value)} />
+                  <TextInput label={createModel ? 'Model name' : 'Name'} value={draft.name} onChange={(value) => update('name', value)} />
+                  {createModel && <TextInput label="Project label" value={label} onChange={setLabel} />}
                   <TextInput label="Supplier link" value={draft.supplierLink} onChange={(value) => update('supplierLink', value)} />
                   {'price' in draft && <NumberInput label="Price" value={draft.price} onChange={(value) => update('price', value)} />}
                   {'pricePerReelOrUnit' in draft && <NumberInput label="Price per reel/unit" value={draft.pricePerReelOrUnit} onChange={(value) => update('pricePerReelOrUnit', value)} />}
@@ -314,8 +371,8 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
                     <NumberInput label="Ports" value={draft.ports} onChange={(value) => update('ports', Math.round(value))} />
                     <NumberInput label="Max pixels/port" value={draft.maxPixelsPerPort} onChange={(value) => update('maxPixelsPerPort', Math.round(value))} />
                     <NumberInput label="Max total pixels" value={draft.maxPixelsTotal} onChange={(value) => update('maxPixelsTotal', Math.round(value))} />
-                    <Field label="Protocols (comma separated)"><input className={inputClass} value={draft.protocolsSupported.join(', ')} onChange={(event) => update('protocolsSupported', event.target.value.split(',').map((value) => value.trim()).filter(Boolean))} /></Field>
-                    <Field label="Output voltages (comma separated)"><input className={inputClass} value={draft.outputVoltages.join(', ')} onChange={(event) => update('outputVoltages', event.target.value.split(',').map((value) => Number(value.trim())).filter((value) => [5, 12, 24, 48].includes(value)))} /></Field>
+                    <Choices label="Protocols" values={draft.protocolsSupported} options={['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED']} change={values => update('protocolsSupported', values)} />
+                    <Choices label="Output voltages" values={draft.outputVoltages} options={[5, 12, 24, 48]} change={values => update('outputVoltages', values)} />
                   </section>
                 )}
 
@@ -335,7 +392,7 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
                 {'outputCount' in draft && (
                   <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
                     <h4 className="col-span-full text-sm font-semibold text-slate-200">Power distribution specifications</h4>
-                    <Field label="Supported voltages (comma separated)"><input className={inputClass} value={draft.supportedVoltages.join(', ')} onChange={(event) => update('supportedVoltages', event.target.value.split(',').map((value) => Number(value.trim())).filter((value) => [5, 12, 24, 48].includes(value)))} /></Field>
+                    <Choices label="Supported voltages" values={draft.supportedVoltages} options={[5, 12, 24, 48]} change={values => update('supportedVoltages', values)} />
                     <NumberInput label="Continuous board amps" value={draft.continuousAmps} onChange={(value) => update('continuousAmps', value)} />
                     <NumberInput label="Input terminal count" value={draft.inputCount} step="1" onChange={(value) => update('inputCount', Math.max(1, Math.round(value)))} />
                     <NumberInput label="Max amps per input" value={draft.inputMaxAmps} onChange={(value) => update('inputMaxAmps', value)} />
@@ -374,6 +431,11 @@ export function LibraryEditorModal({ open, onClose }: LibraryEditorModalProps) {
             )}
           </main>
         </div>
+        {createModel && <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-700 px-5 py-3 text-sm">
+          {error && <span role="alert" className="mr-auto text-xs text-red-300">{error}</span>}
+          <button type="button" className="text-slate-300 hover:text-white" onClick={onClose}>Cancel</button>
+          <button type="button" className="rounded-md bg-sky-600 px-4 py-2 font-medium text-white hover:bg-sky-500" onClick={saveDraft}>Save to library &amp; apply</button>
+        </footer>}
       </section>
     </div>
   );

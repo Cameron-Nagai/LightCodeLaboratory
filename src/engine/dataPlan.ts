@@ -153,6 +153,10 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
   };
 
   for (const run of project.runs) {
+    if (run.dataDisconnected && !run.controllerInstanceId) {
+      assignments.push({ runId: run.id, assigned: false, manual: true, reason: 'Data cable disconnected' });
+      continue;
+    }
     const load = loadByRun.get(run.id);
     if (!load) {
       assignments.push({ runId: run.id, assigned: false, manual: Boolean(run.controllerInstanceId), reason: 'Missing LED product or load calculation' });

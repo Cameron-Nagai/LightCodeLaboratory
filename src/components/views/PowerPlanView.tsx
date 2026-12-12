@@ -209,7 +209,13 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
             );
           })}
         </div>
-        {plan.powerPlan.psuGroups.length === 0 && <p className="mt-3 text-sm text-slate-500">No automatic PSU groups — all powered runs are assigned to power supplies or distribution boards above.</p>}
+        {plan.powerPlan.psuGroups.length === 0 && <p className="mt-3 text-sm text-slate-500">No automatic PSU groups.</p>}
+        {project.runs.filter(run => run.powerDisconnected).map(run => (
+          <p key={run.id} className="mt-2 text-sm text-amber-600">
+            {run.name}: power disconnected.{' '}
+            <button className="underline" onClick={() => useAppStore.getState().updateRun(project.id, run.id, { powerDisconnected: undefined })}>Restore automatic grouping</button>
+          </p>
+        ))}
         {plan.powerPlan.psuGroups.length > 0 && project.runs.some((run) => run.distroInstanceId || run.psuInstanceId) && <p className="mt-3 text-xs text-slate-500">Runs assigned to a power supply or distribution board are excluded from these automatic groups.</p>}
       </section>
 

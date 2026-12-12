@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { diagramDetails } from './models';
 
 const voltageSchema = z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]);
 const protocolTypeSchema = z.enum(['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED']);
@@ -130,6 +131,7 @@ export const projectControllerSchema = z.object({
   artNetIndexingOverride: artNetIndexingSchema.optional(),
   powerPsuInstanceId: z.string().optional(),
   powerDistroInstanceId: z.string().optional(),
+  distroOutput: z.number().int().positive().optional(),
 });
 
 export const projectPsuSchema = z.object({
@@ -169,12 +171,17 @@ export const runSchema = z.object({
   feedPosition: z.enum(['start', 'end', 'center', 'both']),
   feedWireLengthMeters: z.number().nonnegative(),
   dataWireLengthMeters: z.number().nonnegative().optional(),
+  injectionLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
   feedWireGaugeAwg: z.number().int().optional(),
   injectionModeOverride: injectionModeSchema.optional(),
   customInjectionIntervalPixels: z.number().positive().optional(),
   customInjectionIntervalMeters: z.number().positive().optional(),
   controllerInstanceId: z.string().optional(),
   controllerPort: z.number().int().positive().optional(),
+  dataDisconnected: z.boolean().optional(),
+  powerDisconnected: z.boolean().optional(),
+  distroOutput: z.number().int().positive().optional(),
+  omittedInjectionPixels: z.array(z.number().int().nonnegative()).optional(),
   psuGroupId: z.string().optional(),
   preferredPsuId: z.string().optional(),
   psuInstanceId: z.string().optional(),
@@ -202,6 +209,11 @@ export const customBomLineSchema = z.object({
 
 export const projectSchema = z.object({
   diagramPositions: z.record(z.object({ x: z.number().finite(), y: z.number().finite() })).optional(),
+  cableGauges: z.record(z.number().int().positive()).optional(),
+  cableLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
+  hiddenDiagramDetails: z.array(z.enum(diagramDetails)).optional(),
+  autoConnectDroppedRuns: z.boolean().optional(),
+  disconnectedMains: z.array(z.string()).optional(),
   id: z.string().min(1),
   schemaVersion: z.number().int().positive(),
   userId: z.string().optional(),
@@ -238,4 +250,18 @@ export const librariesSchema = z.object({
   distros: z.array(distroProductSchema).default([]),
   receivers: z.array(receiverProductSchema).default([]),
   accessories: z.array(accessoryProductSchema),
+});
+
+export const backupLibrariesSchema = librariesSchema.extend({
+  distros: z.array(distroProductSchema),
+  receivers: z.array(receiverProductSchema),
+});
+
+export const projectBackupSchema = projectSchema.extend({
+  schemaVersion: z.literal(1),
+  backup: z.object({
+    version: z.literal(1),
+    unitSystem: z.enum(['imperial', 'metric']),
+    libraries: backupLibrariesSchema,
+  }).optional(),
 });

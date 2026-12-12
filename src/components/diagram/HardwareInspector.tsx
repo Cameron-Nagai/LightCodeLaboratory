@@ -1,10 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowUpRight, Trash2, X } from 'lucide-react';
-import { WIRE_SPECS } from '../../engine/constants';
-import { feetToMeters, metersToFeet } from '../../engine/units';
+import { Trash2, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
-import type { Project, ProjectController, Run } from '../../types/models';
-import { RunFormModal } from '../runs/RunFormModal';
+import type { Project, ProjectController } from '../../types/models';
+import { LibraryEditorModal } from '../LibraryEditorModal';
+import { RunInlineEditor } from '../runs/RunInlineEditor';
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
 
 interface Props extends DiagramProps {
@@ -16,15 +15,17 @@ function Field({ name, children }: { name: string; children: ReactNode }) {
   return <label className="block min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">{name}{children}</label>;
 }
 
-function Source({ project, psu, distro, change, fallback }: {
+function Source({ project, psu, distro, change, fallback, disconnected }: {
+  disconnected?: boolean;
   project: Project; psu?: string; distro?: string; fallback: string;
   change: (psu?: string, distro?: string) => void;
 }) {
   return <Field name="Power source">
-    <select value={psu ? `p:${psu}` : distro ? `d:${distro}` : ''} onChange={e => {
+    <select value={disconnected ? 'off' : psu ? `p:${psu}` : distro ? `d:${distro}` : ''} onChange={e => {
       const value = e.target.value;
       change(value.startsWith('p:') ? value.slice(2) : undefined, value.startsWith('d:') ? value.slice(2) : undefined);
     }}>
+      {disconnected && <option disabled value="off">Disconnected</option>}
       <option value="">{fallback}</option>
       <optgroup label="Power supplies">{project.psus.map(p => <option key={p.id} value={`p:${p.id}`}>{p.label}</option>)}</optgroup>
       <optgroup label="Distribution boards">{project.distros.map(d => <option key={d.id} value={`d:${d.id}`}>{d.label}</option>)}</optgroup>
@@ -32,54 +33,10 @@ function Source({ project, psu, distro, change, fallback }: {
   </Field>;
 }
 
-function RunSettings({ project, libraries, unitSystem, run }: DiagramProps & { run: Run }) {
-  const [open, setOpen] = useState(false);
-  const update = (patch: Partial<Run>) => useAppStore.getState().updateRun(project.id, run.id, patch);
-  const imperial = unitSystem === 'imperial';
-  const unit = imperial ? 'ft' : 'm';
-  const controller = project.controllers.find(c => c.id === run.controllerInstanceId);
-  const product = libraries.controllers.find(c => c.id === controller?.controllerLibraryId);
-  return <>
-    <Field name="Run name"><input value={run.name} onChange={e => update({ name: e.target.value })} /></Field>
-    <Source project={project} psu={run.psuInstanceId} distro={run.distroInstanceId} fallback="Automatic grouping"
-      change={(psuInstanceId, distroInstanceId) => update({ psuInstanceId, distroInstanceId })} />
-    <Field name="Data controller"><select value={run.controllerInstanceId ?? ''} onChange={e => update({
-      controllerInstanceId: e.target.value || undefined, controllerPort: e.target.value ? 1 : undefined,
-    })}>
-      <option value="">Automatic patch</option>
-      {project.controllers.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
-    </select></Field>
-    {controller && <Field name="Output port"><select value={run.controllerPort ?? ''} onChange={e => update({ controllerPort: Number(e.target.value) })}>
-      <option value="" disabled>Choose port</option>
-      {Array.from({ length: product?.ports ?? 0 }, (_, i) => <option key={i} value={i + 1}>Port {i + 1}</option>)}
-    </select></Field>}
-    <div className="grid grid-cols-2 gap-2">
-      {(['feedWireLengthMeters', 'dataWireLengthMeters'] as const).map(key => {
-        const length = run[key];
-        return <Field key={key} name={`${key === 'feedWireLengthMeters' ? 'Feed' : 'Data'} wire (${unit})`}>
-          <input type="number" min="0" step="any" placeholder="As feed"
-            value={length === undefined ? '' : Number((imperial ? metersToFeet(length) : length).toFixed(4))}
-            onChange={e => {
-              const n = Math.max(0, Number(e.target.value));
-              update({ [key]: !e.target.value && key === 'dataWireLengthMeters' ? undefined : imperial ? feetToMeters(n) : n });
-            }} />
-        </Field>;
-      })}
-    </div>
-    <Field name="Feed wire gauge"><select value={run.feedWireGaugeAwg ?? ''} onChange={e => update({ feedWireGaugeAwg: Number(e.target.value) || undefined })}>
-      <option value="">Automatic sizing</option>
-      {WIRE_SPECS.map(w => <option key={w.awg} value={w.awg}>{w.awg} AWG</option>)}
-    </select></Field>
-    <button className="flex items-center justify-center gap-2 rounded-lg bg-sky-600 p-2 text-sm font-semibold text-white hover:bg-sky-500" onClick={() => setOpen(true)}>
-      LED &amp; run settings <ArrowUpRight size={15} />
-    </button>
-    {open && <RunFormModal open run={run} project={project} libraries={libraries} unitSystem={unitSystem} onClose={() => setOpen(false)} />}
-  </>;
-}
-
 export function HardwareInspector(props: Props) {
   const { item, project, plan, libraries, close } = props;
   const { kind, key } = item;
+  const [creating, setCreating] = useState(false);
   const store = useAppStore.getState();
   const id = project.id;
   const run = kind === 'run' && project.runs.find(r => r.id === key);
@@ -90,7 +47,7 @@ export function HardwareInspector(props: Props) {
   const updateCtrl = (patch: Partial<ProjectController>) => store.updateProjectController(id, key, patch);
   const remove = run ? store.deleteRun : psu ? store.deleteProjectPsu : ctrl ? store.deleteProjectController
     : kind === 'distro' ? store.deleteProjectDistro : undefined;
-  return <aside aria-label="Component properties" className="flex max-h-[48%] shrink-0 flex-col border-t border-slate-200 bg-white shadow-lg md:max-h-full md:w-72 md:border-l md:border-t-0 dark:border-slate-700 dark:bg-slate-900">
+  return <aside aria-label="Component properties" className={`flex max-h-[48%] shrink-0 flex-col border-t border-slate-200 bg-white shadow-lg md:max-h-full ${run ? 'md:w-[22rem]' : 'md:w-72'} md:border-l md:border-t-0 dark:border-slate-700 dark:bg-slate-900`}>
     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
       <h3 className="font-semibold">{titles[kind]}</h3>
       <button aria-label="Close properties" className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close}><X size={16}/></button>
@@ -100,6 +57,10 @@ export function HardwareInspector(props: Props) {
         <div className="break-words font-medium">{item.model}</div>
         <div className="mt-1 font-mono text-slate-500 dark:text-slate-300">{item.detail}</div>
       </div>
+      {item.mainsKey && project.disconnectedMains?.includes(item.mainsKey) &&
+        <button className="text-sm font-medium text-sky-500" onClick={() => store.updateProject(id, {
+          disconnectedMains: project.disconnectedMains?.filter(k => k !== item.mainsKey),
+        })}>Reconnect AC mains</button>}
       {kind === 'mains' && <>
         <Field name="Mains voltage"><select value={project.mainsVoltage} onChange={e => store.updateProject(id, { mainsVoltage: Number(e.target.value) as Project['mainsVoltage'] })}>
           <option value="120">120 V</option><option value="240">240 V</option>
@@ -112,17 +73,22 @@ export function HardwareInspector(props: Props) {
           <option value="busbar_psu">Supply busbar</option><option value="busbar_distro">Board busbar</option>
         </select></Field>
       </>}
-      {run && <RunSettings {...props} run={run} />}
+      {run && <div className="diagram-run-editor min-w-0">
+        {!!run.omittedInjectionPixels?.length && <button className="text-xs font-medium text-sky-500" onClick={() => store.updateRun(id, run.id, { omittedInjectionPixels: undefined })}>Restore removed injections ({run.omittedInjectionPixels.length})</button>}
+        <RunInlineEditor project={project} run={run} libraries={libraries} unitSystem={props.unitSystem} load={plan.runLoads.find(l => l.runId === run.id)} patch={plan.dataPlan.patchTable.find(p => p.runId === run.id)} defaultOpenSections={['general','spec']} />
+      </div>}
       {psu && <>
         <Field name="Label"><input value={psu.label} onChange={e => store.updateProjectPsu(id, key, { label: e.target.value })} /></Field>
-        <Field name="Supply model"><select value={psu.psuProductId} onChange={e => store.updateProjectPsu(id, key, { psuProductId: e.target.value })}>
+        <Field name="Supply model"><select value={psu.psuProductId} onChange={e => e.target.value === 'new-model' ? setCreating(true) : store.updateProjectPsu(id, key, { psuProductId: e.target.value })}>
+          <option value="new-model">+ Add custom power supply...</option>
           {libraries.powerSupplies.map(p => <option key={p.id} value={p.id}>{p.modelNumber} · {p.voltage} V / {p.wattage} W</option>)}
         </select></Field>
       </>}
       {board && <>
         {kind === 'distro' && <>
           <Field name="Label"><input value={board.label} onChange={e => store.updateProjectDistro(id, key, { label: e.target.value })} /></Field>
-          <Field name="Board model"><select value={board.distroLibraryId} onChange={e => store.updateProjectDistro(id, key, { distroLibraryId: e.target.value })}>
+          <Field name="Board model"><select value={board.distroLibraryId} onChange={e => e.target.value === 'new-model' ? setCreating(true) : store.updateProjectDistro(id, key, { distroLibraryId: e.target.value })}>
+            <option value="new-model">+ Add custom distribution board...</option>
             {libraries.distros.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select></Field>
           <Field name="Associated controller"><select value={board.controllerInstanceId ?? ''} onChange={e => store.updateProjectDistro(id, key, { controllerInstanceId: e.target.value || undefined })}>
@@ -154,9 +120,13 @@ export function HardwareInspector(props: Props) {
       {ctrl && <>
         <Field name="Label"><input value={ctrl.label} onChange={e => updateCtrl({ label: e.target.value })} /></Field>
         <Field name="Controller model"><select value={ctrl.controllerLibraryId} onChange={e => {
+          if (e.target.value === 'new-model') return setCreating(true);
           const product = libraries.controllers.find(p => p.id === e.target.value);
           if (product) updateCtrl({ controllerLibraryId: product.id, protocol: product.protocolsSupported.includes(ctrl.protocol) ? ctrl.protocol : product.protocolsSupported[0] ?? 'Art-Net' });
-        }}>{libraries.controllers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+        }}>
+          <option value="new-model">+ Add custom controller...</option>
+          {libraries.controllers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select></Field>
         <Source project={project} psu={ctrl.powerPsuInstanceId} distro={ctrl.powerDistroInstanceId} fallback="Separate / unassigned"
           change={(powerPsuInstanceId, powerDistroInstanceId) => updateCtrl({ powerPsuInstanceId, powerDistroInstanceId })} />
         <Field name="Protocol"><select value={ctrl.protocol} onChange={e => updateCtrl({ protocol: e.target.value as ProjectController['protocol'] })}>
@@ -181,5 +151,17 @@ export function HardwareInspector(props: Props) {
         close();
       }}><Trash2 size={14}/>Remove from project</button>}
     </div>
+    {creating && (kind === 'psu' || kind === 'distro' || kind === 'controller') &&
+      <LibraryEditorModal open onClose={() => setCreating(false)} createModel={{
+        kind, label: item.label,
+        onApply: (model, label) => {
+          if ('wattage' in model) store.updateProjectPsu(id, key, { label, psuProductId: model.id });
+          else if ('outputCount' in model) store.updateProjectDistro(id, key, { label, distroLibraryId: model.id });
+          else if (ctrl) updateCtrl({
+            label, controllerLibraryId: model.id,
+            protocol: model.protocolsSupported.includes(ctrl.protocol) ? ctrl.protocol : model.protocolsSupported[0],
+          });
+        },
+      }} />}
   </aside>;
 }

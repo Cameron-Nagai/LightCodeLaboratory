@@ -152,6 +152,16 @@ const MAINS_Y = 64;
 const MAINS_H = 92;
 const FUSE_BAND_H = 78;
 
+function fusedOutputs(outputs: { output: number }[]): string {
+  const ranges: string[] = [];
+  for (let i = 0; i < outputs.length; i++) {
+    const start = outputs[i].output;
+    while (outputs[i + 1]?.output === outputs[i].output + 1) i++;
+    ranges.push(start === outputs[i].output ? `O${start}` : `O${start}–O${outputs[i].output}`);
+  }
+  return ranges.join(',');
+}
+
 function truncate(value: string, length: number): string {
   return value.length > length ? `${value.slice(0, Math.max(0, length - 1))}…` : value;
 }
@@ -412,7 +422,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     width - rightMargin - CTRL_W / 2 - 8,
   );
 
-  const groupsByX = [...groups].sort((a, b) => (groupX.get(a.groupId) ?? 0) - (groupX.get(b.groupId) ?? 0));
+  const groupsByX = groups.filter(group => !project.disconnectedMains?.includes(group.groupId))
+    .sort((a, b) => (groupX.get(a.groupId) ?? 0) - (groupX.get(b.groupId) ?? 0));
   const acRoutes: AcRoute[] = [];
   if (groupsByX.length === 1) {
     const group = groupsByX[0];
@@ -941,7 +952,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
               if (!cluster) return null;
               const primary = distroPlan.outputAssignments.find((assignment) => assignment.runId === runId && assignment.kind === 'primary');
               const injections = distroPlan.outputAssignments.filter((assignment) => assignment.runId === runId && assignment.kind === 'injection').sort((a, b) => a.output - b.output);
-              const injectionLabel = injections.length === 1 ? `O${injections[0].output}` : injections.length > 1 ? `O${injections[0].output}–O${injections[injections.length - 1].output}` : '';
+              const injectionLabel = fusedOutputs(injections);
               return (
                 <g key={`${distroPlan.distro.id}-${runId}-outputs`}>
                   {primary && (
@@ -975,7 +986,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           const distroPlan = distroPlans.find((candidate) => candidate.runIds.includes(run.id));
           const primary = distroPlan?.outputAssignments.find((assignment) => assignment.runId === run.id && assignment.kind === 'primary');
           const injections = distroPlan?.outputAssignments.filter((assignment) => assignment.runId === run.id && assignment.kind === 'injection').sort((a, b) => a.output - b.output) ?? [];
-          const injectionLabel = injections.length === 1 ? `O${injections[0].output}` : injections.length > 1 ? `O${injections[0].output}–O${injections[injections.length - 1].output}` : '';
+          const injectionLabel = fusedOutputs(injections);
           return (
             <g key={`${run.id}-distro-feed-spec`}>
               <rect x={pos.x - 88} y={fuseCenterY - 15} width="104" height="30" rx="6" fill="#ffffff" stroke="#cbd5e1" strokeWidth="1" />

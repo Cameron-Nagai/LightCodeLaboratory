@@ -4,6 +4,7 @@ import { calculateProjectPlan } from '../../engine';
 import { generateBomCsv, generatePatchTableCsv, downloadTextFile } from '../../export/csvExport';
 import { generatePlainTextPatchList, generateWledJsonConfig } from '../../export/configExport';
 import { useAppStore } from '../../store/useAppStore';
+import { importFile } from '../common/importProjectFile';
 
 function exportFileName(name: string, extension: string): string {
   return `${name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'led-project'}.${extension}`;
@@ -19,7 +20,6 @@ export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
   const createProject = useAppStore((state) => state.createProject);
   const loadExampleProject = useAppStore((state) => state.loadExampleProject);
   const deleteProject = useAppStore((state) => state.deleteProject);
-  const importProjectJson = useAppStore((state) => state.importProjectJson);
   const exportProjectJson = useAppStore((state) => state.exportProjectJson);
   const setTheme = useAppStore((state) => state.setTheme);
   const setUnitSystem = useAppStore((state) => state.setUnitSystem);
@@ -46,12 +46,6 @@ export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
       document.removeEventListener('keydown', keyDown);
     };
   }, [exportOpen]);
-
-  const importFile = async (file: File | undefined) => {
-    if (!file) return;
-    const result = importProjectJson(await file.text());
-    if (!result.success) window.alert(`Import failed: ${result.error}`);
-  };
 
   const backupJson = () => {
     if (!activeProject) return;
@@ -97,7 +91,7 @@ export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
     { kind: 'patch-csv', label: 'Patch Table (.csv)' },
     { kind: 'wled-json', label: 'WLED Config Stub (.json)' },
     { kind: 'patch-txt', label: 'Plain-Text Patch List (.txt)' },
-    { kind: 'backup-json', label: 'Project Backup (.json)' },
+    { kind: 'backup-json', label: 'Project Backup — Includes Full Library (.json)' },
   ];
 
   return (
@@ -105,7 +99,7 @@ export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
       <div className="mr-2 flex items-center gap-2">
         <div className="rounded bg-sky-600 px-2 py-1 text-sm font-bold text-white">LC</div>
         <div>
-          <h1 className="text-sm font-semibold leading-tight">LED Install Planner</h1>
+          <h1 className="text-sm font-semibold leading-tight">LightCode Laboratory</h1>
           <p className="text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">Engineering estimate workspace</p>
         </div>
       </div>
@@ -124,7 +118,7 @@ export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
       <div className="mx-1 h-6 w-px bg-slate-200 dark:bg-slate-700" />
       <button type="button" className={buttonClass} onClick={onOpenLibrary}><Library size={14} />Library</button>
       <button type="button" className={buttonClass} onClick={() => fileInput.current?.click()}><FileJson size={14} />Import JSON</button>
-      <button type="button" className={buttonClass} disabled={!activeProject} onClick={backupJson}><Download size={14} />Export JSON</button>
+      <button type="button" className={buttonClass} disabled={!activeProject} title="Download a backup of this project including the full shared library" onClick={() => void runExport('backup-json')}><Download size={14} />Export JSON</button>
       <div className="relative" ref={exportMenuRef}>
         <button
           type="button"

@@ -261,8 +261,10 @@ export function calculateInjectionPoints(
   const positionsMeters: number[] = [];
   const pixelPositions: number[] = [];
   for (let position = intervalMeters; position < load.lengthMeters - 1e-9; position += intervalMeters) {
+    const pixel = Math.ceil(position * load.pixelsPerMeter);
+    if (run.omittedInjectionPixels?.includes(pixel)) continue;
     positionsMeters.push(position);
-    pixelPositions.push(Math.ceil(position * load.pixelsPerMeter));
+    pixelPositions.push(pixel);
   }
 
   return {
@@ -369,6 +371,24 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
       });
     }
 
+    // Reserve explicitly wired outputs first, then fill unused sockets in run order.
+    const reserved = new Set<number>();
+    const automatic: DistroOutputAssignment[] = [];
+    for (const assignment of outputAssignments) {
+      const pin = assignment.kind === 'primary' ? assignedRuns.find(r => r.id === assignment.runId)?.distroOutput
+        : assignment.kind === 'controller' ? project.controllers.find(c => c.id === assignment.controllerId)?.distroOutput : undefined;
+      if (pin && product && pin <= product.outputCount && !reserved.has(pin)) {
+        assignment.output = pin;
+        reserved.add(pin);
+      } else automatic.push(assignment);
+    }
+    let nextOutput = 1;
+    for (const assignment of automatic) {
+      while (reserved.has(nextOutput)) nextOutput++;
+      assignment.output = nextOutput++;
+    }
+    outputAssignments.sort((a, b) => a.output - b.output);
+
     const inputLimitAmps = product ? Math.min(product.continuousAmps, product.inputCount * product.inputMaxAmps) : 0;
     const inputLoadPercent = inputLimitAmps > 0 ? (totalAmps / inputLimitAmps) * 100 : 0;
     const maxEstimatedOutputAmps = outputAssignments.reduce((max, output) => Math.max(max, output.amps), 0);
@@ -472,7 +492,7 @@ export function sizePowerSupplies(runPowerPlans: RunPowerPlan[], libraries: Libr
   const runById = new Map(runs.map((run) => [run.id, run]));
   const groups = new Map<string, RunPowerPlan[]>();
   for (const plan of runPowerPlans) {
-    if (excludedRunIds.has(plan.runId)) continue;
+    if (excludedRunIds.has(plan.runId) || runById.get(plan.runId)?.powerDisconnected) continue;
     const manualGroup = runById.get(plan.runId)?.psuGroupId;
     const key = manualGroup ? `manual:${manualGroup}` : `voltage:${plan.voltage}`;
     groups.set(key, [...(groups.get(key) ?? []), plan]);

@@ -199,6 +199,7 @@ export interface ProjectController {
   artNetIndexingOverride?: ArtNetIndexing;
   powerPsuInstanceId?: string;
   powerDistroInstanceId?: string;
+  distroOutput?: number;
 }
 
 export interface ProjectPsu {
@@ -241,12 +242,17 @@ export interface Run {
   feedPosition: FeedPosition;
   feedWireLengthMeters: number;
   dataWireLengthMeters?: number;
+  injectionLengthsMeters?: Record<string, number>;
   feedWireGaugeAwg?: number;
   injectionModeOverride?: InjectionMode;
   customInjectionIntervalPixels?: number;
   customInjectionIntervalMeters?: number;
   controllerInstanceId?: string;
   controllerPort?: number;
+  dataDisconnected?: boolean;
+  powerDisconnected?: boolean;
+  distroOutput?: number;
+  omittedInjectionPixels?: number[];
   psuGroupId?: string;
   preferredPsuId?: string;
   /** Project PSU instance feeding this run directly. Mutually exclusive with distroInstanceId. */
@@ -274,6 +280,12 @@ export interface CustomBomLine {
   notes?: string;
 }
 
+export const diagramDetails = [
+  'length', 'gauge', 'ports', 'model', 'protocol', 'capacity', 'pixelType', 'pixels',
+  'stripLength', 'voltage', 'watts', 'amps', 'fuse', 'load',
+] as const;
+export type DiagramDetail = typeof diagramDetails[number];
+
 export interface Project {
   id: string;
   schemaVersion: number;
@@ -294,6 +306,11 @@ export interface Project {
   assumptions: CalculationAssumptions;
   dcGroundTopology?: DcGroundTopology;
   diagramPositions?: Record<string, { x: number; y: number }>;
+  cableGauges?: Record<string, number>;
+  cableLengthsMeters?: Record<string, number>;
+  hiddenDiagramDetails?: DiagramDetail[];
+  autoConnectDroppedRuns?: boolean;
+  disconnectedMains?: string[];
   bomIncludedCategories?: BomOptionalCategory[];
   controllers: ProjectController[];
   psus: ProjectPsu[];

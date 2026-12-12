@@ -19,7 +19,7 @@ import type {
   Run,
   UnitSystem,
 } from '../types/models';
-import { projectSchema } from '../types/schemas';
+import { librariesSchema, projectBackupSchema, projectSchema } from '../types/schemas';
 import { createExampleProject } from '../data/exampleProject';
 import { localStorageRepository, type StorageRepository } from '../data/repository';
 import { createSeedLibraries } from '../data/seedLibraries';
@@ -31,6 +31,7 @@ export interface ImportResult {
   success: boolean;
   projectId?: string;
   error?: string;
+  confirmation?: string;
 }
 
 export interface AppState {
@@ -47,7 +48,7 @@ export interface AppState {
   updateProject: (projectId: string, updates: Partial<Project>) => void;
   deleteProject: (projectId: string) => void;
   setActiveProject: (projectId?: string) => void;
-  importProjectJson: (json: string) => ImportResult;
+  importProjectJson: (json: string, confirmed?: boolean) => ImportResult;
   exportProjectJson: (projectId?: string) => string | undefined;
 
   addRun: (projectId: string, run?: Partial<Run>) => string;
@@ -160,6 +161,15 @@ function defaultRun(projectId: string, libraries: Libraries, partial: Partial<Ru
   };
 }
 
+function patchRun(run: Run, updates: Partial<Run>): Run {
+  const next = { ...run, ...updates, id: run.id, projectId: run.projectId };
+  if (next.psuInstanceId || next.distroInstanceId) delete next.powerDisconnected;
+  if (next.controllerInstanceId || ('controllerInstanceId' in updates && !updates.dataDisconnected)) delete next.dataDisconnected;
+  if (next.distroInstanceId !== run.distroInstanceId) next.distroOutput = updates.distroOutput;
+  if (!next.distroInstanceId) delete next.distroOutput;
+  return next;
+}
+
 function initialState(repository: StorageRepository) {
   const prefs = repository.loadUiPrefs();
   const projects = repository.loadProjects();
@@ -224,14 +234,53 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         mutate(() => ({ activeProjectId: projectId, selectedRunId: undefined }));
       },
 
-      importProjectJson: (json) => {
+      importProjectJson: (json, confirmed) => {
         try {
-          const parsed = projectSchema.safeParse(JSON.parse(json));
-          if (!parsed.success) return { success: false, error: parsed.error.message };
-          const project = parsed.data as Project;
-          mutate((state) => ({
-            projects: upsertById(state.projects, project),
+          const { backup, ...project } = projectBackupSchema.parse(JSON.parse(json.replace(/^\uFEFF/, '')));
+          const state = get();
+          const previous = state.projects.find((candidate) => candidate.id === project.id);
+          const warnings: string[] = [];
+          if (previous && JSON.stringify(projectSchema.parse(previous)) !== JSON.stringify(project)) {
+            warnings.push(`Replace the local project "${previous.name}" with the imported version?`);
+          }
+          let libraries = state.libraries;
+          if (backup) {
+            const localParsed = librariesSchema.safeParse(state.libraries);
+            const local = localParsed.success ? localParsed.data : state.libraries;
+            const seedParsed = librariesSchema.safeParse(createSeedLibraries());
+            const pristine = !state.projects.length && localParsed.success && seedParsed.success
+              && JSON.stringify(local) === JSON.stringify(seedParsed.data);
+            if (pristine) {
+              libraries = backup.libraries;
+            } else {
+              let conflicts = 0;
+              function merge<T extends { id: string }>(current: T[], incoming: T[]) {
+                const byId = new Map(current.map((item) => [item.id, item]));
+                for (const item of incoming) {
+                  const old = byId.get(item.id);
+                  if (old && JSON.stringify(old) !== JSON.stringify(item)) conflicts += 1;
+                  byId.set(item.id, item);
+                }
+                return [...byId.values()];
+              }
+              libraries = {
+                leds: merge(local.leds, backup.libraries.leds),
+                controllers: merge(local.controllers, backup.libraries.controllers),
+                distros: merge(local.distros, backup.libraries.distros),
+                powerSupplies: merge(local.powerSupplies, backup.libraries.powerSupplies),
+                receivers: merge(local.receivers, backup.libraries.receivers),
+                accessories: merge(local.accessories, backup.libraries.accessories),
+              };
+              if (conflicts) warnings.push(`Replace ${conflicts} differing shared library items? This may change calculations for other projects.`);
+            }
+          }
+          if (warnings.length && !confirmed) return { success: false, confirmation: warnings.join('\n\n') };
+          mutate(() => ({
+            projects: upsertById(state.projects, project as Project),
             activeProjectId: project.id,
+            selectedRunId: undefined,
+            libraries,
+            unitSystem: backup?.unitSystem ?? state.unitSystem,
           }));
           return { success: true, projectId: project.id };
         } catch (error) {
@@ -243,7 +292,12 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const state = get();
         const idToExport = projectId ?? state.activeProjectId;
         const project = state.projects.find((candidate) => candidate.id === idToExport);
-        return project ? JSON.stringify(project, null, 2) : undefined;
+        return project
+          ? JSON.stringify(projectBackupSchema.parse({
+            ...project,
+            backup: { version: 1, libraries: state.libraries, unitSystem: state.unitSystem },
+          }), null, 2)
+          : undefined;
       },
 
       addRun: (projectId, run = {}) => {
@@ -260,7 +314,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       updateRun: (projectId, runId, updates) => {
         mutateProject(projectId, (project) => ({
           ...project,
-          runs: project.runs.map((run) => run.id === runId ? { ...run, ...updates, id: run.id, projectId } : run),
+          runs: project.runs.map((run) => run.id === runId ? patchRun(run, updates) : run),
         }));
       },
 
@@ -270,7 +324,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const copyId = id();
         mutateProject(projectId, (project) => ({
           ...project,
-          runs: [...project.runs, { ...source, id: copyId, name: `${source.name} Copy` }],
+          runs: [...project.runs, { ...source, id: copyId, name: `${source.name} Copy`, distroOutput: undefined }],
         }));
         set({ selectedRunId: copyId });
         return copyId;
@@ -299,7 +353,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const ids = new Set(runIds);
         mutateProject(projectId, (project) => ({
           ...project,
-          runs: project.runs.map((run) => ids.has(run.id) ? { ...run, ...updates, id: run.id, projectId } : run),
+          runs: project.runs.map((run) => ids.has(run.id) ? patchRun(run, updates) : run),
         }));
       },
 
@@ -323,7 +377,12 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       updateProjectController: (projectId, controllerId, updates) => {
         mutateProject(projectId, (project) => ({
           ...project,
-          controllers: project.controllers.map((controller) => controller.id === controllerId ? { ...controller, ...updates, id: controller.id } : controller),
+          controllers: project.controllers.map((controller) => {
+            if (controller.id !== controllerId) return controller;
+            const next = { ...controller, ...updates, id: controller.id };
+            if (next.powerDistroInstanceId !== controller.powerDistroInstanceId) next.distroOutput = updates.distroOutput;
+            return next;
+          }),
         }));
       },
 

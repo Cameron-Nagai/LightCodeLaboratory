@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Libraries, Project } from '../../types/models';
 import type { StorageRepository, UiPrefs } from '../../data/repository';
 import { createSeedLibraries } from '../../data/seedLibraries';
+import { calculateProjectPlan } from '../../engine';
+import { librariesSchema } from '../../types/schemas';
 import { createAppStore } from '../useAppStore';
 
 class MemoryRepository implements StorageRepository {
@@ -198,5 +200,134 @@ describe('useAppStore', () => {
     expect(store.getState().unitSystem).toBe('metric');
     expect(store.getState().activeTab).toBe('bom');
     expect(repository.prefs).toMatchObject({ theme: 'light', unitSystem: 'metric' });
+  });
+
+  it('round-trips a full backup with libraries, units, and diagram state', () => {
+    const sourceRepo = new MemoryRepository();
+    const source = createAppStore(sourceRepo);
+    source.getState().loadExampleProject();
+    source.getState().setUnitSystem('metric');
+    const seededLed = source.getState().libraries.leds[0];
+    const customLed = { ...seededLed, id: 'backup-custom-led', name: 'Backup Custom LED', isCustom: true };
+    source.getState().upsertLed(customLed);
+    const project = () => source.getState().projects[0];
+    const firstRun = project().runs[0];
+    source.getState().updateRun(project().id, firstRun.id, {
+      ledProductId: customLed.id,
+      dataWireLengthMeters: 4.25,
+      omittedInjectionPixels: [40, 41],
+      powerDisconnected: true,
+      notes: 'round trip me',
+    });
+    const seededPsu = source.getState().libraries.powerSupplies[0];
+    source.getState().upsertPowerSupply({ ...seededPsu, price: seededPsu.price + 7.5 });
+    source.getState().updateProject(project().id, {
+      diagramPositions: { 'run:x': { x: 10, y: 20 } },
+      cableGauges: { 'cable:1': 12 },
+      cableLengthsMeters: { 'cable:1': 6.5 },
+      hiddenDiagramDetails: ['gauge', 'watts'],
+      disconnectedMains: ['mains:ac'],
+      autoConnectDroppedRuns: false,
+    });
+    source.getState().addCustomBomLine(project().id, { item: 'Spare fuses', quantity: 3, unitPrice: 1.25 });
+    source.getState().setBomOverride(project().id, 'wire:18', { quantity: 42, unitPrice: 0.5 });
+
+    const exported = source.getState().exportProjectJson(project().id);
+    expect(exported).toBeTruthy();
+    const parsedExport = JSON.parse(exported ?? '');
+    expect(parsedExport.backup.unitSystem).toBe('metric');
+    for (const key of ['leds', 'controllers', 'distros', 'powerSupplies', 'receivers', 'accessories']) {
+      expect(Array.isArray(parsedExport.backup.libraries[key]), `backup libraries ${key}`).toBe(true);
+      expect(parsedExport.backup.libraries[key].length).toBeGreaterThan(0);
+    }
+    expect(parsedExport.backup.libraries.leds.some((led: { id: string }) => led.id === 'backup-custom-led')).toBe(true);
+
+    const targetRepo = new MemoryRepository();
+    const importer = createAppStore(targetRepo);
+    const result = importer.getState().importProjectJson(exported ?? '');
+    expect(result).toMatchObject({ success: true, projectId: project().id });
+    expect(result.confirmation).toBeUndefined();
+
+    // Simulate a reload by creating a fresh store over the same repository.
+    const reloaded = createAppStore(targetRepo);
+    expect(JSON.parse(JSON.stringify(reloaded.getState().projects))).toEqual(JSON.parse(JSON.stringify(source.getState().projects)));
+    expect(reloaded.getState().libraries).toEqual(librariesSchema.parse(source.getState().libraries));
+    expect(reloaded.getState().unitSystem).toBe('metric');
+    const bomSource = calculateProjectPlan(source.getState().projects[0], source.getState().libraries).bom;
+    const bomTarget = calculateProjectPlan(reloaded.getState().projects[0], reloaded.getState().libraries).bom;
+    expect(JSON.parse(JSON.stringify(bomTarget))).toEqual(JSON.parse(JSON.stringify(bomSource)));
+    expect(reloaded.getState().exportProjectJson(project().id)).toBe(exported);
+  });
+
+  it('rejects malformed backups and invalid JSON without mutating state, but still imports old plain projects', () => {
+    const sourceRepo = new MemoryRepository();
+    const source = createAppStore(sourceRepo);
+    source.getState().loadExampleProject();
+    const exported = source.getState().exportProjectJson() ?? '';
+
+    const targetRepo = new MemoryRepository();
+    const store = createAppStore(targetRepo);
+    const before = store.getState();
+
+    expect(store.getState().importProjectJson('not json at all').success).toBe(false);
+    const badVersion = JSON.parse(exported);
+    badVersion.schemaVersion = 2;
+    expect(store.getState().importProjectJson(JSON.stringify(badVersion)).success).toBe(false);
+    const badBackupVersion = JSON.parse(exported);
+    badBackupVersion.backup.version = 2;
+    expect(store.getState().importProjectJson(JSON.stringify(badBackupVersion)).success).toBe(false);
+    const badLibrary = JSON.parse(exported);
+    delete badLibrary.backup.libraries.receivers;
+    expect(store.getState().importProjectJson(JSON.stringify(badLibrary)).success).toBe(false);
+    const malformedItem = JSON.parse(exported);
+    malformedItem.backup.libraries.powerSupplies[0] = { junk: true };
+    expect(store.getState().importProjectJson(JSON.stringify(malformedItem)).success).toBe(false);
+    expect(store.getState().projects).toEqual(before.projects);
+    expect(store.getState().libraries).toEqual(before.libraries);
+    expect(store.getState().unitSystem).toBe(before.unitSystem);
+
+    // Old-style exports without the nested backup still import.
+    const plain = JSON.parse(exported);
+    delete plain.backup;
+    const result = store.getState().importProjectJson(JSON.stringify(plain));
+    expect(result.success).toBe(true);
+    expect(store.getState().projects).toHaveLength(1);
+    expect(store.getState().unitSystem).toBe('imperial');
+  });
+
+  it('requires confirmation when overwriting local data and merges libraries on confirm', () => {
+    const sourceRepo = new MemoryRepository();
+    const source = createAppStore(sourceRepo);
+    source.getState().loadExampleProject();
+    const exported = source.getState().exportProjectJson() ?? '';
+    const projectId = source.getState().projects[0].id;
+
+    const targetRepo = new MemoryRepository();
+    const store = createAppStore(targetRepo);
+    expect(store.getState().importProjectJson(exported).success).toBe(true);
+    // Unrelated second project and custom library item that must survive the merge.
+    store.getState().createProject({ name: 'Unrelated project' });
+    const customLed = { ...store.getState().libraries.leds[0], id: 'local-only-led', name: 'Local Only', isCustom: true };
+    store.getState().upsertLed(customLed);
+    // Diverge the local project and edit a shared seeded library item.
+    store.getState().updateProject(projectId, { name: 'Locally renamed' });
+    const seededLed = store.getState().libraries.leds[0];
+    store.getState().upsertLed({ ...seededLed, pricePerReelOrUnit: seededLed.pricePerReelOrUnit + 5 });
+
+    const declined = store.getState().importProjectJson(exported);
+    expect(declined.success).toBe(false);
+    expect(declined.confirmation).toContain('Replace the local project');
+    expect(declined.confirmation).toContain('differing shared library items');
+    // Cancel preserves everything.
+    expect(store.getState().projects.find((project) => project.id === projectId)?.name).toBe('Locally renamed');
+    expect(store.getState().libraries.leds.find((led) => led.id === seededLed.id)?.pricePerReelOrUnit).toBe(seededLed.pricePerReelOrUnit + 5);
+
+    const confirmed = store.getState().importProjectJson(exported, true);
+    expect(confirmed).toMatchObject({ success: true, projectId });
+    const state = store.getState();
+    expect(state.projects.find((project) => project.id === projectId)?.name).toBe(source.getState().projects[0].name);
+    expect(state.projects.some((project) => project.name === 'Unrelated project')).toBe(true);
+    expect(state.libraries.leds.some((led) => led.id === 'local-only-led')).toBe(true);
+    expect(state.libraries.leds.find((led) => led.id === seededLed.id)?.pricePerReelOrUnit).toBe(seededLed.pricePerReelOrUnit);
   });
 });

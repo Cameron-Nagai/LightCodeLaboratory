@@ -23,8 +23,24 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   const dataWarnMeters = project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576;
   const dataMaxMeters = project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768;
   const DATA_LENGTH_EPS = 1e-4;
+  const mainsInputs = [
+    ...project.psus.map(p => ({ key: `instance:${p.id}`, label: p.label })),
+    ...project.distros.filter(d => d.psuProductId && !d.psuInstanceId).map(d => ({ key: `distro:${d.id}`, label: `${d.label} supply` })),
+    ...plan.powerPlan.psuGroups.map(g => ({ key: g.groupId, label: g.groupId })),
+  ];
+  for (const input of mainsInputs) {
+    if (project.disconnectedMains?.includes(input.key)) {
+      issues.push(issue('error', 'disconnected-mains', `${input.label} has no mains cable.`, 'Reconnect AC mains in the wiring editor.'));
+    }
+  }
 
   for (const run of project.runs) {
+    if (run.powerDisconnected) {
+      issues.push(issue('error', 'disconnected-power', `Run "${run.name}" has no power feed.`, 'Connect a power source or restore automatic grouping.', { runId: run.id }));
+    }
+    if (run.omittedInjectionPixels?.length) {
+      issues.push(issue('warning', 'removed-injection', `Run "${run.name}" has manually removed injection feeds.`, 'Review voltage drop or restore the feeds in the wiring editor.', { runId: run.id }));
+    }
     const baseLed = ledById.get(run.ledProductId);
     if (!baseLed) {
       issues.push(issue('error', 'missing-led-product', `Run "${run.name}" references missing LED product ${run.ledProductId}.`, 'Select a library LED product or create the missing custom product.', { runId: run.id }));
