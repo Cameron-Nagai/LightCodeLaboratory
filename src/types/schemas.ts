@@ -192,6 +192,8 @@ export const runSchema = z.object({
 export const bomLineOverrideSchema = z.object({
   quantity: z.number().nonnegative().optional(),
   unitPrice: z.number().nonnegative().optional(),
+  quantityFeet: z.number().nonnegative().optional(),
+  pricePerFoot: z.number().nonnegative().optional(),
   notes: z.string().optional(),
   supplierLink: z.string().optional(),
   hidden: z.boolean().optional(),
@@ -233,6 +235,7 @@ export const projectSchema = z.object({
   assumptions: calculationAssumptionsSchema,
   dcGroundTopology: dcGroundTopologySchema.optional(),
   bomIncludedCategories: z.array(accessoryProductSchema.shape.category).optional(),
+  ledPricingMode: z.enum(['reel', 'foot']).optional(),
   controllers: z.array(projectControllerSchema),
   psus: z.array(projectPsuSchema).default([]),
   distros: z.array(projectDistroSchema).default([]),

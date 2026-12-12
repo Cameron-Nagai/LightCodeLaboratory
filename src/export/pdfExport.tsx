@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 import 'svg2pdf.js';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ProjectPlan } from '../engine';
+import type { BomLine } from '../engine/bom';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { formatCurrency, formatLength, metersToFeet } from '../engine/units';
 import type { Libraries, Project, UnitSystem } from '../types/models';
@@ -20,6 +21,16 @@ function safeName(value: string): string {
 function money(project: Project, amount: number): string {
   return formatCurrency(amount, project.currency);
 }
+function bomQuantity(line: BomLine): string {
+  return `${line.category === 'led' && line.unit === 'ft' ? Number(line.quantity.toFixed(3)) : line.quantity} ${line.unit}`;
+}
+
+function bomUnitPrice(project: Project, line: BomLine): string {
+  return line.category === 'led' && line.unit === 'ft'
+    ? new Intl.NumberFormat(undefined, { style: 'currency', currency: project.currency, maximumFractionDigits: 5 }).format(line.unitPrice)
+    : money(project, line.unitPrice);
+}
+
 
 function pageSize(doc: jsPDF): { width: number; height: number } {
   return { width: doc.internal.pageSize.getWidth(), height: doc.internal.pageSize.getHeight() };
@@ -262,8 +273,8 @@ function addClientBom(doc: jsPDF, project: Project, plan: ProjectPlan, startY: n
     body: plan.bom.lines.filter((line) => !line.hidden).map((line) => [
       line.item,
       line.spec,
-      `${line.quantity} ${line.unit}`,
-      money(project, line.unitPrice),
+      bomQuantity(line),
+      bomUnitPrice(project, line),
       money(project, line.extendedPrice),
       line.notes ?? '',
     ]),
@@ -328,7 +339,7 @@ export function exportBomPdf(project: Project, plan: ProjectPlan): void {
     showHead: 'everyPage',
     head: [['MATERIAL / SPECIFICATION', 'QUANTITY', 'UNIT PRICE', 'AMOUNT']],
     body: items.length
-      ? items.map((l) => [[l.item, l.spec, l.notes].filter(Boolean).join('\n'), `${l.quantity} ${l.unit}`, money(project, l.unitPrice), money(project, l.extendedPrice)])
+      ? items.map((l) => [[l.item, l.spec, l.notes].filter(Boolean).join('\n'), bomQuantity(l), bomUnitPrice(project, l), money(project, l.extendedPrice)])
       : [['No materials included', '', '', '']],
     styles: { font: 'helvetica', fontSize: 9, cellPadding: 9, textColor: ink, halign: 'right', valign: 'middle', lineColor: line, lineWidth: { bottom: 0.45 } },
     headStyles: { fillColor: ink, textColor: '#ffffff', fontStyle: 'bold', fontSize: 8, cellPadding: 9 },

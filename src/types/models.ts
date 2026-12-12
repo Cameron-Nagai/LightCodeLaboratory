@@ -265,6 +265,8 @@ export interface Run {
 export interface BomLineOverride {
   quantity?: number;
   unitPrice?: number;
+  quantityFeet?: number;
+  pricePerFoot?: number;
   notes?: string;
   supplierLink?: string;
   hidden?: boolean;
@@ -312,6 +314,7 @@ export interface Project {
   autoConnectDroppedRuns?: boolean;
   disconnectedMains?: string[];
   bomIncludedCategories?: BomOptionalCategory[];
+  ledPricingMode?: 'reel' | 'foot';
   controllers: ProjectController[];
   psus: ProjectPsu[];
   distros: ProjectDistro[];

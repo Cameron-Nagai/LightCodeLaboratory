@@ -228,9 +228,11 @@ describe('useAppStore', () => {
       hiddenDiagramDetails: ['gauge', 'watts'],
       disconnectedMains: ['mains:ac'],
       autoConnectDroppedRuns: false,
+      ledPricingMode: 'foot',
     });
     source.getState().addCustomBomLine(project().id, { item: 'Spare fuses', quantity: 3, unitPrice: 1.25 });
     source.getState().setBomOverride(project().id, 'wire:18', { quantity: 42, unitPrice: 0.5 });
+    source.getState().setBomOverride(project().id, `led:${firstRun.id}`, { quantityFeet: 2.5, pricePerFoot: 1.2345 });
 
     const exported = source.getState().exportProjectJson(project().id);
     expect(exported).toBeTruthy();

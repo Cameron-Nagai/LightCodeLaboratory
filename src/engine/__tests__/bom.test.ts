@@ -31,7 +31,7 @@ function fixture() {
   const connector = accessory({ id: 'connector', name: '3-pin connector', category: 'connector', price: 1, quantityRule: 'per_run', quantityMultiplier: 2 });
   const libraries = testLibraries({ leds: [led], controllers: [controller], powerSupplies: [psu], accessories: [wire, fuse, connector] });
   const run = testRun({ lengthMeters: 6, pixelCount: 360, feedWireLengthMeters: 10 });
-  const project = { ...testProject({ depositPercent: 50 }), runs: [run] };
+  const project = { ...testProject({ depositPercent: 50, ledPricingMode: 'reel' }), runs: [run] };
   const load: RunLoad = calculateRunLoad(run, led);
   const power: RunPowerPlan = {
     runId: run.id,
@@ -218,6 +218,43 @@ describe('calculateBom', () => {
     };
     const bom = calculateBom(withCustom, libraries, plan);
     expect(bom.lines.find((line) => line.id === 'custom:misc')).toMatchObject({ category: 'custom', quantity: 3, unitPrice: 4, extendedPrice: 12 });
+  });
+
+  it('prices reeled LEDs per actual foot when the pricing mode is unspecified', () => {
+    const { project, libraries, plan } = fixture();
+    const unspecified = { ...project, ledPricingMode: undefined };
+    const bom = calculateBom(unspecified, libraries, plan);
+    const led = bom.lines.find((line) => line.id === 'led:run-1');
+    expect(led?.unit).toBe('ft');
+    expect(led?.quantity).toBeCloseTo(19.68503937, 5);
+    expect(led?.unitPrice).toBeCloseTo(3.048, 3);
+    expect(led?.extendedPrice).toBeCloseTo(60, 5);
+    const reelBom = calculateBom(project, libraries, plan);
+    expect(bom.summary.partsSubtotal).toBeCloseTo(reelBom.summary.partsSubtotal - 40, 5);
+  });
+
+  it('keeps reel-unit overrides separate from foot-unit overrides', () => {
+    const { project, libraries, plan } = fixture();
+    // Foot mode: unitPrice acts as the reel price basis, quantity is ignored.
+    const foot = calculateBom({ ...project, ledPricingMode: undefined, bomOverrides: { 'led:run-1': { quantity: 3, unitPrice: 40 } } }, libraries, plan);
+    expect(foot.lines.find((line) => line.id === 'led:run-1')?.extendedPrice).toBeCloseTo(48, 5);
+    // Foot-specific overrides win on foot lines.
+    const footCustom = calculateBom({ ...project, ledPricingMode: undefined, bomOverrides: { 'led:run-1': { quantity: 3, unitPrice: 40, quantityFeet: 7.5, pricePerFoot: 2.25 } } }, libraries, plan);
+    expect(footCustom.lines.find((line) => line.id === 'led:run-1')).toMatchObject({ quantity: 7.5, unitPrice: 2.25 });
+    expect(footCustom.lines.find((line) => line.id === 'led:run-1')?.extendedPrice).toBeCloseTo(16.875, 5);
+    // The same overrides apply normally in explicit reel mode.
+    const reel = calculateBom({ ...project, bomOverrides: { 'led:run-1': { quantity: 3, unitPrice: 40, quantityFeet: 7.5, pricePerFoot: 2.25 } } }, libraries, plan);
+    expect(reel.lines.find((line) => line.id === 'led:run-1')).toMatchObject({ quantity: 3, unitPrice: 40, extendedPrice: 120 });
+  });
+
+  it('leaves per-unit and unreelled LED pricing unchanged in foot mode', () => {
+    const { project, libraries, plan } = fixture();
+    const perUnitLed = { ...libraries.leds[0], unitMode: 'per_unit' as const, pricePerReelOrUnit: 12 };
+    const perUnitBom = calculateBom({ ...project, ledPricingMode: undefined }, testLibraries({ ...libraries, leds: [perUnitLed] }), plan);
+    expect(perUnitBom.lines.find((line) => line.id === 'led:run-1')).toMatchObject({ unit: 'unit', unitPrice: 12 });
+    const unreelled = { ...libraries.leds[0], reelLengthMeters: 0 };
+    const unreelledBom = calculateBom({ ...project, ledPricingMode: undefined }, testLibraries({ ...libraries, leds: [unreelled] }), plan);
+    expect(unreelledBom.lines.find((line) => line.id === 'led:run-1')).toMatchObject({ unit: 'm', quantity: 6, unitPrice: 50 });
   });
 
   it('applies quantity and price overrides and excludes hidden lines from subtotal', () => {

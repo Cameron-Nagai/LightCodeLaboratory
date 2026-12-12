@@ -102,6 +102,16 @@ export function BomView({ project, plan }: BomViewProps) {
             {exportError && <p role="alert" className="text-sm text-red-500">{exportError}</p>}
           </div>
         </header>
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">LED pricing</span>
+          <div role="group" aria-label="LED pricing" className="flex rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+            {(['reel', 'foot'] as const).map((mode) => {
+              const active = (project.ledPricingMode ?? 'foot') === mode;
+              return <button key={mode} type="button" aria-pressed={active} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${active ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-600 hover:text-sky-600 dark:text-slate-300'}`} onClick={() => updateProject(project.id, { ledPricingMode: mode })}>{mode === 'foot' ? 'Per ft' : 'Per reel'}</button>;
+            })}
+          </div>
+          <span className="text-xs text-slate-500 dark:text-slate-400">{project.ledPricingMode !== 'reel' ? 'Reeled LEDs: actual footage at reel price ÷ reel length in feet.' : 'Round each LED run up to whole reels.'}</span>
+        </div>
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/70">
           <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Include Optional Materials</span>
           {optionalCategories.map(({ key, label }) => {
@@ -123,6 +133,7 @@ export function BomView({ project, plan }: BomViewProps) {
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Category</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Spec</th><th className="px-3 py-2">Quantity</th><th className="px-3 py-2">Unit Price</th><th className="px-3 py-2">Line Total</th><th className="px-3 py-2">Supplier Link</th><th className="px-3 py-2">Notes</th><th className="px-3 py-2">Actions</th></tr></thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {plan.bom.lines.map((line) => {
+                const byFoot = line.category === 'led' && line.unit === 'ft';
                 const overrideInfo = overrideFor(line.id, line.sourceId);
                 const isCustom = line.category === 'custom';
                 const custom = isCustom ? customSource(line.sourceId) : undefined;
@@ -136,8 +147,8 @@ export function BomView({ project, plan }: BomViewProps) {
                     <td className="px-3 py-2"><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${categoryClass(line.category)}`}>{line.category.replace('_', ' ')}</span>{overrideInfo && <span className="ml-1 rounded-full bg-violet-100 px-2 py-1 text-[10px] text-violet-700 dark:bg-violet-950 dark:text-violet-200">Overridden</span>}</td>
                     <td className="px-3 py-2 font-medium">{isCustom && custom ? <input aria-label="Custom item" className={`${inputClass} w-40`} value={custom.item} onChange={(event) => updateCustomBomLine(project.id, custom.id, { item: event.target.value })} /> : <span className={dimmed ? 'line-through' : ''}>{line.item}</span>}</td>
                     <td className="px-3 py-2 text-xs text-slate-600 dark:text-slate-400">{isCustom && custom ? <input aria-label="Custom spec" className={`${inputClass} w-44`} value={custom.spec} onChange={(event) => updateCustomBomLine(project.id, custom.id, { spec: event.target.value })} /> : line.spec}</td>
-                    <td className="px-3 py-2 tabular-nums"><input aria-label={`Quantity for ${line.item}`} type="number" min="0" step="any" className={`${inputClass} w-20`} value={line.quantity} onChange={(event) => updateLine({ quantity: Number(event.target.value) })} /> <span className="text-xs text-slate-500">{line.unit}</span></td>
-                    <td className="px-3 py-2 tabular-nums"><input aria-label={`Unit price for ${line.item}`} type="number" min="0" step="0.01" className={`${inputClass} w-24`} value={line.unitPrice} onChange={(event) => updateLine({ unitPrice: Number(event.target.value) })} /></td>
+                    <td className="px-3 py-2 tabular-nums"><input aria-label={`Quantity for ${line.item}`} type="number" min="0" step="any" className={`${inputClass} w-20`} value={byFoot ? Number(line.quantity.toFixed(3)) : line.quantity} onChange={(event) => updateLine({ [byFoot ? 'quantityFeet' : 'quantity']: Number(event.target.value) })} /> <span className="text-xs text-slate-500">{line.unit}</span></td>
+                    <td className="px-3 py-2 tabular-nums"><input aria-label={`Unit price for ${line.item}`} type="number" min="0" step={byFoot ? 'any' : '0.01'} className={`${inputClass} w-24`} value={byFoot ? Number(line.unitPrice.toFixed(5)) : line.unitPrice} onChange={(event) => updateLine({ [byFoot ? 'pricePerFoot' : 'unitPrice']: Number(event.target.value) })} /></td>
                     <td className="px-3 py-2 font-semibold tabular-nums">{money(line.extendedPrice, project)}</td>
                     <td className="px-3 py-2"><div className="flex items-center gap-1"><input aria-label={`Supplier link for ${line.item}`} className={`${inputClass} w-48 font-mono`} value={line.supplierLink ?? ''} onChange={(event) => updateLine({ supplierLink: event.target.value })} />{line.supplierLink && <a className="rounded p-1 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950" href={supplierPreview(line.supplierLink, project.affiliateTag)} target="_blank" rel="noreferrer" title={supplierPreview(line.supplierLink, project.affiliateTag)}><ExternalLink size={14} /></a>}</div>{project.affiliateTag && line.supplierLink && <div className="mt-1 max-w-56 truncate font-mono text-[10px] text-slate-500">{supplierPreview(line.supplierLink, project.affiliateTag)}</div>}</td>
                     <td className="px-3 py-2"><input aria-label={`Notes for ${line.item}`} className={`${inputClass} w-48`} value={line.notes ?? ''} onChange={(event) => updateLine({ notes: event.target.value })} /></td>

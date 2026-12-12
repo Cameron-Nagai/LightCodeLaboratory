@@ -33,7 +33,7 @@ export function generateBomCsv(project: Project, plan: ProjectPlan): string {
       line.spec,
       line.quantity,
       line.unit,
-      line.unitPrice.toFixed(2),
+      line.unitPrice.toFixed(line.category === 'led' && line.unit === 'ft' ? 8 : 2),
       line.extendedPrice.toFixed(2),
       line.supplierLink ?? '',
       line.notes ?? '',

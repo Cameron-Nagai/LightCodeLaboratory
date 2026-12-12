@@ -52,8 +52,9 @@ function accessoryQuantity(rule: AccessoryProduct['quantityRule'], multiplier: n
 }
 
 /**
- * Generates the bill of materials. Per-meter LED products are rounded up to whole
- * reels when reelLengthMeters is positive; discrete products are rounded up to whole
+ * Generates the bill of materials. Per-meter LED products with a positive reelLengthMeters
+ * are priced per actual foot at the reel price divided by the reel length unless the project
+ * explicitly selects whole-reel pricing; discrete products are rounded up to whole
  * units. Wire lengths include the feed plus one lead (defaulting to feed length) per injection
  * point, multiplied by (1 + wireSlackFactor), then rounded up. Overrides are applied
  * by BOM line id; hidden lines remain visible for audit but are excluded from cost.
@@ -71,8 +72,14 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
     const led = resolveEffectiveLedProduct(run, baseLed);
     let quantity: number;
     let unit: string;
+    let unitPrice = led.pricePerReelOrUnit;
     if (led.unitMode === 'per_meter') {
-      if (led.reelLengthMeters > 0) {
+      if (led.reelLengthMeters > 0 && project.ledPricingMode !== 'reel') {
+        const override = project.bomOverrides[`led:${run.id}`] ?? project.bomOverrides[led.id];
+        quantity = metersToFeet(load.lengthMeters);
+        unit = 'ft';
+        unitPrice = (override?.unitPrice ?? led.pricePerReelOrUnit) / metersToFeet(led.reelLengthMeters);
+      } else if (led.reelLengthMeters > 0) {
         quantity = Math.ceil(load.lengthMeters / led.reelLengthMeters);
         unit = 'reel';
       } else {
@@ -83,7 +90,7 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
       quantity = Math.ceil(load.pixels / led.pixelsPerUnit);
       unit = 'unit';
     }
-    lines.push(line(`led:${run.id}`, 'led', led.name, `${led.chip} ${led.voltage}V — ${run.name}`, quantity, unit, led.pricePerReelOrUnit, led.supplierLink, led.notes, led.id));
+    lines.push(line(`led:${run.id}`, 'led', led.name, `${led.chip} ${led.voltage}V — ${run.name}`, quantity, unit, unitPrice, led.supplierLink, led.notes, led.id));
   }
 
   const psuCounts = new Map<string, { quantity: number; supplierLink: string; name: string; spec: string; price: number }>();
@@ -194,8 +201,9 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
   for (const bomLine of lines) {
     const override = project.bomOverrides[bomLine.id] ?? (bomLine.sourceId ? project.bomOverrides[bomLine.sourceId] : undefined);
     if (!override) continue;
-    if (override.quantity !== undefined) bomLine.quantity = override.quantity;
-    if (override.unitPrice !== undefined) bomLine.unitPrice = override.unitPrice;
+    const byFoot = bomLine.category === 'led' && bomLine.unit === 'ft';
+    bomLine.quantity = (byFoot ? override.quantityFeet : override.quantity) ?? bomLine.quantity;
+    bomLine.unitPrice = (byFoot ? override.pricePerFoot : override.unitPrice) ?? bomLine.unitPrice;
     if (override.notes !== undefined) bomLine.notes = override.notes;
     if (override.supplierLink !== undefined) bomLine.supplierLink = override.supplierLink;
     bomLine.hidden = override.hidden ?? false;
