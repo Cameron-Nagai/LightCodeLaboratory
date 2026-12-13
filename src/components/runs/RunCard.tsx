@@ -141,7 +141,6 @@ export function RunCard({
                   </span>
                 )}
               </div>
-              <p className="mt-1 truncate pl-6 text-[11px] tabular-nums text-slate-500" title={summary}>{summary}</p>
             </div>
             <div className="flex shrink-0 gap-1" onClick={(event) => event.stopPropagation()}>
               <button type="button" aria-label={`Move ${run.name} up`} disabled={index === 0} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index - 1)}><ChevronUp size={14} /></button>
@@ -152,16 +151,26 @@ export function RunCard({
               }}><Trash2 size={14} /></button>
             </div>
           </div>
+          <p className="mt-1 break-words pl-6 text-[13px] font-medium leading-5 tabular-nums text-slate-700 dark:text-slate-200" title={summary}>{summary}</p>
 
           {expanded && (
             <>
               {load && led && (
-                <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs tabular-nums sm:grid-cols-4">
-                  <div className="rounded bg-slate-100 p-2 dark:bg-slate-800"><div className="text-[10px] text-slate-500">pixels</div><strong className="text-sm">{load.pixels}</strong></div>
-                  <div className="rounded bg-slate-100 p-2 dark:bg-slate-800"><div className="text-[10px] text-slate-500">channels</div><strong className="text-sm">{load.pixels * led.channelsPerPixel}</strong></div>
-                  <div className="rounded bg-slate-100 p-2 dark:bg-slate-800"><div className="text-[10px] text-slate-500">watts</div><strong className="text-sm">{load.watts.toFixed(1)}</strong></div>
-                  <div className="rounded bg-slate-100 p-2 dark:bg-slate-800"><div className="text-[10px] text-slate-500">amps</div><strong className="text-sm">{load.amps.toFixed(1)}</strong></div>
-                </div>
+                <dl className="mt-3 grid grid-cols-2 gap-2 text-center tabular-nums sm:grid-cols-3 lg:grid-cols-6">
+                  {[
+                    ['Pixels', load.pixels],
+                    ['Length', `${roundLength} ${unitLabel}`],
+                    ['Watts', load.watts.toFixed(1)],
+                    ['Pix/m', load.pixelsPerMeter],
+                    ['Amps', load.amps.toFixed(1)],
+                    ['Voltage', `${load.voltage} V`],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded bg-slate-100 p-2 dark:bg-slate-800">
+                      <dt className="text-xs font-medium text-slate-600 dark:text-slate-300">{label}</dt>
+                      <dd className="text-sm font-bold">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
               )}
 
               <RunInlineEditor

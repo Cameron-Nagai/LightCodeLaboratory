@@ -90,8 +90,8 @@ describe('ProjectSetupView inline run editing', () => {
     expect(markup).toMatch(/· \d+ px ·/);
     expect(markup).toMatch(/\d+\.\d W/);
     // None of the expanded-only content renders while collapsed.
-    expect(markup).not.toContain('channels');
-    expect(markup).not.toContain('Duplicate');
+    expect(markup).not.toContain('<dl');
+    expect(markup).toContain('aria-label="Duplicate ');
     for (const title of ['General &amp; Product', 'LED Spec &amp; Sizing', 'Power &amp; Brightness', 'Wiring &amp; Injection', 'Controller &amp; Power']) {
       expect(markup).not.toContain(title);
     }
@@ -139,9 +139,10 @@ describe('RunCard', () => {
 
   it('renders stat tiles, actions, and parameter sections when expanded', () => {
     const markup = renderCard(true);
-    for (const text of ['pixels', 'channels', 'watts', 'amps', 'Duplicate', 'Delete', 'General &amp; Product', 'LED Spec &amp; Sizing', 'Power &amp; Brightness', 'Wiring &amp; Injection', 'Controller &amp; Power']) {
+    for (const text of ['Pixels', 'Length', 'Watts', 'Pix/m', 'Amps', 'Voltage', 'Duplicate', 'Delete', 'General &amp; Product', 'LED Spec &amp; Sizing', 'Power &amp; Brightness', 'Wiring &amp; Injection', 'Controller &amp; Power']) {
       expect(markup).toContain(text);
     }
+    expect(markup).not.toContain('channels');
     expect(markup).toContain('aria-label="Collapse details for ');
     // The five parameter sections themselves start minimized inside the expanded card.
     expect(markup.match(/aria-expanded="false"/g)).toHaveLength(5);
@@ -150,8 +151,8 @@ describe('RunCard', () => {
   it('renders only the header summary when collapsed', () => {
     const markup = renderCard(false);
     expect(markup).toContain('px/m');
-    expect(markup).not.toContain('channels');
-    expect(markup).not.toContain('Duplicate');
+    expect(markup).not.toContain('<dl');
+    expect(markup).toContain('aria-label="Duplicate ');
     expect(markup).not.toContain('General &amp; Product');
     expect(markup).toContain('aria-label="Expand details for ');
   });
