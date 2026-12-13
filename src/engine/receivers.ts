@@ -10,6 +10,8 @@ export interface ControllerOutput {
   receiver?: ProjectReceiver;
   /** 1-based local output number on the receiver board (or the direct port number). */
   output: number;
+  /** True when the output carries data only (no clock pair): expanded-mode long-range outputs and the limited T8-S R1F-S pinout. Clocked SPI pixels cannot use it. */
+  dataOnly?: boolean;
 }
 
 function productOf(controller: ProjectController, libraries: Libraries): ControllerProduct | undefined {
@@ -36,14 +38,22 @@ export function senderWidth(product: ControllerProduct, ctrl: ProjectController)
 }
 
 /**
+ * True for the special T8-S Mk3 + R1F-S pairing in normal mode: the slimline receiver
+ * is driven with the expanded pinout while the sender's Expanded Mode is OFF, exposing
+ * 2 data-only outputs (no clock) instead of its single output.
+ */
+export function usesT8LimitedPinout(product: ControllerProduct, ctrl: ProjectController, receiverId: string): boolean {
+  return product.id === 'ctrl-advatek-pixlite-t8-s-mk3' && !ctrl.expandedMode && receiverId === 'rcvr-advatek-pixlite-r1f-s';
+}
+
+/**
  * Sender-mode-dependent capacity of a receiver board. The per-RJ45 output stride is the
  * hardware capacity of the link, so boards expose min(stride, outputs) local outputs —
- * except the T16X-S Mk3, whose R1F-S/R2F-S receivers always carry the full stride
- * (2 outputs per RJ45 in expanded mode, even for the slimline R1F-S).
+ * except the T8-S Mk3 + R1F-S limited pinout, which exposes 2 data-only outputs.
  */
 export function receiverCapacity(product: ControllerProduct, ctrl: ProjectController, receiver: ReceiverProduct): { outputs: number; maxPixelsPerOutput: number } {
   const width = senderWidth(product, ctrl);
-  const outputs = product.id === 'ctrl-advatek-pixlite-t16x-s-mk3' ? width : Math.min(width, receiver.outputs);
+  const outputs = usesT8LimitedPinout(product, ctrl, receiver.id) ? 2 : Math.min(width, receiver.outputs);
   return {
     outputs,
     maxPixelsPerOutput: Math.min(receiver.maxPixelsPerOutput, controllerMaxPixelsPerPort(product, ctrl)),
@@ -104,6 +114,7 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
         maxPixelsPerPort: capacity.maxPixelsPerOutput,
         receiver: board,
         output,
+        dataOnly: Boolean(product.supportsExpandedMode && ctrl.expandedMode) || usesT8LimitedPinout(product, ctrl, board.receiverProductId) || undefined,
       });
     }
   }

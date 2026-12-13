@@ -108,6 +108,7 @@ interface PortState {
   product: ControllerProduct;
   port: number;
   maxPixelsPerPort: number;
+  dataOnly?: boolean;
   pixels: number;
   runIds: string[];
   channelsPerPixelMax: number;
@@ -138,6 +139,7 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
         product,
         port: output.port,
         maxPixelsPerPort: output.maxPixelsPerPort,
+        dataOnly: output.dataOnly,
         pixels: 0,
         runIds: [],
         channelsPerPixelMax: 3,
@@ -192,6 +194,9 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
     }
   };
 
+  const requiresClock = (unit: AllocationUnit) => unit.runs.some((r) => ledById.get(r.ledProductId)?.protocol === 'spi');
+  const DATA_ONLY_SPI_REASON = 'Clocked SPI pixels require a data + clock output, not a data-only receiver';
+
   for (const unit of units) {
     const run = unit.root;
     if (run.dataDisconnected && !run.controllerInstanceId) {
@@ -207,14 +212,17 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
       const controllerPorts = states.get(run.controllerInstanceId) ?? [];
       if (run.controllerPort !== undefined) {
         const port = controllerPorts.find((candidate) => candidate.port === run.controllerPort);
-        if (port) {
+        if (port?.dataOnly && requiresClock(unit)) {
+          rejectUnit(unit, true, DATA_ONLY_SPI_REASON);
+        } else if (port) {
           assignUnit(unit, port, true);
         } else {
           rejectUnit(unit, true, 'Manual controller or port does not exist');
         }
       } else {
         const controllerTotal = totals.get(run.controllerInstanceId) ?? 0;
-        const port = controllerPorts.find((candidate) => candidate.pixels + unit.pixels <= candidate.maxPixelsPerPort && controllerTotal + unit.pixels <= candidate.product.maxPixelsTotal);
+        const clocked = requiresClock(unit);
+        const port = controllerPorts.find((candidate) => !(clocked && candidate.dataOnly) && candidate.pixels + unit.pixels <= candidate.maxPixelsPerPort && controllerTotal + unit.pixels <= candidate.product.maxPixelsTotal);
         if (port) {
           assignUnit(unit, port, true);
         } else {
@@ -224,11 +232,13 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
       continue;
     }
 
+    const clocked = requiresClock(unit);
     let selected: PortState | undefined;
     for (const controller of project.controllers) {
       for (const port of states.get(controller.id) ?? []) {
         const controllerTotal = totals.get(controller.id) ?? 0;
         if (
+          !(clocked && port.dataOnly) &&
           port.pixels + unit.pixels <= port.maxPixelsPerPort &&
           controllerTotal + unit.pixels <= port.product.maxPixelsTotal &&
           (!selected || controller.id !== selected.controller.id || port.port < selected.port)

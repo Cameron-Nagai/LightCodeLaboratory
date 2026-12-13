@@ -6,21 +6,42 @@ import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
 import { disconnectCable, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
+import { returnKey, returnSourceKinds } from './dcReturns';
 
 export function CablePath(props: EdgeProps<CableEdge>) {
   const { sourceX, targetX, sourceY, targetY, targetPosition, label, style, selected, data } = props;
+  const negative = data.kind === 'negative';
   // A short straight tail keeps gauge badges aligned at the destination, away from crossings.
   const top = targetPosition === Position.Top;
   const tail = top ? 32 : Math.abs(sourceY - targetY) < 10 && sourceX < targetX ? (targetX - sourceX) / 2 : 32;
-  const x = targetX - (top ? 0 : tail);
-  const y = targetY - (top ? tail : 0);
-  const [curve] = getBezierPath({ ...props, targetX: x, targetY: y });
+  // Negative returns run parallel to their positive feed, offset towards the card edge.
+  // GND-sourced returns (alternates and signal bonds) attach exactly at their sockets instead.
+  const shift = negative && props.sourceHandleId !== 'gnd' ? 9 : 0;
+  const shiftX = top ? shift : 0;
+  const shiftY = top ? 0 : shift;
+  const x = targetX - (top ? 0 : tail) + shiftX;
+  const y = targetY - (top ? tail : 0) + shiftY;
+  const [curve] = getBezierPath({ ...props, sourceX: sourceX + shiftX, sourceY: sourceY + shiftY, targetX: x, targetY: y });
   const color = wireColors[data.kind];
-  const lines = [label, data.lengthLabel].filter(Boolean);
+  const lines = negative ? [] : [label, data.lengthLabel].filter(Boolean);
   const width = 46;
   const height = lines.length === 2 ? 26 : 15;
+  const endX = targetX + shiftX;
+  const endY = targetY + shiftY;
   return <>
-    <BaseEdge path={`${curve} L${targetX},${targetY}`} style={style} interactionWidth={props.interactionWidth} />
+    <BaseEdge path={`${curve} L${endX},${endY}`} style={style} interactionWidth={props.interactionWidth} />
+    {negative && <>
+      <text x={sourceX + shiftX + (top ? 3 : 4)} y={sourceY + shiftY + (top ? 12 : -4)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
+      <text x={endX + (top ? 3 : -4)} y={endY + (top ? -5 : 10)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
+    </>}
+    {data.kind === 'power' && <>
+      <text x={sourceX + (top ? -4 : 5)} y={sourceY + (top ? 12 : -4)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">+</text>
+      <text x={endX + (top ? -4 : 5)} y={endY + (top ? -5 : 10)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">+</text>
+    </>}
+    {!negative && data.openReturn && <g transform={`translate(${endX + (top ? 10 : 0)},${endY + (top ? 0 : -10)})`}>
+      <circle r="6" fill="#f59e0b" />
+      <text y="3" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="#fff">−</text>
+    </g>}
     {lines.length > 0 && <g className="cable-badge" transform={`translate(${x},${y + (top ? 5 : 0)})`}>
       <rect x={-width / 2} y={-height / 2} width={width} height={height} rx="5" stroke={color} strokeOpacity={selected ? 1 : 0.45} />
       {lines.map((text, i) => <text key={i} y={3.2 + (i - (lines.length - 1) / 2) * 11} textAnchor="middle"
@@ -36,10 +57,11 @@ interface Props {
   edge: CableEdge;
   source: HardwareNode['data'];
   target: HardwareNode['data'];
+  nodes?: HardwareNode[];
   close: () => void;
 }
 
-export function CableInspector({ project, unitSystem, edge, source, target, close }: Props) {
+export function CableInspector({ project, unitSystem, edge, source, target, nodes, close }: Props) {
   const store = useAppStore.getState();
   const cable = edge.data;
   const run = cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
@@ -90,25 +112,51 @@ export function CableInspector({ project, unitSystem, edge, source, target, clos
       store.updateProject(project.id, { cableGauges });
     }
   }
-  const description = cable.injectionPixel !== undefined ? `Injection at pixel ${cable.injectionPixel}`
+  const negative = cable.kind === 'negative';
+  const description = negative
+    ? cable.groundControllerId ? 'Controller signal ground' : cable.injectionPixel !== undefined ? `Negative return · injection pixel ${cable.injectionPixel}` : 'Negative return'
+    : cable.injectionPixel !== undefined ? `Injection at pixel ${cable.injectionPixel}`
     : cable.kind === 'rj45' ? `RJ45 ${cable.output} · Cat cable` : cable.kind === 'data' ? `Data · Port ${cable.output}` : cable.kind === 'ac' ? 'AC mains' : `Power · Output ${cable.output}`;
+  const retKey = cable.returnKey ?? (!negative && cable.kind === 'power' ? returnKey(edge.target, cable.injectionPixel) : undefined);
+  const retOverride = retKey ? project.dcReturns?.[retKey] : undefined;
+  const retValue = !retKey ? '' : retOverride === undefined ? 'follow' : retOverride === null ? 'off' : retOverride;
+  const returnSources = (nodes ?? []).filter(n => returnSourceKinds.includes(n.data.kind) && !(n.data.kind === target.kind && n.data.key === target.key));
+  function setReturn(value: string) {
+    if (!retKey) return;
+    const dcReturns = { ...project.dcReturns };
+    if (value === 'follow') delete dcReturns[retKey];
+    else dcReturns[retKey] = value === 'off' ? null : value;
+    store.updateProject(project.id, { dcReturns });
+  }
   return <div aria-label="Cable properties" role="region" className="absolute inset-x-2 top-2 z-10 mx-auto flex w-fit max-w-[96%] flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-xl dark:border-slate-600 dark:bg-slate-900">
     <div className="min-w-0">
       <div className="font-semibold" style={{ color: wireColors[cable.kind] }}>{description}</div>
       <div className="max-w-72 truncate">{source.label} → {target.label}</div>
-      {run && <div className="mt-1 text-[10px] text-slate-500">Gauge applies to all feeds on this run.</div>}
-      {run && cable.injectionPixel === undefined && (target.inputCount ?? 0) > 1 &&
+      {run && !negative && <div className="mt-1 text-[10px] text-slate-500">Gauge applies to all feeds on this run.</div>}
+      {run && !negative && cable.injectionPixel === undefined && (target.inputCount ?? 0) > 1 &&
         <div className="text-[10px] text-amber-600">Removing the main feed disconnects its injections too.</div>}
     </div>
-    <label className="flex flex-col gap-1 font-medium">
+    {retKey && !cable.groundControllerId && <label className="flex flex-col gap-1 font-medium">
+      Negative return
+      <select aria-label="Negative return" className="w-44 rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
+        value={retValue} onChange={event => setReturn(event.target.value)}>
+        <option value="follow">Follow +</option>
+        {returnSources.map(n => <option key={n.id} value={n.id}>{n.data.label || n.id}</option>)}
+        {typeof retOverride === 'string' && !returnSources.some(n => n.id === retOverride) &&
+          <option value={retOverride}>Missing device</option>}
+        <option value="off">Disconnected</option>
+      </select>
+    </label>}
+    {retKey && retValue !== 'follow' && <div className="max-w-52 text-[10px] text-slate-500">Custom returns are diagram-only — verify a common DC reference in the actual install.</div>}
+    {!negative && <label className="flex flex-col gap-1 font-medium">
       Cable length ({imperial ? 'ft' : 'm'})
       <input type="number" step="any" min="0" className="w-32 rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
         defaultValue={cable.explicitMeters === undefined ? '' : display(cable.explicitMeters)}
         placeholder={cable.inheritedMeters === undefined ? 'Not set' : `Feed: ${display(cable.inheritedMeters)}`}
         onChange={event => setLength(event.target.value)}
         onBlur={event => { event.target.value = cable.explicitMeters === undefined ? '' : String(display(cable.explicitMeters)); }} />
-    </label>
-    {cable.kind !== 'rj45' && <select aria-label="Cable gauge" className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
+    </label>}
+    {!negative && cable.kind !== 'rj45' && <select aria-label="Cable gauge" className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
       value={(run ? run.feedWireGaugeAwg : cable.gauge) ?? ''} onChange={event => setGauge(event.target.value)}>
       <option value="">{run ? `Auto · ${cable.gauge} AWG` : 'Set AWG'}</option>
       {(run ? WIRE_SPECS.map(w => w.awg) : Array.from({ length: 32 }, (_, i) => i + 1)).map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}

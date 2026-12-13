@@ -231,12 +231,22 @@ function addPowerTables(doc: jsPDF, project: Project, plan: ProjectPlan, unitSys
   });
   y = ((doc as PdfWithAutoTable).lastAutoTable?.finalY ?? y) + 10;
   const mains = plan.powerPlan.mains;
-  keyValueRows(doc, [
-    ['AC Watts', mains.acWatts.toFixed(1)],
-    [`Mains Amps @ ${project.mainsVoltage}V`, mains.mainsAmps.toFixed(2)],
-    ['Breaker / continuous limit', `${project.breakerRatingAmps}A / ${mains.breakerLimitAmps.toFixed(2)}A`],
-    ['Circuits needed', String(mains.circuitsNeeded)],
-  ], MARGIN, y, 250);
+  autoTable(doc, {
+    startY: y,
+    margin: { left: MARGIN, right: MARGIN },
+    head: [['AC Main', 'Voltage', 'Breaker', 'AC Load', 'Current / Limit', 'Supplies']],
+    body: mains.circuits.map((main) => [
+      main.name,
+      `${main.voltage}V`,
+      `${main.breakerRatingAmps}A`,
+      `${main.acWatts.toFixed(1)}W`,
+      `${main.mainsAmps.toFixed(2)}A / ${main.breakerLimitAmps.toFixed(2)}A`,
+      mains.feeds.filter((feed) => feed.mainId === main.id).map((feed) => feed.label).join('; ') || '—',
+    ]),
+    theme: 'grid',
+    styles: { fontSize: 7.4, cellPadding: 2.5 },
+    headStyles: { fillColor: [146, 64, 14] },
+  });
   return ((doc as PdfWithAutoTable).lastAutoTable?.finalY ?? y) + 10;
 }
 
@@ -495,8 +505,12 @@ function addInstallerPowerSheet(doc: jsPDF, project: Project, plan: ProjectPlan,
         power && power.injection.injectionCount > 0
           ? power.injection.pixelPositions.map((pixel, index) => `${formatLength(power.injection.positionsMeters[index] ?? 0, unitSystem, 1)} / px ${pixel}`).join('; ')
           : 'None',
-        group?.powerSupply?.modelNumber ?? '—',
-        `${project.mainsVoltage}V · ${plan.powerPlan.mains.mainsAmps.toFixed(1)}A total`,
+        plan.powerPlan.mains.feeds.find((feed) => feed.runIds.includes(run.id))?.model ?? group?.powerSupply?.modelNumber ?? '—',
+        (() => {
+          const feed = plan.powerPlan.mains.feeds.find((candidate) => candidate.runIds.includes(run.id));
+          const main = feed?.mainId ? plan.powerPlan.mains.circuits.find((candidate) => candidate.id === feed.mainId) : undefined;
+          return main ? `${main.name} · ${main.voltage}V` : 'Disconnected';
+        })(),
       ];
     }),
     theme: 'grid',
@@ -554,7 +568,7 @@ export async function exportInstallerPdf(project: Project, plan: ProjectPlan, li
     ['Runs / Pixels', `${project.runs.length} / ${totalPixels}`],
     ['Estimated DC Load', `${totalWatts.toFixed(1)} W`],
     ['Controllers / Ports', `${project.controllers.length} / ${plan.dataPlan.portUsage.length}`],
-    ['Mains', `${project.mainsVoltage}V · ${plan.powerPlan.mains.mainsAmps.toFixed(2)}A · ${plan.powerPlan.mains.circuitsNeeded} circuit(s)`],
+    ['Mains', `${plan.powerPlan.mains.circuits.length} configured · ${plan.powerPlan.mains.acWatts.toFixed(1)}W AC · ${plan.powerPlan.mains.circuitsNeeded} estimated circuit(s)`],
   ], MARGIN, y, pageSize(doc).width - MARGIN * 2);
   if (plan.validationIssues.length > 0) validationSummary(doc, plan, y);
 

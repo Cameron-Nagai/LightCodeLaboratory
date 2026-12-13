@@ -23,7 +23,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 6;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 7;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -131,6 +131,25 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
       receivers: mergeMissingSeedItems(migrated.receivers ?? [], SEED_RECEIVERS),
     };
   }
+  if (fromVersion < 7) {
+    // Correct the T8-S/T16X-S Mk3 per-mode receiver compatibility (T8 normal also
+    // accepts the R1F-S in its limited pinout; T16X normal is R1F-S-only and R2F-S
+    // is expanded-only). Only the longRange field of these two models is patched —
+    // user-edited capacities on other hardware survive — and only the three Mk3
+    // receiver models are backfilled, so deliberately deleted unrelated receivers
+    // are not restored. Default notes are refreshed only when they still match a
+    // known outdated seed text, so custom notes, pricing, and other edits survive.
+    const senders = SEED_CONTROLLERS.filter((seed) => ['ctrl-advatek-pixlite-t8-s-mk3', 'ctrl-advatek-pixlite-t16x-s-mk3'].includes(seed.id));
+    const receiverSeeds = SEED_RECEIVERS.filter((seed) => ['rcvr-advatek-pixlite-r1f-s', 'rcvr-advatek-pixlite-r2f-s', 'rcvr-advatek-pixlite-r4d-s'].includes(seed.id));
+    migrated = {
+      ...migrated,
+      controllers: migrated.controllers.map((controller) => {
+        const seed = senders.find((candidate) => candidate.id === controller.id);
+        return seed ? patchOutdatedNotes({ ...controller, longRange: seed.longRange }, senders) : controller;
+      }),
+      receivers: mergeMissingSeedItems(migrated.receivers ?? [], receiverSeeds).map((receiver) => patchOutdatedNotes(receiver, receiverSeeds)),
+    };
+  }
   return migrated;
 }
 
@@ -152,12 +171,29 @@ export function patchLongRangeCapabilities(controllers: Libraries['controllers']
   });
 }
 
+/** Notes shipped with the v6 seeds, replaced by corrected text in v7; anything else counts as a user edit. */
+const OUTDATED_V6_NOTES = new Set([
+  '96 universes; long-range transmitter: 8 RJ45 outputs feed R2F-S receivers in normal mode (16 x 1020 px) or R4D-S receivers in expanded mode (32 x 510 px), up to 300m away; receivers required and powered locally; R1F-S is not supported; verify against datasheet',
+  '96 universes; long-range transmitter: 16 RJ45 outputs feed R1F-S or R2F-S receivers (up to 300m away); 16 x 1020 px in normal mode, 32 x 510 px in expanded mode; receivers required and powered locally; verify against datasheet',
+  'Slimline single-output receiver; 5-48V input; pairs with T16X-S Mk3 transmitters (not compatible with T8-S Mk3); verify against datasheet',
+  'Two-output receiver; pairs with T8-S (normal mode) and T16X-S Mk3 transmitters; verify against datasheet',
+]);
+
+/** Refreshes notes on seed-matching products only when absent or still at a known outdated seed default. */
+function patchOutdatedNotes<T extends { id: string; notes?: string }>(item: T, seeds: T[]): T {
+  const seed = seeds.find((candidate) => candidate.id === item.id);
+  if (!seed?.notes) return item;
+  if (item.notes === seed.notes) return item;
+  if (item.notes !== undefined && !OUTDATED_V6_NOTES.has(item.notes)) return item;
+  return { ...item, notes: seed.notes };
+}
+
 /** Normalizes libraries imported from older backups: merges missing seed receivers and patches built-in long-range capability fields. */
 export function normalizeImportedLibraries(libraries: Libraries): Libraries {
   return {
     ...libraries,
-    controllers: patchLongRangeCapabilities(libraries.controllers),
-    receivers: mergeMissingSeedItems(libraries.receivers ?? [], SEED_RECEIVERS),
+    controllers: patchLongRangeCapabilities(libraries.controllers).map((controller) => patchOutdatedNotes(controller, SEED_CONTROLLERS)),
+    receivers: mergeMissingSeedItems(libraries.receivers ?? [], SEED_RECEIVERS).map((receiver) => patchOutdatedNotes(receiver, SEED_RECEIVERS)),
   };
 }
 

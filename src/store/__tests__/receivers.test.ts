@@ -7,6 +7,8 @@ import { validateProjectPlan } from '../../engine/validation';
 import { createAppStore } from '../useAppStore';
 
 const T8 = 'ctrl-advatek-pixlite-t8-s-mk3';
+const T16X = 'ctrl-advatek-pixlite-t16x-s-mk3';
+const R1F = 'rcvr-advatek-pixlite-r1f-s';
 const R2F = 'rcvr-advatek-pixlite-r2f-s';
 const R4D = 'rcvr-advatek-pixlite-r4d-s';
 
@@ -111,6 +113,50 @@ describe('long-range receivers in the store', () => {
     expect(run?.controllerPort).toBeUndefined();
     expect(run?.controllerInstanceId).toBeUndefined();
     expect(run?.dataDisconnected).toBe(true);
+  });
+
+  it('atomic mode switch to T16X expanded R2F-S and back preserves output 1 and disconnects manual output 2', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T16X });
+    const ctrl = controllerOf(store, projectId, controllerId)!;
+    // normal mode first compatible receiver is the R1F-S
+    expect(ctrl.receivers?.[0].receiverProductId).toBe(R1F);
+    const board = ctrl.receivers![0];
+    const run1 = store.getState().addRun(projectId, { name: 'Out1', pixelCount: 100, inputMode: 'pixels' });
+    store.getState().updateRun(projectId, run1, { controllerInstanceId: controllerId, controllerPort: 1 });
+
+    // atomic: enable expanded mode and set the board to the expanded-only R2F-S in one update
+    store.getState().updateProjectController(projectId, controllerId, {
+      expandedMode: true,
+      receivers: [{ ...board, receiverProductId: R2F }],
+    });
+    const expanded = controllerOf(store, projectId, controllerId)!;
+    expect(expanded.expandedMode).toBe(true);
+    expect(expanded.receivers).toHaveLength(1);
+    expect(expanded.receivers?.[0].receiverProductId).toBe(R2F);
+    // output 1 maps to global port 1 in both modes: the run is preserved exactly
+    const preserved = store.getState().projects[0].runs.find((r) => r.id === run1);
+    expect(preserved?.controllerInstanceId).toBe(controllerId);
+    expect(preserved?.controllerPort).toBe(1);
+    expect(preserved?.dataDisconnected).toBeUndefined();
+
+    // manual run on expanded-only output 2 (global port 2)
+    const run2 = store.getState().addRun(projectId, { name: 'Out2', pixelCount: 100, inputMode: 'pixels' });
+    store.getState().updateRun(projectId, run2, { controllerInstanceId: controllerId, controllerPort: 2 });
+    expect(store.getState().projects[0].runs.find((r) => r.id === run2)?.controllerPort).toBe(2);
+
+    // switching back to normal mode swaps the board to R1F-S; output 2 no longer exists
+    store.getState().updateProjectController(projectId, controllerId, { expandedMode: undefined });
+    const normal = controllerOf(store, projectId, controllerId)!;
+    expect(normal.expandedMode).toBeUndefined();
+    expect(normal.receivers?.[0].receiverProductId).toBe(R1F);
+    const out1 = store.getState().projects[0].runs.find((r) => r.id === run1);
+    expect(out1?.controllerPort).toBe(1);
+    expect(out1?.dataDisconnected).toBeUndefined();
+    const out2 = store.getState().projects[0].runs.find((r) => r.id === run2);
+    expect(out2?.controllerInstanceId).toBeUndefined();
+    expect(out2?.controllerPort).toBeUndefined();
+    expect(out2?.dataDisconnected).toBe(true);
   });
 
   it('T8 expanded mode swaps R2F-S boards to R4D-S', () => {

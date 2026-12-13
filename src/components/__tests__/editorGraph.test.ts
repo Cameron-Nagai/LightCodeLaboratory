@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createExampleProject } from '../../data/exampleProject';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { calculateProjectPlan } from '../../engine';
+import { setMainSource } from '../../engine/mains';
 import { createAppStore } from '../../store/useAppStore';
 import type { Project } from '../../types/models';
 import { projectSchema } from '../../types/schemas';
@@ -56,7 +57,7 @@ describe('Wiring editor', () => {
     expect(after.psuInstancePlans[0].directRunIds).toEqual([run.id]);
     expect(after.psuInstancePlans[0].totalWatts).toBeCloseTo(before.psuInstancePlans[0].totalWatts);
     expect(after.distroPlans[0].runIds).not.toContain(run.id);
-    expect(graph(current()).edges.filter(e => e.target === target && e.targetHandle === 'power').map(e => e.source)).toEqual([source]);
+    expect(graph(current()).edges.filter(e => e.target === target && e.targetHandle === 'power' && e.data.kind === 'power').map(e => e.source)).toEqual([source]);
   });
 
   it('rejects incompatible sockets and assigns the exact selected data output', () => {
@@ -78,19 +79,19 @@ describe('Wiring editor', () => {
     const project = store.getState().projects[0];
     const { nodes, edges } = graph(project);
     const source = nodeId('distro', project.distros[0].id);
-    const feeds = edges.filter(e => e.source === source);
+    const feeds = edges.filter(e => e.source === source && e.data.kind !== 'negative');
     expect(feeds.length).toBeGreaterThan(project.runs.length);
     expect(new Set(feeds.map(e => e.sourceHandle)).size).toBe(feeds.length);
-    expect(edges.every(e => String(e.label).endsWith(' AWG'))).toBe(true);
+    expect(edges.filter(e => e.data.kind !== 'negative').every(e => String(e.label).endsWith(' AWG'))).toBe(true);
     const target = nodeId('run', project.runs[0].id);
     const wire = { source, target, sourceHandle: 'power:12', targetHandle: 'power' };
     expect(connectionAction(project, nodes, { ...wire, sourceHandle: 'power:1' })).toBeUndefined();
     connectionAction(project, nodes, wire)!(store.getState());
     const current = store.getState().projects[0];
-    expect(graph(current).edges.find(e => e.target === target && e.targetHandle === 'power')?.sourceHandle).toBe('power:12');
+    expect(graph(current).edges.find(e => e.data.kind === 'power' && e.target === target && e.targetHandle === 'power')?.sourceHandle).toBe('power:12');
     const injection = graph(current).edges.find(e => e.data.injectionPixel !== undefined)!;
     disconnectCable(store.getState(), current, nodes.find(n => n.id === injection.target)!.data, injection.data);
-    const after = graph(store.getState().projects[0]).edges.filter(e => e.source === source);
+    const after = graph(store.getState().projects[0]).edges.filter(e => e.source === source && e.data.kind !== 'negative');
     expect(after).toHaveLength(feeds.length - 1);
     expect(after.some(e => e.id === injection.id)).toBe(false);
     expect(after.some(e => e.sourceHandle === 'power:12')).toBe(true);
@@ -201,7 +202,7 @@ describe('Wiring editor', () => {
     });
     const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
     const { nodes, edges } = localGraph(project);
-    const powerTo = (runId: string) => edges.filter((edge) => edge.target === nodeId('run', runId) && edge.targetHandle === 'power');
+    const powerTo = (runId: string) => edges.filter((edge) => edge.data.kind === 'power' && edge.target === nodeId('run', runId) && edge.targetHandle === 'power');
     expect(powerTo('run-a')).toHaveLength(1);
     expect(powerTo('run-a')[0].source).toBe(nodeId('distro', 'distro-instance-1'));
     expect(powerTo('run-b')).toHaveLength(1);
@@ -224,7 +225,7 @@ describe('Wiring editor', () => {
 
     store.getState().updateRun(project.id, 'run-b', { distroInstanceId: 'distro-instance-1', powerDisconnected: undefined });
     expect(current().runs.find((run) => run.id === 'run-b')).toMatchObject({ powerFromRunId: undefined, distroInstanceId: 'distro-instance-1' });
-    const restored = localGraph(current()).edges.filter((edge) => edge.target === nodeId('run', 'run-b') && edge.targetHandle === 'power');
+    const restored = localGraph(current()).edges.filter((edge) => edge.data.kind === 'power' && edge.target === nodeId('run', 'run-b') && edge.targetHandle === 'power');
     expect(restored).toHaveLength(1);
     expect(restored[0].source).toBe(nodeId('distro', 'distro-instance-1'));
   });
@@ -578,4 +579,315 @@ describe('Wiring editor', () => {
     expect(connection(mixed)).toBeUndefined();
   });
 
+});
+
+describe('DC negative returns', () => {
+  it('derives paired negatives for every power feed without consuming outputs', () => {
+    const project = createExampleProject();
+    const { edges, nodes } = graph(project);
+    const power = edges.filter(e => e.data.kind === 'power');
+    const negatives = edges.filter(e => e.data.kind === 'negative');
+    expect(power.length).toBeGreaterThan(0);
+    expect(negatives.length).toBe(power.length);
+    for (const positiveEdge of power) {
+      const negative = negatives.find(e => e.target === positiveEdge.target && e.data.injectionPixel === positiveEdge.data.injectionPixel);
+      expect(negative, `paired negative for ${positiveEdge.id}`).toBeDefined();
+      expect(negative!.source).toBe(positiveEdge.source);
+      expect(negative!.sourceHandle).toBe(positiveEdge.sourceHandle);
+      expect(negative!.targetHandle).toBe(positiveEdge.targetHandle);
+      expect(negative!.data.returnKey).toBe(JSON.stringify([positiveEdge.target, positiveEdge.data.injectionPixel ?? null]));
+    }
+    // Negatives never consume output sockets: pins match positive feeds only.
+    const psuNode = nodes.find(n => n.data.kind === 'psu');
+    if (psuNode) {
+      const positiveFeeds = power.filter(e => e.source === psuNode.id).length;
+      expect(psuNode.data.usedOutputs?.length ?? 0).toBe(positiveFeeds);
+    }
+  });
+
+  it('drops the negative and flags the positive feed when the return is disconnected', () => {
+    const project = createExampleProject();
+    const { edges } = graph(project);
+    const positiveEdge = edges.find(e => e.data.kind === 'power')!;
+    const key = JSON.stringify([positiveEdge.target, positiveEdge.data.injectionPixel ?? null]);
+    project.dcReturns = { [key]: null };
+    const after = graph(project);
+    expect(after.edges.filter(e => e.data.kind === 'negative').length).toBe(edges.filter(e => e.data.kind === 'negative').length - 1);
+    const flagged = after.edges.find(e => e.id === positiveEdge.id)!;
+    expect(flagged.data.openReturn).toBe(true);
+    expect(after.edges.some(e => e.data.kind === 'negative' && e.target === positiveEdge.target && e.data.injectionPixel === positiveEdge.data.injectionPixel)).toBe(false);
+  });
+
+  it('reroutes a return to an alternate source and restores the pair when the override is removed', () => {
+    const project = createExampleProject();
+    const before = graph(project);
+    const positiveEdge = before.edges.find(e => e.data.kind === 'power' && e.target.startsWith('run:'))!;
+    const key = JSON.stringify([positiveEdge.target, positiveEdge.data.injectionPixel ?? null]);
+    const alternate = before.nodes.find(n => n.data.kind === 'psu' && n.id !== positiveEdge.source) ?? before.nodes.find(n => n.data.kind === 'distro')!;
+    project.dcReturns = { [key]: alternate.id };
+    const rerouted = graph(project).edges.find(e => e.data.kind === 'negative' && e.target === positiveEdge.target && e.data.injectionPixel === positiveEdge.data.injectionPixel)!;
+    expect(rerouted.source).toBe(alternate.id);
+    expect(rerouted.sourceHandle).toBe('gnd');
+    expect(rerouted.data.pairedSource).toBe(positiveEdge.source);
+    // Removing the key restores pairing.
+    delete project.dcReturns[key];
+    const restored = graph(project).edges.find(e => e.data.kind === 'negative' && e.target === positiveEdge.target && e.data.injectionPixel === positiveEdge.data.injectionPixel)!;
+    expect(restored.source).toBe(positiveEdge.source);
+  });
+
+  it('keeps injection returns independent from the primary feed return', () => {
+    const project = createExampleProject();
+    const before = graph(project);
+    const injection = before.edges.find(e => e.data.kind === 'power' && e.data.injectionPixel !== undefined)!;
+    expect(injection).toBeDefined();
+    const key = JSON.stringify([injection.target, injection.data.injectionPixel]);
+    const alternate = before.nodes.find(n => n.data.kind === 'psu')!;
+    project.dcReturns = { [key]: alternate.id };
+    const after = graph(project);
+    const injectionNegative = after.edges.find(e => e.data.kind === 'negative' && e.data.injectionPixel === injection.data.injectionPixel && e.target === injection.target)!;
+    expect(injectionNegative.source).toBe(alternate.id);
+    const primaryNegative = after.edges.find(e => e.data.kind === 'negative' && e.target === injection.target && e.data.injectionPixel === undefined)!;
+    expect(primaryNegative.source).not.toBe(alternate.id);
+  });
+
+  it('disconnecting a negative writes null and positive deletion semantics stay unchanged', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    const { edges, nodes } = graph(current());
+    const negative = edges.find(e => e.data.kind === 'negative')!;
+    const target = nodes.find(n => n.id === negative.target)!.data;
+    disconnectCable(store.getState(), current(), target, negative.data);
+    expect(current().dcReturns?.[negative.data.returnKey!]).toBeNull();
+    // Positive power deletion still disconnects the run power entirely.
+    const positiveEdge = graph(current()).edges.find(e => e.data.kind === 'power')!;
+    const positiveTarget = nodes.find(n => n.id === positiveEdge.target)!.data;
+    disconnectCable(store.getState(), current(), positiveTarget, positiveEdge.data);
+    const run = current().runs.find(r => `run:${r.id}` === positiveEdge.target);
+    if (run && positiveEdge.data.injectionPixel === undefined) expect(run.powerDisconnected).toBe(true);
+  });
+
+  it('supports disabled, unbonded and bonded controller signal grounds without extra ports', () => {
+    const project = createExampleProject();
+    const controller = project.controllers[0];
+    expect(controller).toBeDefined();
+    // Disabled by default: no ground edges.
+    expect(graph(project).edges.filter(e => e.data.groundControllerId)).toHaveLength(0);
+    // Enabled but unbonded: still no edge.
+    controller.signalGround = null;
+    expect(graph(project).edges.filter(e => e.data.groundControllerId)).toHaveLength(0);
+    // Bonded to a PSU: dashed negative edge from controller to the bond target.
+    const psuNode = graph(project).nodes.find(n => n.data.kind === 'psu')!;
+    controller.signalGround = psuNode.id;
+    const bonded = graph(project);
+    const ground = bonded.edges.find(e => e.data.groundControllerId === controller.id);
+    expect(ground).toBeDefined();
+    expect(ground!.source).toBe(`controller:${controller.id}`);
+    expect(ground!.target).toBe(psuNode.id);
+    expect(ground!.sourceHandle).toBe('gnd');
+    // No additional power outputs are consumed by ground bonding.
+    const controllerNode = bonded.nodes.find(n => n.id === `controller:${controller.id}`)!;
+    const baseline = graph(project).nodes.find(n => n.id === controllerNode.id)!;
+    expect(controllerNode.data.outputCount).toBe(baseline.data.outputCount);
+  });
+
+  it('round-trips dcReturns and signalGround through the schema', () => {
+    const project = createExampleProject();
+    project.dcReturns = { [JSON.stringify(['run:x', null])]: null, [JSON.stringify(['run:y', 180])]: 'psu:z' };
+    project.controllers[0].signalGround = 'psu:z';
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(project)));
+    expect(saved.dcReturns).toEqual(project.dcReturns);
+    expect(saved.controllers[0].signalGround).toBe('psu:z');
+  });
+
+  it('wires negative drags through connectionAction without touching mains or self', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    const { nodes } = graph(current());
+    const run = current().runs[0];
+    const psu = current().psus[0];
+    expect(run).toBeDefined();
+    expect(psu).toBeDefined();
+    const target = nodeId('run', run.id);
+    const action = connectionAction(current(), nodes, { source: nodeId('psu', psu.id), target, sourceHandle: 'gnd', targetHandle: 'power' });
+    expect(action).toBeDefined();
+    action!(store.getState());
+    expect(current().dcReturns?.[JSON.stringify([target, null])]).toBe(nodeId('psu', psu.id));
+    // Refuses mains targets and self-connections.
+    expect(connectionAction(current(), nodes, { source: nodeId('psu', psu.id), target: 'mains:ac', sourceHandle: 'gnd', targetHandle: 'power' })).toBeUndefined();
+    expect(connectionAction(current(), nodes, { source: target, target, sourceHandle: 'gnd', targetHandle: 'power' })).toBeUndefined();
+  });
+
+  it('dragging a GND return onto an injection input overrides only that pixel', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    const { nodes, edges } = graph(current());
+    const injection = edges.find(e => e.data.kind === 'power' && e.data.injectionPixel !== undefined)!;
+    expect(injection).toBeDefined();
+    const psu = nodes.find(n => n.data.kind === 'psu')!;
+    const action = connectionAction(current(), nodes, { source: psu.id, target: injection.target, sourceHandle: 'gnd', targetHandle: injection.targetHandle! });
+    expect(action).toBeDefined();
+    action!(store.getState());
+    // Only the injection pixel key is written; the primary feed return is untouched.
+    expect(current().dcReturns?.[JSON.stringify([injection.target, injection.data.injectionPixel])]).toBe(psu.id);
+    expect(current().dcReturns?.[JSON.stringify([injection.target, null])]).toBeUndefined();
+    // Bogus injection handles and unpowered targets are rejected instead of silently hitting the main feed.
+    expect(connectionAction(current(), nodes, { source: psu.id, target: injection.target, sourceHandle: 'gnd', targetHandle: 'injection:99' })).toBeUndefined();
+    const controller = nodes.find(n => n.data.kind === 'controller')!;
+    expect(connectionAction(current(), nodes, { source: psu.id, target: controller.id, sourceHandle: 'gnd', targetHandle: 'injection:1' })).toBeUndefined();
+  });
+
+  it('deleting a positive feed clears that load’s return overrides without disturbing others', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    const { nodes, edges } = graph(current());
+    const injection = edges.find(e => e.data.kind === 'power' && e.data.injectionPixel !== undefined)!;
+    const target = injection.target;
+    const otherPower = edges.find(e => e.data.kind === 'power' && e.target !== target && e.target.startsWith('run:'))!;
+    const psu = nodes.find(n => n.data.kind === 'psu')!;
+    store.getState().updateProject(id, { dcReturns: {
+      [JSON.stringify([target, null])]: psu.id,
+      [JSON.stringify([target, injection.data.injectionPixel])]: psu.id,
+      [JSON.stringify([otherPower.target, null])]: psu.id,
+    } });
+    const mainFeed = graph(current()).edges.find(e => e.data.kind === 'power' && e.target === target && e.data.injectionPixel === undefined)!;
+    expect(mainFeed).toBeDefined();
+    disconnectCable(store.getState(), current(), nodes.find(n => n.id === target)!.data, mainFeed.data);
+    // Every override for the disconnected load is cleared, including its injection pixels.
+    expect(current().dcReturns?.[JSON.stringify([target, null])]).toBeUndefined();
+    expect(current().dcReturns?.[JSON.stringify([target, injection.data.injectionPixel])]).toBeUndefined();
+    // Overrides on other loads are preserved.
+    expect(current().dcReturns?.[JSON.stringify([otherPower.target, null])]).toBe(psu.id);
+  });
+
+  it('deleting an injection feed clears only that pixel’s return override', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    const { nodes, edges } = graph(current());
+    const injection = edges.find(e => e.data.kind === 'power' && e.data.injectionPixel !== undefined)!;
+    const target = injection.target;
+    const psu = nodes.find(n => n.data.kind === 'psu')!;
+    store.getState().updateProject(id, { dcReturns: {
+      [JSON.stringify([target, null])]: psu.id,
+      [JSON.stringify([target, injection.data.injectionPixel])]: psu.id,
+    } });
+    disconnectCable(store.getState(), current(), nodes.find(n => n.id === target)!.data, injection.data);
+    expect(current().dcReturns?.[JSON.stringify([target, injection.data.injectionPixel])]).toBeUndefined();
+    expect(current().dcReturns?.[JSON.stringify([target, null])]).toBe(psu.id);
+  });
+
+  it('restricts controller GND drags to enabled signal bonds and never to power inputs', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    const controller = current().controllers[0];
+    const ctrlNode = nodeId('controller', controller.id);
+    const psu = graph(current()).nodes.find(n => n.data.kind === 'psu')!;
+    // Disabled (undefined): bonding drag is rejected.
+    expect(controller.signalGround).toBeUndefined();
+    let nodes = graph(current()).nodes;
+    expect(connectionAction(current(), nodes, { source: ctrlNode, target: psu.id, sourceHandle: 'gnd', targetHandle: 'gnd' })).toBeUndefined();
+    // Enabled: bonding to another GND terminal writes signalGround.
+    store.getState().updateProjectController(id, controller.id, { signalGround: null });
+    nodes = graph(current()).nodes;
+    const bond = connectionAction(current(), nodes, { source: ctrlNode, target: psu.id, sourceHandle: 'gnd', targetHandle: 'gnd' });
+    expect(bond).toBeDefined();
+    bond!(store.getState());
+    expect(current().controllers[0].signalGround).toBe(psu.id);
+    // Even when enabled, a controller GND can never land on a power or injection input.
+    const runTarget = nodes.find(n => n.data.kind === 'run')!;
+    expect(connectionAction(current(), nodes, { source: ctrlNode, target: runTarget.id, sourceHandle: 'gnd', targetHandle: 'power' })).toBeUndefined();
+    expect(current().dcReturns ?? {}).not.toHaveProperty(JSON.stringify([runTarget.id, null]));
+    // And it cannot bond to itself or to a receiver/mains node.
+    expect(connectionAction(current(), nodes, { source: ctrlNode, target: ctrlNode, sourceHandle: 'gnd', targetHandle: 'gnd' })).toBeUndefined();
+  });
+
+  it('treats overrides pointing at missing or invalid sources as open returns', () => {
+    const project = createExampleProject();
+    const before = graph(project);
+    const positiveEdge = before.edges.find(e => e.data.kind === 'power' && e.target.startsWith('run:'))!;
+    const key = JSON.stringify([positiveEdge.target, positiveEdge.data.injectionPixel ?? null]);
+    // Missing node id.
+    project.dcReturns = { [key]: 'psu:does-not-exist' };
+    let after = graph(project);
+    expect(after.edges.find(e => e.id === positiveEdge.id)!.data.openReturn).toBe(true);
+    expect(after.edges.some(e => e.data.kind === 'negative' && e.target === positiveEdge.target && e.data.injectionPixel === positiveEdge.data.injectionPixel)).toBe(false);
+    // Controller ids are signal references, never load return sources.
+    project.dcReturns = { [key]: `controller:${project.controllers[0].id}` };
+    after = graph(project);
+    expect(after.edges.find(e => e.id === positiveEdge.id)!.data.openReturn).toBe(true);
+    // Self-references are invalid too.
+    project.dcReturns = { [key]: positiveEdge.target };
+    after = graph(project);
+    expect(after.edges.find(e => e.id === positiveEdge.id)!.data.openReturn).toBe(true);
+  });
+});
+
+
+describe('Multiple AC mains wiring', () => {
+  it('draws multiple mains, supports manual AC reassignment, disconnecting, and automatic restore', () => {
+    const localLibraries = testLibraries();
+    const project = testProject({
+      controllers: [],
+      acMains: [
+        { id: 'main-120', name: 'Garage 120', voltage: 120, breakerRatingAmps: 15 },
+        { id: 'main-240', name: 'Rack 240', voltage: 240, breakerRatingAmps: 20 },
+      ],
+      mainsAssignments: { 'instance:psu-a': 'main-120' },
+      psus: [
+        { id: 'psu-a', psuProductId: 'psu-100-5', label: 'PSU A' },
+        { id: 'psu-b', psuProductId: 'psu-100-5', label: 'PSU B' },
+      ],
+      runs: [
+        testRun({ id: 'run-a', psuInstanceId: 'psu-a', dataDisconnected: true }),
+        testRun({ id: 'run-b', psuInstanceId: 'psu-b', dataDisconnected: true }),
+      ],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const initial = localGraph(project);
+    expect(initial.nodes.filter((node) => node.data.kind === 'mains').map((node) => node.data.label)).toEqual(['Garage 120', 'Rack 240']);
+    expect(initial.edges.filter((edge) => edge.data.kind === 'ac')).toHaveLength(2);
+    expect(new Set(initial.edges.filter((edge) => edge.data.kind === 'ac').map((edge) => edge.source))).toEqual(new Set(['mains:main-120', 'mains:main-240']));
+    expect(initial.nodes.find((node) => node.id === 'mains:main-120')?.data.outputCount).toBe(2);
+    expect(initial.nodes.find((node) => node.id === 'mains:main-240')?.data.outputCount).toBe(2);
+
+    const occupied = connectionAction(project, initial.nodes, {
+      source: nodeId('mains', 'main-120'), target: nodeId('psu', 'psu-b'), sourceHandle: 'ac:1', targetHandle: 'ac',
+    });
+    expect(occupied).toBeUndefined();
+
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const manual = connectionAction(project, initial.nodes, {
+      source: nodeId('mains', 'main-120'), target: nodeId('psu', 'psu-b'), sourceHandle: 'ac:2', targetHandle: 'ac',
+    });
+    expect(manual).toBeDefined();
+    manual!(store.getState());
+    expect(current().mainsAssignments).toEqual({ 'instance:psu-a': 'main-120', 'instance:psu-b': 'main-120' });
+    const assignedGraph = localGraph(current());
+    expect(assignedGraph.edges.filter((edge) => edge.data.kind === 'ac').map((edge) => edge.source)).toEqual(['mains:main-120', 'mains:main-120']);
+    expect(assignedGraph.nodes.find((node) => node.id === 'mains:main-120')?.data.outputCount).toBe(3);
+
+    const psuB = assignedGraph.nodes.find((node) => node.id === nodeId('psu', 'psu-b'))!;
+    const acCable = assignedGraph.edges.find((edge) => edge.target === psuB.id && edge.data.kind === 'ac')!;
+    disconnectCable(store.getState(), current(), psuB.data, acCable.data);
+    expect(current().disconnectedMains).toContain('instance:psu-b');
+    expect(current().mainsAssignments?.['instance:psu-b']).toBeUndefined();
+    expect(localGraph(current()).edges.some((edge) => edge.target === psuB.id && edge.data.kind === 'ac')).toBe(false);
+
+    store.getState().updateProject(project.id, setMainSource(current(), 'instance:psu-b', 'auto'));
+    expect(current().disconnectedMains).toBeUndefined();
+    expect(localGraph(current()).edges.some((edge) => edge.target === psuB.id && edge.data.kind === 'ac')).toBe(true);
+  });
+
+  it('keeps the legacy mains:ac diagram position for the implicit single main', () => {
+    const project = testProject({ controllers: [], diagramPositions: { 'mains:ac': { x: 123, y: 456 } } });
+    const localGraph = editorGraph({ project, plan: calculateProjectPlan(project, testLibraries()), libraries: testLibraries(), unitSystem: 'metric' });
+    expect(localGraph.nodes.find((node) => node.id === 'mains:ac')?.position).toEqual({ x: 123, y: 456 });
+  });
 });

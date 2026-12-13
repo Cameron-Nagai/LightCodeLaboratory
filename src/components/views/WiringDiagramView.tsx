@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
   Background, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useUpdateNodeInternals,
-  type Dimensions, type NodeProps, type XYPosition,
+  type Dimensions, type NodeProps, type Rect, type XYPosition,
 } from '@xyflow/react';
 import {
   AlertTriangle, Cable, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
@@ -14,6 +14,8 @@ import { AutoSupplyInspector } from '../diagram/AutoSupplyInspector';
 import { DiagramDownloads } from '../diagram/DiagramDownloads';
 import { DiagramDetails } from '../diagram/DiagramDetails';
 import { SchematicPreview } from '../diagram/SchematicPreview';
+import { placeDrop, revealDrop } from '../diagram/dropPlacement';
+import { appendAcMain } from '../../engine/mains';
 import {
   cardWidth, connectionAction, droppedRunSettings, editorGraph, nodeId, recordDrop, titles, wireColors,
   type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
@@ -22,9 +24,11 @@ import '@xyflow/react/dist/style.css';
 import '../diagram/editor.css';
 
 const icons = { mains: PlugZap, psu: Zap, dedicated: Zap, group: Zap, controller: Cpu, distro: CircuitBoard, run: Sparkles, receiver: Network };
-const addKinds = ['psu', 'distro', 'controller', 'run'] as const;
+const addKinds = ['mains', 'psu', 'distro', 'controller', 'run'] as const;
 type AddKind = typeof addKinds[number];
 const fitOptions = { padding: 0.16, maxZoom: 1.1 };
+const fallbackCardHeight = (kind: Kind) => kind === 'run' ? 124 : 142;
+const estimatedDropSize = (kind: Kind): Dimensions => ({ width: 244, height: fallbackCardHeight(kind) });
 
 function AddButton({ kind, disabled, add, canvas }: {
   kind: AddKind;
@@ -88,10 +92,10 @@ function AddButton({ kind, disabled, add, canvas }: {
 function Socket({ type, side, id, left, fixed, index, unused, label }: {
   type: 'source' | 'target'; side: Position; id: string; left?: string; fixed?: boolean; index?: number; unused?: boolean; label?: string;
 }) {
-  const role = id.startsWith('injection:') ? 'power' : id.split(':')[0] as WireKind;
+  const role = id === 'gnd' ? 'negative' : id.startsWith('injection:') ? 'power' : id.split(':')[0] as WireKind;
   return <Handle id={id} type={type} position={side} isConnectable={!fixed}
     className={`${index ? 'numbered' : ''} ${unused ? 'unused' : ''}`}
-    title={`${role.toUpperCase()} ${type === 'source' ? 'OUT' : 'IN'} ${index ?? ''}${unused ? ' (free)' : ''}`}
+    title={`${role === 'negative' ? 'GND' : role.toUpperCase()} ${type === 'source' ? 'OUT' : 'IN'} ${index ?? ''}${unused ? ' (free)' : ''}`}
     style={{ left, color: wireColors[role], background: wireColors[role] }}>
     {index && <span className="socket-index">{index}</span>}
     {label && <span className="socket-label">{label}</span>}
@@ -101,7 +105,7 @@ function Socket({ type, side, id, left, fixed, index, unused, label }: {
 function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
-  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.inputCount, data.isSender]);
+  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.inputCount, data.isSender, data.signalGroundEnabled]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
@@ -128,9 +132,13 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     {supply && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} type="target" />}
     {(kind === 'distro' || kind === 'controller') && <Socket id="power" side={Position.Top} type="target" />}
     {kind === 'receiver' && <Socket id="rj45" side={Position.Top} type="target" label="RJ45 IN" />}
+    {(kind === 'psu' || kind === 'dedicated' || kind === 'group' || kind === 'distro' || kind === 'run' || kind === 'controller') && <>
+      {(kind !== 'controller' || data.signalGroundEnabled) && <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−" />}
+      <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" />
+    </>}
     {kind === 'run' && <>
       {Array.from({ length: inputs }, (_, i) =>
-        <Socket key={i} id={i ? `injection:${i}` : 'power'} side={Position.Top} type="target" fixed={i > 0} unused={data.powerDisconnected}
+        <Socket key={i} id={i ? `injection:${i}` : 'power'} side={Position.Top} type="target" unused={data.powerDisconnected}
           label={i ? undefined : 'PWR IN'}
           left={`clamp(32px, ${(i + 0.5) * 94 / (inputs + 1) + 3}%, calc(100% - 32px))`} />)}
       <Socket id="data" side={Position.Top} type="target" label="DATA IN"
@@ -161,8 +169,10 @@ function Editor(props: DiagramProps) {
   const canvas = useRef<HTMLDivElement>(null);
   const draggingNode = useRef(false);
   const [frontId, setFrontId] = useState<string>();
-  const pendingDrop = useRef<string>();
+  const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number }>());
   const dropSources = useRef<DropSources>({});
+  const [dropNotice, setDropNotice] = useState(false);
+  const dropNoticeTimer = useRef<number>();
   const graph = useMemo(() => editorGraph(props), [props]);
   const active = graph.nodes.find(n => n.id === selected);
   const cable = graph.edges.find(e => e.id === cableId);
@@ -178,6 +188,15 @@ function Editor(props: DiagramProps) {
     zIndex: n.id === frontId ? 1 : 0,
     ariaLabel: `${titles[n.data.kind]}: ${n.data.label}`,
   }));
+  const nodePresence = graph.nodes.map(node => node.id).join('|');
+
+  useEffect(() => () => window.clearTimeout(dropNoticeTimer.current), []);
+
+  function showDropNotice() {
+    setDropNotice(true);
+    window.clearTimeout(dropNoticeTimer.current);
+    dropNoticeTimer.current = window.setTimeout(() => setDropNotice(false), 2400);
+  }
 
   function inspect(id?: string) {
     setCableId(undefined);
@@ -192,10 +211,10 @@ function Editor(props: DiagramProps) {
     if (!canvas.current || preview) return;
     let frame: number;
     const observer = new ResizeObserver(() => {
-      if (pendingDrop.current) return;
+      if (pendingDrops.current.size) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        if (pendingDrop.current) return;
+        if (pendingDrops.current.size) return;
         if (!draggingNode.current) void flow.fitView({ ...fitOptions, duration: 200 });
       });
     });
@@ -203,43 +222,95 @@ function Editor(props: DiagramProps) {
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, [flow, preview, graph.nodes.length]);
 
-  // Once a dropped card has rendered, pan/zoom the viewport just enough to keep it fully visible.
+  // Once dropped cards have rendered, correct their estimated positions using measured dimensions
+  // and reveal the newest card without fitting or moving the rest of the graph.
   useEffect(() => {
-    const id = pendingDrop.current;
-    if (!id || !canvas.current || !sizes[id]) return;
+    if (!pendingDrops.current.size) return;
     const frame = requestAnimationFrame(() => {
       const pane = canvas.current;
-      const node = flow.getNode(id);
-      if (!pane || !node || pendingDrop.current !== id) return;
-      pendingDrop.current = undefined;
-      const { width, height } = sizes[id];
-      const view = flow.getViewport();
-      const zoom = Math.min(view.zoom, Math.max(0.05, Math.min((pane.clientWidth - 32) / width, (pane.clientHeight - 32) / height)));
-      const axis = (start: number, size: number, offset: number, available: number) => {
-        const center = offset + (start + size / 2) * view.zoom;
-        const half = size * zoom / 2;
-        return Math.max(16 + half, Math.min(available - 16 - half, center)) - (start + size / 2) * zoom;
+      if (!pane) return;
+      const flowNodes = flow.getNodes();
+      for (const pendingId of [...pendingDrops.current.keys()]) {
+        if (!flowNodes.some(node => node.id === pendingId)) pendingDrops.current.delete(pendingId);
+      }
+      if (!pendingDrops.current.size) return;
+
+      const measuredSize = (node: HardwareNode): Dimensions | undefined => {
+        const stateSize = sizes[node.id];
+        if (stateSize?.width && stateSize.height) return stateSize;
+        const measured = node.measured;
+        return measured?.width && measured.height ? { width: measured.width, height: measured.height } : undefined;
       };
-      const x = axis(node.position.x, width, view.x, pane.clientWidth);
-      const y = axis(node.position.y, height, view.y, pane.clientHeight);
-      if (zoom !== view.zoom || Math.abs(x - view.x) > 0.5 || Math.abs(y - view.y) > 0.5) void flow.setViewport({ x, y, zoom });
+      const sizeFor = (node: HardwareNode): Dimensions => measuredSize(node) ?? { width: cardWidth(node.data), height: fallbackCardHeight(node.data.kind) };
+      const rectFor = (node: HardwareNode, position = node.position): Rect => {
+        const dimensions = sizeFor(node);
+        return { x: position.x, y: position.y, width: dimensions.width, height: dimensions.height };
+      };
+
+      const pendingIds = [...pendingDrops.current.keys()];
+      const newestId = pendingIds[pendingIds.length - 1];
+      const corrections: Record<string, XYPosition> = {};
+      const settled = new Map<string, XYPosition>();
+      let reveal: Rect | undefined;
+      let relocated = false;
+      for (const [pendingId, pending] of pendingDrops.current) {
+        const node = flowNodes.find(candidate => candidate.id === pendingId);
+        if (!node) continue;
+        const dimensions = measuredSize(node);
+        if (!dimensions) continue;
+        const occupied = flowNodes
+          .filter(candidate => candidate.id !== pendingId)
+          .map(candidate => rectFor(candidate, settled.get(candidate.id) ?? candidate.position));
+        const position = placeDrop(pending.center, dimensions, occupied, pending.step);
+        settled.set(pendingId, position);
+        const ideal = {
+          x: Math.round((pending.center.x - dimensions.width / 2) / pending.step) * pending.step,
+          y: Math.round((pending.center.y - dimensions.height / 2) / pending.step) * pending.step,
+        };
+        relocated ||= position.x !== ideal.x || position.y !== ideal.y;
+        if (Math.abs(position.x - node.position.x) > 0.5 || Math.abs(position.y - node.position.y) > 0.5) corrections[pendingId] = position;
+        if (pendingId === newestId) reveal = { x: position.x, y: position.y, width: dimensions.width, height: dimensions.height };
+        pendingDrops.current.delete(pendingId);
+      }
+
+      if (Object.keys(corrections).length) {
+        const app = useAppStore.getState();
+        const currentProject = app.projects.find(candidate => candidate.id === project.id);
+        app.updateProject(project.id, {
+          diagramPositions: { ...(currentProject?.diagramPositions ?? {}), ...corrections },
+        });
+      }
+      if (reveal) {
+        const next = revealDrop(reveal, { width: pane.clientWidth, height: pane.clientHeight }, flow.getViewport());
+        const current = flow.getViewport();
+        if (next.zoom !== current.zoom || Math.abs(next.x - current.x) > 0.5 || Math.abs(next.y - current.y) > 0.5) void flow.setViewport(next);
+      }
+      if (relocated) showDropNotice();
     });
     return () => cancelAnimationFrame(frame);
-  }, [flow, sizes, frontId]);
+  }, [flow, sizes, nodePresence, project.id]);
 
   function add(kind: AddKind, point?: XYPosition) {
     setCableId(undefined);
     const id = project.id;
-    const key = kind === 'run' ? store.addRun(id, {
-      name: `Run ${project.runs.length + 1}`,
-      ...(point ? droppedRunSettings(project, libraries, dropSources.current) : {}),
-    })
-      : kind === 'psu' ? store.addProjectPsu(id)
-      : kind === 'distro' ? store.addProjectDistro(id)
-      : store.addProjectController(id, {
+    let key: string;
+    if (kind === 'mains') {
+      const added = appendAcMain(project);
+      store.updateProject(id, added.patch);
+      key = added.id;
+    } else if (kind === 'run') {
+      key = store.addRun(id, {
+        name: `Run ${project.runs.length + 1}`,
+        ...(point ? droppedRunSettings(project, libraries, dropSources.current) : {}),
+      });
+    } else if (kind === 'psu') key = store.addProjectPsu(id);
+    else if (kind === 'distro') key = store.addProjectDistro(id);
+    else {
+      key = store.addProjectController(id, {
         label: `Controller ${project.controllers.length + 1}`,
         protocol: libraries.controllers[0]?.protocolsSupported[0] ?? 'Art-Net',
       });
+    }
     const addedId = nodeId(kind, key);
     if (point) dropSources.current = recordDrop(dropSources.current, kind, key);
     if (!point) {
@@ -248,15 +319,21 @@ function Editor(props: DiagramProps) {
     }
     // Keep the viewport and existing hardware fixed while placing the new card.
     const center = flow.screenToFlowPosition(point, { snapToGrid: false });
-    const x = Math.round((center.x - 122) / gridStep) * gridStep;
-    const y = Math.round((center.y - (kind === 'run' ? 62 : 71)) / gridStep) * gridStep;
-    pendingDrop.current = addedId;
+    const dimensions = estimatedDropSize(kind);
+    const occupied = nodes.map(node => ({
+      x: node.position.x,
+      y: node.position.y,
+      width: sizes[node.id]?.width ?? cardWidth(node.data),
+      height: sizes[node.id]?.height ?? fallbackCardHeight(node.data.kind),
+    }));
+    const position = placeDrop(center, dimensions, occupied, gridStep);
+    pendingDrops.current.set(addedId, { center, step: gridStep });
     setFrontId(addedId);
-    savePositions({ [addedId]: { x, y } });
+    savePositions({ [addedId]: position });
     if (active) select(addedId);
   }
   const available: Partial<Record<Kind, number>> = {
-    run: libraries.leds.length, psu: libraries.powerSupplies.length, distro: libraries.distros.length, controller: libraries.controllers.length,
+    run: libraries.leds.length, psu: libraries.powerSupplies.length, distro: libraries.distros.length, controller: libraries.controllers.length, mains: 1,
   };
   function savePositions(updates: Record<string, XYPosition>) {
     const diagramPositions = { ...Object.fromEntries(nodes.map(n => [n.id, n.position])), ...updates };
@@ -296,7 +373,8 @@ function Editor(props: DiagramProps) {
             const target = e.target as HTMLElement;
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
           }}>
-          {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} close={() => setCableId(undefined)} />}
+          {dropNotice && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-sky-300 bg-sky-950/90 px-3 py-1.5 text-xs font-semibold text-sky-100 shadow-lg">Placed nearby to avoid overlap</div>}
+          {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} close={() => setCableId(undefined)} />}
           <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
             fitView fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={0} autoPanOnNodeDrag autoPanSpeed={8}
@@ -321,7 +399,7 @@ function Editor(props: DiagramProps) {
             }}
             selectNodesOnDrag={false}
             onNodeClick={(_, node) => inspect(node.id)} onPaneClick={() => inspect()}
-            onNodeDragStart={(_, node) => { draggingNode.current = true; setFrontId(node.id); }}
+            onNodeDragStart={(_, node) => { pendingDrops.current.delete(node.id); draggingNode.current = true; setFrontId(node.id); }}
             onNodeDragStop={() => { draggingNode.current = false; }}
             onNodeDoubleClick={(_, node) => inspect(node.id)} zoomOnDoubleClick={false}
             onEdgeClick={(_, edge) => { select(undefined); setCableId(edge.id); }}
@@ -339,13 +417,14 @@ function Editor(props: DiagramProps) {
           </ReactFlow>
         </div>
         {selected==='auto-supply' && <AutoSupplyInspector {...props} close={()=>inspect()} />}
-        {active && <HardwareInspector key={active.id} {...props} item={active.data} close={() => inspect()} />}
+        {active && <HardwareInspector key={active.id} {...props} item={active.data} nodes={graph.nodes} close={() => inspect()} />}
       </div>
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
         <span className="flex items-center gap-1.5"><Cable size={14}/>Click or drag to add · Click cables to edit or delete</span>
         <span className="flex items-center gap-2">Connect matching dots
-          <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>Power
+          <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>DC +
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.data }}/>Data
+          <i className="h-2 w-2 rounded-full" style={{ background: wireColors.negative }}/>DC −
         </span>
         <span className="ml-auto hidden text-slate-500 xl:block">Layout saves with project</span>
       </footer>

@@ -3,7 +3,8 @@ import { calculateBom, type BomResult } from './bom';
 import { calculateControllerPlan, type ControllerPlan } from './controllerPlan';
 import { calculateDataPlan, type DataPlan } from './dataPlan';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './load';
-import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculateMainsSummary, calculatePsuInstancePlans, calculateRunPowerPlan, sizePowerSupplies, type CommonGroundPlan, type DistroPlan, type MainsSummary, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
+import { calculateMainsPlan, type MainsPlan } from './mains';
+import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, sizePowerSupplies, type CommonGroundPlan, type DistroPlan, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
 import { validUpstreamId } from './runChains';
 import { validateProjectPlan } from './validation';
 
@@ -12,7 +13,7 @@ export interface PowerPlan {
   psuGroups: PsuGroupPlan[];
   distroPlans: DistroPlan[];
   psuInstancePlans: PsuInstancePlan[];
-  mains: MainsSummary;
+  mains: MainsPlan;
 }
 
 export interface ProjectPlan {
@@ -93,7 +94,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     return [];
   }));
   const psuGroups = sizePowerSupplies(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, { project: powerProject, distroPlans, dataPlan });
-  const mains = calculateMainsSummary(runPowerPlans.reduce((sum, plan) => sum + plan.watts, 0), project);
+  const mains = calculateMainsPlan(project, psuGroups, psuInstancePlans, distroPlans);
   const powerPlan = { runPowerPlans, psuGroups, distroPlans, psuInstancePlans, mains };
   const commonGround = calculateCommonGroundPlan(powerProject, powerPlan, dataPlan);
   const preValidationPlan = {
@@ -115,6 +116,7 @@ export * from './constants';
 export * from './controllerPlan';
 export * from './dataPlan';
 export * from './load';
+export * from './mains';
 export * from './powerPlan';
 export * from './runChains';
 export * from './units';

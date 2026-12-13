@@ -8,10 +8,13 @@ import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourc
 import { ControllerOptions } from '../controllers/ControllerOptions';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
+import { bondTargetKinds } from './dcReturns';
 import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
+import { MainFields, MainsSourceSelect } from '../MainsSettings';
 
 interface Props extends DiagramProps {
   item: HardwareNode['data'];
+  nodes?: HardwareNode[];
   close: () => void;
 }
 
@@ -32,6 +35,7 @@ export function HardwareInspector(props: Props) {
   const ctrl = kind === 'controller' && project.controllers.find(c => c.id === key);
   const receiverOwner = kind === 'receiver' ? project.controllers.find(c => (c.receivers ?? []).some(r => r.id === key)) : undefined;
   const group = kind === 'group' && plan.powerPlan.psuGroups.find(g => g.groupId === key);
+  const mainsCircuit = kind === 'mains' && plan.powerPlan.mains.circuits.find(main => main.id === key);
   const updateCtrl = (patch: Partial<ProjectController>) => store.updateProjectController(id, key, patch);
   const remove = run ? store.deleteRun : psu ? store.deleteProjectPsu : ctrl ? store.deleteProjectController
     : kind === 'distro' ? store.deleteProjectDistro : undefined;
@@ -45,17 +49,19 @@ export function HardwareInspector(props: Props) {
         <div className="break-words font-medium">{item.model}</div>
         <div className="mt-1 font-mono text-slate-500 dark:text-slate-300">{item.detail}</div>
       </div>
-      {item.mainsKey && project.disconnectedMains?.includes(item.mainsKey) &&
-        <button className="text-sm font-medium text-sky-500" onClick={() => store.updateProject(id, {
-          disconnectedMains: project.disconnectedMains?.filter(k => k !== item.mainsKey),
-        })}>Reconnect AC mains</button>}
-      {kind === 'mains' && <>
-        <Field name="Mains voltage"><select value={project.mainsVoltage} onChange={e => store.updateProject(id, { mainsVoltage: Number(e.target.value) as Project['mainsVoltage'] })}>
-          <option value="120">120 V</option><option value="240">240 V</option>
-        </select></Field>
-        <Field name="Breaker rating"><select value={project.breakerRatingAmps} onChange={e => store.updateProject(id, { breakerRatingAmps: Number(e.target.value) as Project['breakerRatingAmps'] })}>
-          <option value="15">15 A</option><option value="20">20 A</option>
-        </select></Field>
+      {item.mainsKey && <Field name="AC mains"><MainsSourceSelect project={project} mains={plan.powerPlan.mains} supplyKey={item.mainsKey} /></Field>}
+      {mainsCircuit && <>
+        <MainFields project={project} mains={plan.powerPlan.mains} main={mainsCircuit} showAdd />
+        <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+          <div className="mb-2 text-xs font-semibold text-slate-600 dark:text-slate-300">Supply assignments</div>
+          <div className="grid gap-2">
+            {plan.powerPlan.mains.feeds.map(feed => <label key={feed.key} className="grid gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <span className="truncate" title={feed.label}>{feed.label}{feed.mainId === key ? '' : feed.mainId ? ` — ${plan.powerPlan.mains.circuits.find(main => main.id === feed.mainId)?.name ?? 'Auto'}` : ' — disconnected'}</span>
+              <MainsSourceSelect project={project} mains={plan.powerPlan.mains} supplyKey={feed.key} />
+            </label>)}
+            {plan.powerPlan.mains.feeds.length === 0 && <p className="text-[11px] text-slate-500">No power supplies yet.</p>}
+          </div>
+        </div>
         <Field name="DC common ground"><select value={plan.commonGround.topology} onChange={e => store.updateProject(id, { dcGroundTopology: e.target.value as Project['dcGroundTopology'] })}>
           <option value="none">None</option><option value="bridge_psu">Bridge supplies</option><option value="bridge_distro">Bridge boards</option>
           <option value="busbar_psu">Supply busbar</option><option value="busbar_distro">Board busbar</option>
@@ -142,6 +148,20 @@ export function HardwareInspector(props: Props) {
         <Field name="Art-Net indexing"><select value={ctrl.artNetIndexingOverride ?? ''} onChange={e => updateCtrl({ artNetIndexingOverride: (e.target.value || undefined) as ProjectController['artNetIndexingOverride'] })}>
           <option value="">Project default</option><option value="zero_based">0-based</option><option value="one_based">1-based</option>
         </select></Field>
+        <Field name="Signal ground"><select value={ctrl.signalGround === undefined ? 'off' : 'on'} onChange={e => updateCtrl({ signalGround: e.target.value === 'on' ? null : undefined })}>
+          <option value="off">Shared with power feed</option>
+          <option value="on">Separate terminal</option>
+        </select></Field>
+        {ctrl.signalGround !== undefined && <>
+          <Field name="Bond signal ground to"><select value={typeof ctrl.signalGround === 'string' ? ctrl.signalGround : ''} onChange={e => updateCtrl({ signalGround: e.target.value || null })}>
+            <option value="">Unbonded terminal</option>
+            {(props.nodes ?? []).filter(n => bondTargetKinds.includes(n.data.kind) && !(n.data.kind === 'controller' && n.data.key === ctrl.id))
+              .map(n => <option key={n.id} value={n.id}>{n.data.label || n.id}</option>)}
+            {typeof ctrl.signalGround === 'string' && !(props.nodes ?? []).some(n => n.id === ctrl.signalGround) &&
+              <option value={ctrl.signalGround}>Missing device</option>}
+          </select></Field>
+          <p className="text-[10px] text-slate-500">Independent signal reference only — carries no load current. Diagram-only; verify a common DC reference in the install.</p>
+        </>}
         {(() => {
           const product = libraries.controllers.find(c => c.id === ctrl.controllerLibraryId);
           return product?.supportsExpandedMode && (

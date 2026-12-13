@@ -222,6 +222,8 @@ export interface ProjectController {
   autoSupply?: AutoSupplyBinding;
   distroOutput?: number;
   psuOutput?: number;
+  /** Independent signal ground: undefined disabled, null terminal enabled but unbonded, else bonded to the given editor node id. */
+  signalGround?: string | null;
   /** Doubles data outputs at half the per-port pixel capacity; only effective on models with supportsExpandedMode. */
   expandedMode?: boolean;
   /** Receiver boards owned by this long-range sender; undefined on legacy projects that have not been initialized. */
@@ -321,6 +323,13 @@ export const diagramDetails = [
 ] as const;
 export type DiagramDetail = typeof diagramDetails[number];
 
+export interface AcMain {
+  id: string;
+  name: string;
+  voltage: 120 | 240;
+  breakerRatingAmps: 15 | 20;
+}
+
 export interface Project {
   id: string;
   schemaVersion: number;
@@ -346,8 +355,13 @@ export interface Project {
   hiddenDiagramDetails?: DiagramDetail[];
   autoConnectDroppedRuns?: boolean;
   autoSupplyPins?: Record<string, Record<string, number>>;
+  /** Negative return overrides keyed by [target node id, injection pixel]; absent paired, null disconnected, else alternate source node id. Diagram-only. */
+  dcReturns?: Record<string, string | null>;
   autoSupplyModels?: Record<string, string>;
   disconnectedMains?: string[];
+  acMains?: AcMain[];
+  /** Supply key to AC main id; absent means automatic assignment. */
+  mainsAssignments?: Record<string, string>;
   bomIncludedCategories?: BomOptionalCategory[];
   ledPricingMode?: 'reel' | 'foot';
   controllers: ProjectController[];

@@ -146,6 +146,7 @@ export const projectControllerSchema = z.object({
   autoSupply: autoSupplyBindingSchema.optional(),
   distroOutput: z.number().int().positive().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
+  signalGround: z.string().min(1).nullable().optional(),
   expandedMode: z.boolean().optional(),
   receivers: z.array(projectReceiverSchema).optional(),
 });
@@ -231,6 +232,17 @@ export const customBomLineSchema = z.object({
   notes: z.string().optional(),
 });
 
+export const acMainSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  voltage: z.union([z.literal(120), z.literal(240)]),
+  breakerRatingAmps: z.union([z.literal(15), z.literal(20)]),
+});
+
+export const acMainsSchema = z.array(acMainSchema).min(1).refine((mains) => new Set(mains.map((main) => main.id)).size === mains.length, {
+  message: 'AC mains ids must be unique',
+});
+
 export const projectSchema = z.object({
   diagramPositions: z.record(z.object({ x: z.number().finite(), y: z.number().finite() })).optional(),
   cableGauges: z.record(z.number().int().positive()).optional(),
@@ -240,6 +252,9 @@ export const projectSchema = z.object({
   autoSupplyPins: z.record(z.string(), z.record(z.string(), z.number().int().positive().max(10000))).optional(),
   autoSupplyModels: z.record(z.string(), z.string()).optional(),
   disconnectedMains: z.array(z.string()).optional(),
+  acMains: acMainsSchema.optional(),
+  mainsAssignments: z.record(z.string(), z.string()).optional(),
+  dcReturns: z.record(z.string().min(1).nullable()).optional(),
   id: z.string().min(1),
   schemaVersion: z.number().int().positive(),
   userId: z.string().optional(),

@@ -180,6 +180,39 @@ describe('WiringDiagramSvg', () => {
     expect(markup).toContain('stroke="#15803d"');
   });
 
+
+  it('renders each named AC main with its own terminals and routed supply feeds', () => {
+    const libraries = testLibraries();
+    const project = testProject({
+      controllers: [],
+      acMains: [
+        { id: 'main-120', name: 'Garage 120', voltage: 120, breakerRatingAmps: 15 },
+        { id: 'main-240', name: 'Rack 240', voltage: 240, breakerRatingAmps: 20 },
+      ],
+      mainsAssignments: { 'instance:psu-a': 'main-120', 'instance:psu-b': 'main-240' },
+      psus: [
+        { id: 'psu-a', psuProductId: 'psu-100-5', label: 'PSU A' },
+        { id: 'psu-b', psuProductId: 'psu-100-5', label: 'PSU B' },
+      ],
+      runs: [
+        testRun({ id: 'run-a', psuInstanceId: 'psu-a', dataDisconnected: true }),
+        testRun({ id: 'run-b', psuInstanceId: 'psu-b', dataDisconnected: true }),
+      ],
+    });
+    const markup = renderDiagram(project, libraries);
+    expect((markup.match(/data-ac-main=/g) ?? [])).toHaveLength(2);
+    expect(markup).toContain('data-ac-main="main-120"');
+    expect(markup).toContain('data-ac-main="main-240"');
+    expect(markup).toContain('Garage 120');
+    expect(markup).toContain('Rack 240');
+    expect(markup).toContain('120V · 15A breaker');
+    expect(markup).toContain('240V · 20A breaker');
+    expect((markup.match(/AC OUT/g) ?? [])).toHaveLength(2);
+    expect((markup.match(/stroke="#92400e" stroke-width="2.4"/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect((markup.match(/stroke="#1d4ed8" stroke-width="2.4"/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect((markup.match(/stroke="#15803d" stroke-width="2.4"/g) ?? []).length).toBeGreaterThanOrEqual(2);
+  });
+
   it('labels PSU AC input, DC output, polarity, and run power/data terminals', () => {
     const markup = renderDiagram(createDirectPsuProject());
     expect(markup).toContain('AC IN');
@@ -386,5 +419,58 @@ describe('WiringDiagramSvg controller power and common DC grounding', () => {
     expect(markup).toContain('data-common-ground="bridge_distro"');
     expect(markup).toContain('COMMON - GND');
     expect(markup).toContain('>GND</text>');
+  });
+
+  it('suppresses the paired negative and labels alternates with the real device name', () => {
+    const project = createExampleProject();
+    const run = project.runs[0];
+    const psu = project.psus[0];
+    project.dcReturns = { [JSON.stringify([`run:${run.id}`, null])]: `psu:${psu.id}` };
+    const markup = renderDiagram(project);
+    expect(markup).toContain('data-alt-return="true"');
+    expect(markup).toContain(psu.label.slice(0, 10));
+    expect(markup).toContain('DC− custom return');
+    // The default negative wire for that run is suppressed.
+    const plain = renderDiagram(createExampleProject());
+    expect((plain.match(/data-open-return|data-alt-return/g) ?? [])).toHaveLength(0);
+    expect(markup.length).toBeLessThan(plain.length + 4000);
+  });
+
+  it('flags disconnected returns with an open marker instead of a negative wire', () => {
+    const project = createExampleProject();
+    const run = project.runs[0];
+    project.dcReturns = { [JSON.stringify([`run:${run.id}`, null])]: null };
+    const markup = renderDiagram(project);
+    expect(markup).toContain('data-open-return="true"');
+    expect(markup).not.toContain('data-alt-return="true"');
+    expect(markup).toContain('open DC− return');
+    // Missing devices are open as well.
+    const missing = createExampleProject();
+    missing.dcReturns = { [JSON.stringify([`run:${missing.runs[0].id}`, null])]: 'psu:no-such-device' };
+    expect(renderDiagram(missing)).toContain('data-open-return="true"');
+  });
+
+  it('draws independent controller signal grounds only when enabled', () => {
+    const project = createExampleProject();
+    // Disabled: nothing rendered.
+    expect(renderDiagram(project)).not.toContain('data-signal-ground=');
+    // Enabled but unbonded: dashed stub with the plain SIG GND label.
+    const unbonded = createExampleProject();
+    unbonded.controllers[0].signalGround = null;
+    const unbondedMarkup = renderDiagram(unbonded);
+    expect(unbondedMarkup).toContain(`data-signal-ground="${unbonded.controllers[0].id}"`);
+    expect(unbondedMarkup).toContain('SIG GND');
+    expect(unbondedMarkup).not.toContain('SIG GND →');
+    // Bonded: label carries the real device name.
+    const bonded = createExampleProject();
+    const bondedPsu = bonded.psus[0];
+    bonded.controllers[0].signalGround = `psu:${bondedPsu.id}`;
+    const bondedMarkup = renderDiagram(bonded);
+    expect(bondedMarkup).toContain('SIG GND →');
+    expect(bondedMarkup).toContain(bondedPsu.label.slice(0, 10));
+    // Missing bond target: open marker shown.
+    const missing = createExampleProject();
+    missing.controllers[0].signalGround = 'psu:gone';
+    expect(renderDiagram(missing)).toContain('data-open-return="true"');
   });
 });

@@ -2,7 +2,7 @@ import type { Libraries, Project, ValidationIssue, Voltage } from '../types/mode
 import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
-import { compatibleReceivers } from './receivers';
+import { compatibleReceivers, usesT8LimitedPinout } from './receivers';
 import { canLink } from './runChains';
 import { metersToFeet } from './units';
 
@@ -193,6 +193,8 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
           issues.push(issue('error', 'receiver-missing-product', `Receiver "${board.label}" on "${instance.label}" references missing library product ${board.receiverProductId}.`, 'Select a valid receiver product for this board.', { controllerId: instance.id }));
         } else if (!compatibleIds.has(board.receiverProductId)) {
           issues.push(issue('error', 'receiver-incompatible', `Receiver "${board.label}" (${receiverProduct.name}) is not compatible with "${instance.label}" in its current mode.`, 'Choose a compatible receiver model or change the sender mode.', { controllerId: instance.id }));
+        } else if (usesT8LimitedPinout(product, instance, board.receiverProductId)) {
+          issues.push(issue('warning', 'receiver-limited-pinout', `Receiver "${board.label}" (R1F-S) on "${instance.label}" uses the limited pinout: 2 data-only outputs, no clock.`, 'Two data-only runs only. Use the expanded pinout with sender Expanded Mode OFF.', { controllerId: instance.id }));
         }
         if (board.senderPort !== undefined) {
           if (!Number.isInteger(board.senderPort) || board.senderPort < 1 || board.senderPort > product.longRange.maxReceivers) {
@@ -308,8 +310,8 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
   }
 
-  if (plan.powerPlan.mains.overloaded) {
-    issues.push(issue('warning', 'breaker-overload', `Total mains load is ${plan.powerPlan.mains.mainsAmps.toFixed(1)}A, above the ${plan.powerPlan.mains.breakerLimitAmps.toFixed(1)}A continuous limit of one breaker.`, `Use at least ${plan.powerPlan.mains.circuitsNeeded} appropriately distributed circuits or reduce load.`));
+  for (const main of plan.powerPlan.mains.circuits.filter((circuit) => circuit.overloaded)) {
+    issues.push(issue('warning', 'breaker-overload', `${main.name} load is ${main.mainsAmps.toFixed(1)}A, above the ${main.breakerLimitAmps.toFixed(1)}A continuous limit of its ${main.breakerRatingAmps}A breaker.`, 'Rebalance supplies across AC mains or reduce load.'));
   }
 
   if (plan.commonGround.required && plan.commonGround.topology === 'none') {

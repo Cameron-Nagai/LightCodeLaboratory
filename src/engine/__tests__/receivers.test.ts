@@ -35,12 +35,13 @@ describe('controllerOutputs', () => {
     expect(outputs[15].port).toBe(16);
   });
 
-  it('T8 normal mode is compatible only with R2F-S, never R1F-S', () => {
+  it('T8 normal mode is compatible with R2F-S then R1F-S, expanded only R4D-S', () => {
     const ctrl = sender(T8);
     const product = libraries.controllers.find((candidate) => candidate.id === T8)!;
     const compatible = compatibleReceivers(product, ctrl, libraries).map((receiver) => receiver.id);
-    expect(compatible).toEqual([R2F]);
-    expect(compatible).not.toContain(R1F);
+    expect(compatible).toEqual([R2F, R1F]);
+    // R4D-S is expanded-only on the T8
+    expect(compatible).not.toContain(R4D);
   });
 
   it('T8 expanded mode is compatible only with R4D-S', () => {
@@ -75,24 +76,41 @@ describe('controllerOutputs', () => {
     expect(outputs[0].maxPixelsPerPort).toBe(510);
   });
 
-  it('T16X allows R1F and R2F in both modes with 1-wide normal / 2-wide expanded stride', () => {
+  it('T16X normal mode is R1F-S-only; expanded adds R2F-S', () => {
     const product = libraries.controllers.find((candidate) => candidate.id === T16X)!;
-    for (const expandedMode of [undefined, true]) {
-      const ctrl = sender(T16X, { expandedMode });
-      expect(compatibleReceivers(product, ctrl, libraries).map((receiver) => receiver.id)).toEqual([R1F, R2F]);
-    }
+    expect(compatibleReceivers(product, sender(T16X), libraries).map((receiver) => receiver.id)).toEqual([R1F]);
+    expect(compatibleReceivers(product, sender(T16X, { expandedMode: true }), libraries).map((receiver) => receiver.id)).toEqual([R1F, R2F]);
+    // R2F-S is incompatible in normal mode: no outputs
     const normal = controllerOutputs(sender(T16X, { receivers: [{ id: 'b1', label: 'R', receiverProductId: R2F, senderPort: 1 }] }), libraries);
-    expect(normal.map((output) => output.port)).toEqual([1]);
+    expect(normal).toHaveLength(0);
+    // expanded R2F-S exposes the full 2-wide stride
     const expanded = controllerOutputs(sender(T16X, { expandedMode: true, receivers: [{ id: 'b1', label: 'R', receiverProductId: R2F, senderPort: 1 }] }), libraries);
     expect(expanded.map((output) => output.port)).toEqual([1, 2]);
+    expect(expanded[0].maxPixelsPerPort).toBe(510);
+    expect(expanded[0].dataOnly).toBe(true);
   });
 
-  it('T16X expanded gives R1F-S the full 2-wide stride despite its single physical output in normal mode', () => {
+  it('T16X R1F-S keeps a single output in both modes; expanded uses odd global ports only', () => {
     const normal = controllerOutputs(sender(T16X, { receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 1 }] }), libraries);
     expect(normal.map((output) => output.port)).toEqual([1]);
-    const expanded = controllerOutputs(sender(T16X, { expandedMode: true, receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 1 }] }), libraries);
-    expect(expanded.map((output) => output.port)).toEqual([1, 2]);
-    expect(expanded[1].output).toBe(2);
+    expect(normal[0].maxPixelsPerPort).toBe(1020);
+    expect(normal[0].dataOnly).toBeUndefined();
+    // expanded stride is fixed at 2 per RJ45, so the single output of an R1F-S at
+    // RJ45 2 lands on global port 3 only — port 4 is unwirable
+    const expanded = controllerOutputs(sender(T16X, { expandedMode: true, receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 2 }] }), libraries);
+    expect(expanded.map((output) => [output.port, output.output])).toEqual([[3, 1]]);
+    expect(expanded[0].maxPixelsPerPort).toBe(510);
+    expect(expanded[0].dataOnly).toBe(true);
+  });
+
+  it('T8 normal R1F-S limited pinout exposes 2 data-only outputs at full pixel capacity', () => {
+    const outputs = controllerOutputs(sender(T8, { receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 1 }] }), libraries);
+    expect(outputs.map((output) => output.port)).toEqual([1, 2]);
+    expect(outputs[0].maxPixelsPerPort).toBe(1020);
+    expect(outputs[0].dataOnly).toBe(true);
+    // expanded-mode senders never apply the limited pinout (R1F-S is incompatible there anyway)
+    const expandedT8 = controllerOutputs(sender(T8, { expandedMode: true, receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 1 }] }), libraries);
+    expect(expandedT8).toHaveLength(0);
   });
 
   it('Mk2 receivers carry 1020 px in normal mode and 510 px in expanded mode', () => {
@@ -113,7 +131,7 @@ describe('controllerOutputs', () => {
       receivers: [
         { id: 'ok', label: 'OK', receiverProductId: R2F, senderPort: 1 },
         { id: 'disconnected', label: 'D', receiverProductId: R2F },
-        { id: 'incompatible', label: 'I', receiverProductId: R1F, senderPort: 2 },
+        { id: 'incompatible', label: 'I', receiverProductId: R4D, senderPort: 2 },
         { id: 'missing', label: 'M', receiverProductId: 'no-such-product', senderPort: 3 },
         { id: 'dupe', label: 'Dupe', receiverProductId: R2F, senderPort: 1 },
         { id: 'oor', label: 'OOR', receiverProductId: R2F, senderPort: 99 },
@@ -190,6 +208,44 @@ describe('dataPlan with receivers', () => {
     // receiver pixel caps flow into usage
     expect(plan.portUsage.find((entry) => entry.port === 7)?.maxPixelsPerPort).toBe(1020);
   });
+
+  describe('data-only outputs and clocked SPI pixels', () => {
+    const spiLed = libraries.leds.find((led) => led.protocol === 'spi')!;
+    function spiProject(runPort?: number): Project {
+      const project = projectWithSender(runPort, [{ id: 'b1', label: 'R1', receiverProductId: R1F, senderPort: 1 }]);
+      project.runs = [{ ...project.runs[0], ledProductId: spiLed.id }];
+      return project;
+    }
+
+    it('rejects manual SPI assignments on data-only limited-pinout outputs with a clear reason', () => {
+      const plan = dataPlanOf(spiProject(1));
+      const assignment = plan.assignments.find((entry) => entry.runId === 'run-1');
+      expect(assignment?.assigned).toBe(false);
+      expect(assignment?.reason).toBe('Clocked SPI pixels require a data + clock output, not a data-only receiver');
+    });
+
+    it('auto assignment skips data-only ports for SPI runs but uses them for single-wire runs', () => {
+      // SPI run with no explicit controller/port (global auto path): the only board is
+      // data-only R1F limited pinout -> unassigned
+      const globalAuto = spiProject(undefined);
+      globalAuto.runs = [{ ...globalAuto.runs[0], controllerInstanceId: undefined }];
+      const spiPlan = dataPlanOf(globalAuto);
+      expect(spiPlan.assignments.find((entry) => entry.runId === 'run-1')?.assigned).toBe(false);
+      // same for the controller-scoped auto-pick path
+      expect(dataPlanOf(spiProject(undefined)).assignments.find((entry) => entry.runId === 'run-1')?.assigned).toBe(false);
+      // single-wire run on the same setup auto-assigns to the data-only output fine
+      const singleWire = projectWithSender(undefined, [{ id: 'b1', label: 'R1', receiverProductId: R1F, senderPort: 1 }]);
+      const plan = dataPlanOf(singleWire);
+      expect(plan.assignments.find((entry) => entry.runId === 'run-1')?.assigned).toBe(true);
+    });
+
+    it('manual SPI assignment on a clocked output still works (R2F-S normal)', () => {
+      const project = projectWithSender(1, [{ id: 'b1', label: 'R1', receiverProductId: R2F, senderPort: 1 }]);
+      project.runs = [{ ...project.runs[0], ledProductId: spiLed.id }];
+      const plan = dataPlanOf(project);
+      expect(plan.assignments.find((entry) => entry.runId === 'run-1')?.assigned).toBe(true);
+    });
+  });
 });
 
 describe('validation', () => {
@@ -217,7 +273,7 @@ describe('validation', () => {
       receivers: [
         { id: 'a', label: 'A', receiverProductId: R2F, senderPort: 1 },
         { id: 'b', label: 'B', receiverProductId: R2F, senderPort: 1 },
-        { id: 'c', label: 'C', receiverProductId: R1F, senderPort: 2 },
+        { id: 'c', label: 'C', receiverProductId: R4D, senderPort: 2 },
         { id: 'd', label: 'D', receiverProductId: R2F, senderPort: 99 },
         { id: 'e', label: 'E', receiverProductId: R2F },
       ],
@@ -228,5 +284,17 @@ describe('validation', () => {
     expect(codes).toContain('receiver-port-out-of-range');
     expect(codes).toContain('receiver-disconnected');
     expect(issues.some((issue) => issue.code === 'sender-without-receiver')).toBe(false);
+  });
+
+  it('warns receiver-limited-pinout for T8 R1F-S boards in normal mode with explicit guidance', () => {
+    const issues = validate([sender(T8, {
+      receivers: [{ id: 'a', label: 'A', receiverProductId: R1F, senderPort: 1 }],
+    })]);
+    const limited = issues.find((issue) => issue.code === 'receiver-limited-pinout');
+    expect(limited).toBeDefined();
+    expect(limited?.severity).toBe('warning');
+    expect(limited?.suggestedFix).toBe('Two data-only runs only. Use the expanded pinout with sender Expanded Mode OFF.');
+    // not incompatible — the pairing is valid, just limited
+    expect(issues.some((issue) => issue.code === 'receiver-incompatible')).toBe(false);
   });
 });

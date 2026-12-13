@@ -6,6 +6,7 @@ import { controllerPortCount } from '../../engine/dataPlan';
 import { controllerOutputs, receiverCapacity } from '../../engine/receivers';
 import { metersToFeet } from '../../engine/units';
 import type { Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
+import { returnKey } from './dcReturns';
 
 interface WiringDiagramSvgProps {
   project: Project;
@@ -51,6 +52,7 @@ interface RunPosition {
 
 interface AcRoute {
   groupId: string;
+  mainId: string;
   psuX: number;
   exitX: number;
   side: 'left' | 'center' | 'right';
@@ -337,6 +339,17 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     Math.max(296, distroPlan.runIds.length * 108 + 40),
   ]));
   const maxDistroWidth = Math.max(296, ...distroWidthById.values());
+  const mains = plan.powerPlan.mains;
+  const feedCountByMain = new Map(mains.circuits.map((main) => [
+    main.id,
+    Math.max(1, mains.feeds.filter((feed) => feed.mainId === main.id).length),
+  ]));
+  const mainsWidthById = new Map(mains.circuits.map((main) => [
+    main.id,
+    Math.max(MAINS_W, (feedCountByMain.get(main.id) ?? 1) * 68 + 100),
+  ]));
+  const mainsGap = 48;
+  const mainsTotalWidth = mains.circuits.reduce((sum, main) => sum + (mainsWidthById.get(main.id) ?? MAINS_W), 0) + Math.max(0, mains.circuits.length - 1) * mainsGap;
   const contentWidth = Math.max(
     980,
     laidOutRuns.length * PITCH + 80,
@@ -344,13 +357,20 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     controllers.length * 296 + 80,
     controllers.reduce((count, controller) => count + (controller.receivers?.length ?? 0), 0) * 224 + 80,
     distroPlans.length * (maxDistroWidth + distroGroundSpacing) + 80,
+    mainsTotalWidth + 80,
   );
   const width = LEFT_MARGIN + contentWidth + rightMargin;
   const centerX = LEFT_MARGIN + contentWidth / 2;
+  const mainsCenters = new Map<string, number>();
+  let mainsCursor = centerX - mainsTotalWidth / 2;
+  for (const main of mains.circuits) {
+    const mainWidth = mainsWidthById.get(main.id) ?? MAINS_W;
+    mainsCenters.set(main.id, mainsCursor + mainWidth / 2);
+    mainsCursor += mainWidth + mainsGap;
+  }
   const lengthUnit = unitSystem === 'imperial' ? 'ft' : 'm';
   const len = (meters: number) => unitSystem === 'imperial' ? metersToFeet(meters) : meters;
   const background = forPrint ? '#ffffff' : colors.background;
-  const mains = plan.powerPlan.mains;
   const colorForPort = (port: number) => port % 2 === 0 ? colors.dataB : colors.dataA;
 
   const runPositions = new Map<string, RunPosition>();
@@ -547,38 +567,33 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     receiverPinX.set(card.receiverId, pins);
   }
 
-  const groupsByX = groups.filter(group => !project.disconnectedMains?.includes(group.groupId))
-    .sort((a, b) => (groupX.get(a.groupId) ?? 0) - (groupX.get(b.groupId) ?? 0));
+  const groupByKey = new Map(groups.map((group) => [group.groupId, group]));
   const acRoutes: AcRoute[] = [];
-  if (groupsByX.length === 1) {
-    const group = groupsByX[0];
-    const psuX = groupX.get(group.groupId) ?? centerX;
-    acRoutes.push({ groupId: group.groupId, psuX, exitX: psuX, side: 'center', laneIndex: 0 });
-  } else {
-    const bundleSpacing = 68;
-    const exitByGroup = new Map<string, number>();
-    groupsByX.forEach((group, index) => {
-      exitByGroup.set(group.groupId, centerX + (index - (groupsByX.length - 1) / 2) * bundleSpacing);
-    });
-    const leftGroups = groupsByX.filter((group) => (groupX.get(group.groupId) ?? centerX) < centerX - 2).sort((a, b) => (groupX.get(a.groupId) ?? 0) - (groupX.get(b.groupId) ?? 0));
-    const rightGroups = groupsByX.filter((group) => (groupX.get(group.groupId) ?? centerX) > centerX + 2).sort((a, b) => (groupX.get(b.groupId) ?? 0) - (groupX.get(a.groupId) ?? 0));
-    const centerGroups = groupsByX.filter((group) => Math.abs((groupX.get(group.groupId) ?? centerX) - centerX) < 2);
-    leftGroups.forEach((group, laneIndex) => {
+  let nextAcLane = 0;
+  for (const main of mains.circuits) {
+    const mainCenter = mainsCenters.get(main.id) ?? centerX;
+    const connected = mains.feeds
+      .filter((feed) => feed.mainId === main.id)
+      .flatMap((feed) => {
+        const group = groupByKey.get(feed.key);
+        return group ? [group] : [];
+      })
+      .sort((a, b) => (groupX.get(a.groupId) ?? 0) - (groupX.get(b.groupId) ?? 0) || a.groupId.localeCompare(b.groupId));
+    connected.forEach((group, index) => {
       const psuX = groupX.get(group.groupId) ?? centerX;
-      acRoutes.push({ groupId: group.groupId, psuX, exitX: exitByGroup.get(group.groupId) ?? centerX, side: 'left', laneIndex });
-    });
-    rightGroups.forEach((group, laneIndex) => {
-      const psuX = groupX.get(group.groupId) ?? centerX;
-      acRoutes.push({ groupId: group.groupId, psuX, exitX: exitByGroup.get(group.groupId) ?? centerX, side: 'right', laneIndex });
-    });
-    centerGroups.forEach((group) => {
-      const psuX = groupX.get(group.groupId) ?? centerX;
-      acRoutes.push({ groupId: group.groupId, psuX, exitX: exitByGroup.get(group.groupId) ?? psuX, side: 'center', laneIndex: 0 });
+      const exitX = mainCenter + (index - (connected.length - 1) / 2) * 68;
+      const side = psuX < exitX - 2 ? 'left' : psuX > exitX + 2 ? 'right' : 'center';
+      acRoutes.push({
+        groupId: group.groupId,
+        mainId: main.id,
+        psuX,
+        exitX,
+        side,
+        laneIndex: side === 'center' ? 0 : nextAcLane++,
+      });
     });
   }
-  const leftAcCount = acRoutes.filter((route) => route.side === 'left').length;
-  const rightAcCount = acRoutes.filter((route) => route.side === 'right').length;
-  const acChannelH = groups.length <= 1 ? 52 : Math.max(64, Math.max(leftAcCount, rightAcCount) * 34 + 34);
+  const acChannelH = nextAcLane === 0 ? 52 : Math.max(64, nextAcLane * 34 + 34);
   const PSU_Y = MAINS_Y + MAINS_H + acChannelH;
 
   const distroFeedGroupId = new Map<string, string>();
@@ -891,13 +906,14 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     } else {
       laneY += 8;
     }
-    const d = groups.length <= 1 || (route.side === 'center' && Math.abs(sourceX - targetX) < 0.5)
+    const d = route.side === 'center' && Math.abs(sourceX - targetX) < 0.5
       ? pathFrom([[sourceX, mainsBottom], [targetX, PSU_Y]])
       : orthogonalDrop(sourceX, mainsBottom, targetX, PSU_Y, laneY);
     return <path key={`${route.groupId}-${wire}`} d={d} fill="none" stroke={color} strokeWidth="2.4" strokeLinejoin="round" />;
   };
 
   const psuOutputWire = (route: PsuOutputRoute, positive: boolean) => {
+    if (!positive && dcReturnOverride(route.targetKind === 'run' ? `run:${route.targetId}` : `distro:${route.targetId}`) !== undefined) return null;
     const sourceX = positive ? route.sourcePosX : route.sourceNegX;
     const targetX = positive ? route.posX : route.negX;
     const inputEdgeX = route.targetX - RUN_W / 2;
@@ -923,6 +939,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   };
 
   const distroOutputWire = (route: DistroOutputRoute, wire: 'positive' | 'negative' | 'injection') => {
+    if (wire === 'negative' && dcReturnOverride(`run:${route.runId}`) !== undefined) return null;
     const sourceX = wire === 'positive' ? route.sourcePosX : wire === 'negative' ? route.sourceNegX : route.sourceInjX;
     const targetX = wire === 'positive' ? route.posX : wire === 'negative' ? route.negX : route.injX;
     if (sourceX === undefined || targetX === undefined) return null;
@@ -950,6 +967,65 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       />
     );
   };
+
+
+  // ---- DC negative return overrides (project.dcReturns) ----
+  // The default paired -V wire is suppressed wherever a custom override exists; alternates are
+  // annotated with a dashed stub toward their source label and disconnected returns are flagged.
+  const dcReturnColor = '#3d7be0';
+  const hasCustomReturns = Boolean(project.dcReturns && Object.keys(project.dcReturns).length > 0) || project.controllers.some((controller) => controller.signalGround !== undefined);
+  const dcReturnOverride = (target: string, pixel?: number): string | null | undefined =>
+    project.dcReturns?.[returnKey(target, pixel)];
+  const dcSourceLabel = (node: string): string => {
+    const sep = node.indexOf(':');
+    const kind = node.slice(0, sep);
+    const key = node.slice(sep + 1);
+    if (kind === 'run') return truncate(runById.get(key)?.name ?? 'run', 14);
+    if (kind === 'controller') return truncate(projectControllerById.get(key)?.label ?? 'controller', 14);
+    if (kind === 'distro') return truncate(project.distros.find(d => d.id === key)?.label ?? 'distro', 14);
+    if (kind === 'psu') return truncate(project.psus.find(p => p.id === key)?.label ?? 'PSU', 14);
+    if (kind === 'group') {
+      const group = plan.powerPlan.psuGroups.find(g => g.groupId === key);
+      return truncate(group ? `Auto · ${group.powerSupply?.modelNumber ?? key}` : 'auto supply', 14);
+    }
+    if (kind === 'dedicated') {
+      const distro = distroPlanById.get(key);
+      return truncate(distro?.powerSupply?.modelNumber ?? 'dedicated PSU', 14);
+    }
+    return truncate(key, 14);
+  };
+  const dcOpenMark = (x: number, y: number, key: string) => (
+    <g key={key} data-open-return="true">
+      <circle cx={x} cy={y - 13} r="6.5" fill="#f59e0b" stroke="#ffffff" strokeWidth="1.4" />
+      <text x={x} y={y - 9.5} fill="#ffffff" fontFamily="monospace" fontSize="9.5" fontWeight="700" textAnchor="middle">!</text>
+      <title>Open negative return — no DC− connected. Verify a common DC reference before powering.</title>
+    </g>
+  );
+  const dcAltStub = (x: number, y: number, key: string, source: string) => (
+    <g key={key} data-alt-return="true">
+      <path d={pathFrom([[x, y], [x, y + 15], [x + 26, y + 15]])} fill="none" stroke={dcReturnColor} strokeWidth="2" strokeDasharray="5 3" strokeLinejoin="round" />
+      {centeredPill(x + 30, y + 15, `− → ${dcSourceLabel(source)}`, dcReturnColor, 7, 66)}
+      <title>Negative return bonded to {dcSourceLabel(source)} instead of the paired feed. Diagram-only notation; verify a common DC reference.</title>
+    </g>
+  );
+  const dcOverlay = (target: string, pixel: number | undefined, x: number, y: number, key: string) => {
+    const value = dcReturnOverride(target, pixel);
+    if (value === undefined) return null;
+    if (value === null || !dcReturnNodeKnown(value)) return dcOpenMark(x, y, key);
+    return dcAltStub(x, y, key, value);
+  };
+  function dcReturnNodeKnown(node: string) {
+    const sep = node.indexOf(':');
+    const kind = node.slice(0, sep);
+    const key = node.slice(sep + 1);
+    if (kind === 'run') return runById.has(key);
+    if (kind === 'controller') return projectControllerById.has(key);
+    if (kind === 'distro') return distroPlanById.has(key);
+    if (kind === 'psu') return project.psus.some(p => p.id === key);
+    if (kind === 'group') return plan.powerPlan.psuGroups.some(g => g.groupId === key);
+    if (kind === 'dedicated') return distroPlanById.has(key);
+    return false;
+  }
 
 
   return (
@@ -998,33 +1074,42 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         ))}
       </g>
 
-      {/* Mains AC supply */}
-      <g>
-        <rect x={centerX - MAINS_W / 2} y={MAINS_Y} width={MAINS_W} height={MAINS_H} rx="10" fill={colors.panel} stroke="none" />
-        <rect x={centerX - MAINS_W / 2 + 1} y={MAINS_Y + 1} width={MAINS_W - 2} height="26" rx="9" fill="#fffbeb" stroke="none" />
-        <rect x={centerX - MAINS_W / 2 + 1} y={MAINS_Y + 15} width={MAINS_W - 2} height="12" fill="#fffbeb" stroke="none" />
-        <rect x={centerX - MAINS_W / 2} y={MAINS_Y} width={MAINS_W} height={MAINS_H} rx="10" fill="none" stroke={colors.mainsL} strokeWidth="2" />
-        <text x={centerX - MAINS_W / 2 + 16} y={MAINS_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="12" fontWeight="700">Mains AC Supply</text>
-        <rect x={centerX + MAINS_W / 2 - 104} y={MAINS_Y + 5} width="88" height="17" rx="8" fill="#ffffff" stroke="#d97706" strokeWidth="1" />
-        <text x={centerX + MAINS_W / 2 - 60} y={MAINS_Y + 17} fill="#92400e" fontFamily="sans-serif" fontSize="9" fontWeight="700" textAnchor="middle">{mains.circuitsNeeded} circuit{mains.circuitsNeeded === 1 ? '' : 's'}</text>
-        <text x={centerX - MAINS_W / 2 + 16} y={MAINS_Y + 50} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="600">{project.mainsVoltage}V · {project.breakerRatingAmps}A breaker</text>
-        <text x={centerX - MAINS_W / 2 + 16} y={MAINS_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="10">{mains.acWatts.toFixed(0)}W AC · {mains.mainsAmps.toFixed(2)}A</text>
-        <text
-          x={(acRoutes.length > 0 ? Math.min(...acRoutes.map((route) => route.exitX - 22)) : centerX - MAINS_W / 2 + 78) - 12}
-          y={MAINS_Y + 88}
-          fill={colors.faint}
-          fontFamily="monospace"
-          fontSize="8"
-          textAnchor="end"
-        >AC OUT</text>
-        {acRoutes.map((route) => (
-          <g key={`${route.groupId}-mains-terminals`}>
-            {terminalBadge(route.exitX - 22, mainsBottom, 'L', colors.mainsL)}
-            {terminalBadge(route.exitX, mainsBottom, 'N', colors.mainsN)}
-            {terminalBadge(route.exitX + 22, mainsBottom, 'G', colors.mainsG)}
+      {/* Mains AC supplies */}
+      {mains.circuits.map((main) => {
+        const mainWidth = mainsWidthById.get(main.id) ?? MAINS_W;
+        const mainCenter = mainsCenters.get(main.id) ?? centerX;
+        const left = mainCenter - mainWidth / 2;
+        const routes = acRoutes.filter((route) => route.mainId === main.id);
+        const danger = main.overloaded;
+        return (
+          <g key={main.id} data-ac-main={main.id}>
+            <rect x={left} y={MAINS_Y} width={mainWidth} height={MAINS_H} rx="10" fill={colors.panel} stroke="none" />
+            <rect x={left + 1} y={MAINS_Y + 1} width={mainWidth - 2} height="26" rx="9" fill={danger ? '#fef2f2' : '#fffbeb'} stroke="none" />
+            <rect x={left + 1} y={MAINS_Y + 15} width={mainWidth - 2} height="12" fill={danger ? '#fef2f2' : '#fffbeb'} stroke="none" />
+            <rect x={left} y={MAINS_Y} width={mainWidth} height={MAINS_H} rx="10" fill="none" stroke={danger ? colors.danger : colors.mainsL} strokeWidth="2" />
+            <text x={left + 16} y={MAINS_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="12" fontWeight="700">{truncate(main.name, 34)}</text>
+            <rect x={left + mainWidth - 104} y={MAINS_Y + 5} width="88" height="17" rx="8" fill="#ffffff" stroke={danger ? colors.danger : '#d97706'} strokeWidth="1" />
+            <text x={left + mainWidth - 60} y={MAINS_Y + 17} fill={danger ? colors.danger : '#92400e'} fontFamily="sans-serif" fontSize="9" fontWeight="700" textAnchor="middle">{main.loadPercent.toFixed(0)}% cont.</text>
+            <text x={left + 16} y={MAINS_Y + 50} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="600">{main.voltage}V · {main.breakerRatingAmps}A breaker</text>
+            <text x={left + 16} y={MAINS_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="10">{main.acWatts.toFixed(0)}W AC · {main.mainsAmps.toFixed(2)}A / {main.breakerLimitAmps.toFixed(1)}A</text>
+            <text
+              x={(routes.length > 0 ? Math.min(...routes.map((route) => route.exitX - 22)) : left + 78) - 12}
+              y={MAINS_Y + 88}
+              fill={colors.faint}
+              fontFamily="monospace"
+              fontSize="8"
+              textAnchor="end"
+            >AC OUT</text>
+            {routes.map((route) => (
+              <g key={`${route.groupId}-mains-terminals`}>
+                {terminalBadge(route.exitX - 22, mainsBottom, 'L', colors.mainsL)}
+                {terminalBadge(route.exitX, mainsBottom, 'N', colors.mainsN)}
+                {terminalBadge(route.exitX + 22, mainsBottom, 'G', colors.mainsG)}
+              </g>
+            ))}
           </g>
-        ))}
-      </g>
+        );
+      })}
 
       {/* Power supplies */}
       {groups.map((group) => {
@@ -1033,6 +1118,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const danger = group.mixedVoltage || group.overloaded;
         const loadWidth = Math.max(0, Math.min(120, (group.loadPercent / 100) * 120));
         const groupOutputRoutes = psuOutputRoutes.filter((route) => route.groupId === group.groupId).sort((a, b) => a.sourcePosX - b.sourcePosX);
+        const acRoute = acRoutes.find((route) => route.groupId === group.groupId);
         return (
           <g key={group.groupId}>
             <rect x={left} y={PSU_Y} width={PSU_W} height={PSU_H} rx="9" fill={colors.panel} stroke="none" />
@@ -1047,9 +1133,11 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <text x={left + 14} y={PSU_Y + 74} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{group.groupWatts.toFixed(1)}W load · {group.loadPercent.toFixed(1)}%</text>
             <rect x={left + 14} y={PSU_Y + 83} width="120" height="6" rx="3" fill="#e2e8f0" stroke="none" />
             <rect x={left + 14} y={PSU_Y + 83} width={loadWidth} height="6" rx="3" fill={danger ? colors.danger : colors.ok} stroke="none" />
-            {terminalBadge(psuX - 22, PSU_Y, 'L', colors.mainsL)}
-            {terminalBadge(psuX, PSU_Y, 'N', colors.mainsN)}
-            {terminalBadge(psuX + 22, PSU_Y, 'G', colors.mainsG)}
+            {acRoute && <>
+              {terminalBadge(psuX - 22, PSU_Y, 'L', colors.mainsL)}
+              {terminalBadge(psuX, PSU_Y, 'N', colors.mainsN)}
+              {terminalBadge(psuX + 22, PSU_Y, 'G', colors.mainsG)}
+            </>}
             <text x={left + 14} y={psuBottom - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">DC OUT</text>
             {groupOutputRoutes.length === 0 ? (
               <g>
@@ -1192,7 +1280,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           return (
             <g key={`${hop.prevRunId}-${hop.runId}-power-chain`} data-power-chain-hop={`${hop.prevRunId}->${hop.runId}`}>
               <line x1={prevRight} y1={positiveY} x2={left} y2={positiveY} stroke={colors.dcPositive} strokeWidth="2.6" />
-              <line x1={prevRight} y1={negativeY} x2={left} y2={negativeY} stroke={colors.dcGround} strokeWidth="2.6" />
+              {dcReturnOverride(`run:${hop.runId}`) === undefined && <line x1={prevRight} y1={negativeY} x2={left} y2={negativeY} stroke={colors.dcGround} strokeWidth="2.6" />}
               {centeredPill((prevRight + left) / 2, (positiveY + negativeY) / 2, label, colors.dcPositive, 7.5)}
             </g>
           );
@@ -1203,7 +1291,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         return (
           <g key={`${hop.prevRunId}-${hop.runId}-power-chain`} data-power-chain-hop={`${hop.prevRunId}->${hop.runId}`} data-power-chain-routed="true">
             <path d={pathFrom([[prevRight, positiveY], [exitX, positiveY], [exitX, routeY], [enterX, routeY], [enterX, positiveY], [left, positiveY]])} fill="none" stroke={colors.dcPositive} strokeWidth="2.6" strokeLinejoin="round" />
-            <path d={pathFrom([[prevRight, negativeY], [exitX + 8, negativeY], [exitX + 8, routeY + 9], [enterX - 8, routeY + 9], [enterX - 8, negativeY], [left, negativeY]])} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round" />
+            {dcReturnOverride(`run:${hop.runId}`) === undefined && <path d={pathFrom([[prevRight, negativeY], [exitX + 8, negativeY], [exitX + 8, routeY + 9], [enterX - 8, routeY + 9], [enterX - 8, negativeY], [left, negativeY]])} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round" />}
             {centeredPill((exitX + enterX) / 2, routeY + 4, `PWR OUT→IN·${label}`, colors.dcPositive, 7.5)}
           </g>
         );
@@ -1268,7 +1356,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         return (
           <g key={`${route.controllerId}-power`} data-controller-power={route.controllerId}>
             <path d={pathFrom([[sourceRightX, posSourceY], [posChannelX, posSourceY], [posChannelX, laneY + 8], [posEndX, laneY + 8], [posEndX, ctrlBottom]])} fill="none" stroke={colors.dcPositive} strokeWidth="2.6" strokeLinejoin="round" />
-            <path d={pathFrom([[sourceRightX, negSourceY], [negChannelX, negSourceY], [negChannelX, laneY], [negEndX, laneY], [negEndX, ctrlBottom]])} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round" />
+            {dcReturnOverride(`controller:${route.controllerId}`) === undefined && <path d={pathFrom([[sourceRightX, negSourceY], [negChannelX, negSourceY], [negChannelX, laneY], [negEndX, laneY], [negEndX, ctrlBottom]])} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round" />}
             {terminalBadge(sourceRightX, posSourceY, '+', colors.dcPositive)}
             {terminalBadge(sourceRightX, negSourceY, '-', colors.dcGround)}
             {terminalBadge(posEndX, ctrlBottom, '+', colors.dcPositive)}
@@ -1526,6 +1614,54 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         );
       })}
 
+      {/* DC negative return overrides annotated at the target terminals */}
+      <g>
+        {psuOutputRoutes.map((route) => {
+          const target = route.targetKind === 'run' ? `run:${route.targetId}` : `distro:${route.targetId}`;
+          const x = route.targetKind === 'run' ? route.targetX - RUN_W / 2 : route.negX;
+          const y = route.targetKind === 'run' ? RUN_Y + 72 : DISTRO_Y;
+          return dcOverlay(target, undefined, x, y, `psu-${route.targetKind}-${route.targetId}-dc-ret`);
+        })}
+        {distroOutputRoutes.filter((route) => route.hasPrimary).map((route) =>
+          dcOverlay(`run:${route.runId}`, undefined, route.runX - RUN_W / 2, RUN_Y + 72, `${route.distroId}-${route.runId}-dc-ret`))}
+        {powerHops.map((hop) => {
+          const pos = runPositions.get(hop.runId);
+          if (!pos) return null;
+          return dcOverlay(`run:${hop.runId}`, undefined, pos.x - RUN_W / 2, RUN_Y + 72, `${hop.prevRunId}-${hop.runId}-dc-ret`);
+        })}
+        {controllerPowerRoutes.map((route) =>
+          dcOverlay(`controller:${route.controllerId}`, undefined, route.ctrlX + 24, CTRL_Y + CTRL_H, `${route.controllerId}-dc-ret`))}
+        {laidOutRuns.map((run) => {
+          const pos = runPositions.get(run.id);
+          const power = plan.powerPlan.runPowerPlans.find((candidate) => candidate.runId === run.id);
+          const load = plan.runLoads.find((candidate) => candidate.runId === run.id);
+          if (!pos || !power || !load) return null;
+          return power.injection.pixelPositions.map((pixel, index) => {
+            const positionMeters = power.injection.positionsMeters[index];
+            const ratio = positionMeters !== undefined && load.lengthMeters > 0 ? positionMeters / load.lengthMeters : load.pixels > 0 ? pixel / load.pixels : 0;
+            const x = pos.x - RUN_W / 2 + 26 + Math.max(0, Math.min(1, ratio)) * (RUN_W - 52);
+            return dcOverlay(`run:${run.id}`, pixel, x, stripY + 34, `${run.id}-inj-${pixel}-dc-ret`);
+          });
+        })}
+      </g>
+
+      {/* Independent controller signal grounds (reference only, no load current) */}
+      {project.controllers.map((controller) => {
+        if (controller.signalGround === undefined) return null;
+        const cx = controllerX.get(controller.id) ?? centerX;
+        const bonded = typeof controller.signalGround === 'string' && dcReturnNodeKnown(controller.signalGround) ? controller.signalGround : undefined;
+        const missing = typeof controller.signalGround === 'string' && !bonded;
+        const y = CTRL_Y + CTRL_H;
+        return (
+          <g key={`${controller.id}-signal-ground`} data-signal-ground={controller.id}>
+            <path d={pathFrom([[cx, y], [cx, y + 16], [cx + 30, y + 16]])} fill="none" stroke={dcReturnColor} strokeWidth="1.8" strokeDasharray="4 3" strokeLinejoin="round" />
+            {centeredPill(cx + 34, y + 16, bonded ? `SIG GND → ${dcSourceLabel(bonded)}` : 'SIG GND', dcReturnColor, 7, 88)}
+            {missing && dcOpenMark(cx + 30, y + 28, `${controller.id}-signal-ground-open`)}
+            <title>Independent controller signal ground — reference only, does not carry load current. Verify a common DC reference.</title>
+          </g>
+        );
+      })}
+
       {/* Footer legend and disclaimer */}
       <g>
         {(() => {
@@ -1549,6 +1685,15 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                 <text x={legendLeft + colWidth * 2 + 50} y={FOOTER_Y + 36} fill={colors.muted}>DATA · DOUT→DIN</text>
                 <line x1={legendLeft + colWidth * 3 + 12} y1={FOOTER_Y + 33} x2={legendLeft + colWidth * 3 + 42} y2={FOOTER_Y + 33} stroke={colors.injection} strokeWidth="2" strokeDasharray="4 3" />
                 <text x={legendLeft + colWidth * 3 + 50} y={FOOTER_Y + 36} fill={colors.muted}>INJ power injection</text>
+                {hasCustomReturns && (
+                  <g>
+                    <line x1={legendLeft + colWidth + 12} y1={FOOTER_Y + 48} x2={legendLeft + colWidth + 42} y2={FOOTER_Y + 48} stroke={dcReturnColor} strokeWidth="2" strokeDasharray="4 3" />
+                    <text x={legendLeft + colWidth + 50} y={FOOTER_Y + 51} fill={colors.muted}>DC− custom return</text>
+                    <circle cx={legendLeft + colWidth * 2 + 17} cy={FOOTER_Y + 45} r="5.5" fill="#f59e0b" />
+                    <text x={legendLeft + colWidth * 2 + 17} y={FOOTER_Y + 48.5} fill="#ffffff" fontWeight="700" textAnchor="middle">!</text>
+                    <text x={legendLeft + colWidth * 2 + 28} y={FOOTER_Y + 51} fill={colors.muted}>open DC− return</text>
+                  </g>
+                )}
                 {plan.commonGround.topology !== 'none' && (
                   <g>
                     <line x1={legendLeft + colWidth * 3 + 12} y1={FOOTER_Y + 48} x2={legendLeft + colWidth * 3 + 42} y2={FOOTER_Y + 48} stroke="#334155" strokeWidth="2.4" strokeDasharray="6 3" />

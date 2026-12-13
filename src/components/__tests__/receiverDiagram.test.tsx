@@ -160,9 +160,9 @@ describe('editorGraph cross-sender receiver moves', () => {
     });
     expect(fullMove).toBeUndefined();
 
-    // incompatible: R1F-S board cannot wire to a T8 sender
+    // incompatible: R4D-S board cannot wire to a normal-mode T8 sender (expanded-only model)
     const incompatible = twoSenderProject();
-    incompatible.controllers[0].receivers = [{ id: 'board-1', label: 'R1F board', receiverProductId: 'rcvr-advatek-pixlite-r1f-s' }];
+    incompatible.controllers[0].receivers = [{ id: 'board-1', label: 'R4D board', receiverProductId: 'rcvr-advatek-pixlite-r4d-s' }];
     const incompatibleGraph = graph(incompatible);
     const badMove = connectionAction(incompatible, incompatibleGraph.nodes, {
       source: nodeId('controller', 'ctrl-1'), target: nodeId('receiver', 'board-1'),

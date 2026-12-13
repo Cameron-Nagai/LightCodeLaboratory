@@ -144,4 +144,62 @@ describe('LocalStorageRepository', () => {
     const again = repository.loadLibraries();
     expect(again.controllers.filter((product) => product.id === 'ctrl-sheet-quinled-dig-octa')).toHaveLength(1);
   });
+
+  it('migration v7 corrects T8/T16X receiver compatibility and outdated default notes, preserving user edits', () => {
+    const existing = createSeedLibraries();
+    const OLD_T8_NOTES = '96 universes; long-range transmitter: 8 RJ45 outputs feed R2F-S receivers in normal mode (16 x 1020 px) or R4D-S receivers in expanded mode (32 x 510 px), up to 300m away; receivers required and powered locally; R1F-S is not supported; verify against datasheet';
+    const OLD_R1F_NOTES = 'Slimline single-output receiver; 5-48V input; pairs with T16X-S Mk3 transmitters (not compatible with T8-S Mk3); verify against datasheet';
+    // simulate a v6 library: stale longRange capabilities and notes, plus user edits
+    existing.controllers = existing.controllers.map((controller) => {
+      if (controller.id === 'ctrl-advatek-pixlite-t8-s-mk3') {
+        return { ...controller, price: 999, maxPixelsTotal: 12345, notes: OLD_T8_NOTES, longRange: { maxReceivers: 8, receiverProductIds: ['rcvr-advatek-pixlite-r2f-s'], expandedReceiverProductIds: ['rcvr-advatek-pixlite-r4d-s'] } };
+      }
+      if (controller.id === 'ctrl-advatek-pixlite-t16x-s-mk3') {
+        return { ...controller, notes: 'My custom install notes', longRange: { maxReceivers: 16, receiverProductIds: ['rcvr-advatek-pixlite-r1f-s', 'rcvr-advatek-pixlite-r2f-s'] } };
+      }
+      return controller;
+    });
+    existing.receivers = existing.receivers
+      .filter((receiver) => receiver.id !== 'rcvr-advatek-pixlite-mk2-long-range-receiver' && receiver.id !== 'rcvr-advatek-pixlite-r1f-s')
+      .map((receiver) => {
+        if (receiver.id === 'rcvr-advatek-pixlite-r1f-s') return { ...receiver, notes: OLD_R1F_NOTES };
+        if (receiver.id === 'rcvr-advatek-pixlite-r2f-s') return { ...receiver, notes: 'Custom R2F note' };
+        return receiver;
+      });
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '6',
+    });
+    const migrated = new LocalStorageRepository().loadLibraries();
+
+    const seeds = createSeedLibraries();
+    const seedT8 = seeds.controllers.find((c) => c.id === 'ctrl-advatek-pixlite-t8-s-mk3')!;
+    const t8 = migrated.controllers.find((c) => c.id === 'ctrl-advatek-pixlite-t8-s-mk3')!;
+    const t16x = migrated.controllers.find((c) => c.id === 'ctrl-advatek-pixlite-t16x-s-mk3')!;
+
+    // capability fields corrected from seed
+    expect(t8.longRange?.receiverProductIds).toEqual(['rcvr-advatek-pixlite-r2f-s', 'rcvr-advatek-pixlite-r1f-s']);
+    expect(t16x.longRange?.receiverProductIds).toEqual(['rcvr-advatek-pixlite-r1f-s']);
+    expect(t16x.longRange?.expandedReceiverProductIds).toEqual(['rcvr-advatek-pixlite-r1f-s', 'rcvr-advatek-pixlite-r2f-s']);
+    // user pricing/custom notes and edited capacities preserved
+    expect(t8.price).toBe(999);
+    expect(t8.maxPixelsTotal).toBe(12345);
+    expect(t16x.notes).toBe('My custom install notes');
+    // outdated default notes refreshed to the new seed text
+    expect(t8.notes).toBe(seedT8.notes);
+    const r1f = migrated.receivers.find((r) => r.id === 'rcvr-advatek-pixlite-r1f-s')!;
+    expect(r1f.notes).toBe(seeds.receivers.find((r) => r.id === 'rcvr-advatek-pixlite-r1f-s')!.notes);
+    expect(r1f.notes).not.toBe(OLD_R1F_NOTES);
+    // custom receiver notes preserved
+    expect(migrated.receivers.find((r) => r.id === 'rcvr-advatek-pixlite-r2f-s')?.notes).toBe('Custom R2F note');
+    // missing Mk3 receiver products are backfilled with corrected seed notes
+    expect(migrated.receivers.some((r) => r.id === 'rcvr-advatek-pixlite-r1f-s')).toBe(true);
+    // unrelated deleted receiver models are NOT restored
+    expect(migrated.receivers.some((r) => r.id === 'rcvr-advatek-pixlite-mk2-long-range-receiver')).toBe(false);
+    // unrelated controller hardware is untouched entirely
+    const seedMk2 = seeds.controllers.find((c) => c.id === 'ctrl-sheet-advatek-pixlite-16-long-range-mk2')!;
+    expect(migrated.controllers.find((c) => c.id === seedMk2.id)).toEqual(seedMk2);
+    // migration version advanced
+    expect(migrated.controllers.find((c) => c.id === 'ctrl-advatek-pixlite-t8-s-mk3')?.longRange?.maxReceivers).toBe(seedT8.longRange?.maxReceivers);
+  });
 });

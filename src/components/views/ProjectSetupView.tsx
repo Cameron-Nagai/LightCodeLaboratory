@@ -11,6 +11,7 @@ import { BulkEditModal } from '../runs/BulkEditModal';
 import { buildNewRunInput } from '../runs/runDefaults';
 import { RunCard } from '../runs/RunCard';
 import { ControllerOptions } from '../controllers/ControllerOptions';
+import { MainsSettings } from '../MainsSettings';
 import { MODIFIED_EPSILON, THRESHOLD_FIELDS, thresholdDisplayValue, warningThresholdDefaults, type WarningThresholdKey } from '../layout/thresholdFields';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
@@ -121,17 +122,12 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                   <input id="project-client" className={`${inputClass} mt-1`} value={project.client} onChange={(event) => updateProject(project.id, { client: event.target.value })} />
                 </label>
               </div>
-              <div className="grid grid-cols-3 gap-3">
-                <label htmlFor="mains-voltage" className="text-xs font-medium text-slate-500">Mains
-                  <select id="mains-voltage" className={`${inputClass} mt-1`} value={project.mainsVoltage} onChange={(event) => updateProject(project.id, { mainsVoltage: Number(event.target.value) as 120 | 240 })}><option value="120">120V</option><option value="240">240V</option></select>
-                </label>
-                <label htmlFor="breaker" className="text-xs font-medium text-slate-500">Breaker
-                  <select id="breaker" className={`${inputClass} mt-1`} value={project.breakerRatingAmps} onChange={(event) => updateProject(project.id, { breakerRatingAmps: Number(event.target.value) as 15 | 20 })}><option value="15">15A</option><option value="20">20A</option></select>
-                </label>
+              <div className="grid gap-3">
                 <label htmlFor="currency" className="text-xs font-medium text-slate-500">Currency
                   <select id="currency" className={`${inputClass} mt-1`} value={project.currency} onChange={(event) => updateProject(project.id, { currency: event.target.value as Project['currency'] })}><option>USD</option><option>CAD</option><option>EUR</option><option>GBP</option></select>
                 </label>
               </div>
+              <MainsSettings project={project} mains={plan.powerPlan.mains} />
               <div className="grid gap-3 sm:grid-cols-2">
                 <label htmlFor="project-data-line-warn" className="text-xs font-medium text-slate-500">Data line warning ({unitLabel})
                   <input id="project-data-line-warn" type="number" min="0" step="0.1" className={`${inputClass} mt-1`} value={dataLineInput(project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576)} onChange={(event) => updateAssumptions({ dataLineWarningLengthMeters: dataLineFromInput(event.target.value) })} />

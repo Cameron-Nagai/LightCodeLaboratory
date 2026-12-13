@@ -5,6 +5,7 @@ import type { DistroPlan, ProjectPlan, PsuInstancePlan } from '../../engine';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { CalculationAssumptions, DcGroundTopology, InjectionMode, Libraries, MeanWellSeries, Project, UnitSystem } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
+import { MainsSettings } from '../MainsSettings';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -98,13 +99,15 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         <Card label="Mains Circuit Summary" tone={mainsTone}>
           <div className="grid grid-cols-2 gap-2 text-sm tabular-nums">
             <span>AC load</span><strong className="text-right">{mains.acWatts.toFixed(1)} W</strong>
-            <span>Mains current</span><strong className="text-right">{mains.mainsAmps.toFixed(2)} A @ {project.mainsVoltage}V</strong>
-            <span>Breaker continuous limit</span><strong className="text-right">{mains.breakerLimitAmps.toFixed(1)} A</strong>
-            <span>Circuits needed</span><strong className="text-right">{mains.circuitsNeeded}</strong>
+            <span>Configured mains</span><strong className="text-right">{mains.circuits.length}</strong>
+            <span>Peak continuous use</span><strong className="text-right">{mains.loadPercent.toFixed(1)}%</strong>
+            <span>Estimated circuits</span><strong className="text-right">{mains.circuitsNeeded}</strong>
           </div>
-          {mains.overloaded && <p className="mt-2 flex gap-1 text-xs text-red-600 dark:text-red-300"><AlertTriangle size={13} />Exceeds one breaker’s continuous-load limit.</p>}
+          {mains.overloaded && <p className="mt-2 flex gap-1 text-xs text-red-600 dark:text-red-300"><AlertTriangle size={13} />At least one configured mains exceeds its continuous-load limit.</p>}
         </Card>
       </section>
+
+      <MainsSettings project={project} mains={mains} />
 
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <header className="border-b border-slate-200 px-4 py-3 dark:border-slate-800"><h2 className="font-semibold">Per-Run Power & Voltage Drop</h2></header>
