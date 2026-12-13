@@ -3,7 +3,7 @@ import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react
 import { Trash2, X } from 'lucide-react';
 import { WIRE_SPECS } from '../../engine/constants';
 import { feetToMeters, metersToFeet } from '../../engine/units';
-import { useAppStore } from '../../store/useAppStore';
+import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
 import { disconnectCable, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
 import { returnKey, returnSourceKinds } from './dcReturns';
@@ -62,7 +62,7 @@ interface Props {
 }
 
 export function CableInspector({ project, unitSystem, edge, source, target, nodes, close }: Props) {
-  const store = useAppStore.getState();
+  const store = useWorkspaceStore().getState();
   const cable = edge.data;
   const run = cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
   const imperial = unitSystem === 'imperial';

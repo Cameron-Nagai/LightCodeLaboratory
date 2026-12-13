@@ -1,4 +1,4 @@
-import { useAppStore } from '../../store/useAppStore';
+import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Libraries, Project, ProjectController } from '../../types/models';
 
 export function ControllerPowerSourceSelect({ project, controller, libraries, className }: {
@@ -7,6 +7,7 @@ export function ControllerPowerSourceSelect({ project, controller, libraries, cl
   libraries: Libraries;
   className?: string;
 }) {
+  const store = useWorkspaceStore();
   const value = controller.powerPsuInstanceId
     ? `psu:${controller.powerPsuInstanceId}`
     : controller.powerDistroInstanceId
@@ -18,7 +19,7 @@ export function ControllerPowerSourceSelect({ project, controller, libraries, cl
           : 'auto';
   return <select aria-label={`Power source for ${controller.label}`} className={className} value={value} onChange={(event) => {
     const next = event.target.value;
-    const update = useAppStore.getState().updateProjectController;
+    const update = store.getState().updateProjectController;
     if (next.startsWith('psu:')) {
       update(project.id, controller.id, { powerPsuInstanceId: next.slice(4), powerDistroInstanceId: undefined, autoSupply: undefined, powerDisconnected: undefined });
     } else if (next.startsWith('distro:')) {

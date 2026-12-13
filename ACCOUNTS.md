@@ -1,0 +1,170 @@
+# Private accounts and Cloudflare deployment
+
+LightCode Laboratory can run without an account: projects remain in browser `localStorage` on the current device. Optional sign-in adds one private cloud workspace per Clerk user, synchronized through a Cloudflare Pages Function and D1. There is no public project database and no sharing feature.
+
+## 1. Clerk authentication setup
+
+1. Create a Clerk application at <https://dashboard.clerk.com/>.
+2. In **User & authentication** settings, require a primary email address and use Clerk's managed **email verification code** flow for sign-up and sign-in. Do not build or store passwords in this application.
+3. Enable Google as a social provider. For production, choose custom OAuth credentials and enter the Google client ID and secret **only in the Clerk dashboard**, never in this repository.
+4. In the Google Cloud console, use the authorized redirect URI exactly as shown by the Clerk dashboard for the Clerk application/domain.
+5. Configure the production Clerk domain/DNS custom domain and the application home/allowed URLs. Complete Clerk production-instance checks and turn test/development mode off before real use.
+6. Review [Clerk pricing](https://clerk.com/pricing), especially current free-tier retained-user, session, and feature limits. Also review [Cloudflare developer platform pricing](https://www.cloudflare.com/plans/developer-platform/), [Pages limits](https://developers.cloudflare.com/pages/platform/limits/), and [D1 limits](https://developers.cloudflare.com/d1/platform/limits/).
+7. Users must have a verified primary email address. The Pages Function independently checks this server-side before every workspace read or write and also rejects banned, locked, impersonated, or pending sessions.
+
+## 2. Production Cloudflare Pages setup
+
+Use Cloudflare Pages **Git integration**, not a static direct upload, so the frontend build and `functions/` directory are deployed together.
+
+1. Create a Cloudflare Pages project connected to the repository.
+2. Set the production build command to:
+
+   ```bash
+   npm run build
+   ```
+
+3. Set the build output directory to:
+
+   ```text
+   dist
+   ```
+
+4. Create a production D1 database, for example `lightcode-workspaces`.
+5. In the Pages project dashboard, add the production D1 binding. The binding name must be exactly:
+
+   ```text
+   DB
+   ```
+
+   The database display name does not have to be `DB`; bind `DB` to the actual production database.
+6. Configure separate preview and production databases, Clerk instances/keys, and `APP_ORIGIN` values. Do not test against real user data.
+7. Keep production bindings, environment variables, build settings, and custom domains in the Cloudflare Pages dashboard. The checked-in `wrangler.example.jsonc` is only a template for local/disposable CLI use, not the production deployment configuration.
+8. Enable the `nodejs_compat` compatibility flag for the Pages project and keep the compatibility date current.
+
+## 3. Production environment variables
+
+Configure these in the Cloudflare Pages dashboard for the matching production or preview environment. Never commit real values.
+
+| Name | Where needed | Public? | Required shape |
+|---|---|---:|---|
+| `VITE_CLERK_PUBLISHABLE_KEY` | Vite build time and Pages Functions runtime | Yes | Clerk publishable key for the matching environment |
+| `CLERK_SECRET_KEY` | Pages Functions runtime only | **No — secret** | Clerk secret key for the matching environment |
+| `APP_ORIGIN` | Pages Functions runtime | Yes | Exact canonical origin, including scheme and port when present, with no trailing slash or path |
+
+Production example:
+
+```text
+APP_ORIGIN=https://planner.example.com
+```
+
+A preview deployment must use its exact canonical preview origin rather than the production origin. If the origin is wrong or differs only by port, workspace requests fail closed.
+
+## 4. Local/disposable Wrangler configuration
+
+`wrangler.example.jsonc` is checked in without secrets. Copy it to an ignored local file before use:
+
+```bash
+cp wrangler.example.jsonc wrangler.local.jsonc
+```
+
+Edit `wrangler.local.jsonc`:
+
+- for purely local disposable use, `database_id` may be the zero UUID `00000000-0000-0000-0000-000000000000`;
+- before running any remote migration, replace it with the real D1 database id from the Cloudflare dashboard.
+
+Both `wrangler.local.jsonc` and `wrangler.jsonc` are ignored so machine-specific database ids are not committed. Do not put secrets in either file.
+
+### Apply migrations to a disposable local D1 database
+
+Run from the repository root:
+
+```bash
+mkdir -p .wrangler/local-d1
+npx wrangler d1 migrations apply DB \
+  --local \
+  --config wrangler.local.jsonc \
+  --persist-to .wrangler/local-d1 \
+  -y
+```
+
+This does not contact live D1. It applies `migrations/0001_workspaces.sql` to local SQLite state under the ignored `.wrangler/` directory.
+
+### Apply migrations to the remote production database
+
+Only after reviewing the SQL and confirming that `wrangler.local.jsonc` contains the production database id, run:
+
+```bash
+npx wrangler d1 migrations apply DB \
+  --remote \
+  --config wrangler.local.jsonc
+```
+
+Do not use `-y` for the first remote run; read the prompt carefully. This command contacts the live remote database. Use a preview database and preview config first.
+
+## 5. Local full-stack testing with disposable data
+
+The public Clerk key is needed in two separate places locally:
+
+1. `.env.local`, because Vite inlines `VITE_CLERK_PUBLISHABLE_KEY` into the frontend at build time;
+2. `.dev.vars`, because Pages Functions read runtime environment variables and do not use the Vite build-time file.
+
+Use a development/test Clerk instance and disposable users only:
+
+```bash
+cat > .env.local <<'EOF'
+VITE_CLERK_PUBLISHABLE_KEY=replace_with_development_publishable_key
+EOF
+
+cat > .dev.vars <<'EOF'
+VITE_CLERK_PUBLISHABLE_KEY=replace_with_development_publishable_key
+CLERK_SECRET_KEY=replace_with_development_secret_key
+APP_ORIGIN=http://localhost:8788
+EOF
+```
+
+`APP_ORIGIN` must exactly match the local origin, including the port. For the commands below that is `http://localhost:8788`, with no trailing slash.
+
+Build and serve Pages locally:
+
+```bash
+npm run build
+cp wrangler.local.jsonc wrangler.jsonc
+npx wrangler pages dev dist --port 8788 --persist-to .wrangler/local-d1
+```
+
+Wrangler Pages currently rejects custom `--config` paths for `pages dev`; the temporary ignored `wrangler.jsonc` copy lets local Pages development use the same database/compatibility settings. It is local-only and is not a production deployment config. Alternatively, pass the same local options directly:
+
+```bash
+npx wrangler pages dev dist \
+  --port 8788 \
+  --d1 DB \
+  --compatibility-flags nodejs_compat \
+  --persist-to .wrangler/local-d1
+```
+
+Open `http://localhost:8788`. Do not use production user data locally.
+
+## 6. Cloudflare access and rate limiting
+
+1. Restrict the application to the canonical custom domain represented by `APP_ORIGIN`.
+2. Add a Cloudflare rate-limiting rule for `/api/workspace`. Start conservatively for a single-user workspace sync API, observe normal autosave traffic, and block or challenge obvious abuse.
+3. Do not add permissive CORS rules. The API intentionally returns no CORS headers and accepts only same-origin requests with an exact `Origin` header for writes.
+4. Keep Cloudflare access logs and analytics configured according to your privacy requirements.
+
+## 7. Data scope, privacy, and deletion
+
+The workspace stores only application-entered planning data: project definitions, custom component libraries, theme, units, and active project id. It does not intentionally store authentication tokens, passwords, email addresses in the payload, or public/shared project data. The workspace payload is limited to 1.5 MB, so very large or numerous projects may not fit.
+
+The only table is `workspaces`. Each row is keyed by the verified Clerk user id, stores one JSON workspace payload, and uses a positive revision for optimistic concurrency. Payloads are database-constrained to valid JSON and at most 1,500,000 bytes.
+
+Deleting a Clerk user does not automatically delete the D1 row in this simple implementation. Operators should document a retention period and delete the corresponding `owner_id` row when processing account-deletion requests. Users can also export project JSON before deletion. Operators should avoid retaining backups longer than their stated policy and should document Cloudflare/D1 backup behavior separately.
+
+## 8. Guest fallback and migration
+
+If `VITE_CLERK_PUBLISHABLE_KEY` is absent at build time, the app remains fully local/guest-only and makes no account network requests. If sign-in is enabled, signed-out users still use the local guest workspace.
+
+Signing in never uploads guest projects automatically. A signed-in user must explicitly choose **Copy local**, select one local project, and confirm the copy. That action imports the project and its full library backup into the private account workspace; the local guest copy is left unchanged.
+
+## 9. Conflict behavior
+
+Workspace saves are revision-checked. If another browser or session saves first, automatic saving stops with a conflict warning. The user should export a JSON backup before reloading or choosing how to reconcile changes. The application does not overwrite the newer remote copy automatically.

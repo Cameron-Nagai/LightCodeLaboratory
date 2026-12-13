@@ -4,7 +4,7 @@ import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import type { DistroPlan, ProjectPlan, PsuInstancePlan } from '../../engine';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { CalculationAssumptions, DcGroundTopology, InjectionMode, Libraries, MeanWellSeries, Project, UnitSystem } from '../../types/models';
-import { useAppStore } from '../../store/useAppStore';
+import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { MainsSettings } from '../MainsSettings';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
@@ -31,6 +31,7 @@ function pct(value: number): string {
 
 export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPlanViewProps) {
   const updateProject = useAppStore((state) => state.updateProject);
+  const store = useWorkspaceStore();
   const selectedRunId = useAppStore((state) => state.selectedRunId);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
   const [assumptionsOpen, setAssumptionsOpen] = useState(false);
@@ -221,7 +222,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         {project.runs.filter(run => run.powerDisconnected).map(run => (
           <p key={run.id} className="mt-2 text-sm text-amber-600">
             {run.name}: power disconnected.{' '}
-            <button className="underline" onClick={() => useAppStore.getState().updateRun(project.id, run.id, { powerDisconnected: undefined })}>Restore automatic grouping</button>
+            <button className="underline" onClick={() => store.getState().updateRun(project.id, run.id, { powerDisconnected: undefined })}>Restore automatic grouping</button>
           </p>
         ))}
         {plan.powerPlan.psuGroups.length > 0 && project.runs.some((run) => run.distroInstanceId || run.psuInstanceId) && <p className="mt-3 text-xs text-slate-500">Runs assigned to a power supply or distribution board are excluded from these automatic groups.</p>}

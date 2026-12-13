@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Download, FileDown, FileJson, Library, Moon, Plus, Ruler, Sun, Trash2 } from 'lucide-react';
 import { calculateProjectPlan } from '../../engine';
 import { generateBomCsv, generatePatchTableCsv, downloadTextFile } from '../../export/csvExport';
@@ -10,7 +10,7 @@ function exportFileName(name: string, extension: string): string {
   return `${name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'led-project'}.${extension}`;
 }
 
-export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
+export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: () => void; accountControls?: ReactNode }) {
   const projects = useAppStore((state) => state.projects);
   const activeProjectId = useAppStore((state) => state.activeProjectId);
   const libraries = useAppStore((state) => state.libraries);
@@ -21,6 +21,7 @@ export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
   const loadExampleProject = useAppStore((state) => state.loadExampleProject);
   const deleteProject = useAppStore((state) => state.deleteProject);
   const exportProjectJson = useAppStore((state) => state.exportProjectJson);
+  const importProjectJson = useAppStore((state) => state.importProjectJson);
   const setTheme = useAppStore((state) => state.setTheme);
   const setUnitSystem = useAppStore((state) => state.setUnitSystem);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -144,11 +145,12 @@ export function HeaderBar({ onOpenLibrary }: { onOpenLibrary: () => void }) {
       </div>
       {exportError && <span className="max-w-64 truncate text-xs text-red-600 dark:text-red-400" title={exportError}>Export failed: {exportError}</span>}
       <input ref={fileInput} type="file" accept="application/json,.json" className="hidden" onChange={(event) => {
-        void importFile(event.target.files?.[0]);
+        void importFile(event.target.files?.[0], importProjectJson);
         event.currentTarget.value = '';
       }} />
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
+        {accountControls}
         <button type="button" className={buttonClass} onClick={() => setUnitSystem(unitSystem === 'imperial' ? 'metric' : 'imperial')} aria-label="Toggle measurement units">
           <Ruler size={14} />{unitSystem === 'imperial' ? 'Imperial (ft/AWG)' : 'Metric (m/mm²)'}
         </button>

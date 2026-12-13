@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
-import { useAppStore } from '../../store/useAppStore';
+import { useWorkspaceStore } from '../../store/useAppStore';
 import { diagramDetails, type DiagramDetail, type Project } from '../../types/models';
 
 const groups: { name: string; fields: [DiagramDetail, string][] }[] = [
@@ -14,7 +14,8 @@ export function DiagramDetails({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const hidden = project.hiddenDiagramDetails ?? [];
-  const save = (fields: DiagramDetail[]) => useAppStore.getState().updateProject(project.id, { hiddenDiagramDetails: fields });
+  const store = useWorkspaceStore();
+  const save = (fields: DiagramDetail[]) => store.getState().updateProject(project.id, { hiddenDiagramDetails: fields });
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {

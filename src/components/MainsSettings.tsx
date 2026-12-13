@@ -2,16 +2,18 @@ import { Plus, Trash2 } from 'lucide-react';
 import type { MainsPlan } from '../engine';
 import { appendAcMain, editMains, projectMains, setMainSource } from '../engine/mains';
 import { useAppStore } from '../store/useAppStore';
+import type { AppState } from '../store/useAppStore';
 import type { AcMain, Project } from '../types/models';
 
 const inputClass = 'min-w-0 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 const smallButtonClass = 'inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
 
-function updateMains(project: Project, next: AcMain[]) {
-  useAppStore.getState().updateProject(project.id, editMains(project, next));
+function updateMains(project: Project, next: AcMain[], updateProject: AppState['updateProject']) {
+  updateProject(project.id, editMains(project, next));
 }
 
 export function MainsSourceSelect({ project, mains, supplyKey }: { project: Project; mains: MainsPlan; supplyKey: string }) {
+  const updateProject = useAppStore((state) => state.updateProject);
   const feed = mains.feeds.find((candidate) => candidate.key === supplyKey);
   const disconnected = project.disconnectedMains?.includes(supplyKey);
   const manual = project.mainsAssignments?.[supplyKey];
@@ -22,7 +24,7 @@ export function MainsSourceSelect({ project, mains, supplyKey }: { project: Proj
       aria-label={`AC mains for ${feed?.label ?? supplyKey}`}
       className={inputClass}
       value={value}
-      onChange={(event) => useAppStore.getState().updateProject(project.id, setMainSource(project, supplyKey, event.target.value))}
+      onChange={(event) => updateProject(project.id, setMainSource(project, supplyKey, event.target.value))}
     >
       <option value="auto">Auto{resolved && value === 'auto' ? ` (${resolved.name})` : ''}</option>
       {mains.circuits.map((main) => <option key={main.id} value={main.id}>{main.name} · {main.voltage}V</option>)}
@@ -32,16 +34,17 @@ export function MainsSourceSelect({ project, mains, supplyKey }: { project: Proj
 }
 
 export function MainFields({ project, mains, main, showAdd = false }: { project: Project; mains: MainsPlan; main: MainsPlan['circuits'][number]; showAdd?: boolean }) {
+  const updateProject = useAppStore((state) => state.updateProject);
   const configured = projectMains(project);
-  const update = (patch: Partial<AcMain>) => updateMains(project, configured.map((candidate) => candidate.id === main.id ? { ...candidate, ...patch } : candidate));
+  const update = (patch: Partial<AcMain>) => updateMains(project, configured.map((candidate) => candidate.id === main.id ? { ...candidate, ...patch } : candidate), updateProject);
   const add = () => {
     const added = appendAcMain(project);
-    useAppStore.getState().updateProject(project.id, added.patch);
+    updateProject(project.id, added.patch);
   };
   const remove = () => {
     if (configured.length <= 1) return;
     if (!window.confirm(`Remove "${main.name}"? Supplies assigned to it revert to Auto.`)) return;
-    updateMains(project, configured.filter((candidate) => candidate.id !== main.id));
+    updateMains(project, configured.filter((candidate) => candidate.id !== main.id), updateProject);
   };
   const over = main.overloaded;
   const feedCount = mains.feeds.filter((feed) => feed.mainId === main.id).length;
@@ -74,9 +77,10 @@ export function MainFields({ project, mains, main, showAdd = false }: { project:
 }
 
 export function MainsSettings({ project, mains }: { project: Project; mains: MainsPlan }) {
+  const updateProject = useAppStore((state) => state.updateProject);
   const add = () => {
     const added = appendAcMain(project);
-    useAppStore.getState().updateProject(project.id, added.patch);
+    updateProject(project.id, added.patch);
   };
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" aria-label="AC mains settings">

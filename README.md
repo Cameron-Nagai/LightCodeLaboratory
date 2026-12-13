@@ -71,13 +71,17 @@ npm run build      # production build, including typecheck
 npm run preview    # preview the production build
 ```
 
-The app is local-first and stores projects, libraries, and UI preferences in browser `localStorage` in v1.
+The app is local-first by default and stores guest projects, libraries, and UI preferences in browser `localStorage`. Optional Clerk sign-in can synchronize one private workspace per account through Cloudflare Pages Functions and D1; see [ACCOUNTS.md](ACCOUNTS.md) for setup, privacy, limits, migration, and deployment instructions.
 
 ## Architecture
 
 ```text
+functions/api/      Cloudflare Pages Functions (private workspace API)
+migrations/        D1 schema migrations
+public/            Static security headers
 src/
   components/       React UI components, layout, views, modals, SVG diagram
+  cloud/            Workspace schema, account UI, and revision-aware cloud sync
   data/             Seed libraries, example project, storage repository
   engine/           Pure calculation/validation engine; no UI imports
   export/           CSV, text/JSON controller exports, PDF generation
@@ -113,7 +117,7 @@ If no controller instances are defined, `effectiveProject` contains cheapest sug
 
 ### Persistence adapter
 
-`src/data/repository.ts` exposes a small `StorageRepository` interface for projects, libraries, and UI preferences. v1 implements `LocalStorageRepository` with safe JSON parsing and schema-validation fallbacks. The adapter boundary is deliberately small so a future Supabase/Postgres implementation can replace local storage without rewriting UI or engine code.
+`src/data/repository.ts` exposes a small `StorageRepository` interface for projects, libraries, and UI preferences. Guest sessions use `LocalStorageRepository` with safe JSON parsing and schema-validation fallbacks. Signed-in sessions use an in-memory repository hydrated from the validated private Cloudflare workspace; all remote writes go through the revision-aware sync layer, never localStorage.
 
 ### State management
 

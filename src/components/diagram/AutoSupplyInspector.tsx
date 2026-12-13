@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useAppStore } from '../../store/useAppStore';
+import { useWorkspaceStore } from '../../store/useAppStore';
 import type { CalculationAssumptions, Libraries, MeanWellSeries, Project } from '../../types/models';
 import type { DiagramProps } from './editorGraph';
 
@@ -8,7 +8,8 @@ const inputClass = 'mt-1 block w-full rounded-md border border-slate-300 bg-whit
 type PsuGroup = DiagramProps['plan']['powerPlan']['psuGroups'][number];
 
 export function AutoSupplySettings({ project }: { project: Project }) {
-  const update = (patch: Partial<CalculationAssumptions>) => useAppStore.getState().updateProject(project.id, {
+  const store = useWorkspaceStore();
+  const update = (patch: Partial<CalculationAssumptions>) => store.getState().updateProject(project.id, {
     assumptions: { ...project.assumptions, ...patch },
   });
   const savedPercent = Number((project.assumptions.psuMaxLoadFactor * 100).toFixed(6));
@@ -48,6 +49,7 @@ export function AutoSupplySettings({ project }: { project: Project }) {
 }
 
 export function AutoSupplyGroup({ project, group, libraries }: { project: Project; group: PsuGroup; libraries: Libraries }) {
+  const store = useWorkspaceStore();
   const roots = project.runs.filter((run) => group.runIds.includes(run.id) && !run.powerFromRunId);
   const preferred = roots.find((run) => run.preferredPsuId)?.preferredPsuId ?? project.autoSupplyModels?.[group.groupId];
   const compatible = libraries.powerSupplies.filter((supply) => group.voltage !== undefined && supply.voltage === group.voltage);
@@ -65,8 +67,8 @@ export function AutoSupplyGroup({ project, group, libraries }: { project: Projec
     const models = { ...(project.autoSupplyModels ?? {}) };
     if (preferredPsuId) models[group.groupId] = preferredPsuId;
     else delete models[group.groupId];
-    useAppStore.getState().updateProject(project.id, { autoSupplyModels: Object.keys(models).length ? models : undefined });
-    if (roots.length > 0) useAppStore.getState().bulkUpdateRuns(project.id, roots.map((run) => run.id), { preferredPsuId });
+    store.getState().updateProject(project.id, { autoSupplyModels: Object.keys(models).length ? models : undefined });
+    if (roots.length > 0) store.getState().bulkUpdateRuns(project.id, roots.map((run) => run.id), { preferredPsuId });
   };
   return <article className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
     <div className="flex items-start justify-between gap-2">
@@ -95,6 +97,7 @@ export function AutoSupplyGroup({ project, group, libraries }: { project: Projec
 }
 
 export function AutoSupplyInspector({ project, plan, libraries, close }: DiagramProps & { close: () => void }) {
+  const store = useWorkspaceStore();
   const disconnected = project.runs.filter((run) => run.powerDisconnected);
   const disconnectedControllers = project.controllers.filter((controller) => controller.powerDisconnected);
   return <aside aria-label="Auto supply settings" className="flex max-h-[48%] shrink-0 flex-col border-t border-slate-200 bg-white shadow-lg md:max-h-full md:w-72 md:border-l md:border-t-0 dark:border-slate-700 dark:bg-slate-900">
@@ -112,7 +115,7 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
         <div className="mt-2 flex flex-col gap-2">
           {disconnected.map((run) => <div key={run.id} className="flex items-center justify-between gap-2 text-sm">
             <span className="min-w-0 truncate">{run.name}</span>
-            <button type="button" className="shrink-0 text-xs font-semibold text-sky-600 hover:underline dark:text-sky-400" onClick={() => useAppStore.getState().updateRun(project.id, run.id, { powerDisconnected: undefined })}>Restore auto supply</button>
+            <button type="button" className="shrink-0 text-xs font-semibold text-sky-600 hover:underline dark:text-sky-400" onClick={() => store.getState().updateRun(project.id, run.id, { powerDisconnected: undefined })}>Restore auto supply</button>
           </div>)}
         </div>
       </section>}
@@ -121,7 +124,7 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
         <div className="mt-2 flex flex-col gap-2">
           {disconnectedControllers.map((controller) => <div key={controller.id} className="flex items-center justify-between gap-2 text-sm">
             <span className="min-w-0 truncate">{controller.label}</span>
-            <button type="button" className="shrink-0 text-xs font-semibold text-sky-600 hover:underline dark:text-sky-400" onClick={() => useAppStore.getState().updateProjectController(project.id, controller.id, { powerDisconnected: undefined })}>Restore auto supply</button>
+            <button type="button" className="shrink-0 text-xs font-semibold text-sky-600 hover:underline dark:text-sky-400" onClick={() => store.getState().updateProjectController(project.id, controller.id, { powerDisconnected: undefined })}>Restore auto supply</button>
           </div>)}
         </div>
       </section>}

@@ -1,4 +1,5 @@
-import { create } from 'zustand';
+import { createContext, useContext } from 'react';
+import { create, useStore } from 'zustand';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { resolveEffectiveLedProduct } from '../engine/load';
 import { compatibleReceivers, controllerOutputs, senderWidth } from '../engine/receivers';
@@ -917,4 +918,14 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
   });
 }
 
-export const useAppStore = createAppStore();
+export type AppStore = ReturnType<typeof createAppStore>;
+export const guestStore = createAppStore();
+export const AppStoreContext = createContext<AppStore>(guestStore);
+
+export function useWorkspaceStore(): AppStore {
+  return useContext(AppStoreContext);
+}
+
+export function useAppStore<T>(selector: (state: AppState) => T): T {
+  return useStore(useWorkspaceStore(), selector);
+}

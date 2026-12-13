@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Trash2, X } from 'lucide-react';
-import { useAppStore } from '../../store/useAppStore';
+import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
 import { LibraryEditorModal } from '../LibraryEditorModal';
 import { RunInlineEditor } from '../runs/RunInlineEditor';
@@ -27,7 +27,7 @@ export function HardwareInspector(props: Props) {
   const { item, project, plan, libraries, close } = props;
   const { kind, key } = item;
   const [creating, setCreating] = useState(false);
-  const store = useAppStore.getState();
+  const store = useWorkspaceStore().getState();
   const id = project.id;
   const run = kind === 'run' && project.runs.find(r => r.id === key);
   const psu = kind === 'psu' && project.psus.find(p => p.id === key);

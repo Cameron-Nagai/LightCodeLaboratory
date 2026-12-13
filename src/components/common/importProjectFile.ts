@@ -1,10 +1,9 @@
-import { useAppStore } from '../../store/useAppStore';
+import type { AppState } from '../../store/useAppStore';
 
-export async function importFile(file: File | undefined) {
+export async function importFile(file: File | undefined, importProjectJson: AppState['importProjectJson']) {
   if (!file) return;
   try {
     const text = await file.text();
-    const { importProjectJson } = useAppStore.getState();
     let result = importProjectJson(text);
     if (result.confirmation) {
       if (!window.confirm(result.confirmation)) return;

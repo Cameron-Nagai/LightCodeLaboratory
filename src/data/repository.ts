@@ -220,6 +220,17 @@ export function normalizeImportedLibraries(libraries: Libraries): Libraries {
   };
 }
 
+export function memoryRepository(snapshot?: { projects?: Project[]; libraries?: Libraries; prefs?: UiPrefs }): StorageRepository {
+  return {
+    loadProjects: () => snapshot?.projects ?? [],
+    saveProjects: () => undefined,
+    loadLibraries: () => snapshot?.libraries ?? createSeedLibraries(),
+    saveLibraries: () => undefined,
+    loadUiPrefs: () => snapshot?.prefs ?? { theme: 'dark', unitSystem: 'imperial' },
+    saveUiPrefs: () => undefined,
+  };
+}
+
 export class LocalStorageRepository implements StorageRepository {
   loadProjects(): Project[] {
     const parsed = z.array(projectSchema).safeParse(readJson(PROJECTS_KEY));

@@ -7,7 +7,7 @@ import {
   AlertTriangle, Cable, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
   LayoutGrid, Minimize2, Network, PlugZap, Plus, Sparkles, Workflow, Zap,
 } from 'lucide-react';
-import { useAppStore } from '../../store/useAppStore';
+import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { CableInspector, CablePath } from '../diagram/Cable';
 import { HardwareInspector } from '../diagram/HardwareInspector';
 import { AutoSupplyInspector } from '../diagram/AutoSupplyInspector';
@@ -154,7 +154,8 @@ const edgeTypes = { cable: CablePath };
 
 function Editor(props: DiagramProps) {
   const { project, libraries } = props;
-  const store = useAppStore.getState();
+  const workspaceStore = useWorkspaceStore();
+  const store = workspaceStore.getState();
   const theme = useAppStore(state => state.theme);
   const flow = useReactFlow<HardwareNode, CableEdge>();
   // Keep grid snapping finer than a small pointer movement when zoomed in.
@@ -274,7 +275,7 @@ function Editor(props: DiagramProps) {
       }
 
       if (Object.keys(corrections).length) {
-        const app = useAppStore.getState();
+        const app = workspaceStore.getState();
         const currentProject = app.projects.find(candidate => candidate.id === project.id);
         app.updateProject(project.id, {
           diagramPositions: { ...(currentProject?.diagramPositions ?? {}), ...corrections },

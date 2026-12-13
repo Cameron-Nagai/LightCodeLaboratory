@@ -6,6 +6,7 @@ import { importFile } from './importProjectFile';
 export function EmptyState() {
   const createProject = useAppStore((state) => state.createProject);
   const loadExampleProject = useAppStore((state) => state.loadExampleProject);
+  const importProjectJson = useAppStore((state) => state.importProjectJson);
   const fileInput = useRef<HTMLInputElement>(null);
 
   return (
@@ -30,7 +31,7 @@ export function EmptyState() {
           </button>
         </div>
         <input ref={fileInput} type="file" accept="application/json,.json" className="hidden" onChange={(event) => {
-          void importFile(event.target.files?.[0]);
+          void importFile(event.target.files?.[0], importProjectJson);
           event.currentTarget.value = '';
         }} />
       </section>

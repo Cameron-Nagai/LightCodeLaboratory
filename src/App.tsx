@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { calculateProjectPlan } from './engine';
 import { DisclaimerBanner } from './components/common/DisclaimerBanner';
 import { EmptyState } from './components/common/EmptyState';
@@ -8,7 +8,7 @@ import { ValidationPanel } from './components/layout/ValidationPanel';
 import { LibraryEditorModal } from './components/LibraryEditorModal';
 import { useAppStore } from './store/useAppStore';
 
-export default function App() {
+export default function App({ accountControls }: { accountControls?: ReactNode }) {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const projects = useAppStore((state) => state.projects);
   const activeProjectId = useAppStore((state) => state.activeProjectId);
@@ -25,7 +25,7 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-white text-slate-900 lg:h-screen lg:overflow-hidden dark:bg-slate-950 dark:text-slate-100">
-      <HeaderBar onOpenLibrary={() => setLibraryOpen(true)} />
+      <HeaderBar onOpenLibrary={() => setLibraryOpen(true)} accountControls={accountControls} />
       <DisclaimerBanner />
       {!activeProject || !plan ? (
         <EmptyState />
