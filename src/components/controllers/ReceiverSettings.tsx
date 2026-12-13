@@ -24,7 +24,8 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
   const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
   if (!product?.longRange) return null;
 
-  const max = product.longRange.maxReceivers;
+  const longRange = product.longRange;
+  const max = longRange.maxReceivers;
   const boards = controller.receivers ?? [];
   const compatible = compatibleReceivers(product, controller, libraries);
   const connected = boards.filter((board) => board.senderPort !== undefined).length;
@@ -32,7 +33,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
 
   // Union of normal- and expanded-mode receiver choices, deduped by id in first-seen order.
   const normalIds = product.longRange.receiverProductIds;
-  const expandedIds = product.longRange.expandedReceiverProductIds?.length ? product.longRange.expandedReceiverProductIds : [];
+  const expandedIds = product.supportsExpandedMode ? (product.longRange.expandedReceiverProductIds?.length ? product.longRange.expandedReceiverProductIds : normalIds) : [];
   const unionIds = [...new Set([...normalIds, ...expandedIds])];
   const unionProducts = unionIds.map((id) => libraries.receivers.find((receiver) => receiver.id === id)).filter((receiver): receiver is NonNullable<typeof receiver> => Boolean(receiver));
   const unionIdSet = new Set(unionIds);
@@ -59,8 +60,12 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
   });
 
   const modeName = (isExpanded: boolean) => (isExpanded ? 'Expanded Mode' : 'Normal Mode');
-  const modeSwapNotice = unionIds.length > 1 || expandedIds.length > 0
-    ? `${modeName(false)}: ${normalIds.map((id) => shortName(libraries.receivers.find((r) => r.id === id)?.name ?? id)).join(', ') || 'none'}.${expandedIds.length ? ` ${modeName(true)}: ${expandedIds.map((id) => shortName(libraries.receivers.find((r) => r.id === id)?.name ?? id)).join(', ')}.` : ''} Switching modes swaps incompatible boards and disconnects manual runs on lost outputs.`
+  const names = (ids: string[]) => ids.map((id) => shortName(libraries.receivers.find((r) => r.id === id)?.name ?? id)).join(', ');
+  const sameLists = normalIds.join('|') === expandedIds.join('|');
+  const modeSwapNotice = expandedIds.length > 0
+    ? sameLists
+      ? `Both modes: ${names(normalIds)}. Switching modes swaps incompatible boards and disconnects manual runs on lost outputs.`
+      : `${modeName(false)}: ${names(normalIds) || 'none'}. ${modeName(true)}: ${names(expandedIds)}. Switching modes swaps incompatible boards and disconnects manual runs on lost outputs.`
     : undefined;
 
   /** Atomically switch the sender mode and set this board's model in one update so run ports remap once. */
@@ -140,6 +145,14 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
         <div className="mt-1 text-[10px] tabular-nums text-slate-500">
           {!receiverProduct ? 'Missing receiver product' : validNow && capacity ? `${capacity.outputs} output${capacity.outputs === 1 ? '' : 's'} · up to ${capacity.maxPixelsPerOutput} px/output${dataOnly ? ' · data-only' : ''}` : 'No active outputs'}
         </div>
+        {longRange.differentialPairsPerPort && (
+          <div className="mt-0.5 text-[10px] tabular-nums text-slate-500">
+            {longRange.differentialPairsPerPort} differential pairs · {longRange.differentialPairsPerPort * 2}/8 pins active per RJ45
+          </div>
+        )}
+        {validNow && expanded && product.id === 'ctrl-advatek-pixlite-t16x-s-mk3' && board.receiverProductId === 'rcvr-advatek-pixlite-r1f-s' && (
+          <p className="mt-1 text-xs font-medium text-amber-800 dark:text-amber-300">Both data-only runs share one connector: 10 A total, not per run.</p>
+        )}
         {limitedPinout && (
           <div className="mt-1 rounded border border-amber-300 bg-amber-50 p-1.5 text-[10px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
             Limited pinout: 2 data-only outputs, no clock — clocked SPI pixels cannot use this board. Uses the expanded pinout with sender Expanded Mode OFF.

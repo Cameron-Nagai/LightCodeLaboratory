@@ -105,6 +105,8 @@ export interface ControllerLongRangeSpec {
   receiverProductIds: string[];
   /** Receiver library product ids compatible while expanded mode is active; defaults to receiverProductIds when omitted. */
   expandedReceiverProductIds?: string[];
+  /** Differential pairs wired per RJ45 output: 4 uses all 8 pins, 2 uses 4 of 8. Determines the per-RJ45 output stride. */
+  differentialPairsPerPort?: 2 | 4;
 }
 
 export interface ControllerProduct {

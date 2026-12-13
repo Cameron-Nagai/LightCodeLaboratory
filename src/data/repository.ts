@@ -23,7 +23,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 7;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 8;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -150,6 +150,25 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
       receivers: mergeMissingSeedItems(migrated.receivers ?? [], receiverSeeds).map((receiver) => patchOutdatedNotes(receiver, receiverSeeds)),
     };
   }
+  if (fromVersion < 8) {
+    // v7 libraries already carry the corrected per-mode compatibility lists; this
+    // only adds the RJ45 differential-pair wiring spec to the three pair-defined
+    // senders (preserving user edits to everything else) and refreshes notes that
+    // are outdated solely because they lack the pair-count documentation.
+    const pairSenders = SEED_CONTROLLERS.filter((seed) => seed.longRange?.differentialPairsPerPort !== undefined);
+    migrated = {
+      ...migrated,
+      controllers: migrated.controllers.map((controller) => {
+        const seed = pairSenders.find((candidate) => candidate.id === controller.id);
+        if (!seed?.longRange) return controller;
+        const patched = controller.longRange
+          ? { ...controller, longRange: { ...controller.longRange, differentialPairsPerPort: seed.longRange.differentialPairsPerPort } }
+          : controller;
+        return patchOutdatedNotes(patched, pairSenders);
+      }),
+      receivers: migrated.receivers.map((receiver) => patchOutdatedNotes(receiver, SEED_RECEIVERS)),
+    };
+  }
   return migrated;
 }
 
@@ -177,6 +196,10 @@ const OUTDATED_V6_NOTES = new Set([
   '96 universes; long-range transmitter: 16 RJ45 outputs feed R1F-S or R2F-S receivers (up to 300m away); 16 x 1020 px in normal mode, 32 x 510 px in expanded mode; receivers required and powered locally; verify against datasheet',
   'Slimline single-output receiver; 5-48V input; pairs with T16X-S Mk3 transmitters (not compatible with T8-S Mk3); verify against datasheet',
   'Two-output receiver; pairs with T8-S (normal mode) and T16X-S Mk3 transmitters; verify against datasheet',
+  // v7-era defaults, outdated when the RJ45 differential-pair wiring was documented
+  '96 universes; long-range transmitter: 8 RJ45 outputs feed receivers up to 300m away; receivers required and powered locally. Normal mode (16 x 1020 px): R2F-S (2 data+clock outputs per RJ45) or R1F-S in its limited pinout (2 data-only outputs, no clock). Expanded mode (32 x 510 px): R4D-S only (4 data-only outputs per RJ45); verify against datasheet',
+  '96 universes; long-range transmitter: 16 RJ45 outputs feed receivers up to 300m away; receivers required and powered locally. Normal mode: R1F-S only, 1 data+clock output per RJ45 (16 x 1020 px). Expanded mode (32 x 510 px, data-only outputs): R1F-S (1 output per RJ45) or R2F-S (2 outputs per RJ45); verify against datasheet',
+  'Slimline single-output receiver; 5-48V input. On T16X-S Mk3: 1 output in both modes. On T8-S Mk3 normal mode: limited pinout — 2 data-only outputs (no clock) using the expanded pinout with sender Expanded Mode OFF; verify against datasheet',
 ]);
 
 /** Refreshes notes on seed-matching products only when absent or still at a known outdated seed default. */

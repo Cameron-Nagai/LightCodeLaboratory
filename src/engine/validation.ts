@@ -2,7 +2,7 @@ import type { Libraries, Project, ValidationIssue, Voltage } from '../types/mode
 import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
-import { compatibleReceivers, usesT8LimitedPinout } from './receivers';
+import { compatibleReceivers, controllerOutputs, usesT8LimitedPinout } from './receivers';
 import { canLink } from './runChains';
 import { metersToFeet } from './units';
 
@@ -182,9 +182,8 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (product.longRange) {
       const boards = instance.receivers ?? [];
       const compatibleIds = new Set(compatibleReceivers(product, instance, libraries).map((receiver) => receiver.id));
-      const connected = boards.filter((board) => board.senderPort !== undefined);
-      if (connected.length === 0) {
-        issues.push(issue('warning', 'sender-without-receiver', `Long-range sender "${instance.label}" has no connected receiver boards, so it cannot drive any pixel runs.`, 'Add a compatible receiver board and connect it to an RJ45 output.', { controllerId: instance.id }));
+      if (controllerOutputs(instance, libraries).length === 0) {
+        issues.push(issue('warning', 'sender-without-receiver', `Long-range sender "${instance.label}" has no usable receiver outputs, so it cannot drive any pixel runs.`, 'Add a compatible receiver board and connect it to an RJ45 output.', { controllerId: instance.id }));
       }
       const claimedPorts = new Map<number, string>();
       for (const board of boards) {

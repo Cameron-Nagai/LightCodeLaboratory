@@ -42,6 +42,9 @@ describe('controllerOutputs', () => {
     expect(compatible).toEqual([R2F, R1F]);
     // R4D-S is expanded-only on the T8
     expect(compatible).not.toContain(R4D);
+    // pair-defined senders document their RJ45 wiring
+    expect(product.longRange?.differentialPairsPerPort).toBe(4);
+    expect(libraries.controllers.find((candidate) => candidate.id === T16X)?.longRange?.differentialPairsPerPort).toBe(2);
   });
 
   it('T8 expanded mode is compatible only with R4D-S', () => {
@@ -90,17 +93,21 @@ describe('controllerOutputs', () => {
     expect(expanded[0].dataOnly).toBe(true);
   });
 
-  it('T16X R1F-S keeps a single output in both modes; expanded uses odd global ports only', () => {
-    const normal = controllerOutputs(sender(T16X, { receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 1 }] }), libraries);
-    expect(normal.map((output) => output.port)).toEqual([1]);
+  it('T16X R1F-S exposes 1 output normal / 2 data-only outputs expanded across the full stride', () => {
+    // normal width 1: RJ45 16 lands on global port 16
+    const normal = controllerOutputs(sender(T16X, { receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 16 }] }), libraries);
+    expect(normal.map((output) => output.port)).toEqual([16]);
     expect(normal[0].maxPixelsPerPort).toBe(1020);
     expect(normal[0].dataOnly).toBeUndefined();
-    // expanded stride is fixed at 2 per RJ45, so the single output of an R1F-S at
-    // RJ45 2 lands on global port 3 only — port 4 is unwirable
-    const expanded = controllerOutputs(sender(T16X, { expandedMode: true, receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 2 }] }), libraries);
-    expect(expanded.map((output) => [output.port, output.output])).toEqual([[3, 1]]);
+    // expanded width 2: even the slimline R1F-S drives both outputs of the stride
+    // (sharing its single 10A connector), so RJ45 16 lands on global ports 31 and 32
+    const expanded = controllerOutputs(sender(T16X, { expandedMode: true, receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 16 }] }), libraries);
+    expect(expanded.map((output) => [output.port, output.output])).toEqual([[31, 1], [32, 2]]);
     expect(expanded[0].maxPixelsPerPort).toBe(510);
     expect(expanded[0].dataOnly).toBe(true);
+    // R2F-S expanded maps the same stride
+    const expandedR2f = controllerOutputs(sender(T16X, { expandedMode: true, receivers: [{ id: 'b1', label: 'R', receiverProductId: R2F, senderPort: 16 }] }), libraries);
+    expect(expandedR2f.map((output) => output.port)).toEqual([31, 32]);
   });
 
   it('T8 normal R1F-S limited pinout exposes 2 data-only outputs at full pixel capacity', () => {

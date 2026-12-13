@@ -78,6 +78,7 @@ export const controllerProductSchema = z.object({
     maxReceivers: z.number().int().positive(),
     receiverProductIds: z.array(z.string()),
     expandedReceiverProductIds: z.array(z.string()).optional(),
+    differentialPairsPerPort: z.union([z.literal(2), z.literal(4)]).optional(),
   }).optional(),
   supportsExpandedMode: z.boolean().optional(),
 });

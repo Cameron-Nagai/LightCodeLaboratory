@@ -34,6 +34,9 @@ export function controllerMaxPixelsPerPort(product: ControllerProduct | undefine
 export function senderWidth(product: ControllerProduct, ctrl: ProjectController): number {
   if (!product.longRange) return 0;
   const expanded = Boolean(product.supportsExpandedMode && ctrl.expandedMode);
+  // Senders with a defined differential-pair count stride strictly by wired pairs:
+  // normal mode uses two pairs per output (data+clock), expanded mode one pair per output (data-only).
+  if (product.longRange.differentialPairsPerPort) return product.longRange.differentialPairsPerPort / (expanded ? 1 : 2);
   return Math.floor((product.ports * (expanded ? 2 : 1)) / product.longRange.maxReceivers);
 }
 
@@ -48,12 +51,13 @@ export function usesT8LimitedPinout(product: ControllerProduct, ctrl: ProjectCon
 
 /**
  * Sender-mode-dependent capacity of a receiver board. The per-RJ45 output stride is the
- * hardware capacity of the link, so boards expose min(stride, outputs) local outputs —
- * except the T8-S Mk3 + R1F-S limited pinout, which exposes 2 data-only outputs.
+ * hardware capacity of the link: pair-defined senders expose the full stride on compatible
+ * receivers, others cap at min(stride, receiver outputs) — except the T8-S Mk3 + R1F-S
+ * limited pinout, which exposes 2 data-only outputs.
  */
 export function receiverCapacity(product: ControllerProduct, ctrl: ProjectController, receiver: ReceiverProduct): { outputs: number; maxPixelsPerOutput: number } {
   const width = senderWidth(product, ctrl);
-  const outputs = usesT8LimitedPinout(product, ctrl, receiver.id) ? 2 : Math.min(width, receiver.outputs);
+  const outputs = usesT8LimitedPinout(product, ctrl, receiver.id) ? 2 : product.longRange?.differentialPairsPerPort ? width : Math.min(width, receiver.outputs);
   return {
     outputs,
     maxPixelsPerOutput: Math.min(receiver.maxPixelsPerOutput, controllerMaxPixelsPerPort(product, ctrl)),
