@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import { create, useStore } from 'zustand';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { resolveEffectiveLedProduct } from '../engine/load';
+import { receiverPowerSpec } from '../engine/receiverPower';
 import { compatibleReceivers, controllerOutputs, senderWidth } from '../engine/receivers';
 import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
 import { sanitizeRunLinks } from '../engine/runChains';
@@ -170,14 +171,32 @@ function defaultRun(projectId: string, libraries: Libraries, partial: Partial<Ru
 
 function patchRun(run: Run, updates: Partial<Run>): Run {
   const next = { ...run, ...updates, id: run.id, projectId: run.projectId };
-  if (updates.psuInstanceId || updates.distroInstanceId || updates.powerDisconnected) next.powerFromRunId = undefined;
+  if (updates.psuInstanceId || updates.distroInstanceId || updates.powerDisconnected) {
+    next.powerFromRunId = undefined;
+    next.powerReceiverId = undefined;
+    next.receiverPowerOutput = undefined;
+  }
   if (updates.controllerInstanceId || updates.dataDisconnected) next.dataFromRunId = undefined;
   if (updates.powerFromRunId) {
     next.psuInstanceId = undefined;
     next.distroInstanceId = undefined;
     next.distroOutput = undefined;
+    next.powerReceiverId = undefined;
+    next.receiverPowerOutput = undefined;
     next.powerDisconnected = undefined;
   }
+  // Selecting a receiver power feed is exclusive with every other power source.
+  if (updates.powerReceiverId) {
+    next.psuInstanceId = undefined;
+    next.distroInstanceId = undefined;
+    next.distroOutput = undefined;
+    next.psuOutput = undefined;
+    next.powerFromRunId = undefined;
+    next.powerDisconnected = undefined;
+  }
+  if (next.powerReceiverId !== run.powerReceiverId) next.receiverPowerOutput = updates.receiverPowerOutput;
+  if (!next.powerReceiverId) delete next.receiverPowerOutput;
+  if (next.powerReceiverId) delete next.powerDisconnected;
   if (updates.dataFromRunId) {
     next.controllerInstanceId = undefined;
     next.controllerPort = undefined;
@@ -195,7 +214,7 @@ function patchRun(run: Run, updates: Partial<Run>): Run {
 
 function automaticGroupKey(run: Run, libraries: Libraries, project?: Project): string | undefined {
   if (run.psuGroupId) return `manual:${run.psuGroupId}`;
-  if (run.psuInstanceId || run.distroInstanceId || run.powerDisconnected || run.powerFromRunId) return undefined;
+  if (run.psuInstanceId || run.distroInstanceId || run.powerDisconnected || run.powerFromRunId || run.powerReceiverId) return undefined;
   const product = libraries.leds.find((candidate) => candidate.id === run.ledProductId);
   const voltage = product ? resolveEffectiveLedProduct(run, product).voltage : undefined;
   if (voltage === undefined) return undefined;
@@ -362,20 +381,45 @@ function reconcileReceiverRunPorts(before: Project, next: Project, libraries: Li
     for (const board of controller.receivers ?? []) ownerAfter.set(board.id, controller.id);
   }
   let changed = false;
+  // Power output loss: a removed board or a model change shrinking the physical power
+  // connectors invalidates the feed — disconnect explicitly, never silently re-power.
+  // Runs merely moving between senders keep their feed; stale imports are left for validation.
+  const boardAfter = new Map<string, ProjectReceiver>();
+  for (const controller of next.controllers) {
+    for (const board of controller.receivers ?? []) boardAfter.set(board.id, board);
+  }
+  const powerPatched = new Map<string, Run>();
+  for (const run of next.runs) {
+    if (!run.powerReceiverId) continue;
+    const beforeBoard = before.controllers.flatMap((controller) => controller.receivers ?? []).find((board) => board.id === run.powerReceiverId);
+    const afterBoard = boardAfter.get(run.powerReceiverId);
+    if (!beforeBoard) continue;
+    const output = run.receiverPowerOutput ?? 1;
+    const beforeCount = receiverPowerSpec(beforeBoard.receiverProductId)?.outputs ?? 0;
+    // Only act on outputs that were valid before — pre-existing invalid imports stay for validation.
+    if (output > beforeCount) continue;
+    const afterCount = afterBoard ? receiverPowerSpec(afterBoard.receiverProductId)?.outputs ?? 0 : 0;
+    if (output > afterCount) {
+      changed = true;
+      powerPatched.set(run.id, { ...run, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true });
+    }
+  }
   const runs = next.runs.map((run) => {
-    if (!run.controllerInstanceId || run.controllerPort === undefined || run.dataFromRunId) return run;
+    const powerPatch = powerPatched.get(run.id);
+    const base = powerPatch ?? run;
+    if (!run.controllerInstanceId || run.controllerPort === undefined || run.dataFromRunId) return base;
     const beforeEntry = outputsBefore.get(run.controllerInstanceId)?.find((output) => output.port === run.controllerPort);
-    if (!beforeEntry?.receiver) return run;
+    if (!beforeEntry?.receiver) return base;
     const receiverId = beforeEntry.receiver.id;
     const ownerId = ownerAfter.get(receiverId);
     const afterEntry = ownerId ? outputsAfter.get(ownerId)?.find((output) => output.receiver?.id === receiverId && output.output === beforeEntry.output) : undefined;
     if (!ownerId || !afterEntry) {
       changed = true;
-      return { ...run, controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true };
+      return { ...base, controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true };
     }
-    if (ownerId === run.controllerInstanceId && afterEntry.port === run.controllerPort) return run;
+    if (!powerPatch && ownerId === run.controllerInstanceId && afterEntry.port === run.controllerPort) return run;
     changed = true;
-    return { ...run, controllerInstanceId: ownerId, controllerPort: afterEntry.port };
+    return { ...base, controllerInstanceId: ownerId, controllerPort: afterEntry.port };
   });
   return changed ? { ...next, runs } : next;
 }
@@ -689,13 +733,21 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       },
 
       deleteProjectController: (projectId, controllerId) => {
-        mutateProject(projectId, (project) => ({
-          ...project,
-          ...withoutAutoSupplyPins(project, [`controller:${controllerId}`]),
-          controllers: project.controllers.filter((controller) => controller.id !== controllerId),
-          distros: project.distros.map((distro) => distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro),
-          runs: project.runs.map((run) => run.controllerInstanceId === controllerId ? { ...run, controllerInstanceId: undefined, controllerPort: undefined } : run),
-        }));
+        mutateProject(projectId, (project) => {
+          const receiverIds = new Set((project.controllers.find((controller) => controller.id === controllerId)?.receivers ?? []).map((receiver) => receiver.id));
+          return {
+            ...project,
+            ...withoutAutoSupplyPins(project, [`controller:${controllerId}`]),
+            controllers: project.controllers.filter((controller) => controller.id !== controllerId),
+            distros: project.distros.map((distro) => distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro),
+            runs: project.runs.map((run) => {
+              let next = run;
+              if (next.controllerInstanceId === controllerId) next = { ...next, controllerInstanceId: undefined, controllerPort: undefined };
+              if (next.powerReceiverId && receiverIds.has(next.powerReceiverId)) next = { ...next, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true };
+              return next;
+            }),
+          };
+        });
       },
 
       addReceiver: (projectId, controllerId) => {
@@ -788,6 +840,11 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             controllers: project.controllers.map((candidate) => candidate.id === controllerId
               ? { ...candidate, receivers: (candidate.receivers ?? []).filter((receiver) => receiver.id !== receiverId) }
               : candidate),
+            // Removing the board removes the feed — runs become explicitly unpowered rather
+            // than silently falling back to automatic supplies.
+            runs: project.runs.map((run) => run.powerReceiverId === receiverId
+              ? { ...run, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true }
+              : run),
           };
           return reconcileReceiverRunPorts(project, nextProject, get().libraries);
         });
@@ -820,7 +877,10 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           psus: project.psus.filter((psu) => psu.id !== psuId),
           runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined } : run),
           distros: project.distros.map((distro) => distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined, psuOutput: undefined } : distro),
-          controllers: project.controllers.map((controller) => controller.powerPsuInstanceId === psuId ? { ...controller, powerPsuInstanceId: undefined, psuOutput: undefined } : controller),
+          controllers: project.controllers.map((controller) => ({
+            ...(controller.powerPsuInstanceId === psuId ? { ...controller, powerPsuInstanceId: undefined, psuOutput: undefined } : controller),
+            receivers: controller.receivers?.map((receiver) => receiver.powerPsuInstanceId === psuId ? { ...receiver, powerPsuInstanceId: undefined, psuOutput: undefined } : receiver),
+          })),
         }));
       },
 
@@ -869,7 +929,10 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           ...withoutAutoSupplyPins(project, [`distro:${distroId}`]),
           distros: project.distros.filter((distro) => distro.id !== distroId),
           runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined } : run),
-          controllers: project.controllers.map((controller) => controller.powerDistroInstanceId === distroId ? { ...controller, powerDistroInstanceId: undefined, distroOutput: undefined } : controller),
+          controllers: project.controllers.map((controller) => ({
+            ...(controller.powerDistroInstanceId === distroId ? { ...controller, powerDistroInstanceId: undefined, distroOutput: undefined } : controller),
+            receivers: controller.receivers?.map((receiver) => receiver.powerDistroInstanceId === distroId ? { ...receiver, powerDistroInstanceId: undefined, distroOutput: undefined } : receiver),
+          })),
         }));
       },
 

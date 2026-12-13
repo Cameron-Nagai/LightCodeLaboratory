@@ -74,6 +74,12 @@ export interface CalculationAssumptions {
   autoPsuEnabled?: boolean;
   /** Project-wide preferred PSU product id used in global scope. */
   preferredPsuId?: string;
+  /** Automatic controller port assignment master switch. Undefined = on (legacy projects unchanged). */
+  autoControllerEnabled?: boolean;
+  /** Automatic controller assignment scope: unconstrained auto vs project-wide vs per-run preferred model. Undefined = auto. */
+  autoControllerScope?: 'auto' | 'global' | 'perRun';
+  /** Project-wide preferred controller library product id used in global scope. */
+  preferredControllerId?: string;
   preferredPsuSeries?: MeanWellSeries | 'any';
   preferredPsuIpRating?: 'IP20' | 'IP65' | 'IP66' | 'IP67' | 'any';
 }
@@ -212,6 +218,12 @@ export interface ProjectReceiver {
   receiverProductId: string;
   /** 1-based RJ45 output on the owning sender; undefined means the board is not connected. */
   senderPort?: number;
+  /** Optional explicit local DC input for the receiver board (data never arrives powered over RJ45). */
+  powerPsuInstanceId?: string;
+  powerDistroInstanceId?: string;
+  /** 1-based pin on the feeding PSU instance / fused output on the feeding distro. */
+  psuOutput?: number;
+  distroOutput?: number;
 }
 
 export interface ProjectController {
@@ -292,12 +304,17 @@ export interface Run {
   dataDisconnected?: boolean;
   powerDisconnected?: boolean;
   powerFromRunId?: string;
+  /** Explicit power feed from a receiver board's physical power output (P1…). */
+  powerReceiverId?: string;
+  receiverPowerOutput?: number;
   dataFromRunId?: string;
   distroOutput?: number;
   psuOutput?: number;
   omittedInjectionPixels?: number[];
   psuGroupId?: string;
   preferredPsuId?: string;
+  /** Per-run preferred controller library product id used in per-run auto-controller scope. Model preference only — not a wiring assignment. */
+  preferredControllerId?: string;
   /** Project PSU instance feeding this run directly. Mutually exclusive with distroInstanceId. */
   psuInstanceId?: string;
   /** Power distribution board instance feeding this run's primary and injection power. */

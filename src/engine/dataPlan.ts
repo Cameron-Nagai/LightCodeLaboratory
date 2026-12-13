@@ -2,6 +2,7 @@ import type { ArtNetIndexing, ControllerProduct, Libraries, Project, ProjectCont
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
 import { controllerMaxPixelsPerPort, controllerOutputs } from './receivers';
 import { chainMembers, validUpstreamId } from './runChains';
+import { preferredControllerId } from './autoController';
 
 export interface ArtNetAddress {
   displayUniverse: number;
@@ -183,75 +184,131 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
     units.push({ root: run, runs: [run], pixels: load?.pixels ?? 0, missingLoad: !load });
   }
 
-  const rejectUnit = (unit: AllocationUnit, manual: boolean, reason: string) => {
-    for (const run of unit.runs) assignments.push({ runId: run.id, assigned: false, manual, reason });
-  };
-  const assignUnit = (unit: AllocationUnit, state: PortState, manual: boolean) => {
-    for (const run of unit.runs) {
-      const load = loadByRun.get(run.id);
-      if (load) assignments.push(addToPort(run, load, state, manual));
-      else assignments.push({ runId: run.id, assigned: false, manual, reason: 'Missing LED product or load calculation' });
-    }
-  };
-
   const requiresClock = (unit: AllocationUnit) => unit.runs.some((r) => ledById.get(r.ledProductId)?.protocol === 'spi');
   const DATA_ONLY_SPI_REASON = 'Clocked SPI pixels require a data + clock output, not a data-only receiver';
+  const AUTO_OFF_REASON = 'Automatic controller assignment is off. Select a controller and port.';
+  const autoEnabled = project.assumptions.autoControllerEnabled !== false;
 
+  const fits = (unit: AllocationUnit, port: PortState) => {
+    const controllerTotal = totals.get(port.controller.id) ?? 0;
+    return !(requiresClock(unit) && port.dataOnly)
+      && port.pixels + unit.pixels <= port.maxPixelsPerPort
+      && controllerTotal + unit.pixels <= port.product.maxPixelsTotal;
+  };
+
+  const firstFit = (unit: AllocationUnit, controllerIds: string[]): PortState | undefined => {
+    for (const controllerId of controllerIds) {
+      const port = (states.get(controllerId) ?? []).find((candidate) => fits(unit, candidate));
+      if (port) return port;
+    }
+    return undefined;
+  };
+
+  const controllerOrder = project.controllers.map((controller) => controller.id);
+
+  // Process in priority buckets — exact pins first so automatic runs can never crowd
+  // explicit wiring, then controller-only units, then preference-constrained automatic
+  // units, then unconstrained automatic units. Emission below restores original order.
+  const buckets = {
+    exactPin: [] as AllocationUnit[],
+    controllerOnly: [] as AllocationUnit[],
+    preferred: [] as AllocationUnit[],
+    unconstrained: [] as AllocationUnit[],
+  };
   for (const unit of units) {
+    if (unit.root.controllerInstanceId && unit.root.controllerPort !== undefined) buckets.exactPin.push(unit);
+    else if (unit.root.controllerInstanceId) buckets.controllerOnly.push(unit);
+    else if (preferredControllerId(project, unit.root)) buckets.preferred.push(unit);
+    else buckets.unconstrained.push(unit);
+  }
+
+  const results = new Map<AllocationUnit, RunAssignment[]>();
+  const record = (unit: AllocationUnit, manual: boolean, reason: string) => {
+    results.set(unit, unit.runs.map((run) => ({ runId: run.id, assigned: false, manual, reason })));
+  };
+  const recordAssign = (unit: AllocationUnit, state: PortState, manual: boolean) => {
+    results.set(unit, unit.runs.map((run) => {
+      const load = loadByRun.get(run.id);
+      if (load) return addToPort(run, load, state, manual);
+      return { runId: run.id, assigned: false, manual, reason: 'Missing LED product or load calculation' };
+    }));
+  };
+
+  const processUnit = (unit: AllocationUnit) => {
     const run = unit.root;
     if (run.dataDisconnected && !run.controllerInstanceId) {
-      rejectUnit(unit, true, 'Data cable disconnected');
-      continue;
+      record(unit, true, 'Data cable disconnected');
+      return;
     }
     if (unit.missingLoad) {
-      rejectUnit(unit, Boolean(run.controllerInstanceId), 'Missing LED product or load calculation');
-      continue;
+      record(unit, Boolean(run.controllerInstanceId), 'Missing LED product or load calculation');
+      return;
+    }
+
+    if (run.controllerInstanceId && run.controllerPort !== undefined) {
+      const controllerPorts = states.get(run.controllerInstanceId) ?? [];
+      const port = controllerPorts.find((candidate) => candidate.port === run.controllerPort);
+      if (port?.dataOnly && requiresClock(unit)) {
+        record(unit, true, DATA_ONLY_SPI_REASON);
+      } else if (port) {
+        recordAssign(unit, port, true);
+      } else {
+        record(unit, true, 'Manual controller or port does not exist');
+      }
+      return;
+    }
+
+    if (!autoEnabled) {
+      // Explicit pins above remain manual; everything else needs an exact manual choice.
+      record(unit, Boolean(run.controllerInstanceId), AUTO_OFF_REASON);
+      return;
     }
 
     if (run.controllerInstanceId) {
-      const controllerPorts = states.get(run.controllerInstanceId) ?? [];
-      if (run.controllerPort !== undefined) {
-        const port = controllerPorts.find((candidate) => candidate.port === run.controllerPort);
-        if (port?.dataOnly && requiresClock(unit)) {
-          rejectUnit(unit, true, DATA_ONLY_SPI_REASON);
-        } else if (port) {
-          assignUnit(unit, port, true);
-        } else {
-          rejectUnit(unit, true, 'Manual controller or port does not exist');
-        }
+      const port = firstFit(unit, [run.controllerInstanceId]);
+      if (port) {
+        recordAssign(unit, port, true);
       } else {
-        const controllerTotal = totals.get(run.controllerInstanceId) ?? 0;
-        const clocked = requiresClock(unit);
-        const port = controllerPorts.find((candidate) => !(clocked && candidate.dataOnly) && candidate.pixels + unit.pixels <= candidate.maxPixelsPerPort && controllerTotal + unit.pixels <= candidate.product.maxPixelsTotal);
-        if (port) {
-          assignUnit(unit, port, true);
-        } else {
-          rejectUnit(unit, true, 'Selected controller has no port with sufficient capacity');
-        }
+        record(unit, true, 'Selected controller has no port with sufficient capacity — choose another controller or port');
       }
-      continue;
+      return;
     }
 
-    const clocked = requiresClock(unit);
-    let selected: PortState | undefined;
-    for (const controller of project.controllers) {
-      for (const port of states.get(controller.id) ?? []) {
-        const controllerTotal = totals.get(controller.id) ?? 0;
-        if (
-          !(clocked && port.dataOnly) &&
-          port.pixels + unit.pixels <= port.maxPixelsPerPort &&
-          controllerTotal + unit.pixels <= port.product.maxPixelsTotal &&
-          (!selected || controller.id !== selected.controller.id || port.port < selected.port)
-        ) {
-          selected = port;
-          break;
-        }
+    const preferredId = preferredControllerId(project, run);
+    if (preferredId) {
+      const preferredProduct = products.get(preferredId);
+      if (!preferredProduct) {
+        record(unit, false, 'Preferred controller model is missing from the controller library — update the preference');
+        return;
       }
-      if (selected) break;
+      const instanceIds = project.controllers
+        .filter((instance) => instance.controllerLibraryId === preferredId && states.has(instance.id))
+        .map((instance) => instance.id);
+      if (instanceIds.length === 0) {
+        record(unit, false, `No ${preferredProduct.name} controller added to this project — add one or change the preference`);
+        return;
+      }
+      const port = firstFit(unit, instanceIds);
+      if (port) {
+        recordAssign(unit, port, false);
+      } else {
+        record(unit, false, `All ${preferredProduct.name} ports are full or incompatible — add another ${preferredProduct.name} or free capacity`);
+      }
+      return;
     }
 
-    if (selected) assignUnit(unit, selected, false);
-    else rejectUnit(unit, false, 'No controller port with sufficient pixel capacity');
+    const port = firstFit(unit, controllerOrder);
+    if (port) recordAssign(unit, port, false);
+    else record(unit, false, 'No controller port with sufficient pixel capacity — add a controller or free capacity');
+  };
+
+  for (const unit of buckets.exactPin) processUnit(unit);
+  for (const unit of buckets.controllerOnly) processUnit(unit);
+  for (const unit of buckets.preferred) processUnit(unit);
+  for (const unit of buckets.unconstrained) processUnit(unit);
+
+  for (const unit of units) {
+    assignments.push(...(results.get(unit) ?? []));
   }
 
   return assignments;
@@ -297,8 +354,30 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
     return list.find((output) => output.port === port);
   };
 
+  // Within a shared port, manual wiring leads the physical channel layout: exact-pin
+  // units first, then controller-only manual units, then automatic units. Stable within
+  // each rank so chain member order is never disturbed.
+  const chainRootCache = new Map<string, Run | undefined>();
+  const chainRootOf = (runId: string): Run | undefined => {
+    if (chainRootCache.has(runId)) return chainRootCache.get(runId);
+    let run = runById.get(runId);
+    const seen = new Set<string>();
+    while (run && run.dataFromRunId && !seen.has(run.id)) {
+      seen.add(run.id);
+      run = runById.get(run.dataFromRunId) ?? run;
+    }
+    chainRootCache.set(runId, run);
+    return run;
+  };
+  const patchRank = (assignment: RunAssignment): number => {
+    const root = chainRootOf(assignment.runId);
+    if (root?.controllerInstanceId && root.controllerPort !== undefined) return 0;
+    if (root?.controllerInstanceId) return 1;
+    return 2;
+  };
+
   for (const key of orderedKeys) {
-    const portAssignments = grouped.get(key) ?? [];
+    const portAssignments = [...(grouped.get(key) ?? [])].sort((a, b) => patchRank(a) - patchRank(b));
     const first = portAssignments[0];
     const controller = controllerById.get(first.controllerId ?? '');
     const product = controller ? products.get(controller.controllerLibraryId) : undefined;

@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react';
-import { compatibleReceivers, receiverCapacity, usesT8LimitedPinout } from '../../engine/receivers';
+import { compatibleReceivers, receiverCapacity, receiverIdsForMode, usesT8LimitedPinout } from '../../engine/receivers';
+import { receiverPowerSpec } from '../../engine/receiverPower';
 import { useAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, ProjectController, ProjectReceiver } from '../../types/models';
 
@@ -21,6 +22,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
   const updateReceiver = useAppStore((state) => state.updateReceiver);
   const updateProjectController = useAppStore((state) => state.updateProjectController);
   const deleteProjectReceiver = useAppStore((state) => state.deleteProjectReceiver);
+  const updateRun = useAppStore((state) => state.updateRun);
   const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
   if (!product?.longRange) return null;
 
@@ -32,8 +34,8 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
   const expanded = Boolean(controller.expandedMode);
 
   // Union of normal- and expanded-mode receiver choices, deduped by id in first-seen order.
-  const normalIds = product.longRange.receiverProductIds;
-  const expandedIds = product.supportsExpandedMode ? (product.longRange.expandedReceiverProductIds?.length ? product.longRange.expandedReceiverProductIds : normalIds) : [];
+  const normalIds = receiverIdsForMode(product, false);
+  const expandedIds = product.supportsExpandedMode ? receiverIdsForMode(product, true) : [];
   const unionIds = [...new Set([...normalIds, ...expandedIds])];
   const unionProducts = unionIds.map((id) => libraries.receivers.find((receiver) => receiver.id === id)).filter((receiver): receiver is NonNullable<typeof receiver> => Boolean(receiver));
   const unionIdSet = new Set(unionIds);
@@ -153,11 +155,90 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
         {validNow && expanded && product.id === 'ctrl-advatek-pixlite-t16x-s-mk3' && board.receiverProductId === 'rcvr-advatek-pixlite-r1f-s' && (
           <p className="mt-1 text-xs font-medium text-amber-800 dark:text-amber-300">Both data-only runs share one connector: 10 A total, not per run.</p>
         )}
+        {validNow && expanded && product.id === 'ctrl-advatek-pixlite-t8-s-mk3' && board.receiverProductId === 'rcvr-advatek-pixlite-r2f-s' && (
+          <div className="mt-1 rounded border border-amber-300 bg-amber-50 p-1.5 text-[10px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            Four data-only runs share two power connectors. Advatek recommends the R4D-S.
+          </div>
+        )}
         {limitedPinout && (
           <div className="mt-1 rounded border border-amber-300 bg-amber-50 p-1.5 text-[10px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
             Limited pinout: 2 data-only outputs, no clock — clocked SPI pixels cannot use this board. Uses the expanded pinout with sender Expanded Mode OFF.
           </div>
         )}
+        {(() => {
+          const spec = receiverPowerSpec(board.receiverProductId);
+          if (!spec) return null;
+          const inputValue = board.powerPsuInstanceId ? `psu:${board.powerPsuInstanceId}` : board.powerDistroInstanceId ? `distro:${board.powerDistroInstanceId}` : '';
+          const fedRuns = project.runs.filter((run) => run.powerReceiverId === board.id);
+          // Data outputs map onto power connectors in contiguous blocks (e.g. T8-expanded
+          // R2F-S: D1+D2 on P1, D3+D4 on P2).
+          const dataCount = validNow && capacity ? capacity.outputs : 0;
+          const stride = spec.outputs > 0 && dataCount > 0 ? Math.max(1, Math.round(dataCount / spec.outputs)) : 1;
+          const assignable = project.runs.filter((run) => !run.powerFromRunId);
+          const onInputChange = (value: string) => {
+            if (value.startsWith('psu:')) {
+              updateReceiver(project.id, controller.id, board.id, { powerPsuInstanceId: value.slice(4), powerDistroInstanceId: undefined, distroOutput: undefined, psuOutput: undefined });
+            } else if (value.startsWith('distro:')) {
+              updateReceiver(project.id, controller.id, board.id, { powerDistroInstanceId: value.slice(7), powerPsuInstanceId: undefined, distroOutput: undefined, psuOutput: undefined });
+            } else {
+              updateReceiver(project.id, controller.id, board.id, { powerPsuInstanceId: undefined, powerDistroInstanceId: undefined, distroOutput: undefined, psuOutput: undefined });
+            }
+          };
+          const assignRun = (output: number, runId: string) => {
+            if (!runId) return;
+            const run = project.runs.find((candidate) => candidate.id === runId);
+            if (!run) return;
+            if ((run.psuInstanceId || run.distroInstanceId || (run.powerReceiverId && run.powerReceiverId !== board.id))
+              && !window.confirm(`"${run.name}" already has an explicit power feed — replace it with ${board.label} P${output}?`)) return;
+            updateRun(project.id, runId, { powerReceiverId: board.id, receiverPowerOutput: output });
+          };
+          return (
+            <div className="mt-1.5 rounded border border-slate-200 p-1.5 dark:border-slate-700" data-testid={`receiver-power-${board.id}`}>
+              <label className="text-[10px] font-medium text-slate-500">DC power in
+                <select aria-label={`DC power in for ${board.label}`} className={`${inputClass} mt-0.5`} value={inputValue} onChange={(event) => onInputChange(event.target.value)}>
+                  <option value="">None — not powered</option>
+                  {project.psus.map((psu) => {
+                    const psuProduct = libraries.powerSupplies.find((candidate) => candidate.id === psu.psuProductId);
+                    return <option key={psu.id} value={`psu:${psu.id}`}>PSU: {psu.label}{psuProduct ? ` (${psuProduct.voltage} V)` : ''}</option>;
+                  })}
+                  {project.distros.map((distro) => <option key={distro.id} value={`distro:${distro.id}`}>Distro: {distro.label}</option>)}
+                </select>
+              </label>
+              <div className="mt-0.5 text-[10px] tabular-nums text-slate-500">
+                {spec.voltages.join(' / ')} V · max {spec.maxAmpsPerOutput} A per output · {spec.maxAmps} A total{dataOnly ? ' · data + DC ± (no clock)' : ' · data + clock, DC ±'}
+              </div>
+              {!inputValue && (
+                <p className="mt-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">No local DC input — data-only operation still requires board power; fed runs are unpowered.</p>
+              )}
+              <div className="mt-1 space-y-1">
+                {Array.from({ length: spec.outputs }, (_, index) => index + 1).map((output) => {
+                  const onOutput = fedRuns.filter((run) => (run.receiverPowerOutput ?? 1) === output);
+                  const firstData = (output - 1) * stride + 1;
+                  const lastData = Math.min(output * stride, dataCount || output * stride);
+                  const dataLabel = dataCount > 0 ? (firstData === lastData ? `D${firstData}` : `D${firstData}–D${lastData}`) : '';
+                  return (
+                    <div key={output} className="rounded border border-slate-100 px-1.5 py-1 dark:border-slate-800">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">P{output}{dataLabel ? <span className="font-normal text-slate-400"> · {dataLabel}</span> : null}</span>
+                        <span className="text-[9px] tabular-nums text-slate-400">≤ {spec.maxAmpsPerOutput} A</span>
+                      </div>
+                      {onOutput.map((run) => (
+                        <div key={run.id} className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-600 dark:text-slate-300">
+                          <span className="min-w-0 truncate">{run.name}</span>
+                          <button type="button" aria-label={`Remove ${run.name} from P${output}`} className="shrink-0 text-red-500 hover:underline" onClick={() => updateRun(project.id, run.id, { powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true })}>remove</button>
+                        </div>
+                      ))}
+                      <select aria-label={`Assign run to ${board.label} P${output}`} className={`${inputClass} mt-0.5`} value="" onChange={(event) => { assignRun(output, event.target.value); event.target.value = ''; }}>
+                        <option value="">Assign run…</option>
+                        {assignable.filter((run) => !onOutput.some((fed) => fed.id === run.id)).map((run) => <option key={run.id} value={run.id}>{run.name}</option>)}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
         {wrongMode && receiverProduct && requiredExpanded !== undefined && (
           <div className="mt-1 rounded border border-red-300 bg-red-50 p-1.5 text-[10px] text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">
             {shortName(receiverProduct.name)} requires {modeName(requiredExpanded)} — it cannot drive outputs while the sender is in {modeName(expanded)}.

@@ -5,11 +5,13 @@ import { calculateDataPlan, type DataPlan } from './dataPlan';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './load';
 import { calculateMainsPlan, type MainsPlan } from './mains';
 import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, sizePowerSupplies, type CommonGroundPlan, type DistroPlan, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
+import { calculateReceiverPowerPlans, type ReceiverPowerPlan } from './receiverPower';
 import { validUpstreamId } from './runChains';
 import { validateProjectPlan } from './validation';
 
 export interface PowerPlan {
   runPowerPlans: RunPowerPlan[];
+  receiverPlans: ReceiverPowerPlan[];
   psuGroups: PsuGroupPlan[];
   distroPlans: DistroPlan[];
   psuInstancePlans: PsuInstancePlan[];
@@ -57,6 +59,8 @@ function withInheritedPowerChains(project: Project, voltageByRun: ReadonlyMap<st
         distroInstanceId: root.distroInstanceId,
         psuGroupId: root.psuGroupId,
         preferredPsuId: root.preferredPsuId,
+        powerReceiverId: root.powerReceiverId,
+        receiverPowerOutput: root.receiverPowerOutput,
         powerDisconnected: root.powerDisconnected,
         distroOutput: undefined,
       };
@@ -84,18 +88,40 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   );
   const voltageByRun = new Map(runLoads.map((load) => [load.runId, load.voltage]));
   const powerProject = withInheritedPowerChains(project, voltageByRun);
-  const distroPlans = calculateDistroPlans(runPowerPlans, powerProject, libraries);
-  const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, powerProject, libraries);
+  const receiverPlans = calculateReceiverPowerPlans(powerProject, libraries, runPowerPlans);
+  const distroPlans = calculateDistroPlans(runPowerPlans, powerProject, libraries, receiverPlans);
+  const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, powerProject, libraries, receiverPlans);
   const distroIds = new Set(project.distros.map((distro) => distro.id));
   const psuInstanceIds = new Set(project.psus.map((psu) => psu.id));
   const instancePoweredRunIds = new Set(powerProject.runs.flatMap((run) => {
     if (run.distroInstanceId && distroIds.has(run.distroInstanceId)) return [run.id];
     if (run.psuInstanceId && psuInstanceIds.has(run.psuInstanceId)) return [run.id];
+    // Receiver-fed runs are committed to the receiver power path even when the board's
+    // own DC input is missing or the reference is stale — validation reports those.
+    if (run.powerReceiverId) return [run.id];
     return [];
   }));
   const psuGroups = sizePowerSupplies(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, { project: powerProject, distroPlans, dataPlan });
+  // Finalize receiver input state against the actual resolved source: a PSU instance must
+  // exist, and a distro must itself be fed — directly (product or upstream instance) or by
+  // an automatic group. The distro's load voltage is NOT its supply voltage.
+  const finalizedReceiverPlans = receiverPlans.map((plan) => {
+    const receiver = plan.receiver;
+    if (receiver.powerPsuInstanceId) {
+      const instance = project.psus.find((psu) => psu.id === receiver.powerPsuInstanceId);
+      const product = instance ? libraries.powerSupplies.find((psuProduct) => psuProduct.id === instance.psuProductId) : undefined;
+      return { ...plan, powered: Boolean(product), inputVoltage: product?.voltage };
+    }
+    if (receiver.powerDistroInstanceId) {
+      const distroPlan = distroPlans.find((candidate) => candidate.distro.id === receiver.powerDistroInstanceId);
+      if (!distroPlan) return { ...plan, powered: false, inputVoltage: undefined };
+      const supply = distroPlan.powerSupply ?? psuGroups.find((group) => group.fedDistroIds.includes(distroPlan.distro.id))?.powerSupply;
+      return { ...plan, powered: Boolean(supply), inputVoltage: supply?.voltage };
+    }
+    return { ...plan, powered: false, inputVoltage: undefined };
+  });
   const mains = calculateMainsPlan(project, psuGroups, psuInstancePlans, distroPlans);
-  const powerPlan = { runPowerPlans, psuGroups, distroPlans, psuInstancePlans, mains };
+  const powerPlan = { runPowerPlans, receiverPlans: finalizedReceiverPlans, psuGroups, distroPlans, psuInstancePlans, mains };
   const commonGround = calculateCommonGroundPlan(powerProject, powerPlan, dataPlan);
   const preValidationPlan = {
     runLoads,

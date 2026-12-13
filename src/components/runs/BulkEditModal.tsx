@@ -173,7 +173,7 @@ export function BulkEditModal({ open, onClose, project, libraries }: BulkEditMod
               <span className="w-40 text-sm">Controller assignment</span>
               <select aria-label="Bulk controller assignment" className={inputClass} value={controllerMode} onChange={(event) => setControllerMode(event.target.value)}>
                 <option value="unchanged">Leave unchanged</option>
-                <option value="auto">Reset to Auto-assign</option>
+                <option value="auto" disabled={project.assumptions.autoControllerEnabled === false}>{project.assumptions.autoControllerEnabled === false ? 'Reset to Auto-assign (automatic off)' : 'Reset to Auto-assign'}</option>
                 {project.controllers.flatMap((controller) => controllerOutputs(controller, libraries).map((output) => <option key={`${controller.id}:${output.port}`} value={`${controller.id}:${output.port}`}>{controller.label} — Port {output.port}{output.receiver ? ` · ${output.label}` : ''}</option>))}
               </select>
             </label>

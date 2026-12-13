@@ -11,6 +11,7 @@ import { BulkEditModal } from '../runs/BulkEditModal';
 import { buildNewRunInput } from '../runs/runDefaults';
 import { RunCard } from '../runs/RunCard';
 import { ControllerOptions } from '../controllers/ControllerOptions';
+import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
 import { MainsSettings } from '../MainsSettings';
 import { ProjectPowerSupplies } from '../ProjectPowerSupplies';
 import { MODIFIED_EPSILON, THRESHOLD_FIELDS, thresholdDisplayValue, warningThresholdDefaults, type WarningThresholdKey } from '../layout/thresholdFields';
@@ -204,6 +205,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                 </select>
                 <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500" onClick={() => quickAddController()}><Plus size={13} />Add</button>
               </div>
+              <AutoControllerPreferences project={project} libraries={libraries} plan={plan} />
               {project.controllers.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">No controllers yet. Add one above.</div>
               ) : (

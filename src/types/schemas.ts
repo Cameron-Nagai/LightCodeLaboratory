@@ -35,6 +35,9 @@ export const calculationAssumptionsSchema = z.object({
   autoPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
   autoPsuEnabled: z.boolean().optional(),
   preferredPsuId: z.string().optional(),
+  autoControllerEnabled: z.boolean().optional(),
+  autoControllerScope: z.enum(['auto', 'global', 'perRun']).optional(),
+  preferredControllerId: z.string().optional(),
   preferredPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
   preferredPsuIpRating: z.union([ipRatingSchema, z.literal('any')]).optional(),
 });
@@ -133,6 +136,10 @@ export const projectReceiverSchema = z.object({
   label: z.string(),
   receiverProductId: z.string().min(1),
   senderPort: z.number().int().positive().optional(),
+  powerPsuInstanceId: z.string().optional(),
+  powerDistroInstanceId: z.string().optional(),
+  psuOutput: z.number().int().positive().max(10000).optional(),
+  distroOutput: z.number().int().positive().optional(),
 });
 
 export const projectControllerSchema = z.object({
@@ -206,12 +213,15 @@ export const runSchema = z.object({
   dataDisconnected: z.boolean().optional(),
   powerDisconnected: z.boolean().optional(),
   powerFromRunId: z.string().optional(),
+  powerReceiverId: z.string().optional(),
+  receiverPowerOutput: z.number().int().positive().optional(),
   dataFromRunId: z.string().optional(),
   distroOutput: z.number().int().positive().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
   omittedInjectionPixels: z.array(z.number().int().nonnegative()).optional(),
   psuGroupId: z.string().optional(),
   preferredPsuId: z.string().optional(),
+  preferredControllerId: z.string().optional(),
   psuInstanceId: z.string().optional(),
   distroInstanceId: z.string().optional(),
   notes: z.string().optional(),

@@ -3,12 +3,14 @@ import { RotateCcw, X } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { calculateRunLoad, resolveEffectiveLedProduct } from '../../engine/load';
 import { controllerOutputs } from '../../engine/receivers';
+import { RunControllerPreference } from '../controllers/AutoControllerPreferences';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { FeedPosition, InjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
 import { RunChainFields } from './RunChainFields';
 import { RunPreferredPsuControl } from '../power/AutoPsuPreferences';
+import { ReceiverPowerPicker, receiverPowerOptions } from '../power/ReceiverPowerPicker';
 
 interface RunFormModalProps {
   open: boolean;
@@ -87,7 +89,8 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
     ledsPerPixelOverride: undefined,
   }));
   const hasSpecOverrides = Boolean(draft.ledTypeOverride || draft.voltageOverride || draft.pixelsPerMeterOverride || draft.ledsPerPixelOverride);
-  const assignmentValue = draft.dataDisconnected ? 'off' : draft.controllerInstanceId && draft.controllerPort ? `${draft.controllerInstanceId}:${draft.controllerPort}` : 'auto';
+  const assignmentValue = draft.dataDisconnected ? 'off' : draft.controllerInstanceId && draft.controllerPort ? `${draft.controllerInstanceId}:${draft.controllerPort}` : draft.controllerInstanceId ? `manual:${draft.controllerInstanceId}` : 'auto';
+  const autoControllersOff = project.assumptions.autoControllerEnabled === false;
 
   const save = () => {
     const normalized = { ...draft };
@@ -247,31 +250,44 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
               <select id="controller-assignment" className={inputClass} value={assignmentValue} disabled={Boolean(draft.dataFromRunId)} onChange={(event) => {
                 if (event.target.value === 'auto') {
                   setDraft((current) => ({ ...current, dataDisconnected: undefined, controllerInstanceId: undefined, controllerPort: undefined }));
+                } else if (event.target.value.startsWith('manual:')) {
+                  setDraft((current) => ({ ...current, dataDisconnected: undefined, controllerInstanceId: event.target.value.slice(7), controllerPort: undefined }));
                 } else {
                   const [controllerId, port] = event.target.value.split(':');
                   setDraft((current) => ({ ...current, dataDisconnected: undefined, controllerInstanceId: controllerId, controllerPort: Number(port) }));
                 }
               }}>
                 {draft.dataDisconnected && <option disabled value="off">Disconnected</option>}
-                <option value="auto">Auto-assign</option>
+                <option value="auto">{autoControllersOff ? 'Unassigned (manual only)' : 'Auto-assign'}</option>
+                {draft.controllerInstanceId && !draft.controllerPort && (
+                  <option value={`manual:${draft.controllerInstanceId}`}>{project.controllers.find((controller) => controller.id === draft.controllerInstanceId)?.label ?? 'Controller'} — manual instance (no port chosen)</option>
+                )}
                 {project.controllers.flatMap((controller) => controllerOutputs(controller, libraries).map((output) => (
                   <option key={`${controller.id}:${output.port}`} value={`${controller.id}:${output.port}`}>{controller.label} — Port {output.port}{output.receiver ? ` · ${output.label}` : ''}</option>
                 )))}
               </select>
             </Field>
+            <Field label="Controller model preference" htmlFor="controller-preference">
+              <RunControllerPreference id="controller-preference" project={project} libraries={libraries} run={draft} chained={Boolean(draft.dataFromRunId)} onChange={(preferredControllerId) => set('preferredControllerId', preferredControllerId)} />
+            </Field>
             <Field label="Manual PSU group ID (optional)" htmlFor="psu-group"><input id="psu-group" className={inputClass} value={draft.psuGroupId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => set('psuGroupId', event.target.value || undefined)} /></Field>
             <Field label="Preferred PSU override" htmlFor="preferred-psu">
-              <RunPreferredPsuControl id="preferred-psu" project={project} libraries={libraries} voltage={effectiveLed?.voltage} value={draft.preferredPsuId} chained={Boolean(draft.powerFromRunId)} direct={Boolean(draft.psuInstanceId)} distroFed={Boolean(draft.distroInstanceId)} disconnected={Boolean(draft.powerDisconnected)} onChange={(preferredPsuId) => set('preferredPsuId', preferredPsuId)} />
+              <RunPreferredPsuControl id="preferred-psu" project={project} libraries={libraries} voltage={effectiveLed?.voltage} value={draft.preferredPsuId} chained={Boolean(draft.powerFromRunId)} direct={Boolean(draft.psuInstanceId)} distroFed={Boolean(draft.distroInstanceId)} receiverFed={Boolean(draft.powerReceiverId)} disconnected={Boolean(draft.powerDisconnected)} onChange={(preferredPsuId) => set('preferredPsuId', preferredPsuId)} />
             </Field>
             <Field label="Power supply (direct feed)" htmlFor="psu-instance-assignment">
-              <select id="psu-instance-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.psuInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : current.distroInstanceId }))}>
+              <select id="psu-instance-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.psuInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, powerReceiverId: event.target.value ? undefined : current.powerReceiverId, receiverPowerOutput: event.target.value ? undefined : current.receiverPowerOutput, powerFromRunId: event.target.value ? undefined : current.powerFromRunId, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : current.distroInstanceId }))}>
                 {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
                 {project.psus.map((psu) => <option key={psu.id} value={psu.id}>{psu.label}</option>)}
               </select>
             </Field>
+            {(draft.powerReceiverId || receiverPowerOptions(project).length > 0) && (
+              <Field label="Receiver power output" htmlFor="receiver-power-assignment">
+                <ReceiverPowerPicker id="receiver-power-assignment" project={project} run={draft} onChange={(updates) => setDraft((current) => ({ ...current, ...updates }))} />
+              </Field>
+            )}
             <Field label="Power distro (feeds this run)" htmlFor="distro-assignment">
-              <select id="distro-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.distroInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : current.psuInstanceId }))}>
+              <select id="distro-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.distroInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, powerReceiverId: event.target.value ? undefined : current.powerReceiverId, receiverPowerOutput: event.target.value ? undefined : current.receiverPowerOutput, powerFromRunId: event.target.value ? undefined : current.powerFromRunId, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : current.psuInstanceId }))}>
                 {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
                 {project.distros.map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}

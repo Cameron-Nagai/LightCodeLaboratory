@@ -36,7 +36,7 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
 
   const loadByRun = new Map(plan.runLoads.map((load) => [load.runId, load]));
   // Automatic-power roots: no explicit supply/distro, not chained, not disconnected.
-  const autoRoots = project.runs.filter((run) => !run.powerFromRunId && !run.psuInstanceId && !run.distroInstanceId && !run.powerDisconnected);
+  const autoRoots = project.runs.filter((run) => !run.powerFromRunId && !run.psuInstanceId && !run.distroInstanceId && !run.powerReceiverId && !run.powerDisconnected);
   const excludedCount = project.runs.length - autoRoots.length;
 
   return (
@@ -134,7 +134,7 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
                   );
                 })}
               </ul>
-              {excludedCount > 0 && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{excludedCount} run{excludedCount === 1 ? '' : 's'} excluded — chained runs inherit their root feed; direct, distro-fed, and disconnected runs are not automatically grouped.</p>}
+              {excludedCount > 0 && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{excludedCount} run{excludedCount === 1 ? '' : 's'} excluded — chained runs inherit their root feed; direct, distro-fed, receiver-fed, and disconnected runs are not automatically grouped.</p>}
             </div>
           )}
 

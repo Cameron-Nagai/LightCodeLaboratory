@@ -64,14 +64,37 @@ export function receiverCapacity(product: ControllerProduct, ctrl: ProjectContro
   };
 }
 
+/**
+ * Receiver product ids compatible with a sender mode. Falls back to the normal list for
+ * expanded-capable senders without a distinct expanded list, and extends stale saved T8-S
+ * Mk3 expanded lists with the R2F-S at runtime (hardware matrix settled after those
+ * libraries were saved) without mutating user library data.
+ */
+export function receiverIdsForMode(product: ControllerProduct, expanded: boolean): string[] {
+  if (!product.longRange) return [];
+  const normal = product.longRange.receiverProductIds;
+  let ids = expanded && product.longRange.expandedReceiverProductIds?.length
+    ? product.longRange.expandedReceiverProductIds
+    : normal;
+  if (product.id === 'ctrl-advatek-pixlite-t8-s-mk3' && expanded) {
+    // Stale libraries without any expanded list must not fall through to the normal-mode
+    // list (R1F-first): the expanded hardware matrix is R4D-S first, then R2F-S.
+    if (!product.longRange.expandedReceiverProductIds?.length) {
+      ids = ['rcvr-advatek-pixlite-r4d-s', 'rcvr-advatek-pixlite-r2f-s'];
+    } else if (!ids.includes('rcvr-advatek-pixlite-r2f-s')) {
+      ids = [...ids, 'rcvr-advatek-pixlite-r2f-s'];
+    }
+  }
+  return ids;
+}
+
 /** Receiver library products compatible with this sender in its current (expanded or normal) mode. */
 export function compatibleReceivers(product: ControllerProduct, ctrl: ProjectController, libraries: Libraries): ReceiverProduct[] {
   if (!product.longRange) return [];
   const expanded = Boolean(product.supportsExpandedMode && ctrl.expandedMode);
-  const ids = expanded && product.longRange.expandedReceiverProductIds?.length
-    ? product.longRange.expandedReceiverProductIds
-    : product.longRange.receiverProductIds;
-  return ids.map((id) => libraries.receivers.find((receiver) => receiver.id === id)).filter((receiver): receiver is ReceiverProduct => Boolean(receiver));
+  return receiverIdsForMode(product, expanded)
+    .map((id) => libraries.receivers.find((receiver) => receiver.id === id))
+    .filter((receiver): receiver is ReceiverProduct => Boolean(receiver));
 }
 
 /**

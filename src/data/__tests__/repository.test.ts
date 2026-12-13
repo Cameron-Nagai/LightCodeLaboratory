@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LocalStorageRepository } from '../repository';
+import { LocalStorageRepository, memoryRepository, withMk2Receiver } from '../repository';
 import { createExampleProject } from '../exampleProject';
 import { createSeedLibraries } from '../seedLibraries';
 
@@ -160,7 +160,7 @@ describe('LocalStorageRepository', () => {
       return controller;
     });
     existing.receivers = existing.receivers
-      .filter((receiver) => receiver.id !== 'rcvr-advatek-pixlite-mk2-long-range-receiver' && receiver.id !== 'rcvr-advatek-pixlite-r1f-s')
+      .filter((receiver) => receiver.id !== 'rcvr-advatek-pixlite-mk2-isolated-receiver' && receiver.id !== 'rcvr-advatek-pixlite-r1f-s')
       .map((receiver) => {
         if (receiver.id === 'rcvr-advatek-pixlite-r1f-s') return { ...receiver, notes: OLD_R1F_NOTES };
         if (receiver.id === 'rcvr-advatek-pixlite-r2f-s') return { ...receiver, notes: 'Custom R2F note' };
@@ -195,7 +195,9 @@ describe('LocalStorageRepository', () => {
     // missing Mk3 receiver products are backfilled with corrected seed notes
     expect(migrated.receivers.some((r) => r.id === 'rcvr-advatek-pixlite-r1f-s')).toBe(true);
     // unrelated deleted receiver models are NOT restored
-    expect(migrated.receivers.some((r) => r.id === 'rcvr-advatek-pixlite-mk2-long-range-receiver')).toBe(false);
+    expect(migrated.receivers.some((r) => r.id === 'rcvr-advatek-pixlite-mk2-isolated-receiver')).toBe(false);
+    // the standard Mk2 receiver IS backfilled when its sender is present (targeted capability refresh)
+    expect(migrated.receivers.some((r) => r.id === 'rcvr-advatek-pixlite-mk2-long-range-receiver')).toBe(true);
     // unrelated controller hardware is untouched entirely
     const seedMk2 = seeds.controllers.find((c) => c.id === 'ctrl-sheet-advatek-pixlite-16-long-range-mk2')!;
     expect(migrated.controllers.find((c) => c.id === seedMk2.id)).toEqual(seedMk2);
@@ -239,5 +241,59 @@ describe('LocalStorageRepository', () => {
     const r1f = migrated.receivers.find((r) => r.id === 'rcvr-advatek-pixlite-r1f-s')!;
     expect(r1f.notes).toBe(seeds.receivers.find((r) => r.id === r1f.id)!.notes);
     expect(r1f.notes).toContain('10A');
+  });
+it('migration v9 refreshes v8-era default notes and never loses the R4D-S expanded default', () => {
+    const existing = createSeedLibraries();
+    const V8_T8_NOTES = '96 universes; long-range transmitter: 8 RJ45 outputs, 4 differential pairs each (all 8 pins), feed receivers up to 300m away; receivers required and powered locally. Normal mode (16 x 1020 px): R2F-S (2 data+clock outputs per RJ45) or R1F-S in its limited pinout (2 data-only outputs, no clock). Expanded mode (32 x 510 px): R4D-S only (4 data-only outputs per RJ45); verify against datasheet';
+    const V8_R2F_NOTES = 'Two-output receiver; pairs with T8-S Mk3 in normal mode (2 data+clock outputs) and T16X-S Mk3 in expanded mode (2 data-only outputs, 510 px each); verify against datasheet';
+    existing.controllers = existing.controllers.map((controller) => {
+      if (controller.id !== 'ctrl-advatek-pixlite-t8-s-mk3') return controller;
+      // simulate a v8 library: pair counts present, R2F missing from the expanded list, v8 notes
+      return { ...controller, notes: V8_T8_NOTES, longRange: { ...controller.longRange!, expandedReceiverProductIds: ['rcvr-advatek-pixlite-r4d-s'] } };
+    });
+    existing.receivers = existing.receivers.map((receiver) => receiver.id === 'rcvr-advatek-pixlite-r2f-s' ? { ...receiver, notes: V8_R2F_NOTES } : receiver);
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '8',
+    });
+    const migrated = new LocalStorageRepository().loadLibraries();
+    const seeds = createSeedLibraries();
+    const t8 = migrated.controllers.find((c) => c.id === 'ctrl-advatek-pixlite-t8-s-mk3')!;
+    expect(t8.longRange?.expandedReceiverProductIds).toEqual(['rcvr-advatek-pixlite-r4d-s', 'rcvr-advatek-pixlite-r2f-s']);
+    expect(t8.notes).toBe(seeds.controllers.find((c) => c.id === t8.id)!.notes);
+    expect(migrated.receivers.find((r) => r.id === 'rcvr-advatek-pixlite-r2f-s')?.notes).toBe(seeds.receivers.find((r) => r.id === 'rcvr-advatek-pixlite-r2f-s')!.notes);
+  });
+
+  it('migration v9 restores the full seed expanded list when the saved list is empty', () => {
+    const existing = createSeedLibraries();
+    existing.controllers = existing.controllers.map((controller) => {
+      if (controller.id !== 'ctrl-advatek-pixlite-t8-s-mk3') return controller;
+      return { ...controller, longRange: { ...controller.longRange!, expandedReceiverProductIds: [] } };
+    });
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '8',
+    });
+    const migrated = new LocalStorageRepository().loadLibraries();
+    const t8 = migrated.controllers.find((c) => c.id === 'ctrl-advatek-pixlite-t8-s-mk3')!;
+    // empty saved list falls back to the seed list so R4D-S is never lost, then R2F-S appended
+    expect(t8.longRange?.expandedReceiverProductIds).toEqual(['rcvr-advatek-pixlite-r4d-s', 'rcvr-advatek-pixlite-r2f-s']);
+  });
+
+  it('withMk2Receiver backfills only the standard receiver and only when the sender exists', () => {
+    const seeds = createSeedLibraries();
+    // no-op when nothing is missing
+    expect(withMk2Receiver(seeds)).toBe(seeds);
+    // no-op when the sender is absent
+    const noSender = { ...seeds, controllers: seeds.controllers.filter((c) => c.id !== 'ctrl-sheet-advatek-pixlite-16-long-range-mk2'), receivers: seeds.receivers.filter((r) => r.id !== 'rcvr-advatek-pixlite-mk2-long-range-receiver') };
+    expect(withMk2Receiver(noSender)).toBe(noSender);
+    // backfills standard, never the isolated variant
+    const missing = { ...seeds, receivers: seeds.receivers.filter((r) => r.id !== 'rcvr-advatek-pixlite-mk2-long-range-receiver') };
+    const patched = withMk2Receiver(missing);
+    expect(patched.receivers.some((r) => r.id === 'rcvr-advatek-pixlite-mk2-long-range-receiver')).toBe(true);
+    expect(patched.receivers.some((r) => r.id === 'rcvr-advatek-pixlite-mk2-isolated-receiver')).toBe(seeds.receivers.some((r) => r.id === 'rcvr-advatek-pixlite-mk2-isolated-receiver'));
+    // memoryRepository (cloud snapshot path) applies the same refresh
+    const cloud = memoryRepository({ libraries: missing });
+    expect(cloud.loadLibraries().receivers.some((r) => r.id === 'rcvr-advatek-pixlite-mk2-long-range-receiver')).toBe(true);
   });
 });

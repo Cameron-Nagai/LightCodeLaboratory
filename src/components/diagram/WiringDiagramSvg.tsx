@@ -4,6 +4,7 @@ import { resolveEffectiveLedProduct } from '../../engine/load';
 import { validUpstreamId } from '../../engine/runChains';
 import { controllerPortCount } from '../../engine/dataPlan';
 import { controllerOutputs, receiverCapacity } from '../../engine/receivers';
+import { receiverPowerSpec } from '../../engine/receiverPower';
 import { metersToFeet } from '../../engine/units';
 import type { Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
 import { returnKey } from './dcReturns';
@@ -306,7 +307,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       || (!source.powerDisconnected && autoGroupByController.has(controller.id)),
     );
   }).length;
-  const rightMargin = RIGHT_MARGIN + (validPoweredControllerCount > 0 ? 168 : 0);
+  const receiverInputCount = controllers.flatMap((controller) => controller.receivers ?? []).filter((board) => board.powerPsuInstanceId || board.powerDistroInstanceId).length;
+  const rightMargin = RIGHT_MARGIN + (validPoweredControllerCount > 0 ? Math.max(168, 48 + validPoweredControllerCount * 30) : 0) + (receiverInputCount > 0 ? 48 + receiverInputCount * 30 : 0);
   const runs = project.runs;
   const runById = new Map(runs.map((run) => [run.id, run]));
   const voltageByRun = new Map(plan.runLoads.map((load) => [load.runId, load.voltage]));
@@ -508,7 +510,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   // Long-range receiver boards: a reserved tier above the controllers with room for idle boards.
   const REC_W = 200;
   const REC_H = 92;
-  const RJ45_CHANNEL_H = 46;
+  const RJ45_CHANNEL_H = 46 + receiverInputCount * 16;
   interface ReceiverCard {
     receiverId: string;
     controllerId: string;
@@ -560,12 +562,28 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     const pins = new Map<number, number>();
     // Only real active output pins; disconnected or invalid boards expose none.
     const count = boardOutputs.length;
-    const usableWidth = REC_W - 56;
+    const powerCount = receiverPowerSpec(card.receiverProductId)?.outputs ?? 0;
+    const slotCount = Math.max(1, count + powerCount);
     for (let output = 1; output <= count; output += 1) {
-      pins.set(output, count === 1 ? cx : cx - usableWidth / 2 + (usableWidth * (output - 1)) / (count - 1));
+      pins.set(output, cx - REC_W / 2 + ((output - 0.5) * REC_W) / slotCount);
     }
     receiverPinX.set(card.receiverId, pins);
   }
+  // Data (D1…Dn) and physical power (P1…Pn) pins share the receiver card's top edge in
+  // equal slots — data first, then power — so badges never overlap regardless of counts.
+  const receiverSlotCount = (card: ReceiverCard): number => {
+    const dataCount = receiverPinX.get(card.receiverId)?.size ?? 0;
+    const powerCount = receiverPowerSpec(card.receiverProductId)?.outputs ?? 0;
+    return Math.max(1, dataCount + powerCount);
+  };
+  const receiverSlotX = (card: ReceiverCard, slotIndex: number): number => {
+    const cx = receiverX.get(card.receiverId) ?? centerX;
+    return cx - REC_W / 2 + ((slotIndex + 0.5) * REC_W) / receiverSlotCount(card);
+  };
+  const powerPinXFor = (card: ReceiverCard, output: number): number => {
+    const dataCount = receiverPinX.get(card.receiverId)?.size ?? 0;
+    return receiverSlotX(card, dataCount + (output - 1));
+  };
 
   const groupByKey = new Map(groups.map((group) => [group.groupId, group]));
   const acRoutes: AcRoute[] = [];
@@ -818,7 +836,15 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const directOutputRunIds = new Set(psuOutputRoutes.filter((route) => route.targetKind === 'run').map((route) => route.targetId));
   const allRunsDistroFed = runs.length > 0 && runs.every((run) => distroFedRunIds.has(run.id));
   const numDataLanes = laneIntervals.length;
-  const dataChannelH = controllers.length > 0 ? Math.max(66, numDataLanes * 28 + 46) : 0;
+  // Receiver-fed runs draw their primary power up from the board through dedicated lanes
+  // appended after the data lanes; chained children inherit through the power chain instead.
+  const receiverPowerRuns = runs
+    .filter((run) => run.powerReceiverId && !powerUpstream(run) && receiverCards.some((card) => card.receiverId === run.powerReceiverId))
+    .map((run) => ({ run, x: runPositions.get(run.id)?.x }))
+    .filter((entry): entry is { run: typeof runs[number]; x: number } => entry.x !== undefined)
+    .sort((a, b) => a.x - b.x);
+  const numReceiverPowerLanes = receiverPowerRuns.length;
+  const dataChannelH = controllers.length > 0 ? Math.max(66, (numDataLanes + numReceiverPowerLanes) * 28 + 46) : 0;
   const REC_Y = RUN_BOTTOM + chainChannelH + dataChannelH;
   const REC_TIER_H = hasReceivers ? REC_H + RJ45_CHANNEL_H : 0;
   const CTRL_Y = REC_Y + REC_TIER_H;
@@ -888,6 +914,39 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     }
     return [];
   }).map((route, laneIndex) => ({ ...route, laneIndex }));
+
+  // Local DC input routes for receiver boards, drawn through the same right-side channel
+  // as controller power, lane-indexed after those routes.
+  interface ReceiverInputRoute {
+    receiverId: string;
+    sourceKey: string;
+    sourceKind: 'psu' | 'distro';
+    output?: number;
+    sourceX: number;
+    sourceY: number;
+    recX: number;
+    laneIndex: number;
+    label: string;
+  }
+  const receiverInputRoutes: ReceiverInputRoute[] = receiverCards.flatMap((card): ReceiverInputRoute[] => {
+    const board = controllers.flatMap((controller) => controller.receivers ?? []).find((candidate) => candidate.id === card.receiverId);
+    const recX = receiverX.get(card.receiverId) ?? centerX;
+    if (!board) return [];
+    if (board.powerPsuInstanceId && project.psus.some((psu) => psu.id === board.powerPsuInstanceId)) {
+      const sourceKey = `instance:${board.powerPsuInstanceId}`;
+      const sourceX = groupX.get(sourceKey);
+      if (sourceX === undefined) return [];
+      return [{ receiverId: card.receiverId, sourceKey, sourceKind: 'psu', sourceX, sourceY: PSU_Y + 48, recX, laneIndex: 0, label: 'RCVR PWR' }];
+    }
+    if (board.powerDistroInstanceId) {
+      const distroPlan = distroPlanById.get(board.powerDistroInstanceId);
+      const sourceX = distroX.get(board.powerDistroInstanceId);
+      if (!distroPlan || sourceX === undefined) return [];
+      const assignment = distroPlan.outputAssignments.find((candidate) => candidate.receiverId === card.receiverId && candidate.kind === 'receiver');
+      return [{ receiverId: card.receiverId, sourceKey: board.powerDistroInstanceId, sourceKind: 'distro', output: assignment?.output, sourceX, sourceY: DISTRO_Y + 48, recX, laneIndex: 0, label: `${assignment ? `O${assignment.output} · ` : ''}RCVR PWR` }];
+    }
+    return [];
+  }).map((route, laneIndex) => ({ ...route, laneIndex: controllerPowerRoutes.length + laneIndex }));
 
   const tierLabel = (label: string, y: number) => (
     <text x="24" y={round(y)} fill={colors.faint} fontFamily="sans-serif" fontSize="9" fontWeight="700" letterSpacing="1.2">{label}</text>
@@ -1367,6 +1426,58 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         );
       })}
 
+      {/* Receiver board local DC inputs, sharing the right-side power channel */}
+      {receiverInputRoutes.map((route, inputIndex) => {
+        // Horizontal lane in the gap below the receiver / above the controller cards.
+        const laneY = REC_Y + REC_H + 16 + inputIndex * 16;
+        const channelBaseX = width - rightMargin + 48 + route.laneIndex * 30;
+        const negChannelX = channelBaseX;
+        const posChannelX = channelBaseX + 18;
+        const sourceRightX = route.sourceKind === 'psu'
+          ? route.sourceX + PSU_W / 2
+          : route.sourceX + (distroWidthById.get(route.sourceKey) ?? 296) / 2;
+        const posSourceY = route.sourceY - 9;
+        const negSourceY = route.sourceY + 9;
+        const posEndX = route.recX - 24;
+        const negEndX = route.recX + 24;
+        const recBottom = REC_Y + REC_H;
+        return (
+          <g key={`${route.receiverId}-power`} data-receiver-power={route.receiverId}>
+            <path d={pathFrom([[sourceRightX, posSourceY], [posChannelX, posSourceY], [posChannelX, laneY + 8], [posEndX, laneY + 8], [posEndX, recBottom]])} fill="none" stroke={colors.dcPositive} strokeWidth="2.6" strokeLinejoin="round" />
+            <path d={pathFrom([[sourceRightX, negSourceY], [negChannelX, negSourceY], [negChannelX, laneY], [negEndX, laneY], [negEndX, recBottom]])} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round" />
+            {terminalBadge(sourceRightX, posSourceY, '+', colors.dcPositive)}
+            {terminalBadge(sourceRightX, negSourceY, '-', colors.dcGround)}
+            {terminalBadge(posEndX, recBottom, '+', colors.dcPositive)}
+            {terminalBadge(negEndX, recBottom, '-', colors.dcGround)}
+            <text x={sourceRightX + 22} y={route.sourceY + 3} fill={colors.faint} fontFamily="monospace" fontSize="7.5" fontWeight="700">{route.output ? `O${route.output} RCVR` : 'RCVR'}</text>
+            {centeredPill((negChannelX + posEndX) / 2, laneY + 4, route.label, colors.dcPositive, 7.5, 74)}
+          </g>
+        );
+      })}
+
+      {/* Receiver physical power outputs feeding run primary power */}
+      {receiverPowerRuns.map((entry, index) => {
+        const board = controllers.flatMap((controller) => controller.receivers ?? []).find((candidate) => candidate.id === entry.run.powerReceiverId);
+        const card = receiverCards.find((candidate) => candidate.receiverId === entry.run.powerReceiverId);
+        if (!board || !card) return null;
+        const output = entry.run.receiverPowerOutput ?? 1;
+        const spec = receiverPowerSpec(card.receiverProductId);
+        if (!spec || output < 1 || output > spec.outputs) return null;
+        const pinX = powerPinXFor(card, output);
+        const laneY = RUN_BOTTOM + chainChannelH + 30 + (numDataLanes + index) * 28;
+        const posX = entry.x - 138;
+        const negX = entry.x - 174;
+        const inputEdgeX = entry.x - RUN_W / 2;
+        const terminalY = RUN_Y + 72;
+        return (
+          <g key={`${entry.run.id}-receiver-power`} data-receiver-power-output={`${board.id}:${output}`}>
+            <path d={pathFrom([[pinX + 5, REC_Y], [pinX + 5, laneY + 7], [posX, laneY + 7], [posX, fuseTop]])} fill="none" stroke={colors.dcPositive} strokeWidth="2.6" strokeLinejoin="round" />
+            <path d={pathFrom([[pinX - 5, REC_Y], [pinX - 5, laneY], [negX, laneY], [negX, terminalY]]) + ` L ${round(inputEdgeX)} ${round(terminalY)}`} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round" />
+            {centeredPill((pinX + posX) / 2, laneY + 3, `${card.label} P${output}`, colors.dcPositive, 7.5, 74)}
+          </g>
+        );
+      })}
+
       {/* Common DC ground bonding */}
       {(() => {
         const topology = plan.commonGround.topology;
@@ -1551,8 +1662,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           <g key={`${card.receiverId}-receiver`} data-receiver-card={card.receiverId}>
             {pins.size > 0 && (
               <g data-rj45-link={`${card.controllerId}:${card.senderPort}`}>
-                <path d={pathFrom([[senderPinX, CTRL_Y], [senderPinX, REC_Y + REC_H + RJ45_CHANNEL_H / 2], [cx, REC_Y + REC_H + RJ45_CHANNEL_H / 2], [cx, REC_Y + REC_H]])} fill="none" stroke="#4385dc" strokeWidth="2.4" strokeLinejoin="round" />
-                {centeredPill(cx, REC_Y + REC_H + RJ45_CHANNEL_H / 2 + 8, `RJ45 ${card.senderPort} · Cat`, '#4385dc', 7.5)}
+                <path d={pathFrom([[senderPinX, CTRL_Y], [senderPinX, CTRL_Y - 23], [cx, CTRL_Y - 23], [cx, REC_Y + REC_H]])} fill="none" stroke="#4385dc" strokeWidth="2.4" strokeLinejoin="round" />
+                {centeredPill(cx, CTRL_Y - 15, `RJ45 ${card.senderPort} · Cat`, '#4385dc', 7.5)}
               </g>
             )}
             <rect x={left} y={REC_Y} width={REC_W} height={REC_H} rx="9" fill={colors.panel} stroke="none" />
@@ -1570,9 +1681,29 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <text x={left + 12} y={REC_Y + 58} fill={colors.muted} fontFamily="monospace" fontSize="9">{pins.size > 0 ? `${pins.size} outputs` : card.disconnected ? 'no RJ45 link' : `${card.outputs} outputs`}{card.maxPixelsPerOutput ? ` · ≤${card.maxPixelsPerOutput}px` : ''}</text>
             {[...pins.entries()].map(([output, pinX]) => (
               <g key={`${card.receiverId}-pin-${output}`}>
-                {terminalBadge(pinX, REC_Y, `O${output}`, '#4385dc', 20, 13)}
+                {terminalBadge(pinX, REC_Y, `D${output}`, '#4385dc', 20, 13)}
               </g>
             ))}
+            {(() => {
+              const spec = receiverPowerSpec(card.receiverProductId);
+              if (!spec) return null;
+              const board = controllers.flatMap((controller) => controller.receivers ?? []).find((candidate) => candidate.id === card.receiverId);
+              const inputLabel = board?.powerPsuInstanceId
+                ? `PWR IN: ${truncate(project.psus.find((psu) => psu.id === board.powerPsuInstanceId)?.label ?? 'PSU', 14)}`
+                : board?.powerDistroInstanceId
+                  ? `PWR IN: ${truncate(project.distros.find((distro) => distro.id === board.powerDistroInstanceId)?.label ?? 'distro', 14)}`
+                  : 'PWR IN: none';
+              return (
+                <g>
+                  <text x={left + 12} y={REC_Y + 74} fill={board?.powerPsuInstanceId || board?.powerDistroInstanceId ? colors.muted : '#b45309'} fontFamily="monospace" fontSize="8.5">{inputLabel} · ≤{spec.maxAmpsPerOutput}A/out</text>
+                  {Array.from({ length: spec.outputs }, (_, index) => index + 1).map((output) => (
+                    <g key={`${card.receiverId}-ppin-${output}`}>
+                      {terminalBadge(powerPinXFor(card, output), REC_Y, `P${output}`, colors.dcPositive, 20, 13)}
+                    </g>
+                  ))}
+                </g>
+              );
+            })()}
           </g>
         );
       })}

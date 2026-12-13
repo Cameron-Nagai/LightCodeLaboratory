@@ -231,6 +231,41 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         {plan.powerPlan.psuGroups.length > 0 && project.runs.some((run) => run.distroInstanceId || run.psuInstanceId) && <p className="mt-3 text-xs text-slate-500">Runs assigned to a power supply or distribution board are excluded from these automatic groups.</p>}
       </section>
 
+      {plan.powerPlan.receiverPlans.length > 0 && (
+        <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" data-testid="receiver-power-plans">
+          <h2 className="font-semibold">Receiver Board Power</h2>
+          <p className="mt-1 text-xs text-slate-500">Connector load is the full run current — suggested power injection does not reduce it unless an external supply is explicitly modeled. Board logic draw is not estimated; verify extra headroom.</p>
+          <div className="mt-3 grid gap-3 lg:grid-cols-2">
+            {plan.powerPlan.receiverPlans.map((receiverPlan) => (
+              <article key={receiverPlan.receiver.id} className={`rounded-lg border p-3 ${receiverPlan.overloaded || receiverPlan.outputOverloaded ? 'border-red-300 dark:border-red-800' : 'border-slate-200 dark:border-slate-800'}`}>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold">{receiverPlan.receiver.label}</h3>
+                    <p className="text-xs text-slate-500">{receiverPlan.controllerLabel} · {receiverPlan.spec.voltages.join(' / ')} V · max {receiverPlan.spec.maxAmpsPerOutput} A/output · {receiverPlan.spec.maxAmps} A total</p>
+                  </div>
+                  <div className="text-right text-xs tabular-nums">
+                    <div>{receiverPlan.totalWatts.toFixed(1)} W · {receiverPlan.totalAmps.toFixed(2)} A<span className="text-slate-400"> + board logic</span></div>
+                    <div className={receiverPlan.powered ? 'text-slate-500' : 'font-semibold text-amber-600 dark:text-amber-300'}>{receiverPlan.powered ? 'Local DC input configured' : 'No local DC input'}</div>
+                  </div>
+                </div>
+                {receiverPlan.mixedVoltage && <p className="mt-1 text-xs font-semibold text-red-500">Mixed run voltages on one board — receivers do not convert voltage.</p>}
+                <div className="mt-2 space-y-1">
+                  {receiverPlan.outputs.map((output) => (
+                    <div key={output.output} className="flex flex-wrap items-baseline justify-between gap-1 text-xs tabular-nums">
+                      <span className="font-medium">P{output.output}</span>
+                      <span className={output.amps > receiverPlan.spec.maxAmpsPerOutput ? 'font-semibold text-red-500' : 'text-slate-500'}>
+                        {output.amps.toFixed(2)} / {receiverPlan.spec.maxAmpsPerOutput} A · {output.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ')}
+                      </span>
+                    </div>
+                  ))}
+                  {receiverPlan.runIds.length === 0 && <p className="text-xs text-slate-400">No runs powered from this board.</p>}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <button type="button" className="flex w-full items-center justify-between px-4 py-3 text-left font-semibold" onClick={() => setAssumptionsOpen((open) => !open)} aria-expanded={assumptionsOpen}>
           <span>Calculation Assumptions</span>
@@ -385,11 +420,12 @@ function DistroCard({ project, distroPlan, libraries }: { project: Project; dist
               {distroPlan.outputAssignments.map((output) => {
                 const run = project.runs.find((candidate) => candidate.id === output.runId);
                 const controller = project.controllers.find((candidate) => candidate.id === output.controllerId);
+                const receiverBoard = output.receiverId ? project.controllers.flatMap((candidate) => candidate.receivers ?? []).find((board) => board.id === output.receiverId) : undefined;
                 const overloaded = output.amps > product.outputMaxAmps;
                 return (
                   <tr key={output.output}>
                     <td className="py-1 pr-2 font-medium">Out {output.output}</td>
-                    <td className="py-1 pr-2">{output.kind === 'controller' ? `Controller "${controller?.label ?? output.controllerId}" — controller power` : `${run?.name ?? output.runId} — ${output.kind}${output.pixelPosition !== undefined ? ` @ px ${output.pixelPosition}` : ''}`}</td>
+                    <td className="py-1 pr-2">{output.kind === 'controller' ? `Controller "${controller?.label ?? output.controllerId}" — controller power` : output.kind === 'receiver' ? `Receiver "${receiverBoard?.label ?? output.receiverId}" — board + pixel power` : `${run?.name ?? output.runId} — ${output.kind}${output.pixelPosition !== undefined ? ` @ px ${output.pixelPosition}` : ''}`}</td>
                     <td className={`py-1 text-right ${overloaded ? 'font-semibold text-red-500' : ''}`}>{output.amps.toFixed(1)} A</td>
                   </tr>
                 );

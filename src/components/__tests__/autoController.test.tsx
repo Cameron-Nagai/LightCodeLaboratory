@@ -1,0 +1,221 @@
+import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createSeedLibraries } from '../../data/seedLibraries';
+import { calculateProjectPlan } from '../../engine';
+import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
+import { createAppStore } from '../../store/useAppStore';
+import { calculationAssumptionsSchema, runSchema } from '../../types/schemas';
+import type { Libraries, Project, Run } from '../../types/models';
+import type { StorageRepository, UiPrefs } from '../../data/repository';
+import { AutoControllerPreferences, RunControllerPreference } from '../controllers/AutoControllerPreferences';
+
+const libraries = createSeedLibraries();
+const DIG_QUAD = 'ctrl-quinled-dig-quad';
+const PIXLITE4 = 'ctrl-advatek-pixlite-4-rugged';
+
+class MemoryRepository implements StorageRepository {
+  projects: Project[];
+  libraries: Libraries = createSeedLibraries();
+  prefs: UiPrefs = { theme: 'dark', unitSystem: 'imperial' };
+  constructor(project?: Project) { this.projects = project ? [project] : []; }
+  loadProjects(): Project[] { return structuredClone(this.projects); }
+  saveProjects(projects: Project[]): void { this.projects = structuredClone(projects); }
+  loadLibraries(): Libraries { return structuredClone(this.libraries); }
+  saveLibraries(libraries: Libraries): void { this.libraries = structuredClone(libraries); }
+  loadUiPrefs(): UiPrefs { return { ...this.prefs }; }
+  saveUiPrefs(prefs: UiPrefs): void { this.prefs = { ...prefs }; }
+}
+
+function fixtureProject(assumptions: Partial<Project['assumptions']> = {}, runOverrides: Partial<Run>[] = [{}]): Project {
+  const led = libraries.leds.find((candidate) => candidate.voltage === 12)!;
+  return {
+    id: 'project-1',
+    schemaVersion: 1,
+    name: 'Test',
+    client: '',
+    siteNotes: '',
+    mainsVoltage: 120,
+    breakerRatingAmps: 15,
+    currency: 'USD',
+    markupPercent: 0,
+    laborHours: 0,
+    laborRate: 0,
+    taxPercent: 0,
+    assumptions: { ...DEFAULT_ASSUMPTIONS, ...assumptions },
+    controllers: [{ id: 'ctrl-1', controllerLibraryId: DIG_QUAD, label: 'Quad', protocol: 'Art-Net', ipAddress: '', startUniverse: 0 }],
+    psus: [],
+    distros: [],
+    runs: runOverrides.map((overrides, index) => ({
+      id: `run-${index + 1}`,
+      projectId: 'project-1',
+      name: `Run ${index + 1}`,
+      ledProductId: led.id,
+      inputMode: 'pixels',
+      lengthMeters: 5,
+      pixelCount: 100,
+      brightnessCapPercent: 100,
+      wattageMode: 'product_default',
+      feedPosition: 'start',
+      feedWireLengthMeters: 1,
+      ...overrides,
+    })),
+    bomOverrides: {},
+    customBomLines: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+function renderPanel(project: Project) {
+  const store = createAppStore(new MemoryRepository(project));
+  const current = store.getState().projects[0];
+  return renderToStaticMarkup(createElement(AutoControllerPreferences, {
+    project: current,
+    libraries,
+    plan: calculateProjectPlan(current, libraries),
+  }));
+}
+
+describe('AutoControllerPreferences panel', () => {
+  it('renders on/off and the three scope buttons pressed-state for legacy defaults', () => {
+    const html = renderPanel(fixtureProject());
+    expect(html).toContain('Automatic controller assignment');
+    expect(html).toContain('aria-pressed="true"'); // On + Automatic pressed
+    expect(html).toContain('Automatic</button>');
+    expect(html).toContain('Project-wide');
+    expect(html).toContain('Per LED run');
+    expect(html).toContain('first compatible controller');
+  });
+
+  it('off state replaces scope controls with manual guidance', () => {
+    const html = renderPanel(fixtureProject({ autoControllerEnabled: false }));
+    expect(html).toContain('Automatic controller assignment is off. Choose a controller and port for each run manually.');
+    expect(html).toContain('Your automatic settings are saved.');
+    expect(html).not.toContain('Preferred controller');
+  });
+
+  it('project-wide scope renders the preferred controller dropdown grouped by brand', () => {
+    const html = renderPanel(fixtureProject({ autoControllerScope: 'global', preferredControllerId: PIXLITE4 }));
+    expect(html).toContain('Preferred controller');
+    expect(html).toContain('Any compatible controller');
+    expect(html).toContain('optgroup'); // brand grouping via ControllerOptions
+    expect(html).toContain('no silent fallback');
+  });
+
+  it('missing preferred instances offer an add button without auto-creating hardware', () => {
+    const html = renderPanel(fixtureProject({ autoControllerScope: 'global', preferredControllerId: PIXLITE4 }));
+    expect(html).toContain('+ Add Advatek PixLite 4 Rugged');
+    expect(html).toContain('runs preferring it stay unassigned');
+  });
+
+  it('per-run scope lists eligible roots and hides manually wired runs', () => {
+    const html = renderPanel(fixtureProject({ autoControllerScope: 'perRun' }, [{}, { controllerInstanceId: 'ctrl-1', controllerPort: 1 }]));
+    expect(html).toContain('Preferred controller for Run 1');
+    expect(html).not.toContain('Preferred controller for Run 2'); // manually wired — not listed
+    expect(html).toContain('model preference, not a wiring assignment');
+  });
+
+  it('per-run preference on manually wired runs does not generate an add button', () => {
+    // The only run preferring PixLite 4 is manually wired (not eligible) — no missing-instance prompt.
+    const html = renderPanel(fixtureProject({ autoControllerScope: 'perRun' }, [
+      { controllerInstanceId: 'ctrl-1', controllerPort: 1, preferredControllerId: PIXLITE4 },
+      {},
+    ]));
+    expect(html).not.toContain('+ Add Advatek PixLite 4 Rugged');
+  });
+
+  it('per-run list resolves the assigned instance and port', () => {
+    const html = renderPanel(fixtureProject({ autoControllerScope: 'perRun' }, [{ preferredControllerId: DIG_QUAD }]));
+    expect(html).toContain('Quad P1');
+  });
+});
+
+describe('RunControllerPreference in run editors', () => {
+  const baseProject = fixtureProject();
+  const run = baseProject.runs[0];
+
+  it('per-run scope renders an editable select for eligible roots', () => {
+    const p = fixtureProject({ autoControllerScope: 'perRun' });
+    const html = renderToStaticMarkup(createElement(RunControllerPreference, {
+      project: p, libraries, run: p.runs[0], onChange: () => {},
+    }));
+    expect(html).toContain('<select');
+    expect(html).toContain('Any compatible controller');
+  });
+
+  it('project-wide scope shows inherited model read-only', () => {
+    const p = fixtureProject({ autoControllerScope: 'global', preferredControllerId: PIXLITE4 });
+    const html = renderToStaticMarkup(createElement(RunControllerPreference, {
+      project: p, libraries, run: p.runs[0],
+    }));
+    expect(html).not.toContain('<select');
+    expect(html).toContain('Project-wide scope');
+    expect(html).toContain('Advatek PixLite 4 Rugged');
+  });
+
+  it('off state shows manual guidance and preserves saved preference note', () => {
+    const p = fixtureProject({ autoControllerEnabled: false }, [{ preferredControllerId: DIG_QUAD }]);
+    const html = renderToStaticMarkup(createElement(RunControllerPreference, {
+      project: p, libraries, run: p.runs[0],
+    }));
+    expect(html).toContain('Automatic controller assignment is off');
+    expect(html).toContain('your saved preference is kept');
+  });
+
+  it('manual instance with no port renders as manual, not automatic', () => {
+    const html = renderToStaticMarkup(createElement(RunControllerPreference, {
+      project: baseProject, libraries, run: { ...run, controllerInstanceId: 'ctrl-1' },
+    }));
+    expect(html).toContain('Manually assigned to a controller (no port chosen)');
+  });
+
+  it('chained and disconnected runs explain themselves', () => {
+    const chained = renderToStaticMarkup(createElement(RunControllerPreference, {
+      project: baseProject, libraries, run: { ...run, dataFromRunId: 'other' }, chained: true,
+    }));
+    expect(chained).toContain('Chained runs follow their root');
+    const disconnected = renderToStaticMarkup(createElement(RunControllerPreference, {
+      project: baseProject, libraries, run: { ...run, dataDisconnected: true },
+    }));
+    expect(disconnected).toContain('Data disconnected');
+  });
+
+  it('missing preferred model in project-wide scope never claims automatic best-fit', () => {
+    expect(run.id).toBe('run-1'); // fixture sanity
+    const p = fixtureProject({ autoControllerScope: 'global', preferredControllerId: 'ctrl-does-not-exist' });
+    const html = renderToStaticMarkup(createElement(RunControllerPreference, {
+      project: p, libraries, run: p.runs[0],
+    }));
+    expect(html).toContain('missing controller model');
+    expect(html).not.toContain('automatic best-fit');
+    expect(html).not.toContain('any compatible controller');
+  });
+});
+
+describe('schema round-trip', () => {
+  it('persists autoController fields on assumptions and runs', () => {
+    const assumptions = calculationAssumptionsSchema.parse({
+      ...DEFAULT_ASSUMPTIONS,
+      autoControllerEnabled: false,
+      autoControllerScope: 'perRun',
+      preferredControllerId: DIG_QUAD,
+    });
+    expect(assumptions.autoControllerEnabled).toBe(false);
+    expect(assumptions.autoControllerScope).toBe('perRun');
+    expect(assumptions.preferredControllerId).toBe(DIG_QUAD);
+    const parsed = runSchema.parse({
+      id: 'r', projectId: 'p', name: 'R', ledProductId: 'l', inputMode: 'pixels', lengthMeters: 1,
+      pixelCount: 10, brightnessCapPercent: 100, wattageMode: 'product_default', feedPosition: 'start',
+      feedWireLengthMeters: 1, preferredControllerId: PIXLITE4,
+    });
+    expect(parsed.preferredControllerId).toBe(PIXLITE4);
+  });
+
+  it('legacy projects without the fields parse with automatic assignment on', () => {
+    const legacy = calculationAssumptionsSchema.parse({ ...DEFAULT_ASSUMPTIONS });
+    expect(legacy.autoControllerEnabled).toBeUndefined();
+    expect(legacy.autoControllerScope).toBeUndefined();
+    expect(legacy.preferredControllerId).toBeUndefined();
+  });
+});

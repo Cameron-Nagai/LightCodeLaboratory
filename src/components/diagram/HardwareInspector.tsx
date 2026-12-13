@@ -7,6 +7,7 @@ import { RunInlineEditor } from '../runs/RunInlineEditor';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ControllerOptions } from '../controllers/ControllerOptions';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
+import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
 import { bondTargetKinds } from './dcReturns';
 import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
@@ -142,6 +143,10 @@ export function HardwareInspector(props: Props) {
           <ControllerOptions controllers={libraries.controllers} />
         </select></Field>
         <Field name="Power source"><ControllerPowerSourceSelect project={project} controller={ctrl} libraries={libraries} /></Field>
+        <details className="rounded border border-slate-200 px-2 py-1.5 dark:border-slate-800">
+          <summary className="cursor-pointer text-xs font-medium text-slate-500 dark:text-slate-400">Automatic assignment preferences</summary>
+          <div className="mt-2"><AutoControllerPreferences project={project} libraries={libraries} plan={plan} /></div>
+        </details>
         <Field name="Protocol"><select value={ctrl.protocol} onChange={e => updateCtrl({ protocol: e.target.value as ProjectController['protocol'] })}>
           {libraries.controllers.find(c => c.id === ctrl.controllerLibraryId)?.protocolsSupported.map(p => <option key={p}>{p}</option>)}
         </select></Field>

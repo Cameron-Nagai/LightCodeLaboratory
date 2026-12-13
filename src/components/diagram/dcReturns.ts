@@ -4,7 +4,7 @@ import type { Kind } from './editorGraph';
 export const returnKey = (target: string, pixel?: number) => JSON.stringify([target, pixel ?? null]);
 
 /** Node kinds that may serve as a negative return source. Mains carries AC only and is excluded. */
-export const returnSourceKinds: Kind[] = ['psu', 'group', 'dedicated', 'distro', 'run'];
+export const returnSourceKinds: Kind[] = ['psu', 'group', 'dedicated', 'distro', 'run', 'receiver'];
 
-/** Node kinds exposing a GND terminal that controller signal grounds may bond to. Mains (AC) and receivers are excluded. */
-export const bondTargetKinds: Kind[] = ['psu', 'group', 'dedicated', 'distro', 'run', 'controller'];
+/** Node kinds exposing a GND terminal that controller signal grounds may bond to. Mains (AC) is excluded. */
+export const bondTargetKinds: Kind[] = ['psu', 'group', 'dedicated', 'distro', 'run', 'controller', 'receiver'];

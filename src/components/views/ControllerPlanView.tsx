@@ -9,6 +9,7 @@ import type { ArtNetIndexing, Libraries, Project, ProtocolType } from '../../typ
 import { useAppStore } from '../../store/useAppStore';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ControllerOptions } from '../controllers/ControllerOptions';
+import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
 
 const inputClass = 'rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -44,6 +45,10 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
           </select>
         </label>
         <button type="button" className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500" onClick={addController}><Plus size={15} />Add Controller</button>
+      </section>
+
+      <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <AutoControllerPreferences project={project} libraries={libraries} plan={plan} />
       </section>
 
       {plan.controllerPlan.receiverPlans.length > 0 && (
@@ -104,7 +109,10 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                 const load = plan.runLoads.find((candidate) => candidate.runId === run.id);
                 const patch = plan.dataPlan.patchTable.find((candidate) => candidate.runId === run.id);
                 const selectedController = project.controllers.find((candidate) => candidate.id === run.controllerInstanceId);
-                const mode = run.controllerInstanceId && run.controllerPort ? 'Manual' : run.controllerInstanceId ? 'Controller Auto-port' : 'Auto';
+                const chainChild = Boolean(run.dataFromRunId);
+                const mode = chainChild ? 'Chained' : run.controllerInstanceId && run.controllerPort ? 'Manual' : run.controllerInstanceId ? 'Manual instance — auto port' : 'Auto';
+                const assignmentIssue = plan.dataPlan.assignments.find((candidate) => candidate.runId === run.id && !candidate.assigned);
+                const autoOff = project.assumptions.autoControllerEnabled === false;
                 return (
                   <tr key={run.id}>
                     <td className="py-2 pr-3">
@@ -112,18 +120,19 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                       <div className="text-xs text-slate-500 tabular-nums">{led?.voltage ?? '?'}V · {load?.pixels ?? 0}px · {led?.type.replace('_', ' ') ?? 'missing LED'}</div>
                     </td>
                     <td className="py-2 pr-3">
-                      <select aria-label={`Controller for ${run.name}`} className={`${inputClass} w-52`} value={run.dataDisconnected ? 'off' : run.controllerInstanceId ?? 'auto'} onChange={(event) => {
+                      <select aria-label={`Controller for ${run.name}`} className={`${inputClass} w-52`} disabled={chainChild} value={chainChild ? 'chain' : run.dataDisconnected ? 'off' : run.controllerInstanceId ?? 'auto'} onChange={(event) => {
                         const controllerId = event.target.value;
                         updateRun(project.id, run.id, controllerId === 'auto' ? { controllerInstanceId: undefined, controllerPort: undefined } : { controllerInstanceId: controllerId, controllerPort: undefined });
                       }}>
                         {run.dataDisconnected && <option disabled value="off">Disconnected</option>}
-                        <option value="auto">Auto-assign</option>
+                        {chainChild && <option disabled value="chain">Follows chain root</option>}
+                        <option value="auto">{autoOff ? 'Unassigned (manual only)' : 'Auto-assign'}</option>
                         {project.controllers.map((controller) => <option key={controller.id} value={controller.id}>{controller.label}</option>)}
                       </select>
                     </td>
                     <td className="py-2 pr-3">
-                      <select aria-label={`Port for ${run.name}`} className={`${inputClass} w-32`} disabled={!run.controllerInstanceId} value={run.controllerPort?.toString() ?? 'auto'} onChange={(event) => updateRun(project.id, run.id, { controllerPort: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
-                        <option value="auto">Auto</option>
+                      <select aria-label={`Port for ${run.name}`} className={`${inputClass} w-32`} disabled={!run.controllerInstanceId || chainChild} value={run.controllerPort?.toString() ?? 'auto'} onChange={(event) => updateRun(project.id, run.id, { controllerPort: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
+                        <option value="auto">{autoOff ? 'Choose port' : 'Auto'}</option>
                         {(selectedController ? controllerOutputs(selectedController, libraries) : []).map((output) => <option key={output.port} value={output.port}>{output.receiver ? `Port ${output.port} · ${output.label}` : `Port ${output.port}`}</option>)}
                       </select>
                     </td>
@@ -131,7 +140,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                       {patch ? (
                         <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">{mode}: {patch.controllerLabel} P{patch.port}</span>
                       ) : (
-                        <span className="inline-flex rounded-full bg-red-100 px-2.5 py-1 text-xs font-medium text-red-700 dark:bg-red-950 dark:text-red-300">Unassigned — add a controller</span>
+                        <span className="inline-flex rounded-full bg-red-100 px-2.5 py-1 text-xs font-medium text-red-700 dark:bg-red-950 dark:text-red-300" title={assignmentIssue?.reason}>Unassigned{assignmentIssue?.reason ? ` — ${assignmentIssue.reason}` : ' — add a controller'}</span>
                       )}
                     </td>
                   </tr>

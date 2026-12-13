@@ -105,7 +105,7 @@ function Socket({ type, side, id, left, fixed, index, unused, label }: {
 function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
-  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.inputCount, data.isSender, data.signalGroundEnabled]);
+  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.inputCount, data.isSender, data.signalGroundEnabled, data.receiverPowerCount]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
@@ -122,16 +122,42 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     <h3 title={label} className="mt-1.5 truncate text-base font-semibold tracking-tight">{label || 'Untitled'}</h3>
     {caption && <p title={caption} className="text-xs text-slate-500 dark:text-slate-400">{caption}</p>}
     {stats && <div className="mt-2.5 border-t border-slate-200 pt-2 font-mono text-[11px] font-medium dark:border-slate-700">{stats}</div>}
-    {Array.from({ length: kind === 'run' ? 0 : outputs }, (_, i) => {
+    {Array.from({ length: kind === 'run' || kind === 'receiver' ? 0 : outputs }, (_, i) => {
       const used = data.usedOutputs?.includes(i + 1);
       return <Socket key={i} id={`${role}:${i + 1}`} type="source" side={horizontal ? Position.Right : Position.Bottom}
         index={horizontal || !data.showPorts ? undefined : i + 1} unused={!used}
         left={horizontal ? undefined : `${(i + 0.5) * 92 / outputs + 4}%`}
         fixed={kind === 'dedicated' || (kind !== 'group' && role !== 'data' && used)} />;
     })}
+    {kind === 'receiver' && (() => {
+      // Receiver boards expose two independent output rows along the bottom edge:
+      // data outputs D1…Dn followed by physical power outputs P1…Pn.
+      const powerCount = data.receiverPowerCount ?? 0;
+      const total = outputs + powerCount || 1;
+      const slots = (index: number) => `${(index + 0.5) * 92 / total + 4}%`;
+      return <>
+        {Array.from({ length: outputs }, (_, i) => {
+          const used = data.usedOutputs?.includes(i + 1);
+          return <Socket key={`d${i}`} id={`data:${i + 1}`} type="source" side={Position.Bottom}
+            label={`D${i + 1}`} unused={!used} left={slots(i)} />;
+        })}
+        {Array.from({ length: powerCount }, (_, i) => {
+          const used = data.usedPowerOutputs?.includes(i + 1);
+          return <Socket key={`p${i}`} id={`power:${i + 1}`} type="source" side={Position.Bottom}
+            label={`P${i + 1}`} unused={!used} left={slots(outputs + i)} />;
+        })}
+      </>;
+    })()}
     {supply && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} type="target" />}
     {(kind === 'distro' || kind === 'controller') && <Socket id="power" side={Position.Top} type="target" />}
-    {kind === 'receiver' && <Socket id="rj45" side={Position.Top} type="target" label="RJ45 IN" />}
+    {kind === 'receiver' && <>
+      {(data.receiverPowerCount ?? 0) > 0 && <Socket id="power" side={Position.Top} type="target" label="PWR IN" left="30%" />}
+      <Socket id="rj45" side={Position.Top} type="target" label="RJ45 IN" left={(data.receiverPowerCount ?? 0) > 0 ? '70%' : '50%'} />
+      {(data.receiverPowerCount ?? 0) > 0 && <>
+        <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−" />
+        <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" />
+      </>}
+    </>}
     {(kind === 'psu' || kind === 'dedicated' || kind === 'group' || kind === 'distro' || kind === 'run' || kind === 'controller') && <>
       {(kind !== 'controller' || data.signalGroundEnabled) && <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−" />}
       <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" />

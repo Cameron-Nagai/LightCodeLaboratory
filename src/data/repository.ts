@@ -23,7 +23,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 8;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 9;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -65,6 +65,20 @@ function mergeMissingSeedItems<T extends { id: string }>(current: T[], seeds: T[
   const ids = new Set(current.map((item) => item.id));
   const missing = seeds.filter((seed) => !ids.has(seed.id)).map((seed) => ({ ...seed }));
   return missing.length > 0 ? [...current, ...missing] : current;
+}
+
+/**
+ * Targeted capability refresh: backfill the standard Mk2 Long Range receiver product when an
+ * Mk2 transmitter exists but the receiver product is missing (e.g. libraries saved before the
+ * receiver was seeded, or cloud snapshots). Never adds the isolated variant, never duplicates,
+ * and returns the identical object when there is nothing to do.
+ */
+export function withMk2Receiver(libraries: Libraries): Libraries {
+  const mk2SenderPresent = libraries.controllers.some((controller) => controller.id === 'ctrl-sheet-advatek-pixlite-16-long-range-mk2');
+  if (!mk2SenderPresent) return libraries;
+  const mk2Receiver = SEED_RECEIVERS.find((seed) => seed.id === 'rcvr-advatek-pixlite-mk2-long-range-receiver');
+  if (!mk2Receiver || (libraries.receivers ?? []).some((receiver) => receiver.id === mk2Receiver.id)) return libraries;
+  return { ...libraries, receivers: [...(libraries.receivers ?? []), { ...mk2Receiver }] };
 }
 
 function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries {
@@ -169,6 +183,33 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
       receivers: migrated.receivers.map((receiver) => patchOutdatedNotes(receiver, SEED_RECEIVERS)),
     };
   }
+  if (fromVersion < 9) {
+    // PixLite receiver power ruling: the T8-S Mk3 expanded mode also supports the R2F-S
+    // (4 data-only outputs across its two power connectors). Append it to expanded lists
+    // that predate the ruling without touching user edits to anything else, refresh only
+    // known outdated default notes, and backfill the standard Mk2 Long Range receiver
+    // when the Mk2 transmitter is present but its receiver is missing — no duplicates,
+    // and receivers the user deliberately deleted stay deleted unless the sender exists.
+    const t8 = SEED_CONTROLLERS.find((seed) => seed.id === 'ctrl-advatek-pixlite-t8-s-mk3');
+    const r2f = 'rcvr-advatek-pixlite-r2f-s';
+    migrated = {
+      ...migrated,
+      controllers: migrated.controllers.map((controller) => {
+        if (controller.id !== 'ctrl-advatek-pixlite-t8-s-mk3' || !controller.longRange || !t8?.longRange) return controller;
+        // Missing/empty expanded lists fall back to the seed list so the R4D-S default is never lost.
+        const saved = controller.longRange.expandedReceiverProductIds;
+        const expandedList = saved?.length ? saved : [...(t8.longRange.expandedReceiverProductIds ?? [])];
+        const next = expandedList.includes(r2f) ? expandedList : [...expandedList, r2f];
+        return patchOutdatedNotes({ ...controller, longRange: { ...controller.longRange, expandedReceiverProductIds: next } }, [t8]);
+      }),
+      receivers: (() => {
+        const current = migrated.receivers ?? [];
+        const merged = mergeMissingSeedItems(current, SEED_RECEIVERS.filter((seed) => ['rcvr-advatek-pixlite-r1f-s', 'rcvr-advatek-pixlite-r2f-s', 'rcvr-advatek-pixlite-r4d-s'].includes(seed.id)));
+        return merged.map((receiver) => patchOutdatedNotes(receiver, SEED_RECEIVERS));
+      })(),
+    };
+    migrated = withMk2Receiver(migrated);
+  }
   return migrated;
 }
 
@@ -200,6 +241,11 @@ const OUTDATED_V6_NOTES = new Set([
   '96 universes; long-range transmitter: 8 RJ45 outputs feed receivers up to 300m away; receivers required and powered locally. Normal mode (16 x 1020 px): R2F-S (2 data+clock outputs per RJ45) or R1F-S in its limited pinout (2 data-only outputs, no clock). Expanded mode (32 x 510 px): R4D-S only (4 data-only outputs per RJ45); verify against datasheet',
   '96 universes; long-range transmitter: 16 RJ45 outputs feed receivers up to 300m away; receivers required and powered locally. Normal mode: R1F-S only, 1 data+clock output per RJ45 (16 x 1020 px). Expanded mode (32 x 510 px, data-only outputs): R1F-S (1 output per RJ45) or R2F-S (2 outputs per RJ45); verify against datasheet',
   'Slimline single-output receiver; 5-48V input. On T16X-S Mk3: 1 output in both modes. On T8-S Mk3 normal mode: limited pinout — 2 data-only outputs (no clock) using the expanded pinout with sender Expanded Mode OFF; verify against datasheet',
+  // v8-era defaults, outdated when the receiver power ruling documented connectors and the T8 expanded R2F-S pairing
+  '96 universes; long-range transmitter: 8 RJ45 outputs, 4 differential pairs each (all 8 pins), feed receivers up to 300m away; receivers required and powered locally. Normal mode (16 x 1020 px): R2F-S (2 data+clock outputs per RJ45) or R1F-S in its limited pinout (2 data-only outputs, no clock). Expanded mode (32 x 510 px): R4D-S only (4 data-only outputs per RJ45); verify against datasheet',
+  'Slimline receiver; 5-48V input. On T16X-S Mk3: 1 output in normal mode; 2 data-only outputs in expanded mode sharing the single 10A output connector. On T8-S Mk3 normal mode: limited pinout — 2 data-only outputs (no clock) using the expanded pinout with sender Expanded Mode OFF; verify against datasheet',
+  'Two-output receiver; pairs with T8-S Mk3 in normal mode (2 data+clock outputs) and T16X-S Mk3 in expanded mode (2 data-only outputs, 510 px each); verify against datasheet',
+  'Four-output data-only differential receiver, 510 RGB pixels per output; compatible with T8-S Mk3 expanded mode only (requires full-width transmitter output); verify against datasheet',
 ]);
 
 /** Refreshes notes on seed-matching products only when absent or still at a known outdated seed default. */
@@ -224,7 +270,7 @@ export function memoryRepository(snapshot?: { projects?: Project[]; libraries?: 
   return {
     loadProjects: () => snapshot?.projects ?? [],
     saveProjects: () => undefined,
-    loadLibraries: () => snapshot?.libraries ?? createSeedLibraries(),
+    loadLibraries: () => withMk2Receiver(snapshot?.libraries ?? createSeedLibraries()),
     saveLibraries: () => undefined,
     loadUiPrefs: () => snapshot?.prefs ?? { theme: 'dark', unitSystem: 'imperial' },
     saveUiPrefs: () => undefined,

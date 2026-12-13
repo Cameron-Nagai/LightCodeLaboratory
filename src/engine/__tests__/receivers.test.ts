@@ -47,10 +47,21 @@ describe('controllerOutputs', () => {
     expect(libraries.controllers.find((candidate) => candidate.id === T16X)?.longRange?.differentialPairsPerPort).toBe(2);
   });
 
-  it('T8 expanded mode is compatible only with R4D-S', () => {
+  it('T8 expanded mode supports R4D-S first and R2F-S', () => {
     const ctrl = sender(T8, { expandedMode: true });
     const product = libraries.controllers.find((candidate) => candidate.id === T8)!;
-    expect(compatibleReceivers(product, ctrl, libraries).map((receiver) => receiver.id)).toEqual([R4D]);
+    expect(compatibleReceivers(product, ctrl, libraries).map((receiver) => receiver.id)).toEqual([R4D, R2F]);
+  });
+
+  it('runtime fallback never offers R1F first for T8 expanded when the saved list is missing', () => {
+    const product = libraries.controllers.find((candidate) => candidate.id === T8)!;
+    // simulate a stale/legacy library with no expanded list at all
+    const stale = { ...product, longRange: { ...product.longRange!, expandedReceiverProductIds: undefined } };
+    const ctrl = sender(T8, { expandedMode: true });
+    const ids = compatibleReceivers(stale, ctrl, libraries).map((receiver) => receiver.id);
+    expect(ids[0]).toBe(R4D);
+    expect(ids).toEqual([R4D, R2F]);
+    expect(ids).not.toContain(R1F);
   });
 
   it('maps T8 receiver outputs to global ports by RJ45 position (width 2 normal)', () => {

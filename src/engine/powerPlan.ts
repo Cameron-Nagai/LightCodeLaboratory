@@ -4,6 +4,7 @@ import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
 import { structuralUpstreamId, validDownstreamRun, validUpstreamId } from './runChains';
 import { autoPsuScope, parsePreferredGroupKey, preferredGroupKey, selectedPsuSeries } from './autoPsu';
+import type { ReceiverPowerPlan } from './receiverPower';
 
 export interface VoltageDropResult {
   feedDropVolts: number;
@@ -71,8 +72,9 @@ export interface DistroOutputAssignment {
   output: number;
   runId?: string;
   controllerId?: string;
+  receiverId?: string;
   feedIndex: number;
-  kind: 'primary' | 'injection' | 'controller';
+  kind: 'primary' | 'injection' | 'controller' | 'receiver';
   amps: number;
   pixelPosition?: number;
 }
@@ -107,6 +109,7 @@ export interface PsuInstancePlan {
   /** Runs wired directly to this supply (distro-fed runs are never counted here). */
   directRunIds: string[];
   fedDistroIds: string[];
+  fedReceiverIds?: string[];
   poweredControllerIds: string[];
   directWatts: number;
   distroWatts: number;
@@ -417,7 +420,7 @@ export function applyPowerChainSizing(
  * feed and each injection feed is allocated one fused output in project run order;
  * run current is distributed evenly across its feeds as a planning estimate.
  */
-export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Project, libraries: Libraries): DistroPlan[] {
+export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Project, libraries: Libraries, receiverPlans: ReceiverPowerPlan[] = []): DistroPlan[] {
   const powerByRun = new Map(runPowerPlans.map((plan) => [plan.runId, plan]));
   const distroProducts = new Map(libraries.distros.map((product) => [product.id, product]));
   const powerSupplies = new Map(libraries.powerSupplies.map((product) => [product.id, product]));
@@ -433,11 +436,18 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
       const plan = powerByRun.get(run.id);
       return plan ? [plan] : [];
     });
+    // Receiver boards fed from this distro draw their full run load through one fused output each.
+    const fedReceiverPlans = receiverPlans.filter((plan) => plan.receiver.powerDistroInstanceId === distro.id);
     const voltages = new Set(plans.map((plan) => plan.voltage));
-    const mixedVoltage = voltages.size > 1;
-    const voltage = mixedVoltage ? undefined : plans[0]?.voltage;
-    const totalWatts = plans.reduce((sum, plan) => sum + plan.watts, 0);
-    const totalAmps = plans.reduce((sum, plan) => sum + plan.amps, 0);
+    for (const receiverPlan of fedReceiverPlans) {
+      if (receiverPlan.voltage !== undefined) voltages.add(receiverPlan.voltage);
+    }
+    // A board-internal mix (e.g. first board idle, second carrying two voltages) must not
+    // be masked by the distro-level union landing on a single voltage.
+    const mixedVoltage = voltages.size > 1 || fedReceiverPlans.some((plan) => plan.mixedVoltage);
+    const voltage = mixedVoltage ? undefined : [...voltages][0];
+    const totalWatts = plans.reduce((sum, plan) => sum + plan.watts, 0) + fedReceiverPlans.reduce((sum, plan) => sum + plan.totalWatts, 0);
+    const totalAmps = plans.reduce((sum, plan) => sum + plan.amps, 0) + fedReceiverPlans.reduce((sum, plan) => sum + plan.totalAmps, 0);
     const outputAssignments: DistroOutputAssignment[] = [];
 
     for (const plan of plans) {
@@ -472,13 +482,24 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
         amps: 0,
       });
     }
+    for (const receiverPlan of fedReceiverPlans) {
+      outputAssignments.push({
+        output: outputAssignments.length + 1,
+        receiverId: receiverPlan.receiver.id,
+        feedIndex: 0,
+        kind: 'receiver',
+        amps: receiverPlan.totalAmps,
+      });
+    }
 
     // Reserve explicitly wired outputs first, then fill unused sockets in run order.
     const reserved = new Set<number>();
     const automatic: DistroOutputAssignment[] = [];
     for (const assignment of outputAssignments) {
       const pin = assignment.kind === 'primary' ? assignedRuns.find(r => r.id === assignment.runId)?.distroOutput
-        : assignment.kind === 'controller' ? project.controllers.find(c => c.id === assignment.controllerId)?.distroOutput : undefined;
+        : assignment.kind === 'controller' ? project.controllers.find(c => c.id === assignment.controllerId)?.distroOutput
+        : assignment.kind === 'receiver' ? fedReceiverPlans.find((rp) => rp.receiver.id === assignment.receiverId)?.receiver.distroOutput
+        : undefined;
       if (pin && product && pin <= product.outputCount && !reserved.has(pin)) {
         assignment.output = pin;
         reserved.add(pin);
@@ -528,7 +549,7 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
  * distro and a supply counts toward the distro only. Voltage mismatch/mixed-voltage
  * states are reported rather than silently combined.
  */
-export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroPlans: DistroPlan[], project: Project, libraries: Libraries): PsuInstancePlan[] {
+export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroPlans: DistroPlan[], project: Project, libraries: Libraries, receiverPlans: ReceiverPowerPlan[] = []): PsuInstancePlan[] {
   const powerByRun = new Map(runPowerPlans.map((plan) => [plan.runId, plan]));
   const distroPlanById = new Map(distroPlans.map((plan) => [plan.distro.id, plan]));
   const distroIds = new Set(project.distros.map((distro) => distro.id));
@@ -550,13 +571,21 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
     const poweredControllerIds = project.controllers
       .filter((controller) => controller.powerPsuInstanceId === psu.id && !(controller.powerDistroInstanceId && distroIds.has(controller.powerDistroInstanceId)))
       .map((controller) => controller.id);
+    // Direct-fed receiver boards add their full connector load here (never in directRunIds).
+    const fedReceivers = receiverPlans.filter((plan) => plan.receiver.powerPsuInstanceId === psu.id);
+    const receiverWatts = fedReceivers.reduce((sum, plan) => sum + plan.totalWatts, 0);
+    const receiverAmps = fedReceivers.reduce((sum, plan) => sum + plan.totalAmps, 0);
     const directWatts = directPlans.reduce((sum, plan) => sum + plan.watts, 0);
     const distroWatts = fedDistroPlans.reduce((sum, plan) => sum + plan.totalWatts, 0);
-    const totalWatts = directWatts + distroWatts;
-    const totalAmps = directPlans.reduce((sum, plan) => sum + plan.amps, 0) + fedDistroPlans.reduce((sum, plan) => sum + plan.totalAmps, 0);
+    const totalWatts = directWatts + distroWatts + receiverWatts;
+    const totalAmps = directPlans.reduce((sum, plan) => sum + plan.amps, 0) + fedDistroPlans.reduce((sum, plan) => sum + plan.totalAmps, 0) + receiverAmps;
     const voltages = new Set<Voltage>();
-    for (const plan of directPlans) voltages.add(plan.voltage);
     let fedDistroMixed = false;
+    for (const plan of directPlans) voltages.add(plan.voltage);
+    for (const receiverPlan of fedReceivers) {
+      if (receiverPlan.voltage !== undefined) voltages.add(receiverPlan.voltage);
+      if (receiverPlan.mixedVoltage) fedDistroMixed = true;
+    }
     for (const plan of fedDistroPlans) {
       if (plan.voltage !== undefined) voltages.add(plan.voltage);
       if (plan.mixedVoltage) fedDistroMixed = true;
@@ -570,6 +599,7 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
       product,
       directRunIds: directPlans.map((plan) => plan.runId),
       fedDistroIds: fedDistros.map((distro) => distro.id),
+      fedReceiverIds: fedReceivers.map((plan) => plan.receiver.id),
       poweredControllerIds,
       directWatts,
       distroWatts,
@@ -842,9 +872,20 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
     if (autoGroup) return { sourceId: autoGroup.groupId, distroId: distro.id };
     return { sourceId: `distro:${distro.id}`, distroId: distro.id };
   };
+  const receiverOwnerById = new Map(project.controllers.flatMap((controller) => (controller.receivers ?? []).map((receiver) => [receiver.id, receiver])));
   const resolveRunSource = (runId: string): { sourceId?: string; distroId?: string } => {
     const run = project.runs.find((candidate) => candidate.id === runId);
     if (!run) return {};
+    // Receiver-fed runs share the DC domain of the board's own upstream supply.
+    if (run.powerReceiverId) {
+      const board = receiverOwnerById.get(run.powerReceiverId);
+      if (board?.powerDistroInstanceId) {
+        const boardDistro = distroById.get(board.powerDistroInstanceId);
+        if (boardDistro) return resolveDistroSource(boardDistro);
+      }
+      if (board?.powerPsuInstanceId && psuIds.has(board.powerPsuInstanceId)) return { sourceId: `instance:${board.powerPsuInstanceId}` };
+      return {};
+    }
     const distro = run.distroInstanceId ? distroById.get(run.distroInstanceId) : undefined;
     if (distro) return resolveDistroSource(distro);
     if (run.psuInstanceId && psuIds.has(run.psuInstanceId)) return { sourceId: `instance:${run.psuInstanceId}` };

@@ -159,17 +159,27 @@ describe('long-range receivers in the store', () => {
     expect(out2?.dataDisconnected).toBe(true);
   });
 
-  it('T8 expanded mode swaps R2F-S boards to R4D-S', () => {
+  it('T8 expanded mode preserves compatible R2F-S boards but swaps incompatible R1F-S to R4D-S', () => {
     const { store, projectId } = setup();
     const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    // Default R2F-S board is compatible in expanded mode: preserved, not swapped.
+    store.getState().updateProjectController(projectId, controllerId, { expandedMode: true });
+    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R2F);
+    // R1F-S is normal-mode-only on the T8: swapped to the first expanded-compatible model.
+    store.getState().updateProjectController(projectId, controllerId, { expandedMode: undefined });
+    const boardId = controllerOf(store, projectId, controllerId)!.receivers![0].id;
+    store.getState().updateReceiver(projectId, controllerId, boardId, { receiverProductId: R1F });
+    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R1F);
     store.getState().updateProjectController(projectId, controllerId, { expandedMode: true });
     expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R4D);
   });
 
-  it('unchecking expanded mode with undefined swaps R4D-S boards back to R2F-S', () => {
+  it('unchecking expanded mode with undefined swaps incompatible R4D-S boards back to R2F-S', () => {
     const { store, projectId } = setup();
     const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
     store.getState().updateProjectController(projectId, controllerId, { expandedMode: true });
+    const boardId = controllerOf(store, projectId, controllerId)!.receivers![0].id;
+    store.getState().updateReceiver(projectId, controllerId, boardId, { receiverProductId: R4D });
     expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R4D);
     store.getState().updateProjectController(projectId, controllerId, { expandedMode: undefined });
     expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R2F);

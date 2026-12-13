@@ -116,15 +116,17 @@ interface RunPreferredPsuControlProps {
   chained?: boolean;
   direct?: boolean;
   distroFed?: boolean;
+  receiverFed?: boolean;
   disconnected?: boolean;
   onChange: (psuProductId: string | undefined) => void;
 }
 
 /** Scope-aware per-run preferred PSU field: editable only in per-run scope for automatically powered runs;
  * global scope shows the inherited project model without destroying stored per-run choices. */
-export function RunPreferredPsuControl({ id, project, libraries, voltage, value, chained, direct, distroFed, disconnected, onChange }: RunPreferredPsuControlProps) {
+export function RunPreferredPsuControl({ id, project, libraries, voltage, value, chained, direct, distroFed, receiverFed, disconnected, onChange }: RunPreferredPsuControlProps) {
   const excludedReason = chained ? 'chained runs inherit their root feed'
     : direct ? 'direct-fed runs use their explicit power supply'
+    : receiverFed ? 'receiver-fed runs are powered by their receiver board'
     : distroFed ? 'distro-fed runs are powered by their distribution board'
     : disconnected ? 'disconnected runs are not powered'
     : undefined;

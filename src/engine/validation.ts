@@ -3,6 +3,7 @@ import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
 import { compatibleReceivers, controllerOutputs, usesT8LimitedPinout } from './receivers';
+import { receiverPowerSpec } from './receiverPower';
 import { canLink } from './runChains';
 import { metersToFeet } from './units';
 
@@ -98,7 +99,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (run.psuInstanceId && projectPsuIds.has(run.psuInstanceId) && run.distroInstanceId && projectDistroIds.has(run.distroInstanceId)) {
       issues.push(issue('error', 'conflicting-power-assignment', `Run "${run.name}" is assigned to both a power supply and a power distro.`, 'Power the run either directly from the supply or through the distro, not both.', { runId: run.id, psuId: run.psuInstanceId, distroId: run.distroInstanceId }));
     }
-    if (!run.powerDisconnected && !run.powerFromRunId && !run.psuInstanceId && !run.distroInstanceId && project.assumptions.autoPsuEnabled === false) {
+    if (!run.powerDisconnected && !run.powerFromRunId && !run.psuInstanceId && !run.distroInstanceId && !run.powerReceiverId && project.assumptions.autoPsuEnabled === false) {
       issues.push(issue('error', 'unassigned-run-power', `Run "${run.name}" has no power source and automatic PSU sizing is off.`, 'Assign a power supply or distribution board manually, or enable automatic PSUs in Project Setup.', { runId: run.id }));
     }
 
@@ -217,6 +218,86 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
   }
 
+  // Receiver board DC power validation. Data never arrives powered over RJ45 — every board
+  // needs a local DC input, and powered runs must match the board supply exactly.
+  const receiverOwnerById = new Map(project.controllers.flatMap((controller) => (controller.receivers ?? []).map((receiver) => [receiver.id, controller])));
+  for (const instance of project.controllers) {
+    const controllerProduct = libraries.controllers.find((candidate) => candidate.id === instance.controllerLibraryId);
+    for (const board of instance.receivers ?? []) {
+      const spec = receiverPowerSpec(board.receiverProductId);
+      const receiverPlan = plan.powerPlan.receiverPlans.find((candidate) => candidate.receiver.id === board.id);
+      if (board.powerPsuInstanceId && board.powerDistroInstanceId) {
+        issues.push(issue('error', 'conflicting-receiver-power', `Receiver "${board.label}" is fed from both a power supply and a distribution board.`, 'Power the receiver from either the supply or the distro, not both.', { controllerId: instance.id }));
+      }
+      if (board.powerPsuInstanceId && !projectPsuIds.has(board.powerPsuInstanceId)) {
+        issues.push(issue('error', 'missing-receiver-power-psu', `Receiver "${board.label}" references missing power supply ${board.powerPsuInstanceId}.`, 'Select an existing project power supply or clear the receiver power input.', { controllerId: instance.id, psuId: board.powerPsuInstanceId }));
+      }
+      if (board.powerDistroInstanceId && !projectDistroIds.has(board.powerDistroInstanceId)) {
+        issues.push(issue('error', 'missing-receiver-power-distro', `Receiver "${board.label}" references missing power distro ${board.powerDistroInstanceId}.`, 'Select an existing project distribution board or clear the receiver power input.', { controllerId: instance.id, distroId: board.powerDistroInstanceId }));
+      }
+      const fedRunCount = project.runs.filter((run) => run.powerReceiverId === board.id).length;
+      const boardInUse = Boolean(board.senderPort) || fedRunCount > 0;
+      if (spec && boardInUse && !board.powerPsuInstanceId && !board.powerDistroInstanceId) {
+        // Data-only outputs still need local DC — the RJ45 link carries no power.
+        issues.push(issue(fedRunCount > 0 ? 'error' : 'warning', 'receiver-power-missing', `Receiver "${board.label}" has no local DC input; even data-only operation requires power at the receiver.`, 'Feed the receiver from a power supply or distribution board near it.', { controllerId: instance.id }));
+      }
+      if (!spec && fedRunCount > 0) {
+        issues.push(issue('error', 'receiver-power-unsupported', `Receiver "${board.label}" has no published continuous power ratings, so pixel power cannot be validated.`, 'Use a receiver with documented ratings or power these runs another way.', { controllerId: instance.id }));
+      }
+      if (spec && receiverPlan) {
+        // Supply voltage of the resolved input source (never the distro's load voltage).
+        const supplyVoltage = receiverPlan.inputVoltage;
+        if (receiverPlan.mixedVoltage) {
+          issues.push(issue('error', 'receiver-power-mixed-voltage', `Receiver "${board.label}" powers runs of mixed voltages; the board does not convert voltage.`, 'Move runs so each receiver feeds a single voltage.', { controllerId: instance.id }));
+        }
+        if (supplyVoltage !== undefined && receiverPlan.voltage !== undefined && supplyVoltage !== receiverPlan.voltage) {
+          issues.push(issue('error', 'receiver-power-voltage-mismatch', `Receiver "${board.label}" is fed ${supplyVoltage}V but powers ${receiverPlan.voltage}V pixels; receivers do not convert voltage.`, 'Feed the receiver from a supply matching its pixel voltage.', { controllerId: instance.id }));
+        }
+        if (supplyVoltage !== undefined && !spec.voltages.includes(supplyVoltage)) {
+          issues.push(issue('error', 'receiver-power-input-voltage', `Receiver "${board.label}" does not accept a ${supplyVoltage}V input (supported: ${spec.voltages.join('/')}V).`, 'Choose a supply voltage the receiver supports.', { controllerId: instance.id }));
+        }
+        if (receiverPlan.outputOverloaded) {
+          const worst = receiverPlan.outputs.reduce((max, output) => output.amps > max.amps ? output : max, receiverPlan.outputs[0]);
+          issues.push(issue('error', 'receiver-power-output-overload', `Receiver "${board.label}" output P${worst.output} draws ${worst.amps.toFixed(1)}A, above its ${spec.maxAmpsPerOutput}A continuous rating.`, 'Move runs to other outputs or supplies, or reduce brightness/length.', { controllerId: instance.id }));
+        }
+        if (receiverPlan.overloaded) {
+          issues.push(issue('error', 'receiver-power-overload', `Receiver "${board.label}" draws ${receiverPlan.totalAmps.toFixed(1)}A in total, above its ${spec.maxAmps}A continuous board rating.`, 'Split the load across more receivers or supplies.', { controllerId: instance.id }));
+        }
+        if (board.receiverProductId === 'rcvr-advatek-pixlite-mk2-long-range-receiver' && supplyVoltage !== undefined && supplyVoltage > 12) {
+          issues.push(issue('warning', 'receiver-power-mk2-cooling', `Receiver "${board.label}" above 12V input may require extra cooling per the Mk2 receiver manual.`, 'Verify thermal conditions or prefer 12V or lower.', { controllerId: instance.id }));
+        }
+      }
+      if (controllerProduct?.id === 'ctrl-advatek-pixlite-t8-s-mk3' && instance.expandedMode && board.receiverProductId === 'rcvr-advatek-pixlite-r2f-s') {
+        issues.push(issue('warning', 'receiver-partial-use', `Receiver "${board.label}" is an R2F-S on a T8-S Mk3 expanded output: 4 data-only outputs are spread across its 2 power connectors — partial use, not recommended by Advatek.`, 'Prefer the R4D-S for expanded mode, or verify wiring against the Advatek pairing guide.', { controllerId: instance.id }));
+      }
+    }
+  }
+  // Run-level receiver feed checks.
+  for (const run of project.runs) {
+    if (!run.powerReceiverId && run.receiverPowerOutput !== undefined) {
+      issues.push(issue('error', 'invalid-receiver-power-output', `Run "${run.name}" has a receiver power output but no receiver selected.`, 'Choose the receiver board or clear the output number.', { runId: run.id }));
+      continue;
+    }
+    if (!run.powerReceiverId) continue;
+    const owner = receiverOwnerById.get(run.powerReceiverId);
+    const board = owner?.receivers?.find((candidate) => candidate.id === run.powerReceiverId);
+    if (!owner || !board) {
+      issues.push(issue('error', 'missing-power-receiver', `Run "${run.name}" references a missing receiver board for power.`, 'Reassign the run power source or clear the receiver feed.', { runId: run.id }));
+      continue;
+    }
+    const spec = receiverPowerSpec(board.receiverProductId);
+    const output = run.receiverPowerOutput ?? 1;
+    if (spec && (output < 1 || output > spec.outputs)) {
+      issues.push(issue('error', 'invalid-receiver-power-output', `Run "${run.name}" uses receiver power output P${output}, but "${board.label}" only has P1–P${spec.outputs}.`, 'Pick a valid physical power output on the receiver.', { runId: run.id, controllerId: owner.id }));
+    }
+    if (!spec) {
+      issues.push(issue('error', 'receiver-power-unsupported', `Run "${run.name}" is powered from "${board.label}", which has no published continuous power ratings.`, 'Power the run another way or use a documented receiver.', { runId: run.id, controllerId: owner.id }));
+    }
+    if (run.powerFromRunId || run.psuInstanceId || run.distroInstanceId || run.powerDisconnected) {
+      issues.push(issue('error', 'conflicting-power-assignment', `Run "${run.name}" mixes a receiver power feed with another power source.`, 'Use either the receiver feed or the other power source, not both.', { runId: run.id }));
+    }
+  }
+
   for (const assignment of plan.dataPlan.assignments) {
     if (!assignment.assigned) {
       const run = project.runs.find((candidate) => candidate.id === assignment.runId);
@@ -255,8 +336,13 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('error', 'missing-distro-controller', `Power distro "${label}" references a missing controller instance.`, 'Choose an existing controller or clear the controller association.', { distroId: distro.id, controllerId: distro.controllerInstanceId }));
     }
     const feedingGroup = plan.powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(distro.id));
-    if (distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !feedingGroup?.powerSupply) {
-      issues.push(issue('error', 'missing-distro-psu', `Power distro "${label}" feeds ${distroPlan.runIds.length} run(s) but has no power supply assigned.`, 'Assign exactly one appropriately sized PSU to this distribution board.', { distroId: distro.id }));
+    const receiverLoadCount = distroPlan.outputAssignments.filter((assignment) => assignment.receiverId).length;
+    if ((distroPlan.runIds.length > 0 || receiverLoadCount > 0) && !distro.psuProductId && !distro.psuInstanceId && !feedingGroup?.powerSupply) {
+      const loadDescription = [
+        distroPlan.runIds.length > 0 ? `${distroPlan.runIds.length} run(s)` : '',
+        receiverLoadCount > 0 ? `${receiverLoadCount} receiver board(s)` : '',
+      ].filter(Boolean).join(' and ');
+      issues.push(issue('error', 'missing-distro-psu', `Power distro "${label}" feeds ${loadDescription} but has no power supply assigned.`, 'Assign exactly one appropriately sized PSU to this distribution board.', { distroId: distro.id }));
     }
     if (feedingGroup) {
       if (feedingGroup.voltage !== undefined && distroPlan.voltage !== undefined && distroPlan.voltage !== feedingGroup.voltage) {
