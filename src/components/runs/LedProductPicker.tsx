@@ -52,6 +52,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const groups = useMemo(() => groupLedProducts(leds), [leds]);
   const selected = leds.find((led) => led.id === value);
   const selectedGroupId = groups.find((group) => group.products.some((led) => led.id === value))?.id ?? groups[0]?.id ?? '';
@@ -103,10 +104,12 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
       role="option"
       aria-selected={led.id === value}
       className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-sky-50 dark:hover:bg-sky-950/40 ${led.id === value ? 'bg-sky-50 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200' : 'text-slate-700 dark:text-slate-200'}`}
-      onClick={() => {
-        onChange(led.id);
+      onClick={(event) => {
+        event.stopPropagation();
         setOpen(false);
         setQuery('');
+        onChange(led.id);
+        triggerRef.current?.focus({ preventScroll: true });
       }}
     >
       <span className="min-w-0 flex-1">
@@ -120,6 +123,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
   return (
     <div ref={rootRef} className={`relative ${className}`}>
       <button
+        ref={triggerRef}
         type="button"
         id={id}
         aria-label={ariaLabel}

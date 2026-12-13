@@ -126,11 +126,15 @@ export function BulkEditModal({ open, onClose, project, libraries }: BulkEditMod
               <input aria-label="Bulk brightness" type="number" min="1" max="100" className={inputClass} value={brightness} disabled={!brightnessEnabled} onChange={(event) => setBrightness(Math.min(100, Math.max(1, Number(event.target.value))))} />
             </label>
 
-            <label className="flex items-center gap-3 rounded border border-slate-200 p-3 dark:border-slate-800">
-              <input type="checkbox" checked={ledEnabled} onChange={(event) => setLedEnabled(event.target.checked)} />
-              <span className="w-40 text-sm">LED product</span>
-              <span className="min-w-0 flex-1"><LedProductPicker ariaLabel="Bulk LED product" leds={libraries.leds} value={ledProductId} disabled={!ledEnabled} onChange={setLedProductId} /></span>
-            </label>
+            <div className="flex items-center gap-3 rounded border border-slate-200 p-3 dark:border-slate-800">
+              <label className="flex items-center gap-3">
+                <input type="checkbox" checked={ledEnabled} onChange={(event) => setLedEnabled(event.target.checked)} />
+                <span className="w-40 text-sm">LED product</span>
+              </label>
+              <div className="min-w-0 flex-1">
+                <LedProductPicker ariaLabel="Bulk LED product" leds={libraries.leds} value={ledProductId} disabled={!ledEnabled} onChange={setLedProductId} />
+              </div>
+            </div>
 
             <div className="rounded border border-slate-200 p-3 dark:border-slate-800">
               <label className="flex items-center gap-3">

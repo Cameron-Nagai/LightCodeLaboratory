@@ -120,9 +120,8 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
             <input id={`run-group-${run.id}`} className={inputClass} value={run.group ?? ''} onChange={(event) => update({ group: event.target.value || undefined })} />
           </Field>
           <div className="sm:col-span-2">
-            <Field label="LED product" htmlFor={`led-product-${run.id}`}>
-              <LedProductPicker id={`led-product-${run.id}`} ariaLabel="LED product" leds={libraries.leds} value={run.ledProductId} onChange={(ledProductId) => update({ ledProductId })} />
-            </Field>
+            <label className={`${labelClass} mb-1`} htmlFor={`led-product-${run.id}`}>LED product</label>
+            <LedProductPicker id={`led-product-${run.id}`} ariaLabel="LED product" leds={libraries.leds} value={run.ledProductId} onChange={(ledProductId) => update({ ledProductId })} />
           </div>
           <div className="sm:col-span-2">
             <Field label="Notes" htmlFor={`run-notes-${run.id}`}>

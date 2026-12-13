@@ -122,9 +122,8 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
             <Field label="Group tag (optional)" htmlFor="run-group"><input id="run-group" className={inputClass} value={draft.group ?? ''} onChange={(event) => set('group', event.target.value || undefined)} /></Field>
 
             <div className="md:col-span-2">
-              <Field label="LED product" htmlFor="run-led-product">
-                <LedProductPicker id="run-led-product" ariaLabel="LED product" leds={libraries.leds} value={draft.ledProductId} onChange={(ledProductId) => set('ledProductId', ledProductId)} />
-              </Field>
+              <label className={`${labelClass} mb-1`} htmlFor="run-led-product">LED product</label>
+              <LedProductPicker id="run-led-product" ariaLabel="LED product" leds={libraries.leds} value={draft.ledProductId} onChange={(ledProductId) => set('ledProductId', ledProductId)} />
             </div>
 
             {led && effectiveLed && (
