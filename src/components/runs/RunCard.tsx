@@ -8,8 +8,6 @@ import { useAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, Run, UnitSystem } from '../../types/models';
 import { RunInlineEditor } from './RunInlineEditor';
 
-const smallButtonClass = 'inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
-
 export interface RunCardProps {
   project: Project;
   run: Run;
@@ -148,18 +146,15 @@ export function RunCard({
             <div className="flex shrink-0 gap-1" onClick={(event) => event.stopPropagation()}>
               <button type="button" aria-label={`Move ${run.name} up`} disabled={index === 0} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index - 1)}><ChevronUp size={14} /></button>
               <button type="button" aria-label={`Move ${run.name} down`} disabled={index === runCount - 1} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index + 1)}><ChevronDown size={14} /></button>
+              <button type="button" aria-label={`Duplicate ${run.name}`} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800" onClick={() => duplicateRun(project.id, run.id)}><Copy size={12} />Duplicate</button>
+              <button type="button" aria-label={`Delete ${run.name}`} className="rounded p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950" onClick={() => {
+                if (window.confirm(`Delete run "${run.name}"?`)) deleteRun(project.id, run.id);
+              }}><Trash2 size={14} /></button>
             </div>
           </div>
 
           {expanded && (
             <>
-              <div className="mt-3 flex flex-wrap gap-1.5" onClick={(event) => event.stopPropagation()}>
-                <button type="button" className={smallButtonClass} onClick={() => duplicateRun(project.id, run.id)}><Copy size={12} />Duplicate</button>
-                <button type="button" className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950" onClick={() => {
-                  if (window.confirm(`Delete run "${run.name}"?`)) deleteRun(project.id, run.id);
-                }}><Trash2 size={12} />Delete</button>
-              </div>
-
               {load && led && (
                 <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs tabular-nums sm:grid-cols-4">
                   <div className="rounded bg-slate-100 p-2 dark:bg-slate-800"><div className="text-[10px] text-slate-500">pixels</div><strong className="text-sm">{load.pixels}</strong></div>

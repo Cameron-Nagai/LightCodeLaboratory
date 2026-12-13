@@ -8,6 +8,7 @@ const injectionModeSchema = z.enum(['auto_voltage_drop', 'common_rule', 'custom_
 const meanWellSeriesSchema = z.enum(['LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom']);
 const dcGroundTopologySchema = z.enum(['none', 'bridge_psu', 'bridge_distro', 'busbar_psu', 'busbar_distro']);
 const ipRatingSchema = z.enum(['IP20', 'IP65', 'IP66', 'IP67']);
+const autoSupplyBindingSchema = z.object({ groupId: z.string().min(1), voltage: voltageSchema });
 
 export const calculationAssumptionsSchema = z.object({
   channelsPerUniverse: z.union([z.literal(512), z.literal(510)]),
@@ -133,6 +134,8 @@ export const projectControllerSchema = z.object({
   artNetIndexingOverride: artNetIndexingSchema.optional(),
   powerPsuInstanceId: z.string().optional(),
   powerDistroInstanceId: z.string().optional(),
+  powerDisconnected: z.boolean().optional(),
+  autoSupply: autoSupplyBindingSchema.optional(),
   distroOutput: z.number().int().positive().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
   expandedMode: z.boolean().optional(),
@@ -153,6 +156,7 @@ export const projectDistroSchema = z.object({
   psuInstanceId: z.string().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
   psuProductId: z.string().optional(),
+  autoSupply: autoSupplyBindingSchema.optional(),
   controllerInstanceId: z.string().optional(),
   notes: z.string().optional(),
 });
@@ -224,6 +228,8 @@ export const projectSchema = z.object({
   cableLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
   hiddenDiagramDetails: z.array(z.enum(diagramDetails)).optional(),
   autoConnectDroppedRuns: z.boolean().optional(),
+  autoSupplyPins: z.record(z.string(), z.record(z.string(), z.number().int().positive().max(10000))).optional(),
+  autoSupplyModels: z.record(z.string(), z.string()).optional(),
   disconnectedMains: z.array(z.string()).optional(),
   id: z.string().min(1),
   schemaVersion: z.number().int().positive(),

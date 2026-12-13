@@ -4,6 +4,7 @@ import { useAppStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
 import { LibraryEditorModal } from '../LibraryEditorModal';
 import { RunInlineEditor } from '../runs/RunInlineEditor';
+import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ControllerOptions } from '../controllers/ControllerOptions';
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
 import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
@@ -17,23 +18,6 @@ function Field({ name, children }: { name: string; children: ReactNode }) {
   return <label className="block min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">{name}{children}</label>;
 }
 
-function Source({ project, psu, distro, change, fallback, disconnected }: {
-  disconnected?: boolean;
-  project: Project; psu?: string; distro?: string; fallback: string;
-  change: (psu?: string, distro?: string) => void;
-}) {
-  return <Field name="Power source">
-    <select value={disconnected ? 'off' : psu ? `p:${psu}` : distro ? `d:${distro}` : ''} onChange={e => {
-      const value = e.target.value;
-      change(value.startsWith('p:') ? value.slice(2) : undefined, value.startsWith('d:') ? value.slice(2) : undefined);
-    }}>
-      {disconnected && <option disabled value="off">Disconnected</option>}
-      <option value="">{fallback}</option>
-      <optgroup label="Power supplies">{project.psus.map(p => <option key={p.id} value={`p:${p.id}`}>{p.label}</option>)}</optgroup>
-      <optgroup label="Distribution boards">{project.distros.map(d => <option key={d.id} value={`d:${d.id}`}>{d.label}</option>)}</optgroup>
-    </select>
-  </Field>;
-}
 
 export function HardwareInspector(props: Props) {
   const { item, project, plan, libraries, close } = props;
@@ -114,11 +98,12 @@ export function HardwareInspector(props: Props) {
             <option value="">None</option>{project.controllers.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select></Field>
         </>}
-        <Field name="Feeding power supply"><select value={board.psuInstanceId ? `p:${board.psuInstanceId}` : board.psuProductId ? `m:${board.psuProductId}` : ''} onChange={e => {
+        <Field name="Feeding power supply"><select value={board.psuInstanceId ? `p:${board.psuInstanceId}` : board.psuProductId ? `m:${board.psuProductId}` : board.autoSupply ? `a:${board.autoSupply.groupId}` : ''} onChange={e => {
           const value = e.target.value;
-          store.updateProjectDistro(id, key, { psuInstanceId: value.startsWith('p:') ? value.slice(2) : undefined, psuProductId: value.startsWith('m:') ? value.slice(2) : undefined });
+          if (!value.startsWith('a:')) store.updateProjectDistro(id, key, { psuInstanceId: value.startsWith('p:') ? value.slice(2) : undefined, psuProductId: value.startsWith('m:') ? value.slice(2) : undefined, autoSupply: undefined });
         }}>
           <option value="">Not connected</option>
+          {board.autoSupply && <option value={`a:${board.autoSupply.groupId}`}>Auto supply — {board.autoSupply.groupId} ({board.autoSupply.voltage}V)</option>}
           <optgroup label="Project supplies">{project.psus.map(p => <option key={p.id} value={`p:${p.id}`}>{p.label}</option>)}</optgroup>
           <optgroup label="Dedicated supply">{libraries.powerSupplies.map(p => <option key={p.id} value={`m:${p.id}`}>{p.modelNumber} · {p.voltage} V</option>)}</optgroup>
         </select></Field>
@@ -146,8 +131,7 @@ export function HardwareInspector(props: Props) {
           <option value="new-model">+ Add custom controller...</option>
           <ControllerOptions controllers={libraries.controllers} />
         </select></Field>
-        <Source project={project} psu={ctrl.powerPsuInstanceId} distro={ctrl.powerDistroInstanceId} fallback="Separate / unassigned"
-          change={(powerPsuInstanceId, powerDistroInstanceId) => updateCtrl({ powerPsuInstanceId, powerDistroInstanceId })} />
+        <Field name="Power source"><ControllerPowerSourceSelect project={project} controller={ctrl} libraries={libraries} /></Field>
         <Field name="Protocol"><select value={ctrl.protocol} onChange={e => updateCtrl({ protocol: e.target.value as ProjectController['protocol'] })}>
           {libraries.controllers.find(c => c.id === ctrl.controllerLibraryId)?.protocolsSupported.map(p => <option key={p}>{p}</option>)}
         </select></Field>

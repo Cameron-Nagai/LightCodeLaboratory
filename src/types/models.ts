@@ -191,6 +191,11 @@ export interface AccessoryProduct {
   isCustom: boolean;
 }
 
+export interface AutoSupplyBinding {
+  groupId: string;
+  voltage: Voltage;
+}
+
 export interface ProjectController {
   id: string;
   controllerLibraryId: string;
@@ -203,6 +208,8 @@ export interface ProjectController {
   artNetIndexingOverride?: ArtNetIndexing;
   powerPsuInstanceId?: string;
   powerDistroInstanceId?: string;
+  powerDisconnected?: boolean;
+  autoSupply?: AutoSupplyBinding;
   distroOutput?: number;
   psuOutput?: number;
   /** Doubles data outputs at half the per-port pixel capacity; only effective on models with supportsExpandedMode. */
@@ -226,6 +233,8 @@ export interface ProjectDistro {
   psuOutput?: number;
   /** Library power supply feeding this distribution board directly, without a project PSU instance. */
   psuProductId?: string;
+  /** Explicit automatic supply-group binding; used only when no direct PSU/product is assigned. */
+  autoSupply?: AutoSupplyBinding;
   /** Optional controller physically associated with this distro/stack. */
   controllerInstanceId?: string;
   notes?: string;
@@ -324,6 +333,8 @@ export interface Project {
   cableLengthsMeters?: Record<string, number>;
   hiddenDiagramDetails?: DiagramDetail[];
   autoConnectDroppedRuns?: boolean;
+  autoSupplyPins?: Record<string, Record<string, number>>;
+  autoSupplyModels?: Record<string, string>;
   disconnectedMains?: string[];
   bomIncludedCategories?: BomOptionalCategory[];
   ledPricingMode?: 'reel' | 'foot';

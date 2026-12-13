@@ -203,7 +203,12 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                 </div>
                 <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div className={`h-full ${psuOverLimit ? 'bg-red-500' : 'bg-emerald-500'}`} style={{ width: `${percent}%` }} /></div>
                 <div className={`mt-1 text-xs tabular-nums ${psuOverLimit ? 'font-semibold text-red-500' : 'text-slate-500'}`}>Continuous load {group.loadPercent.toFixed(1)}%</div>
-                <p className="mt-2 text-xs text-slate-500">Assigned: {group.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ')}</p>
+                <p className="mt-2 text-xs text-slate-500">Assigned: {[
+                  ...group.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId),
+                  ...group.poweredControllerIds.map((controllerId) => project.controllers.find((controller) => controller.id === controllerId)?.label ?? controllerId),
+                  ...group.fedDistroIds.map((distroId) => project.distros.find((distro) => distro.id === distroId)?.label ?? distroId),
+                ].join(', ') || 'None'}</p>
+                {group.poweredControllerIds.length > 0 && <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-300">Controller draw excluded — verify capacity and input voltage.</p>}
                 {group.reason && <p className="mt-1 text-xs text-red-500">{group.reason}</p>}
               </article>
             );
@@ -289,13 +294,14 @@ function DistroCard({ project, distroPlan, libraries }: { project: Project; dist
 
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         <label className="text-xs font-medium text-slate-500">Feeding power supply
-          <select className={`${inputClass} mt-1 block`} value={distro.psuInstanceId ? `inst:${distro.psuInstanceId}` : distro.psuProductId ? `prod:${distro.psuProductId}` : ''} onChange={(event) => {
+          <select className={`${inputClass} mt-1 block`} value={distro.psuInstanceId ? `inst:${distro.psuInstanceId}` : distro.psuProductId ? `prod:${distro.psuProductId}` : distro.autoSupply ? `auto:${distro.autoSupply.groupId}` : ''} onChange={(event) => {
             const value = event.target.value;
-            if (value.startsWith('inst:')) updateProjectDistro(project.id, distro.id, { psuInstanceId: value.slice(5), psuProductId: undefined });
-            else if (value.startsWith('prod:')) updateProjectDistro(project.id, distro.id, { psuProductId: value.slice(5), psuInstanceId: undefined });
-            else updateProjectDistro(project.id, distro.id, { psuInstanceId: undefined, psuProductId: undefined });
+            if (value.startsWith('inst:')) updateProjectDistro(project.id, distro.id, { psuInstanceId: value.slice(5), psuProductId: undefined, autoSupply: undefined });
+            else if (value.startsWith('prod:')) updateProjectDistro(project.id, distro.id, { psuProductId: value.slice(5), psuInstanceId: undefined, autoSupply: undefined });
+            else if (!value) updateProjectDistro(project.id, distro.id, { psuInstanceId: undefined, psuProductId: undefined, autoSupply: undefined });
           }}>
             <option value="">No PSU assigned</option>
+            {distro.autoSupply && <option value={`auto:${distro.autoSupply.groupId}`}>Auto supply — {distro.autoSupply.groupId} ({distro.autoSupply.voltage}V)</option>}
             {distro.psuInstanceId && !project.psus.some((instance) => instance.id === distro.psuInstanceId) && <option value={`inst:${distro.psuInstanceId}`}>Missing supply instance</option>}
             {!distro.psuInstanceId && distro.psuProductId && !libraries.powerSupplies.some((candidate) => candidate.id === distro.psuProductId) && <option value={`prod:${distro.psuProductId}`}>Missing product</option>}
             {project.psus.length > 0 && (
@@ -332,7 +338,7 @@ function DistroCard({ project, distroPlan, libraries }: { project: Project; dist
       </div>
 
       {distroPlan.outputOverloaded && product && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Heaviest feed is {distroPlan.maxEstimatedOutputAmps.toFixed(1)}A, above the {product.outputMaxAmps}A per-output rating.</p>}
-      {distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Runs are assigned but no power supply feeds this board.</p>}
+      {distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !distro.autoSupply && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Runs are assigned but no power supply feeds this board.</p>}
 
       <div className="mt-3">
         <span className="text-xs font-medium text-slate-500">Assigned runs</span>

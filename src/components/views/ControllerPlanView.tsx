@@ -5,6 +5,7 @@ import { resolveEffectiveLedProduct } from '../../engine/load';
 import { controllerMaxPixelsPerPort, controllerPortCount } from '../../engine/dataPlan';
 import type { ArtNetIndexing, Libraries, Project, ProtocolType } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
+import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ControllerOptions } from '../controllers/ControllerOptions';
 
 const inputClass = 'rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
@@ -179,26 +180,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                   <label className="text-xs font-medium text-slate-500">Start universe<input type="number" min="0" className={`${inputClass} mt-1 w-full`} value={instance.startUniverse} onChange={(event) => updateProjectController(project.id, instance.id, { startUniverse: Math.max(0, Math.round(Number(event.target.value))) })} /></label>
                   <label className="text-xs font-medium text-slate-500">Art-Net indexing<select className={`${inputClass} mt-1 w-full`} value={instance.artNetIndexingOverride ?? 'inherit'} onChange={(event) => updateProjectController(project.id, instance.id, { artNetIndexingOverride: event.target.value === 'inherit' ? undefined : event.target.value as ArtNetIndexing })}><option value="inherit">Inherit project default</option><option value="zero_based">0-based</option><option value="one_based">1-based</option></select></label>
                   <label className="text-xs font-medium text-slate-500">Powered by
-                    <select aria-label={`Power source for ${instance.label}`} className={`${inputClass} mt-1 w-full`} value={instance.powerPsuInstanceId ? `psu:${instance.powerPsuInstanceId}` : instance.powerDistroInstanceId ? `distro:${instance.powerDistroInstanceId}` : ''} onChange={(event) => {
-                      const value = event.target.value;
-                      if (value.startsWith('psu:')) updateProjectController(project.id, instance.id, { powerPsuInstanceId: value.slice(4), powerDistroInstanceId: undefined });
-                      else if (value.startsWith('distro:')) updateProjectController(project.id, instance.id, { powerDistroInstanceId: value.slice(7), powerPsuInstanceId: undefined });
-                      else updateProjectController(project.id, instance.id, { powerPsuInstanceId: undefined, powerDistroInstanceId: undefined });
-                    }}>
-                      <option value="">Separate / unassigned</option>
-                      <optgroup label="Power supplies in this project">
-                        {project.psus.map((psu) => {
-                          const psuProduct = libraries.powerSupplies.find((candidate) => candidate.id === psu.psuProductId);
-                          return <option key={psu.id} value={`psu:${psu.id}`}>{psu.label}{psuProduct ? ` — ${psuProduct.modelNumber} ${psuProduct.voltage}V` : ''}</option>;
-                        })}
-                      </optgroup>
-                      <optgroup label="Power distribution boards">
-                        {project.distros.map((distro) => {
-                          const distroProduct = libraries.distros.find((candidate) => candidate.id === distro.distroLibraryId);
-                          return <option key={distro.id} value={`distro:${distro.id}`}>{distro.label}{distroProduct ? ` — ${distroProduct.name}` : ''} (uses 1 fused output)</option>;
-                        })}
-                      </optgroup>
-                    </select>
+                    <ControllerPowerSourceSelect project={project} controller={instance} libraries={libraries} className={`${inputClass} mt-1 w-full`} />
                   </label>
                   {product?.supportsExpandedMode && (
                     <label className="flex items-center gap-2 self-end pb-1.5 text-xs font-medium text-slate-500">

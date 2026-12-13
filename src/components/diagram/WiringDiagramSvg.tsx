@@ -269,7 +269,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const autoGroups: PsuCardGroup[] = plan.powerPlan.psuGroups.map((group) => ({
     ...group,
     directRunIds: group.runIds,
-    fedDistroIds: [],
+    fedDistroIds: group.fedDistroIds,
   }));
   const standaloneDistroGroups: PsuCardGroup[] = distroPlans
     .filter((distro) => !distro.distro.psuInstanceId && distro.powerSupply && !instanceFedDistroIds.has(distro.distro.id))
@@ -288,13 +288,16 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       reason: distro.unsupportedVoltage ? 'Unsupported distro voltage' : undefined,
     }));
   const groups = [...autoGroups, ...instanceGroups, ...standaloneDistroGroups];
+  const autoGroupByController = new Map(plan.powerPlan.psuGroups.flatMap((group) => group.poweredControllerIds.map((id) => [id, group.groupId] as const)));
+  const autoFedDistroIds = new Set(plan.powerPlan.psuGroups.flatMap((group) => group.fedDistroIds));
   const controllers = project.controllers;
   const projectControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
   const validPoweredControllerCount = controllers.filter((controller) => {
     const source = projectControllerById.get(controller.id) ?? controller;
     return Boolean(
       (source.powerPsuInstanceId && project.psus.some((psu) => psu.id === source.powerPsuInstanceId))
-      || (source.powerDistroInstanceId && distroPlanById.has(source.powerDistroInstanceId)),
+      || (source.powerDistroInstanceId && distroPlanById.has(source.powerDistroInstanceId))
+      || (!source.powerDisconnected && autoGroupByController.has(controller.id)),
     );
   }).length;
   const rightMargin = RIGHT_MARGIN + (validPoweredControllerCount > 0 ? 168 : 0);
@@ -317,7 +320,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     instance.fedDistroIds.forEach((distroId) => distroPlanById.get(distroId)?.runIds.forEach(pushRun));
   });
   distroPlans
-    .filter((distro) => !instanceFedDistroIds.has(distro.distro.id))
+    .filter((distro) => !instanceFedDistroIds.has(distro.distro.id) && !autoFedDistroIds.has(distro.distro.id))
     .forEach((distro) => distro.runIds.forEach(pushRun));
   runs.forEach((run) => pushRun(run.id));
   const laidOutRuns = orderedRunIds.flatMap((runId) => {
@@ -516,8 +519,10 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     if (distroPlan.distro.psuInstanceId) {
       const instance = plan.powerPlan.psuInstancePlans.find((candidate) => candidate.psu.id === distroPlan.distro.psuInstanceId);
       if (instance) distroFeedGroupId.set(distroPlan.distro.id, `instance:${instance.psu.id}`);
-    } else if (distroPlan.powerSupply) {
-      distroFeedGroupId.set(distroPlan.distro.id, `distro:${distroPlan.distro.id}`);
+    } else {
+      const autoGroup = plan.powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(distroPlan.distro.id));
+      if (autoGroup) distroFeedGroupId.set(distroPlan.distro.id, autoGroup.groupId);
+      else if (distroPlan.powerSupply) distroFeedGroupId.set(distroPlan.distro.id, `distro:${distroPlan.distro.id}`);
     }
   }
 
@@ -768,6 +773,22 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         laneIndex: 0,
         label: `${assignment ? `O${assignment.output} · ` : ''}CTRL PWR`,
       }];
+    }
+    if (!source.powerDisconnected) {
+      const sourceKey = autoGroupByController.get(controller.id);
+      const sourceX = sourceKey ? groupX.get(sourceKey) : undefined;
+      if (sourceKey && sourceX !== undefined) {
+        return [{
+          controllerId: controller.id,
+          sourceKey,
+          sourceKind: 'psu' as const,
+          sourceX,
+          sourceY: PSU_Y + 48,
+          ctrlX,
+          laneIndex: 0,
+          label: 'CTRL PWR',
+        }];
+      }
     }
     return [];
   }).map((route, laneIndex) => ({ ...route, laneIndex }));

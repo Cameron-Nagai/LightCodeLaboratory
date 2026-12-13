@@ -184,6 +184,64 @@ function patchRun(run: Run, updates: Partial<Run>): Run {
   return next;
 }
 
+
+function withoutAutoSupplyPins(project: Project, targetNodeIds: string[]): Pick<Project, 'autoSupplyPins'> {
+  if (!project.autoSupplyPins) return { autoSupplyPins: project.autoSupplyPins };
+  const targets = new Set(targetNodeIds);
+  let changed = false;
+  const nextPins: NonNullable<Project['autoSupplyPins']> = {};
+  for (const [groupId, pins] of Object.entries(project.autoSupplyPins)) {
+    const groupPins = Object.fromEntries(Object.entries(pins).filter(([target]) => {
+      const keep = !targets.has(target);
+      if (!keep) changed = true;
+      return keep;
+    }));
+    if (Object.keys(groupPins).length > 0) nextPins[groupId] = groupPins;
+    else if (Object.keys(pins).length > 0) changed = true;
+  }
+  return { autoSupplyPins: changed ? (Object.keys(nextPins).length ? nextPins : undefined) : project.autoSupplyPins };
+}
+
+function controllerPowerPatch(controller: ProjectController, updates: Partial<ProjectController>): ProjectController {
+  const next = { ...controller, ...updates, id: controller.id };
+  if (updates.autoSupply) {
+    next.powerPsuInstanceId = undefined;
+    next.powerDistroInstanceId = undefined;
+    next.powerDisconnected = undefined;
+    next.distroOutput = undefined;
+    next.psuOutput = undefined;
+  }
+  if (updates.powerDisconnected) {
+    next.powerPsuInstanceId = undefined;
+    next.powerDistroInstanceId = undefined;
+    next.autoSupply = undefined;
+    next.distroOutput = undefined;
+    next.psuOutput = undefined;
+  }
+  if (updates.powerPsuInstanceId || updates.powerDistroInstanceId) {
+    next.autoSupply = undefined;
+    next.powerDisconnected = undefined;
+  }
+  if (next.powerDistroInstanceId !== controller.powerDistroInstanceId) next.distroOutput = updates.distroOutput;
+  if (!next.powerDistroInstanceId) delete next.distroOutput;
+  if (next.powerPsuInstanceId !== controller.powerPsuInstanceId) next.psuOutput = updates.psuOutput;
+  if (!next.powerPsuInstanceId) delete next.psuOutput;
+  return next;
+}
+
+function controllerPowerChanged(before: ProjectController, after: ProjectController): boolean {
+  return before.powerPsuInstanceId !== after.powerPsuInstanceId
+    || before.powerDistroInstanceId !== after.powerDistroInstanceId
+    || before.powerDisconnected !== after.powerDisconnected
+    || before.autoSupply?.groupId !== after.autoSupply?.groupId;
+}
+
+function distroPowerChanged(before: ProjectDistro, after: ProjectDistro): boolean {
+  return before.psuInstanceId !== after.psuInstanceId
+    || before.psuProductId !== after.psuProductId
+    || before.autoSupply?.groupId !== after.autoSupply?.groupId;
+}
+
 function sanitizeProjectRuns(runs: Run[], libraries: Libraries): Run[] {
   return sanitizeRunLinks(runs, (run) => {
     const led = libraries.leds.find((product) => product.id === run.ledProductId);
@@ -337,10 +395,17 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       },
 
       updateRun: (projectId, runId, updates) => {
-        mutateProject(projectId, (project) => ({
-          ...project,
-          runs: sanitizeProjectRuns(project.runs.map((run) => run.id === runId ? patchRun(run, updates) : run), get().libraries),
-        }));
+        mutateProject(projectId, (project) => {
+          const before = project.runs.find((run) => run.id === runId);
+          const runs = sanitizeProjectRuns(project.runs.map((run) => run.id === runId ? patchRun(run, updates) : run), get().libraries);
+          const after = runs.find((run) => run.id === runId);
+          const powerChanged = before && after && (
+            before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
+            || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
+            || before.psuGroupId !== after.psuGroupId
+          );
+          return { ...project, runs, ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) };
+        });
       },
 
       duplicateRun: (projectId, runId) => {
@@ -366,6 +431,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       deleteRun: (projectId, runId) => {
         mutateProject(projectId, (project) => ({
           ...project,
+          ...withoutAutoSupplyPins(project, [`run:${runId}`]),
           runs: project.runs.filter((run) => run.id !== runId).map((run) => ({
             ...run,
             powerDisconnected: run.powerFromRunId === runId ? true : run.powerDisconnected,
@@ -393,10 +459,19 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
 
       bulkUpdateRuns: (projectId, runIds, updates) => {
         const ids = new Set(runIds);
-        mutateProject(projectId, (project) => ({
-          ...project,
-          runs: sanitizeProjectRuns(project.runs.map((run) => ids.has(run.id) ? patchRun(run, updates) : run), get().libraries),
-        }));
+        mutateProject(projectId, (project) => {
+          const runs = sanitizeProjectRuns(project.runs.map((run) => ids.has(run.id) ? patchRun(run, updates) : run), get().libraries);
+          const changedTargets = runIds.flatMap((runId) => {
+            const before = project.runs.find((run) => run.id === runId);
+            const after = runs.find((run) => run.id === runId);
+            return before && after && (
+              before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
+              || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
+              || before.psuGroupId !== after.psuGroupId
+            ) ? [`run:${runId}`] : [];
+          });
+          return { ...project, runs, ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) };
+        });
       },
 
       addProjectController: (projectId, controller = {}) => {
@@ -421,18 +496,20 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           ...project,
           controllers: project.controllers.map((controller) => {
             if (controller.id !== controllerId) return controller;
-            const next = { ...controller, ...updates, id: controller.id };
-            if (next.powerDistroInstanceId !== controller.powerDistroInstanceId) next.distroOutput = updates.distroOutput;
-            if (next.powerPsuInstanceId !== controller.powerPsuInstanceId) next.psuOutput = updates.psuOutput;
-            if (!next.powerPsuInstanceId) delete next.psuOutput;
-            return next;
+            return controllerPowerPatch(controller, updates);
           }),
+          ...(() => {
+            const before = project.controllers.find((controller) => controller.id === controllerId);
+            const after = before ? controllerPowerPatch(before, updates) : undefined;
+            return before && after && controllerPowerChanged(before, after) ? withoutAutoSupplyPins(project, [`controller:${controllerId}`]) : {};
+          })(),
         }));
       },
 
       deleteProjectController: (projectId, controllerId) => {
         mutateProject(projectId, (project) => ({
           ...project,
+          ...withoutAutoSupplyPins(project, [`controller:${controllerId}`]),
           controllers: project.controllers.filter((controller) => controller.id !== controllerId),
           distros: project.distros.map((distro) => distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro),
           runs: project.runs.map((run) => run.controllerInstanceId === controllerId ? { ...run, controllerInstanceId: undefined, controllerPort: undefined } : run),
@@ -490,16 +567,29 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           distros: project.distros.map((distro) => {
             if (distro.id !== distroId) return distro;
             const next = { ...distro, ...updates, id: distro.id };
+            if (updates.autoSupply) {
+              next.psuInstanceId = undefined;
+              next.psuProductId = undefined;
+              next.psuOutput = undefined;
+            }
+            if (updates.psuInstanceId || updates.psuProductId) next.autoSupply = undefined;
             if (next.psuInstanceId !== distro.psuInstanceId) next.psuOutput = updates.psuOutput;
             if (!next.psuInstanceId) delete next.psuOutput;
             return next;
           }),
+          ...(() => {
+            const before = project.distros.find((distro) => distro.id === distroId);
+            if (!before) return {};
+            const afterBase = { ...before, ...updates, id: before.id };
+            return distroPowerChanged(before, afterBase) ? withoutAutoSupplyPins(project, [`distro:${distroId}`]) : {};
+          })(),
         }));
       },
 
       deleteProjectDistro: (projectId, distroId) => {
         mutateProject(projectId, (project) => ({
           ...project,
+          ...withoutAutoSupplyPins(project, [`distro:${distroId}`]),
           distros: project.distros.filter((distro) => distro.id !== distroId),
           runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined } : run),
           controllers: project.controllers.map((controller) => controller.powerDistroInstanceId === distroId ? { ...controller, powerDistroInstanceId: undefined } : controller),

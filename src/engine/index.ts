@@ -92,7 +92,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     if (run.psuInstanceId && psuInstanceIds.has(run.psuInstanceId)) return [run.id];
     return [];
   }));
-  const psuGroups = sizePowerSupplies(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds);
+  const psuGroups = sizePowerSupplies(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, { project: powerProject, distroPlans, dataPlan });
   const mains = calculateMainsSummary(runPowerPlans.reduce((sum, plan) => sum + plan.watts, 0), project);
   const powerPlan = { runPowerPlans, psuGroups, distroPlans, psuInstancePlans, mains };
   const commonGround = calculateCommonGroundPlan(powerProject, powerPlan, dataPlan);

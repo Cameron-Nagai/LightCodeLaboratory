@@ -163,6 +163,12 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     } else if (instance.powerDistroInstanceId) {
       const distroPlan = plan.powerPlan.distroPlans.find((candidate) => candidate.distro.id === instance.powerDistroInstanceId);
       supplyVoltage = distroPlan?.powerSupply?.voltage ?? distroPlan?.voltage;
+    } else if (!instance.powerDisconnected) {
+      const group = plan.powerPlan.psuGroups.find((candidate) => candidate.poweredControllerIds.includes(instance.id));
+      supplyVoltage = group?.voltage ?? group?.powerSupply?.voltage;
+      if (instance.autoSupply && group?.voltage !== undefined && instance.autoSupply.voltage !== group.voltage) {
+        issues.push(issue('error', 'controller-auto-supply-voltage-mismatch', `Controller "${instance.label}" is bound to a ${instance.autoSupply.voltage}V automatic supply group that is now ${group.voltage}V.`, 'Reconnect the controller to a compatible automatic supply group.', { controllerId: instance.id }));
+      }
     }
     if (supplyVoltage !== undefined && product.outputVoltages.length > 0 && !product.outputVoltages.includes(supplyVoltage)) {
       issues.push(issue('warning', 'controller-power-voltage-mismatch', `Controller "${instance.label}" is powered from a ${supplyVoltage}V source but only supports ${product.outputVoltages.join('/')}V input.`, 'Choose a power source whose voltage is supported by the controller.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
@@ -213,8 +219,20 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (distro.controllerInstanceId && !project.controllers.some((controller) => controller.id === distro.controllerInstanceId)) {
       issues.push(issue('error', 'missing-distro-controller', `Power distro "${label}" references a missing controller instance.`, 'Choose an existing controller or clear the controller association.', { distroId: distro.id, controllerId: distro.controllerInstanceId }));
     }
-    if (distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId) {
+    const feedingGroup = plan.powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(distro.id));
+    if (distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !feedingGroup) {
       issues.push(issue('error', 'missing-distro-psu', `Power distro "${label}" feeds ${distroPlan.runIds.length} run(s) but has no power supply assigned.`, 'Assign exactly one appropriately sized PSU to this distribution board.', { distroId: distro.id }));
+    }
+    if (feedingGroup?.voltage !== undefined) {
+      if (distroPlan.voltage !== undefined && distroPlan.voltage !== feedingGroup.voltage) {
+        issues.push(issue('error', 'distro-auto-supply-voltage-mismatch', `Power distro "${label}" is fed by a ${feedingGroup.voltage}V automatic supply but carries a ${distroPlan.voltage}V load.`, 'Move the distro or its runs to a matching-voltage supply.', { distroId: distro.id }));
+      }
+      if (!distroPlan.product.supportedVoltages.includes(feedingGroup.voltage)) {
+        issues.push(issue('error', 'unsupported-distro-input-voltage', `Power distro "${label}" does not support its ${feedingGroup.voltage}V automatic supply input.`, 'Choose a distro rated for the supply voltage or connect a matching supply.', { distroId: distro.id }));
+      }
+      if (distro.autoSupply && distro.autoSupply.voltage !== feedingGroup.voltage) {
+        issues.push(issue('error', 'distro-auto-binding-voltage-mismatch', `Power distro "${label}" is bound to a ${distro.autoSupply.voltage}V automatic supply group that is now ${feedingGroup.voltage}V.`, 'Reconnect the distro to a compatible automatic supply group.', { distroId: distro.id }));
+      }
     }
     if (distro.psuInstanceId && !projectPsuIds.has(distro.psuInstanceId)) {
       issues.push(issue('error', 'missing-distro-psu-instance', `Power distro "${label}" references missing power supply instance ${distro.psuInstanceId}.`, 'Select an existing power supply instance for this distro.', { distroId: distro.id, psuId: distro.psuInstanceId }));

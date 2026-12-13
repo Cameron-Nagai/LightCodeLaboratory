@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cpu, Plus, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
@@ -261,26 +262,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                               </select>
                             </label>
                             <label className="text-xs font-medium text-slate-500">Powered by
-                              <select aria-label={`Power source for ${controller.label}`} className={`${inputClass} mt-1`} value={controller.powerPsuInstanceId ? `psu:${controller.powerPsuInstanceId}` : controller.powerDistroInstanceId ? `distro:${controller.powerDistroInstanceId}` : ''} onChange={(event) => {
-                                const value = event.target.value;
-                                if (value.startsWith('psu:')) updateProjectController(project.id, controller.id, { powerPsuInstanceId: value.slice(4), powerDistroInstanceId: undefined });
-                                else if (value.startsWith('distro:')) updateProjectController(project.id, controller.id, { powerDistroInstanceId: value.slice(7), powerPsuInstanceId: undefined });
-                                else updateProjectController(project.id, controller.id, { powerPsuInstanceId: undefined, powerDistroInstanceId: undefined });
-                              }}>
-                                <option value="">Separate / unassigned</option>
-                                <optgroup label="Power supplies in this project">
-                                  {project.psus.map((psu) => {
-                                    const psuProduct = libraries.powerSupplies.find((candidate) => candidate.id === psu.psuProductId);
-                                    return <option key={psu.id} value={`psu:${psu.id}`}>{psu.label}{psuProduct ? ` — ${psuProduct.modelNumber} ${psuProduct.voltage}V` : ''}</option>;
-                                  })}
-                                </optgroup>
-                                <optgroup label="Power distribution boards">
-                                  {project.distros.map((distro) => {
-                                    const distroProduct = libraries.distros.find((candidate) => candidate.id === distro.distroLibraryId);
-                                    return <option key={distro.id} value={`distro:${distro.id}`}>{distro.label}{distroProduct ? ` — ${distroProduct.name}` : ''} (uses 1 fused output)</option>;
-                                  })}
-                                </optgroup>
-                              </select>
+                              <ControllerPowerSourceSelect project={project} controller={controller} libraries={libraries} className={`${inputClass} mt-1`} />
                             </label>
                           </div>
                         )}

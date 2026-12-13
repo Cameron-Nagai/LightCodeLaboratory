@@ -47,6 +47,8 @@ function fixture() {
     groupId: 'voltage:5',
     voltage: 5,
     runIds: [run.id],
+    poweredControllerIds: [],
+    fedDistroIds: [],
     groupWatts: 90,
     mixedVoltage: false,
     powerSupply: psu,

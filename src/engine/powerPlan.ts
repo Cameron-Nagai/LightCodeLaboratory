@@ -1,4 +1,4 @@
-import type { CalculationAssumptions, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectDistro, ProjectPsu, Run, Voltage } from '../types/models';
+import type { CalculationAssumptions, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, Voltage } from '../types/models';
 import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
@@ -55,6 +55,8 @@ export interface PsuGroupPlan {
   groupId: string;
   voltage?: Voltage;
   runIds: string[];
+  poweredControllerIds: string[];
+  fedDistroIds: string[];
   groupWatts: number;
   mixedVoltage: boolean;
   powerSupply?: PowerSupplyProduct;
@@ -587,24 +589,49 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
  * with lower wattage/count breaking ties. Mixed-voltage manual groups are reported,
  * not silently combined.
  */
-export function sizePowerSupplies(runPowerPlans: RunPowerPlan[], libraries: Libraries, assumptions: CalculationAssumptions, runs: Run[] = [], excludedRunIds: ReadonlySet<string> = new Set()): PsuGroupPlan[] {
+export function sizePowerSupplies(
+  runPowerPlans: RunPowerPlan[],
+  libraries: Libraries,
+  assumptions: CalculationAssumptions,
+  runs: Run[] = [],
+  excludedRunIds: ReadonlySet<string> = new Set(),
+  context?: { project: Project; distroPlans: DistroPlan[]; dataPlan: DataPlan },
+): PsuGroupPlan[] {
   const runById = new Map(runs.map((run) => [run.id, run]));
-  const groups = new Map<string, RunPowerPlan[]>();
-  for (const plan of runPowerPlans) {
-    if (excludedRunIds.has(plan.runId) || runById.get(plan.runId)?.powerDisconnected) continue;
-    const manualGroup = runById.get(plan.runId)?.psuGroupId;
-    const key = manualGroup ? `manual:${manualGroup}` : `voltage:${plan.voltage}`;
-    groups.set(key, [...(groups.get(key) ?? []), plan]);
+  interface GroupBucket {
+    plans: RunPowerPlan[];
+    controllers: ProjectController[];
+    distros: DistroPlan[];
+    requestedVoltage?: Voltage;
   }
-
-  return [...groups.entries()].map(([key, plans]) => {
-    const voltages = new Set(plans.map((plan) => plan.voltage));
-    const mixedVoltage = voltages.size > 1;
-    const voltage = mixedVoltage ? undefined : plans[0]?.voltage;
-    const groupWatts = plans.reduce((sum, plan) => sum + plan.watts, 0);
-    const preferredPsuId = plans.map((plan) => runById.get(plan.runId)?.preferredPsuId).find(Boolean);
-    let candidates = libraries.powerSupplies.filter((psu) => voltage !== undefined && psu.voltage === voltage);
-
+  const groups = new Map<string, GroupBucket>();
+  const bucketFor = (key: string, requestedVoltage?: Voltage): GroupBucket => {
+    let bucket = groups.get(key);
+    if (!bucket) {
+      bucket = { plans: [], controllers: [], distros: [], requestedVoltage };
+      groups.set(key, bucket);
+    } else if (bucket.requestedVoltage === undefined) {
+      bucket.requestedVoltage = requestedVoltage;
+    }
+    return bucket;
+  };
+  const voltageOfBucket = (key: string, bucket: GroupBucket): Voltage | undefined => {
+    const voltages = new Set<Voltage>();
+    for (const plan of bucket.plans) voltages.add(plan.voltage);
+    for (const distro of bucket.distros) {
+      if (distro.voltage !== undefined) voltages.add(distro.voltage);
+    }
+    if (voltages.size === 1) return [...voltages][0];
+    if (voltages.size > 1) return undefined;
+    if (bucket.requestedVoltage !== undefined) return bucket.requestedVoltage;
+    if (key.startsWith('voltage:')) {
+      const voltage = Number(key.slice(8));
+      if (voltage === 5 || voltage === 12 || voltage === 24 || voltage === 48) return voltage;
+    }
+    return undefined;
+  };
+  const matchingSupplies = (voltage: Voltage, preferredPsuId?: string): PowerSupplyProduct[] => {
+    let candidates = libraries.powerSupplies.filter((psu) => psu.voltage === voltage);
     if (preferredPsuId) {
       candidates = candidates.filter((psu) => psu.id === preferredPsuId);
     } else {
@@ -615,10 +642,70 @@ export function sizePowerSupplies(runPowerPlans: RunPowerPlan[], libraries: Libr
         candidates = candidates.filter((psu) => psu.ipRating === assumptions.preferredPsuIpRating);
       }
     }
+    return candidates;
+  };
+
+  for (const plan of runPowerPlans) {
+    if (excludedRunIds.has(plan.runId) || runById.get(plan.runId)?.powerDisconnected) continue;
+    const manualGroup = runById.get(plan.runId)?.psuGroupId;
+    const key = manualGroup ? `manual:${manualGroup}` : `voltage:${plan.voltage}`;
+    bucketFor(key).plans.push(plan);
+  }
+
+  if (context) {
+    const controllerProducts = new Map(libraries.controllers.map((product) => [product.id, product]));
+    const controllerEligible = (controller: ProjectController) => !controller.powerPsuInstanceId && !controller.powerDistroInstanceId && !controller.powerDisconnected;
+
+    for (const distro of context.project.distros) {
+      if (!distro.autoSupply || distro.psuInstanceId || distro.psuProductId) continue;
+      const plan = context.distroPlans.find((candidate) => candidate.distro.id === distro.id);
+      if (plan) bucketFor(distro.autoSupply.groupId, distro.autoSupply.voltage).distros.push(plan);
+    }
+
+    for (const controller of context.project.controllers) {
+      if (!controller.autoSupply || !controllerEligible(controller)) continue;
+      bucketFor(controller.autoSupply.groupId, controller.autoSupply.voltage).controllers.push(controller);
+    }
+
+    for (const controller of context.project.controllers) {
+      if (!controllerEligible(controller) || controller.autoSupply) continue;
+      const product = controllerProducts.get(controller.controllerLibraryId);
+      const supportedVoltages: Voltage[] = product?.outputVoltages.length ? product.outputVoltages : [5, 12, 24, 48];
+      const patchedRunIds = new Set(context.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).map((patch) => patch.runId));
+      const entries = [...groups.entries()];
+      const compatible = ([key, bucket]: [string, GroupBucket]) => {
+        const voltage = voltageOfBucket(key, bucket);
+        return voltage !== undefined && supportedVoltages.includes(voltage);
+      };
+      let chosen = entries.find(([key, bucket]) => compatible([key, bucket]) && bucket.plans.some((plan) => patchedRunIds.has(plan.runId)));
+      if (!chosen) chosen = entries.find(([key, bucket]) => key.startsWith('voltage:') && compatible([key, bucket]));
+      if (!chosen && supportedVoltages.length > 0) {
+        const voltage = supportedVoltages.find((candidate) => matchingSupplies(candidate).length > 0) ?? supportedVoltages[0];
+        const key = `voltage:${voltage}`;
+        chosen = [key, bucketFor(key, voltage)];
+      }
+      if (chosen) chosen[1].controllers.push(controller);
+    }
+  }
+
+  return [...groups.entries()].map(([key, bucket]) => {
+    const plans = bucket.plans;
+    const voltages = new Set<Voltage>();
+    for (const plan of plans) voltages.add(plan.voltage);
+    for (const distro of bucket.distros) {
+      if (distro.voltage !== undefined) voltages.add(distro.voltage);
+    }
+    const mixedVoltage = voltages.size > 1;
+    const voltage = mixedVoltage ? undefined : [...voltages][0] ?? bucket.requestedVoltage ?? (key.startsWith('voltage:') ? Number(key.slice(8)) as Voltage : undefined);
+    const groupWatts = plans.reduce((sum, plan) => sum + plan.watts, 0) + bucket.distros.reduce((sum, distro) => sum + distro.totalWatts, 0);
+    const runPreferredPsuId = plans.map((plan) => runById.get(plan.runId)?.preferredPsuId).find(Boolean);
+    const preferredPsuId = runPreferredPsuId ?? context?.project.autoSupplyModels?.[key];
+    const candidates = voltage !== undefined ? matchingSupplies(voltage, preferredPsuId) : [];
 
     let best: { psu: PowerSupplyProduct; count: number; cost: number } | undefined;
     for (const psu of candidates) {
-      const count = Math.ceil(groupWatts / (psu.wattage * assumptions.psuMaxLoadFactor));
+      const minimumCount = bucket.controllers.length > 0 || bucket.distros.length > 0 ? 1 : 0;
+      const count = Math.max(minimumCount, Math.ceil(groupWatts / (psu.wattage * assumptions.psuMaxLoadFactor)));
       if (count <= 0) continue;
       const cost = count * psu.price;
       if (!best || cost < best.cost || (cost === best.cost && (psu.wattage < best.psu.wattage || count < best.count))) {
@@ -632,6 +719,8 @@ export function sizePowerSupplies(runPowerPlans: RunPowerPlan[], libraries: Libr
       groupId: key,
       voltage,
       runIds: plans.map((plan) => plan.runId),
+      poweredControllerIds: bucket.controllers.map((controller) => controller.id),
+      fedDistroIds: bucket.distros.map((distro) => distro.distro.id),
       groupWatts,
       mixedVoltage,
       powerSupply: best?.psu,
@@ -642,7 +731,6 @@ export function sizePowerSupplies(runPowerPlans: RunPowerPlan[], libraries: Libr
     };
   });
 }
-
 
 export interface CommonGroundGroup {
   controllerId: string;
@@ -676,6 +764,8 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
 
   const resolveDistroSource = (distro: ProjectDistro): { sourceId?: string; distroId: string } => {
     if (distro.psuInstanceId && psuIds.has(distro.psuInstanceId)) return { sourceId: `instance:${distro.psuInstanceId}`, distroId: distro.id };
+    const autoGroup = powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(distro.id));
+    if (autoGroup) return { sourceId: autoGroup.groupId, distroId: distro.id };
     return { sourceId: `distro:${distro.id}`, distroId: distro.id };
   };
   const resolveRunSource = (runId: string): { sourceId?: string; distroId?: string } => {
@@ -715,6 +805,8 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
         distroIds.add(distro.id);
       }
     }
+    const autoGroup = powerPlan.psuGroups.find((candidate) => candidate.poweredControllerIds.includes(controllerId));
+    if (autoGroup) sourceIds.add(autoGroup.groupId);
     if (sourceIds.size >= 2) {
       groups.push({
         controllerId,

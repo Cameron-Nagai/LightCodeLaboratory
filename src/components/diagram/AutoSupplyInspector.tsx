@@ -49,13 +49,25 @@ export function AutoSupplySettings({ project }: { project: Project }) {
 
 export function AutoSupplyGroup({ project, group, libraries }: { project: Project; group: PsuGroup; libraries: Libraries }) {
   const roots = project.runs.filter((run) => group.runIds.includes(run.id) && !run.powerFromRunId);
-  const preferred = roots.find((run) => run.preferredPsuId)?.preferredPsuId;
+  const preferred = roots.find((run) => run.preferredPsuId)?.preferredPsuId ?? project.autoSupplyModels?.[group.groupId];
   const compatible = libraries.powerSupplies.filter((supply) => group.voltage !== undefined && supply.voltage === group.voltage);
   const current = preferred ? libraries.powerSupplies.find((supply) => supply.id === preferred) : undefined;
   const options = [...compatible];
   if (current && !options.some((supply) => supply.id === current.id)) options.push(current);
   const title = group.groupId.startsWith('manual:') ? `Manual group ${group.groupId.slice(7)}` : group.voltage !== undefined ? `${group.voltage}V automatic group` : 'Mixed-voltage automatic group';
   const overLimit = group.loadPercent > project.assumptions.psuMaxLoadFactor * 100;
+  const memberNames = [
+    ...group.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId),
+    ...group.poweredControllerIds.map((controllerId) => project.controllers.find((controller) => controller.id === controllerId)?.label ?? controllerId),
+    ...group.fedDistroIds.map((distroId) => project.distros.find((distro) => distro.id === distroId)?.label ?? distroId),
+  ];
+  const setPreferred = (preferredPsuId?: string) => {
+    const models = { ...(project.autoSupplyModels ?? {}) };
+    if (preferredPsuId) models[group.groupId] = preferredPsuId;
+    else delete models[group.groupId];
+    useAppStore.getState().updateProject(project.id, { autoSupplyModels: Object.keys(models).length ? models : undefined });
+    if (roots.length > 0) useAppStore.getState().bulkUpdateRuns(project.id, roots.map((run) => run.id), { preferredPsuId });
+  };
   return <article className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
     <div className="flex items-start justify-between gap-2">
       <div className="min-w-0">
@@ -68,9 +80,11 @@ export function AutoSupplyGroup({ project, group, libraries }: { project: Projec
     {group.reason
       ? <p className="mt-2 rounded bg-red-50 px-2 py-1 text-xs font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">{group.reason}</p>
       : <p className={`mt-2 text-xs tabular-nums ${overLimit ? 'font-semibold text-red-500' : 'text-slate-500'}`}>Continuous load {group.loadPercent.toFixed(1)}%</p>}
-    <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Members: {group.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ')}</p>
+    <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Members: {memberNames.length ? memberNames.join(', ') : 'None'}</p>
+    {group.poweredControllerIds.length > 0 && <p className="mt-1 text-[11px] font-medium text-amber-600 dark:text-amber-300">Controller draw excluded — verify capacity and input voltage.</p>}
+    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Drag an output to a run, controller or board. Existing loads move to a free output.</p>
     <label className="mt-3 block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred model
-      <select className={inputClass} value={preferred ?? ''} onChange={(event) => useAppStore.getState().bulkUpdateRuns(project.id, roots.map((run) => run.id), { preferredPsuId: event.target.value || undefined })}>
+      <select className={inputClass} value={preferred ?? ''} onChange={(event) => setPreferred(event.target.value || undefined)}>
         <option value="">Automatic</option>
         {preferred && !current && <option value={preferred}>Missing product</option>}
         {options.map((supply) => <option key={supply.id} value={supply.id}>{supply.modelNumber} · {supply.voltage} V / {supply.wattage} W{group.voltage !== undefined && supply.voltage !== group.voltage ? ' (incompatible)' : ''}</option>)}
@@ -82,6 +96,7 @@ export function AutoSupplyGroup({ project, group, libraries }: { project: Projec
 
 export function AutoSupplyInspector({ project, plan, libraries, close }: DiagramProps & { close: () => void }) {
   const disconnected = project.runs.filter((run) => run.powerDisconnected);
+  const disconnectedControllers = project.controllers.filter((controller) => controller.powerDisconnected);
   return <aside aria-label="Auto supply settings" className="flex max-h-[48%] shrink-0 flex-col border-t border-slate-200 bg-white shadow-lg md:max-h-full md:w-72 md:border-l md:border-t-0 dark:border-slate-700 dark:bg-slate-900">
     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
       <h3 className="font-semibold">Auto supply</h3>
@@ -98,6 +113,15 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
           {disconnected.map((run) => <div key={run.id} className="flex items-center justify-between gap-2 text-sm">
             <span className="min-w-0 truncate">{run.name}</span>
             <button type="button" className="shrink-0 text-xs font-semibold text-sky-600 hover:underline dark:text-sky-400" onClick={() => useAppStore.getState().updateRun(project.id, run.id, { powerDisconnected: undefined })}>Restore auto supply</button>
+          </div>)}
+        </div>
+      </section>}
+      {disconnectedControllers.length > 0 && <section className="rounded-lg border border-amber-200 p-3 dark:border-amber-900">
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Disconnected controllers</h4>
+        <div className="mt-2 flex flex-col gap-2">
+          {disconnectedControllers.map((controller) => <div key={controller.id} className="flex items-center justify-between gap-2 text-sm">
+            <span className="min-w-0 truncate">{controller.label}</span>
+            <button type="button" className="shrink-0 text-xs font-semibold text-sky-600 hover:underline dark:text-sky-400" onClick={() => useAppStore.getState().updateProjectController(project.id, controller.id, { powerDisconnected: undefined })}>Restore auto supply</button>
           </div>)}
         </div>
       </section>}

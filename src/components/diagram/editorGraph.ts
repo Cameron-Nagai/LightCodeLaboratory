@@ -36,6 +36,7 @@ export type HardwareNode = Node<{
   powerDisconnected?: boolean;
   mainsKey?: string;
   voltage?: Voltage;
+  supportedVoltages?: Voltage[];
 }, 'hardware'>;
 
 export const wireColors = { ac: '#8998b2', power: '#e69228', data: '#0da99d' };
@@ -53,6 +54,26 @@ export type Cable = {
 };
 export type CableEdge = Edge<Cable> & { data: Cable };
 export const nodeId = (kind: Kind, key: string) => `${kind}:${key}`;
+
+function createPinAllocator() {
+  const pins = new Map<string, number>();
+  const reserved = new Set<number>();
+  return {
+    reserve(target: string, pin?: number) {
+      if (pin && !reserved.has(pin)) {
+        pins.set(target, pin);
+        reserved.add(pin);
+      }
+    },
+    pinFor(target?: string) {
+      if (target && pins.has(target)) return pins.get(target)!;
+      let next = 1;
+      while (reserved.has(next)) next += 1;
+      reserved.add(next);
+      return next;
+    },
+  };
+}
 
 export type DropSources = {
   power?: { kind: 'run' | 'psu'; id: string };
@@ -193,25 +214,13 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       error: !p.product || p.overloaded || p.voltageMismatch || p.mixedVoltage,
     });
     ac(id, `instance:${p.psu.id}`);
-    const pins = new Map<string, number>();
-    const reserved = new Set<number>();
-    const reserve = (target: string, pin?: number) => {
-      if (pin && !reserved.has(pin)) {
-        pins.set(target, pin);
-        reserved.add(pin);
-      }
-    };
+    const allocator = createPinAllocator();
     p.directRunIds.forEach(key => {
-      if (!runPrimaryInputs.has(key)) reserve(nodeId('run', key), runs.get(key)?.psuOutput);
+      if (!runPrimaryInputs.has(key)) allocator.reserve(nodeId('run', key), runs.get(key)?.psuOutput);
     });
-    p.fedDistroIds.forEach(key => reserve(nodeId('distro', key), project.distros.find(distro => distro.id === key)?.psuOutput));
-    p.poweredControllerIds.forEach(key => reserve(nodeId('controller', key), project.controllers.find(controller => controller.id === key)?.psuOutput));
-    let next = 1;
-    const pinFor = (target?: string) => {
-      if (target && pins.has(target)) return pins.get(target)!;
-      while (reserved.has(next)) next++;
-      return next++;
-    };
+    p.fedDistroIds.forEach(key => allocator.reserve(nodeId('distro', key), project.distros.find(distro => distro.id === key)?.psuOutput));
+    p.poweredControllerIds.forEach(key => allocator.reserve(nodeId('controller', key), project.controllers.find(controller => controller.id === key)?.psuOutput));
+    const pinFor = allocator.pinFor;
     p.directRunIds.forEach(key => direct(id, key, pinFor));
     p.fedDistroIds.forEach(key => {
       const target = nodeId('distro', key);
@@ -226,14 +235,32 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const id = add(0, {
       kind: 'group', key: group.groupId, mainsKey: group.groupId, label: group.groupId, model: { model: `${group.count} × ${group.powerSupply?.modelNumber ?? 'Unresolved'}` },
       detail: { watts: `${group.groupWatts.toFixed(1)} W`, capacity: `${group.runIds.length} runs` }, error: group.overloaded || !group.powerSupply,
+      voltage: group.voltage,
     });
     ac(id, group.groupId);
-    group.runIds.forEach(key => direct(id, key));
+    const allocator = createPinAllocator();
+    const savedPins = project.autoSupplyPins?.[group.groupId];
+    group.runIds.forEach(key => {
+      if (!runPrimaryInputs.has(key)) allocator.reserve(nodeId('run', key), savedPins?.[nodeId('run', key)]);
+    });
+    group.fedDistroIds.forEach(key => allocator.reserve(nodeId('distro', key), savedPins?.[nodeId('distro', key)]));
+    group.poweredControllerIds.forEach(key => allocator.reserve(nodeId('controller', key), savedPins?.[nodeId('controller', key)]));
+    group.runIds.forEach(key => direct(id, key, allocator.pinFor));
+    group.fedDistroIds.forEach(key => {
+      const target = nodeId('distro', key);
+      link(id, target, 'power', allocator.pinFor(target));
+    });
+    group.poweredControllerIds.forEach(key => {
+      const target = nodeId('controller', key);
+      link(id, target, 'power', allocator.pinFor(target));
+    });
   }
   for (const d of power.distroPlans) {
     const id = add(1, {
       kind: 'distro', key: d.distro.id, label: d.distro.label, model: { model: d.product?.name ?? 'Missing board' },
       outputCount: Math.max(d.product?.outputCount ?? 0, d.outputCountRequired),
+      voltage: d.voltage,
+      supportedVoltages: d.product?.supportedVoltages,
       detail: { amps: `${d.totalAmps.toFixed(1)} A`, capacity: `${d.outputCountRequired}/${d.product?.outputCount ?? '?'} outputs` },
       error: d.inputOverloaded || d.outputOverloaded || d.outputCountExceeded || (!d.powerSupply && d.runIds.length > 0),
     });
@@ -256,6 +283,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const id = add(1, {
       kind: 'controller', key: c.id, label: c.label, model: { model: product?.name ?? 'Missing controller' },
       outputCount: controllerPortCount(product, c),
+      supportedVoltages: product?.outputVoltages,
       detail: { protocol: c.protocol, capacity: `${usage.length}/${controllerPortCount(product, c) || '?'} ports${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}` },
       error: !product || usage.some(p => p.overloaded),
     });
@@ -292,7 +320,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     data.usedOutputs = outputs.get(data.kind === 'run' ? `${node.id}:${outputRole}` : node.id) ?? [];
     if (data.kind === 'psu') data.outputCount = Math.max(data.outputCount ?? data.usedOutputs.length + 1, ...data.usedOutputs);
     if (data.kind === 'mains') data.outputCount = Math.max(1, nodes.filter(n => n.data.mainsKey).length);
-    if (data.kind !== 'run') data.outputCount ??= data.usedOutputs.length;
+    if (data.kind === 'group') data.outputCount = Math.max(data.usedOutputs.length + 1, ...(data.usedOutputs.length ? [Math.max(...data.usedOutputs) + 1] : [1]));
+    if (data.kind !== 'run' && data.kind !== 'group') data.outputCount ??= data.usedOutputs.length;
   }
   const saved = project.diagramPositions ?? {};
   const placed = nodes.flatMap(n => saved[n.id] ? [{ ...saved[n.id], width: cardWidth(n.data) }] : []);
@@ -331,6 +360,64 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if (from.kind === 'controller' && to.kind === 'run' && kind === 'data') {
     return (store: AppState) => store.updateRun(id, to.key, { controllerInstanceId: from.key, controllerPort: pin, dataDisconnected: undefined });
   }
+  if (kind === 'power' && from.kind === 'group' && ['run', 'controller', 'distro'].includes(to.kind)) {
+    if (!from.voltage) return;
+    const compatible = to.kind === 'run'
+      ? to.voltage === from.voltage
+      : (to.supportedVoltages?.length ?? 0) === 0 || to.supportedVoltages?.includes(from.voltage);
+    if (!compatible) return;
+    const targetNode = nodeId(to.kind, to.key);
+    const binding = { groupId: from.key, voltage: from.voltage };
+    return (store: AppState) => {
+      const nextPins: NonNullable<Project['autoSupplyPins']> = {};
+      for (const [groupId, pins] of Object.entries(project.autoSupplyPins ?? {})) {
+        const groupPins = Object.fromEntries(Object.entries(pins).filter(([target]) => target !== targetNode));
+        if (Object.keys(groupPins).length > 0) nextPins[groupId] = groupPins;
+      }
+      const groupPins = { ...(nextPins[from.key] ?? {}) };
+      for (const [target, targetPin] of Object.entries(groupPins)) {
+        if (targetPin === pin) delete groupPins[target];
+      }
+      groupPins[targetNode] = pin;
+      nextPins[from.key] = groupPins;
+      const manualGroup = from.key.startsWith('manual:') ? from.key.slice(7) : undefined;
+      store.updateProject(id, {
+        autoSupplyPins: nextPins,
+        runs: project.runs.map((run) => {
+          if (to.kind !== 'run' || run.id !== to.key) return run;
+          const wasAutomatic = !run.psuInstanceId && !run.distroInstanceId && !run.powerDisconnected && !run.powerFromRunId;
+          const alreadyInGroup = wasAutomatic && (manualGroup ? run.psuGroupId === manualGroup : !run.psuGroupId);
+          return {
+            ...run,
+            psuInstanceId: undefined,
+            psuOutput: undefined,
+            distroInstanceId: undefined,
+            distroOutput: undefined,
+            powerDisconnected: undefined,
+            powerFromRunId: undefined,
+            psuGroupId: manualGroup,
+            preferredPsuId: alreadyInGroup ? run.preferredPsuId : undefined,
+          };
+        }),
+        controllers: project.controllers.map((controller) => to.kind === 'controller' && controller.id === to.key ? {
+          ...controller,
+          powerPsuInstanceId: undefined,
+          powerDistroInstanceId: undefined,
+          distroOutput: undefined,
+          psuOutput: undefined,
+          powerDisconnected: undefined,
+          autoSupply: binding,
+        } : controller),
+        distros: project.distros.map((distro) => to.kind === 'distro' && distro.id === to.key ? {
+          ...distro,
+          psuInstanceId: undefined,
+          psuProductId: undefined,
+          psuOutput: undefined,
+          autoSupply: binding,
+        } : distro),
+      });
+    };
+  }
   if (kind !== 'power' || (from.kind !== 'psu' && from.kind !== 'distro')) return;
   if (from.usedOutputs?.includes(pin)) return;
   const psuInstanceId = from.kind === 'psu' ? from.key : undefined;
@@ -363,8 +450,8 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
       ? { powerFromRunId: undefined, powerDisconnected: true }
       : { psuInstanceId: undefined, distroInstanceId: undefined, powerDisconnected: true });
   } else if (target.kind === 'controller') {
-    store.updateProjectController(id, key, { powerPsuInstanceId: undefined, powerDistroInstanceId: undefined, distroOutput: undefined });
+    store.updateProjectController(id, key, { powerPsuInstanceId: undefined, powerDistroInstanceId: undefined, distroOutput: undefined, psuOutput: undefined, autoSupply: undefined, powerDisconnected: true });
   } else if (target.kind === 'distro') {
-    store.updateProjectDistro(id, key, { psuInstanceId: undefined, psuProductId: undefined });
+    store.updateProjectDistro(id, key, { psuInstanceId: undefined, psuProductId: undefined, psuOutput: undefined, autoSupply: undefined });
   }
 }

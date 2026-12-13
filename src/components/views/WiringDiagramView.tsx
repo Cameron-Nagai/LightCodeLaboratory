@@ -123,7 +123,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       return <Socket key={i} id={`${role}:${i + 1}`} type="source" side={horizontal ? Position.Right : Position.Bottom}
         index={horizontal || !data.showPorts ? undefined : i + 1} unused={!used}
         left={horizontal ? undefined : `${(i + 0.5) * 92 / outputs + 4}%`}
-        fixed={kind === 'group' || kind === 'dedicated' || (role !== 'data' && used)} />;
+        fixed={kind === 'dedicated' || (kind !== 'group' && role !== 'data' && used)} />;
     })}
     {supply && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} type="target" />}
     {(kind === 'distro' || kind === 'controller') && <Socket id="power" side={Position.Top} type="target" />}
