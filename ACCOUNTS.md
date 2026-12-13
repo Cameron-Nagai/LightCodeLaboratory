@@ -50,6 +50,8 @@ Configure these in the Cloudflare Pages dashboard for the matching production or
 | `VITE_CLERK_PUBLISHABLE_KEY` | Vite build time and Pages Functions runtime | Yes | Clerk publishable key for the matching environment |
 | `CLERK_SECRET_KEY` | Pages Functions runtime only | **No — secret** | Clerk secret key for the matching environment |
 | `APP_ORIGIN` | Pages Functions runtime | Yes | Exact canonical origin, including scheme and port when present, with no trailing slash or path |
+| `WORKSPACE_READ_ONLY` | Pages Functions runtime, optional | Yes | Exact string `true` blocks writes before database access |
+| `DISABLE_ACCOUNT_CREATION` | Pages Functions runtime, optional | Yes | Exact string `true` blocks provisioning of new account mappings |
 
 Production example:
 
@@ -87,7 +89,7 @@ npx wrangler d1 migrations apply DB \
   -y
 ```
 
-This does not contact live D1. It applies `migrations/0001_workspaces.sql` to local SQLite state under the ignored `.wrangler/` directory.
+This does not contact live D1. It applies the checked-in migrations (`0001_workspaces.sql` and `0002_accounts_history.sql`) to local SQLite state under the ignored `.wrangler/` directory.
 
 ### Apply migrations to the remote production database
 
@@ -151,20 +153,39 @@ Open `http://localhost:8788`. Do not use production user data locally.
 3. Do not add permissive CORS rules. The API intentionally returns no CORS headers and accepts only same-origin requests with an exact `Origin` header for writes.
 4. Keep Cloudflare access logs and analytics configured according to your privacy requirements.
 
-## 7. Data scope, privacy, and deletion
+## 7. Data scope, ownership, retention, and deletion
 
-The workspace stores only application-entered planning data: project definitions, custom component libraries, theme, units, and active project id. It does not intentionally store authentication tokens, passwords, email addresses in the payload, or public/shared project data. The workspace payload is limited to 1.5 MB, so very large or numerous projects may not fit.
+The workspace stores only application-entered planning data: project definitions, custom component libraries, theme, units, and active project id. It does not intentionally store authentication tokens, passwords, provider session identifiers in the payload, email addresses in the payload, or public/shared project data. The workspace payload is limited to 1.5 MB, so very large or numerous projects may not fit.
 
-The only table is `workspaces`. Each row is keyed by the verified Clerk user id, stores one JSON workspace payload, and uses a positive revision for optimistic concurrency. Payloads are database-constrained to valid JSON and at most 1,500,000 bytes.
+After `migrations/0002_accounts_history.sql` is applied, ownership uses three separate concepts:
 
-Deleting a Clerk user does not automatically delete the D1 row in this simple implementation. Operators should document a retention period and delete the corresponding `owner_id` row when processing account-deletion requests. Users can also export project JSON before deletion. Operators should avoid retaining backups longer than their stated policy and should document Cloudflare/D1 backup behavior separately.
+- `accounts.account_id`: permanent random internal account id;
+- `accounts.issuer` + `accounts.subject`: the exact trusted Clerk issuer and subject currently bound to that account;
+- `workspaces.owner_id`: immutable physical storage key. It is a legacy Clerk id only for pre-migration rows; newly provisioned accounts use random UUIDs.
 
-## 8. Guest fallback and migration
+No public identity linking and no automatic email-based account joins are supported. Changing issuer ownership requires the controlled offline runbook in [docs/ACCOUNT_MIGRATION.md](docs/ACCOUNT_MIGRATION.md). Applying 0002 initially backfills pre-existing rows as `legacy:unbound`; the API intentionally fails closed until an operator binds those rows to the exact trusted existing issuer using the runbook. This binding step is mandatory, not optional.
+
+`workspace_history` stores automatic bounded snapshots created only by successful revision-checked saves. Retention is the 10 most recent overwritten revisions plus the first archived revision per UTC day inside the trailing seven days. This is application history, not a complete backup system. Cloudflare D1 Time Travel is separate platform protection, and operators should make an independent encrypted export before risky maintenance such as issuer migration. None of these mechanisms is foolproof.
+
+Deleting a Clerk user does not automatically delete D1 data in this implementation. Operators should document a retention period and delete the matching account mapping, workspace row, and workspace-history rows when processing account-deletion requests. Users can download a full workspace backup or project JSON before deletion. Operators should avoid retaining exports/backups longer than their stated policy and should document Cloudflare/D1 backup behavior separately.
+
+## 8. Workspace backups and version recovery
+
+Signed-in users can open **Backups** in the header to:
+
+- download the full current workspace, including unsynced local edits;
+- validate and restore a versioned workspace backup file;
+- list automatic cloud history snapshots;
+- preview a snapshot and either restore the entire workspace or explicitly recover one selected project with its full library backup.
+
+Restores use normal revision-checked sync and never use the snapshot revision as authority. They require confirmation because they can replace projects, shared libraries, and preferences. Project-only recovery uses the existing import confirmation flow. These tools do not manipulate the guest workspace and do not send destructive remote requests.
+
+## 9. Guest fallback and migration
 
 If `VITE_CLERK_PUBLISHABLE_KEY` is absent at build time, the app remains fully local/guest-only and makes no account network requests. If sign-in is enabled, signed-out users still use the local guest workspace.
 
 Signing in never uploads guest projects automatically. A signed-in user must explicitly choose **Copy local**, select one local project, and confirm the copy. That action imports the project and its full library backup into the private account workspace; the local guest copy is left unchanged.
 
-## 9. Conflict behavior
+## 10. Conflict behavior
 
 Workspace saves are revision-checked. If another browser or session saves first, automatic saving stops with a conflict warning. The user should export a JSON backup before reloading or choosing how to reconcile changes. The application does not overwrite the newer remote copy automatically.

@@ -3,7 +3,7 @@ import { memoryRepository } from '../../data/repository';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { createAppStore, guestStore } from '../../store/useAppStore';
 import { testProject } from '../../engine/__tests__/helpers';
-import { createWorkspaceSync, fetchWorkspace } from '../sync';
+import { createWorkspaceSync, fetchWorkspace, fetchWorkspaceHistoryList, fetchWorkspaceHistoryRevision } from '../sync';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return Response.json(body, { status });
@@ -168,4 +168,36 @@ describe('workspace sync', () => {
     expect(guestStore.getState().projects).toBe(before);
     expect(guestStore.getState().projects.some((project) => project.name === 'Private account edit')).toBe(false);
   });
+
+  it('fetches owner history list and detail through fixed authenticated endpoints', async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+      calls.push({ url: input, init });
+      if (input.endsWith('?history=list')) return jsonResponse({ versions: [{ revision: 2, saved_at: '2026-01-01 00:00:00', archived_at: '2026-01-02 00:00:00' }] });
+      return jsonResponse({
+        revision: 2,
+        workspace: {
+          projects: [testProject()],
+          libraries: createSeedLibraries(),
+          theme: 'dark',
+          unitSystem: 'imperial',
+          activeProjectId: 'project-1',
+        },
+      });
+    });
+    const list = await fetchWorkspaceHistoryList('user-a', token, fetcher);
+    expect(list).toEqual([{ revision: 2, saved_at: '2026-01-01 00:00:00', archived_at: '2026-01-02 00:00:00' }]);
+    const detail = await fetchWorkspaceHistoryRevision('user-a', 2, token, fetcher);
+    expect(detail.revision).toBe(2);
+    expect(detail.workspace?.projects).toHaveLength(1);
+    expect(calls.map((call) => call.url)).toEqual(['/api/workspace?history=list', '/api/workspace?history=2']);
+    expect(calls.every((call) => call.init?.credentials === 'omit' && call.init?.cache === 'no-store')).toBe(true);
+    expect((calls[0].init?.headers as Record<string, string>)['X-Workspace-User']).toBe('user-a');
+  });
+
+  it('rejects malformed history responses fail closed', async () => {
+    await expect(fetchWorkspaceHistoryList('user-a', token, async () => jsonResponse({ versions: [{ revision: 0, saved_at: 'x', archived_at: 'y' }] }))).rejects.toThrow('Workspace history could not be loaded');
+    await expect(fetchWorkspaceHistoryRevision('user-a', 2, token, async () => jsonResponse({ revision: 2, workspace: null }))).rejects.toThrow('Workspace snapshot could not be loaded');
+  });
+
 });

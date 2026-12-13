@@ -1,5 +1,5 @@
 import type { AppState, AppStore } from '../store/useAppStore';
-import { workspaceSchema, type Workspace, type WorkspaceReadResponse } from './schema';
+import { workspaceHistoryListSchema, workspaceSchema, type Workspace, type WorkspaceHistoryVersion, type WorkspaceReadResponse } from './schema';
 
 export type WorkspaceSyncPhase = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
 
@@ -27,7 +27,7 @@ export class WorkspaceSyncError extends Error {
   }
 }
 
-function snapshot(state: AppState): Workspace {
+export function workspaceSnapshot(state: AppState): Workspace {
   return {
     projects: state.projects,
     libraries: state.libraries,
@@ -53,11 +53,12 @@ function relevantChanged(a: AppState, b: AppState): boolean {
     || a.activeProjectId !== b.activeProjectId;
 }
 
-async function requestWorkspace(userId: string, getToken: GetToken, init: RequestInit, fetcher: FetchLike): Promise<Response> {
+async function requestWorkspace(userId: string, getToken: GetToken, init: RequestInit, fetcher: FetchLike, suffix = ''): Promise<Response> {
   const token = await getToken();
   if (init.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
   if (!token) throw new WorkspaceSyncError('Not authenticated', 401);
-  return fetcher('/api/workspace', {
+  if (suffix !== '' && suffix !== '?history=list' && !/^\?history=[1-9]\d*$/.test(suffix)) throw new WorkspaceSyncError('Invalid workspace history request');
+  return fetcher(`/api/workspace${suffix}`, {
     ...init,
     credentials: 'omit',
     cache: 'no-store',
@@ -82,6 +83,32 @@ export async function fetchWorkspace(userId: string, getToken: GetToken, fetcher
   if (encoded.workspace === null && encoded.revision === 0) return { revision: 0, workspace: null };
   if (encoded.revision === 0 || encoded.workspace == null) throw new WorkspaceSyncError('Workspace could not be loaded');
   return { revision: encoded.revision, workspace: workspaceSchema.parse(encoded.workspace) as Workspace };
+}
+
+
+export async function fetchWorkspaceHistoryList(userId: string, getToken: GetToken, fetcher: FetchLike = fetch, signal?: AbortSignal): Promise<WorkspaceHistoryVersion[]> {
+  const response = await requestWorkspace(userId, getToken, { method: 'GET', signal }, fetcher, '?history=list');
+  if (!response.ok) throw new WorkspaceSyncError('Workspace history could not be loaded', response.status);
+  try {
+    return workspaceHistoryListSchema.parse(await response.json()).versions;
+  } catch {
+    throw new WorkspaceSyncError('Workspace history could not be loaded');
+  }
+}
+
+export async function fetchWorkspaceHistoryRevision(userId: string, revision: number, getToken: GetToken, fetcher: FetchLike = fetch, signal?: AbortSignal): Promise<WorkspaceReadResponse> {
+  if (!Number.isSafeInteger(revision) || revision < 1) throw new WorkspaceSyncError('Workspace snapshot could not be loaded');
+  const response = await requestWorkspace(userId, getToken, { method: 'GET', signal }, fetcher, `?history=${revision}`);
+  if (!response.ok) throw new WorkspaceSyncError('Workspace snapshot could not be loaded', response.status);
+  const body: unknown = await response.json();
+  if (typeof body !== 'object' || body === null || !('revision' in body) || body.revision !== revision || !('workspace' in body) || body.workspace == null) {
+    throw new WorkspaceSyncError('Workspace snapshot could not be loaded');
+  }
+  try {
+    return { revision, workspace: workspaceSchema.parse(body.workspace) as Workspace };
+  } catch {
+    throw new WorkspaceSyncError('Workspace snapshot could not be loaded');
+  }
 }
 
 export function createWorkspaceSync({
@@ -135,7 +162,7 @@ export function createWorkspaceSync({
     const generation = ++saveGeneration;
     const controller = new AbortController();
     activeAbort = controller;
-    const savedSnapshot = snapshot(store.getState());
+    const savedSnapshot = workspaceSnapshot(store.getState());
     const savedRevision = revision;
     setPhase('saving');
     try {
@@ -160,7 +187,7 @@ export function createWorkspaceSync({
       }
       if (destroyed || generation !== saveGeneration) return;
       revision = body.revision;
-      if (sameSnapshot(snapshot(store.getState()), savedSnapshot)) {
+      if (sameSnapshot(workspaceSnapshot(store.getState()), savedSnapshot)) {
         dirty = false;
         setPhase('saved');
       } else {

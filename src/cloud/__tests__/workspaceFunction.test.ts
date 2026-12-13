@@ -1,17 +1,34 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkClient } from '@clerk/backend';
 import { onRequest } from '../../../functions/api/workspace';
 import { testLibraries, testProject } from '../../engine/__tests__/helpers';
 import type { Workspace } from '../schema';
+// @ts-expect-error the checked-in migration planner is executable Node ESM without TypeScript declarations
+import { planAccountMigrationSql } from '../../../scripts/plan-account-migration.mjs';
+
+type DatabaseSync = import('node:sqlite').DatabaseSync;
+const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
 
 vi.mock('@clerk/backend', () => ({ createClerkClient: vi.fn() }));
 
 const ORIGIN = 'https://planner.example.com';
+const ISSUER = 'https://source.clerk.accounts.dev';
+const OTHER_ISSUER = 'https://other.clerk.accounts.dev';
 const createClerkClientMock = vi.mocked(createClerkClient);
+const migrationDir = path.resolve(process.cwd(), 'migrations');
 
-function workspace(): Workspace {
+function workspace(projectCount = 1): Workspace {
   return {
-    projects: [testProject({ dcReturns: { '["run:run-1",null]': null } })],
+    projects: Array.from({ length: projectCount }, (_, index) => testProject({
+      id: index === 0 ? 'project-1' : `project-${index + 1}`,
+      name: index === 0 ? 'Test Project' : `Project ${index + 1}`,
+      dcReturns: index === 0 ? { '["run:run-1",null]': null } : undefined,
+    })),
     libraries: testLibraries(),
     theme: 'dark',
     unitSystem: 'imperial',
@@ -19,50 +36,95 @@ function workspace(): Workspace {
   };
 }
 
-class FakeD1 {
-  readonly rows = new Map<string, { revision: number; payload: string }>();
-  prepareCount = 0;
+type BindValue = string | number | null;
 
-  prepare(query: string) {
-    this.prepareCount += 1;
-    return {
-      bind: (...args: unknown[]) => ({
-        first: async () => {
-          if (query === 'SELECT revision, payload FROM workspaces WHERE owner_id = ?') {
-            const row = this.rows.get(String(args[0]));
-            return row ? { revision: row.revision, payload: row.payload } : undefined;
-          }
-          if (query === 'INSERT INTO workspaces (owner_id, revision, payload) VALUES (?, 1, ?) ON CONFLICT(owner_id) DO NOTHING RETURNING revision') {
-            const [ownerId, payload] = args.map(String);
-            if (this.rows.has(ownerId)) return undefined;
-            this.rows.set(ownerId, { revision: 1, payload });
-            return { revision: 1 };
-          }
-          if (query === 'UPDATE workspaces SET payload = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE owner_id = ? AND revision = ? RETURNING revision') {
-            const [payload, ownerId, revision] = [String(args[0]), String(args[1]), Number(args[2])];
-            const row = this.rows.get(ownerId);
-            if (!row || row.revision !== revision) return undefined;
-            row.payload = payload;
-            row.revision += 1;
-            return { revision: row.revision };
-          }
-          throw new Error(`Unexpected query: ${query}`);
-        },
-      }),
-    };
+class SQLiteStatement {
+  constructor(private readonly db: DatabaseSync, readonly sql: string, readonly args: BindValue[] = []) {}
+
+  bind(...args: BindValue[]) {
+    return new SQLiteStatement(this.db, this.sql, args);
+  }
+
+  allRows<T>(): T[] {
+    return this.db.prepare(this.sql).all(...this.args) as T[];
+  }
+
+  async first<T>(): Promise<T | null> {
+    const row = this.db.prepare(this.sql).get(...this.args) as T | undefined;
+    return row ?? null;
+  }
+
+  async all<T>(): Promise<{ results: T[] }> {
+    return { results: this.db.prepare(this.sql).all(...this.args) as T[] };
+  }
+
+  async run() {
+    const info = this.db.prepare(this.sql).run(...this.args);
+    return { success: true, meta: { changes: info.changes, last_row_id: info.lastInsertRowid } };
   }
 }
 
-function env(db: FakeD1) {
+class SQLiteD1 {
+  prepareCount = 0;
+
+  constructor(readonly sqlite: DatabaseSync) {}
+
+  prepare(sql: string) {
+    this.prepareCount += 1;
+    return new SQLiteStatement(this.sqlite, sql);
+  }
+
+  async batch(statements: SQLiteStatement[]) {
+    this.sqlite.exec('BEGIN');
+    try {
+      const results = statements.map((statement) => ({
+        results: statement.allRows(),
+        success: true,
+        meta: {},
+      }));
+      this.sqlite.exec('COMMIT');
+      return results;
+    } catch (error) {
+      this.sqlite.exec('ROLLBACK');
+      throw error;
+    }
+  }
+}
+
+function applyMigration(sqlite: DatabaseSync, file: string) {
+  sqlite.exec(readFileSync(path.join(migrationDir, file), 'utf8'));
+}
+
+function database({ legacy = false }: { legacy?: boolean } = {}) {
+  const sqlite = new DatabaseSync(':memory:');
+  applyMigration(sqlite, '0001_workspaces.sql');
+  if (legacy) {
+    sqlite.prepare('INSERT INTO workspaces(owner_id,revision,payload) VALUES(?,?,?)').run('user-legacy', 1, JSON.stringify(workspace()));
+  }
+  applyMigration(sqlite, '0002_accounts_history.sql');
+  return new SQLiteD1(sqlite);
+}
+
+function env(db: SQLiteD1, extra: Record<string, string> = {}) {
   return {
     DB: db as never,
     CLERK_SECRET_KEY: 'test-secret',
     VITE_CLERK_PUBLISHABLE_KEY: 'pk_test_publishable',
     APP_ORIGIN: ORIGIN,
+    ...extra,
   };
 }
 
-function mockClerk({ authenticated = true, verified = true, userId = 'user-a', banned = false, locked = false, actor = false, pending = false } = {}) {
+function mockClerk({
+  authenticated = true,
+  verified = true,
+  userId = 'user-a',
+  issuer = ISSUER,
+  banned = false,
+  locked = false,
+  actor = false,
+  pending = false,
+} = {}) {
   const getUser = vi.fn(async () => ({
     primaryEmailAddressId: 'email-1',
     emailAddresses: [{ id: 'email-1', verification: { status: verified ? 'verified' : 'unverified' } }],
@@ -75,7 +137,10 @@ function mockClerk({ authenticated = true, verified = true, userId = 'user-a', b
       userId,
       sessionId: `session-${userId}`,
       actor: actor ? { sub: 'impersonator' } : null,
-      sessionClaims: actor ? { act: { sub: 'impersonator' } } : {},
+      sessionClaims: {
+        iss: issuer,
+        ...(actor ? { act: { sub: 'impersonator' } } : {}),
+      },
       sessionStatus: pending ? 'pending' : 'active',
     } : null,
   }));
@@ -83,18 +148,26 @@ function mockClerk({ authenticated = true, verified = true, userId = 'user-a', b
   return { authenticateRequest, getUser };
 }
 
-function request(method: 'GET' | 'PUT', userId = 'user-a', body?: string, origin: string | null = ORIGIN) {
+function request(method: 'GET' | 'PUT', userId = 'user-a', body?: string, origin: string | null = ORIGIN, suffix = '') {
   const headers = new Headers({
     Authorization: 'Bearer session-token',
     'X-Workspace-User': userId,
   });
   if (origin) headers.set('Origin', origin);
   if (body !== undefined) headers.set('Content-Type', 'application/json');
-  return new Request(`${ORIGIN}/api/workspace`, { method, headers, body });
+  return new Request(`${ORIGIN}/api/workspace${suffix}`, { method, headers, body });
 }
 
-async function call(req: Request, db: FakeD1): Promise<Response> {
-  return (onRequest as unknown as (context: { request: Request; env: ReturnType<typeof env> }) => Promise<Response>)({ request: req, env: env(db) });
+async function call(req: Request, db: SQLiteD1, extra: Record<string, string> = {}): Promise<Response> {
+  return (onRequest as unknown as (context: { request: Request; env: ReturnType<typeof env> }) => Promise<Response>)({ request: req, env: env(db, extra) });
+}
+
+async function save(db: SQLiteD1, revision: number, data = workspace()) {
+  return call(request('PUT', 'user-a', JSON.stringify({ revision, workspace: data })), db);
+}
+
+function scalar<T>(db: SQLiteD1, sql: string, ...args: BindValue[]): T | undefined {
+  return db.sqlite.prepare(sql).get(...args) as T | undefined;
 }
 
 describe('workspace Pages function', () => {
@@ -103,7 +176,7 @@ describe('workspace Pages function', () => {
   });
 
   it('denies unauthenticated and unverified users before touching the database', async () => {
-    const db = new FakeD1();
+    const db = database();
     mockClerk({ authenticated: false });
     const unauthenticated = await call(request('GET'), db);
     expect(unauthenticated.status).toBe(401);
@@ -115,8 +188,17 @@ describe('workspace Pages function', () => {
     expect(db.prepareCount).toBe(0);
   });
 
+  it('rejects invalid issuer claims before database access', async () => {
+    const db = database();
+    mockClerk({ issuer: 'http://insecure.example.com' });
+    expect((await call(request('GET'), db)).status).toBe(403);
+    mockClerk({ issuer: 'https://issuer.example.com/path' });
+    expect((await call(request('GET'), db)).status).toBe(403);
+    expect(db.prepareCount).toBe(0);
+  });
+
   it('rejects cross-origin writes and account-switch header mismatches before database access', async () => {
-    const db = new FakeD1();
+    const db = database();
     mockClerk();
     const payload = JSON.stringify({ revision: 0, workspace: workspace() });
     const crossOrigin = await call(request('PUT', 'user-a', payload, 'https://evil.example.com'), db);
@@ -126,9 +208,8 @@ describe('workspace Pages function', () => {
     expect(db.prepareCount).toBe(0);
   });
 
-
   it('rejects impersonated, pending, banned, and locked sessions before database access', async () => {
-    const db = new FakeD1();
+    const db = database();
     mockClerk({ actor: true });
     expect((await call(request('GET'), db)).status).toBe(403);
     mockClerk({ pending: true });
@@ -141,7 +222,7 @@ describe('workspace Pages function', () => {
   });
 
   it('rejects missing write Origin and cookie-only authentication before database access', async () => {
-    const db = new FakeD1();
+    const db = database();
     mockClerk();
     const payload = JSON.stringify({ revision: 0, workspace: workspace() });
     expect((await call(request('PUT', 'user-a', payload, null), db)).status).toBe(403);
@@ -155,7 +236,7 @@ describe('workspace Pages function', () => {
   });
 
   it('forwards only the bearer authorization header to Clerk authentication', async () => {
-    const db = new FakeD1();
+    const db = database();
     const { authenticateRequest } = mockClerk();
     const headers = new Headers({
       Authorization: 'Bearer session-token',
@@ -172,51 +253,257 @@ describe('workspace Pages function', () => {
     expect([...forwarded.headers.keys()]).toEqual(['authorization']);
   });
 
-  it('round trips a validated workspace and reports stale saves with 409 without overwriting', async () => {
-    const db = new FakeD1();
+  it('provisions with a random storage key, round trips data, and never exposes it as authority', async () => {
+    const db = database();
     mockClerk();
-    const first = await call(request('PUT', 'user-a', JSON.stringify({ revision: 0, workspace: workspace() })), db);
+    expect((await call(request('GET'), db)).status).toBe(200);
+    expect(scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM accounts')?.n).toBe(0);
+
+    const first = await save(db, 0);
     expect(first.status).toBe(200);
     expect(await first.json()).toEqual({ revision: 1 });
+    const account = scalar<{ storage_key: string; account_id: string; issuer: string; subject: string }>(db, 'SELECT storage_key,account_id,issuer,subject FROM accounts');
+    expect(account?.storage_key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(account?.storage_key).not.toBe('user-a');
+    expect(account?.account_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(account?.issuer).toBe(ISSUER);
+    expect(account?.subject).toBe('user-a');
 
     const read = await call(request('GET'), db);
-    expect(read.status).toBe(200);
     const body = await read.json() as { revision: number; workspace: Workspace };
     expect(body.revision).toBe(1);
     expect(body.workspace.projects[0].dcReturns).toEqual({ '["run:run-1",null]': null });
-    expect(body.workspace.activeProjectId).toBe('project-1');
     expect(read.headers.get('Cache-Control')).toBe('private, no-store');
 
-    const second = await call(request('PUT', 'user-a', JSON.stringify({ revision: 1, workspace: workspace() })), db);
-    expect(await second.json()).toEqual({ revision: 2 });
-    const stalePayload = JSON.stringify({ revision: 1, workspace: { ...workspace(), projects: [] } });
-    const stale = await call(request('PUT', 'user-a', stalePayload), db);
+    expect(await (await save(db, 1)).json()).toEqual({ revision: 2 });
+    const stale = await save(db, 1, { ...workspace(), projects: [] });
     expect(stale.status).toBe(409);
-    expect(db.rows.get('user-a')?.payload).not.toBe(JSON.stringify({ ...workspace(), projects: [] }));
+    expect(JSON.parse(String(scalar<{ payload: string }>(db, 'SELECT payload FROM workspaces')?.payload)).projects).toHaveLength(1);
   });
 
-  it('isolates rows by verified user id rather than client supplied identity', async () => {
-    const db = new FakeD1();
-    mockClerk({ userId: 'user-a' });
-    await call(request('PUT', 'user-a', JSON.stringify({ revision: 0, workspace: workspace() })), db);
-    mockClerk({ userId: 'user-b' });
-    const empty = await call(request('GET', 'user-b'), db);
+  it('isolates the same subject across different verified issuers', async () => {
+    const db = database();
+    mockClerk({ issuer: ISSUER });
+    await save(db, 0);
+    mockClerk({ issuer: OTHER_ISSUER });
+    const empty = await call(request('GET'), db);
     expect(await empty.json()).toEqual({ revision: 0, workspace: null });
-    await call(request('PUT', 'user-b', JSON.stringify({ revision: 0, workspace: { ...workspace(), projects: [] } })), db);
-    expect(db.rows.get('user-a')).toBeDefined();
-    expect(db.rows.get('user-b')).toBeDefined();
-    expect(JSON.parse(db.rows.get('user-a')!.payload).projects).toHaveLength(1);
-    expect(JSON.parse(db.rows.get('user-b')!.payload).projects).toHaveLength(0);
+    await save(db, 0, { ...workspace(), projects: [] });
+    const rows = db.sqlite.prepare('SELECT issuer,subject,payload FROM accounts JOIN workspaces ON workspaces.owner_id=accounts.storage_key ORDER BY issuer').all() as { issuer: string; subject: string; payload: string }[];
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((row) => row.issuer))).toEqual(new Set([ISSUER, OTHER_ISSUER]));
+    expect(new Set(rows.map((row) => row.subject))).toEqual(new Set(['user-a']));
+    expect(rows.map((row) => JSON.parse(row.payload).projects.length).sort()).toEqual([0, 1]);
+  });
+
+  it('backfills legacy rows and fails closed until unbound legacy data is migrated', async () => {
+    const db = database({ legacy: true });
+    const legacy = scalar<{ issuer: string; subject: string; storage_key: string }>(db, 'SELECT issuer,subject,storage_key FROM accounts');
+    expect(legacy).toEqual({ issuer: 'legacy:unbound', subject: 'user-legacy', storage_key: 'user-legacy' });
+    mockClerk();
+    expect((await call(request('GET'), db)).status).toBe(503);
+    expect((await save(db, 0)).status).toBe(503);
+    expect(scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM accounts WHERE issuer=?', ISSUER)?.n).toBe(0);
+  });
+
+  it('database trigger blocks late orphan workspace rows from old code', () => {
+    const db = database();
+    expect(() => db.sqlite.prepare('INSERT INTO workspaces(owner_id,revision,payload) VALUES(?,?,?)').run('orphan', 1, JSON.stringify(workspace()))).toThrow('Missing account');
+    expect(scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM workspaces WHERE owner_id=?', 'orphan')?.n).toBe(0);
+  });
+
+  it('rolls back account mapping when atomic first workspace insert fails', async () => {
+    const db = database();
+    db.sqlite.exec("CREATE TRIGGER fail_insert BEFORE INSERT ON workspaces BEGIN SELECT RAISE(ABORT,'test'); END;");
+    mockClerk();
+    expect((await save(db, 0)).status).toBe(500);
+    expect(scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM accounts')?.n).toBe(0);
+    expect(scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM workspaces')?.n).toBe(0);
+  });
+
+  it('supports read-only and account-creation-disabled modes', async () => {
+    const db = database();
+    mockClerk();
+    expect((await save(db, 0)).status).toBe(200);
+
+    const readOnlyCount = db.prepareCount;
+    const blocked = await call(request('PUT', 'user-a', JSON.stringify({ revision: 1, workspace: workspace() })), db, { WORKSPACE_READ_ONLY: 'true' });
+    expect(blocked.status).toBe(503);
+    expect(db.prepareCount).toBe(readOnlyCount);
+
+    const emptyDb = database();
+    mockClerk({ userId: 'new-user' });
+    expect((await call(request('GET', 'new-user'), emptyDb, { DISABLE_ACCOUNT_CREATION: 'true' })).status).toBe(403);
+    expect((await call(request('PUT', 'new-user', JSON.stringify({ revision: 0, workspace: workspace() })), emptyDb, { DISABLE_ACCOUNT_CREATION: 'true' })).status).toBe(403);
+    expect(scalar<{ n: number }>(emptyDb, 'SELECT count(*) AS n FROM accounts')?.n).toBe(0);
+  });
+
+  it('serves bounded owner-only history and does not archive rejected CAS writes', async () => {
+    const db = database();
+    mockClerk();
+    expect((await call(request('GET', 'user-a', undefined, ORIGIN, '?history=list'), db).then((res) => res.json()))).toEqual({ versions: [] });
+    expect((await call(request('GET', 'user-a', undefined, ORIGIN, '?history=1'), db)).status).toBe(404);
+
+    await save(db, 0);
+    for (let revision = 1; revision <= 13; revision += 1) {
+      expect((await save(db, revision, { ...workspace(), activeProjectId: `project-1` })).status).toBe(200);
+    }
+    expect((await save(db, 1)).status).toBe(409);
+
+    const listResponse = await call(request('GET', 'user-a', undefined, ORIGIN, '?history=list'), db);
+    const list = await listResponse.json() as { versions: { revision: number }[] };
+    expect(list.versions.length).toBeGreaterThan(0);
+    expect(list.versions.length).toBeLessThanOrEqual(11);
+    expect(list.versions[0].revision).toBe(13);
+    expect(list.versions.some((version) => version.revision === 1)).toBe(true);
+    const count = scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM workspace_history')?.n;
+    expect(count).toBe(list.versions.length);
+    expect(count).toBeLessThanOrEqual(11);
+
+    const detail = await call(request('GET', 'user-a', undefined, ORIGIN, `?history=${list.versions[0].revision}`), db);
+    expect(detail.status).toBe(200);
+    const detailBody = await detail.json() as { revision: number; workspace: Workspace };
+    expect(detailBody.revision).toBe(list.versions[0].revision);
+    expect(detailBody.workspace.projects).toHaveLength(1);
+
+    mockClerk({ userId: 'user-b' });
+    expect(await (await call(request('GET', 'user-b', undefined, ORIGIN, '?history=list'), db).then((res) => res.json()))).toEqual({ versions: [] });
+    expect((await call(request('GET', 'user-b', undefined, ORIGIN, `?history=${list.versions[0].revision}`), db)).status).toBe(404);
+  });
+
+  it('rejects malformed history suffixes and malformed payloads fail closed', async () => {
+    const db = database();
+    mockClerk();
+    await save(db, 0);
+    expect((await call(request('GET', 'user-a', undefined, ORIGIN, '?history=0'), db)).status).toBe(400);
+    expect((await call(request('GET', 'user-a', undefined, ORIGIN, '?history=listx'), db)).status).toBe(400);
+    expect((await call(request('PUT', 'user-a', JSON.stringify({ revision: 1, workspace: workspace() }), ORIGIN, '?unexpected=1'), db)).status).toBe(400);
+
+    db.sqlite.prepare("UPDATE workspaces SET payload='{}' WHERE owner_id=(SELECT storage_key FROM accounts)").run();
+    expect((await call(request('GET'), db)).status).toBe(500);
+  });
+
+  it('applies planner SQL atomically for two users preserving payload/history and reverses it', async () => {
+    const db = database();
+    const insert = db.sqlite.prepare('INSERT INTO accounts(account_id,storage_key,issuer,subject) VALUES(?,?,?,?)');
+    const id1 = '0123456789abcdef0123456789abcdef';
+    const id2 = 'fedcba9876543210fedcba9876543210';
+    insert.run(id1, 'storage-1', ISSUER, 'user_a1');
+    insert.run(id2, 'storage-2', ISSUER, 'user_a2');
+    const workspaceInsert = db.sqlite.prepare('INSERT INTO workspaces(owner_id,revision,payload) VALUES(?,?,?)');
+    const payload1 = JSON.stringify(workspace());
+    const payload2 = JSON.stringify({ ...workspace(), theme: 'light' as const });
+    workspaceInsert.run('storage-1', 7, payload1);
+    workspaceInsert.run('storage-2', 4, payload2);
+    db.sqlite.prepare('INSERT INTO workspace_history(storage_key,revision,payload,saved_at) VALUES(?,?,?,?)').run('storage-1', 6, payload1, '2026-01-01 00:00:00');
+
+    const manifest = {
+      fromIssuer: ISSUER,
+      toIssuer: OTHER_ISSUER,
+      links: [
+        { accountId: id1, fromSubject: 'user_a1', toSubject: 'user_b1', revision: 7 },
+        { accountId: id2, fromSubject: 'user_a2', toSubject: 'user_b2', revision: 4 },
+      ],
+    };
+    const sql = planAccountMigrationSql(manifest);
+    const migrated = db.sqlite.prepare(sql).all() as { account_id: string }[];
+    expect(migrated.map((row) => row.account_id).sort()).toEqual([id1, id2].sort());
+    const after = db.sqlite.prepare('SELECT account_id,issuer,subject,storage_key FROM accounts ORDER BY account_id').all() as { account_id: string; issuer: string; subject: string; storage_key: string }[];
+    expect(after.every((row) => row.issuer === OTHER_ISSUER)).toBe(true);
+    expect(after.map((row) => row.subject).sort()).toEqual(['user_b1', 'user_b2']);
+    expect(scalar<{ payload: string }>(db, 'SELECT payload FROM workspaces WHERE owner_id=?', 'storage-1')?.payload).toBe(payload1);
+    expect(scalar<{ payload: string }>(db, 'SELECT payload FROM workspaces WHERE owner_id=?', 'storage-2')?.payload).toBe(payload2);
+    expect(scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM workspace_history WHERE storage_key=?', 'storage-1')?.n).toBe(1);
+
+    const reverse = planAccountMigrationSql({
+      fromIssuer: OTHER_ISSUER,
+      toIssuer: ISSUER,
+      links: [
+        { accountId: id1, fromSubject: 'user_b1', toSubject: 'user_a1', revision: 7 },
+        { accountId: id2, fromSubject: 'user_b2', toSubject: 'user_a2', revision: 4 },
+      ],
+    });
+    expect((db.sqlite.prepare(reverse).all() as { account_id: string }[]).length).toBe(2);
+    expect(scalar<{ issuer: string; subject: string }>(db, 'SELECT issuer,subject FROM accounts WHERE account_id=?', id1)).toEqual({ issuer: ISSUER, subject: 'user_a1' });
+  });
+
+  it('emits planner SQL on stdout without database access', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'lightcode-planner-test-'));
+    try {
+      const manifestPath = path.join(directory, 'manifest.json');
+      writeFileSync(manifestPath, JSON.stringify({
+        fromIssuer: ISSUER,
+        toIssuer: OTHER_ISSUER,
+        links: [{ accountId: '0123456789abcdef0123456789abcdef', fromSubject: 'user_a1', toSubject: 'user_b1', revision: 7 }],
+      }));
+      const output = execFileSync(process.execPath, [path.resolve('scripts/plan-account-migration.mjs'), manifestPath], { encoding: 'utf8' });
+      expect(output).toContain('WITH links(id,old_sub,new_sub,rev) AS (VALUES');
+      expect(output).toContain('RETURNING account_id;');
+      expect(new TextEncoder().encode(output).byteLength).toBeLessThan(95_000);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses stale, incomplete, and duplicate migration links', () => {
+    const base = {
+      fromIssuer: ISSUER,
+      toIssuer: OTHER_ISSUER,
+      links: [{ accountId: '0123456789abcdef0123456789abcdef', fromSubject: 'user_a', toSubject: 'user_b', revision: 2 }],
+    };
+    expect(() => planAccountMigrationSql({
+      ...base,
+      links: [{ ...base.links[0], fromSubject: 'user_same1', toSubject: 'user_same1' }],
+    })).not.toThrow();
+    expect(() => planAccountMigrationSql({ ...base, links: [{ accountId: base.links[0].accountId, fromSubject: 'user_a', toSubject: 'user_b' }] })).toThrow('missing or unknown');
+    expect(() => planAccountMigrationSql({ ...base, links: [base.links[0], { ...base.links[0], revision: 3 }] })).toThrow('duplicate');
+
+    const db = database();
+    db.sqlite.prepare('INSERT INTO accounts(account_id,storage_key,issuer,subject) VALUES(?,?,?,?)').run(base.links[0].accountId, 'storage-stale', ISSUER, 'user_a');
+    db.sqlite.prepare('INSERT INTO workspaces(owner_id,revision,payload) VALUES(?,?,?)').run('storage-stale', 3, JSON.stringify(workspace()));
+    const sql = planAccountMigrationSql(base);
+    expect(db.sqlite.prepare(sql).all()).toEqual([]);
+    expect(scalar<{ issuer: string; subject: string }>(db, 'SELECT issuer,subject FROM accounts')).toEqual({ issuer: ISSUER, subject: 'user_a' });
+  });
+
+  it('refuses a migration manifest missing a link for another existing account', () => {
+    const db = database();
+    const insertAccount = db.sqlite.prepare('INSERT INTO accounts(account_id,storage_key,issuer,subject) VALUES(?,?,?,?)');
+    insertAccount.run('0123456789abcdef0123456789abcdef', 'storage-a', ISSUER, 'user_a');
+    insertAccount.run('fedcba9876543210fedcba9876543210', 'storage-b', ISSUER, 'user_b');
+    const insertWorkspace = db.sqlite.prepare('INSERT INTO workspaces(owner_id,revision,payload) VALUES(?,?,?)');
+    insertWorkspace.run('storage-a', 2, JSON.stringify(workspace()));
+    insertWorkspace.run('storage-b', 3, JSON.stringify(workspace()));
+    const sql = planAccountMigrationSql({
+      fromIssuer: ISSUER,
+      toIssuer: OTHER_ISSUER,
+      links: [{ accountId: '0123456789abcdef0123456789abcdef', fromSubject: 'user_a', toSubject: 'user_c', revision: 2 }],
+    });
+    expect(db.sqlite.prepare(sql).all()).toEqual([]);
+    expect(scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM accounts WHERE issuer=?', ISSUER)?.n).toBe(2);
   });
 
   it('rejects malformed and oversized bodies', async () => {
-    const db = new FakeD1();
+    const db = database();
     mockClerk();
     const malformed = await call(request('PUT', 'user-a', '{'), db);
     expect(malformed.status).toBe(400);
+    const emptyLibraries = { leds: [], controllers: [], powerSupplies: [], distros: [], receivers: [], accessories: [] };
+    const largeWorkspace = {
+      ...workspace(),
+      projects: [testProject({ siteNotes: 'x'.repeat(1_499_000) })],
+      libraries: emptyLibraries,
+    };
+    const largeBody = JSON.stringify({ revision: 0, workspace: largeWorkspace });
+    expect(new TextEncoder().encode(largeBody).byteLength).toBeLessThan(1_510_000);
+    const tooLargeWorkspace = await call(request('PUT', 'user-a', largeBody), db);
+    expect(tooLargeWorkspace.status).toBe(413);
+    expect(scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM accounts')?.n).toBe(0);
+
     const valid = JSON.stringify({ revision: 0, workspace: workspace() });
     const oversized = await call(request('PUT', 'user-a', valid + ' '.repeat(1_510_001)), db);
     expect(oversized.status).toBe(413);
-    expect(db.rows.size).toBe(0);
+    expect(scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM workspaces')?.n).toBe(0);
+    expect(scalar<{ n: number }>(db, 'SELECT count(*) AS n FROM accounts')?.n).toBe(0);
   });
 });

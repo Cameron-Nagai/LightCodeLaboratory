@@ -27,3 +27,15 @@ export interface WorkspaceReadResponse {
   revision: number;
   workspace: Workspace | null;
 }
+
+export const workspaceHistoryVersionSchema = z.object({
+  revision: z.number().int().positive().safe(),
+  saved_at: z.string(),
+  archived_at: z.string(),
+}).strict();
+
+export const workspaceHistoryListSchema = z.object({
+  versions: z.array(workspaceHistoryVersionSchema),
+}).strict();
+
+export type WorkspaceHistoryVersion = z.infer<typeof workspaceHistoryVersionSchema>;

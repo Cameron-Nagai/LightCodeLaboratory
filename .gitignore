@@ -6,3 +6,4 @@ dist/
 .wrangler/
 wrangler.local.jsonc
 wrangler.jsonc
+.account-migration/

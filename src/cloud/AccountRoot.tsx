@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { CloudOff, Copy, RefreshCw, Save, UserRound } from 'lucide-react';
+import { CloudOff, Copy, History, RefreshCw, Save, UserRound } from 'lucide-react';
 import { SignInButton, SignUpButton, useAuth, useClerk, useUser } from '@clerk/react';
 import App from '../App';
 import { createSeedLibraries } from '../data/seedLibraries';
 import { memoryRepository } from '../data/repository';
 import { AppStoreContext, createAppStore, guestStore, type AppStore } from '../store/useAppStore';
 import { createWorkspaceSync, fetchWorkspace, WorkspaceSyncError, type WorkspaceSync, type WorkspaceSyncState } from './sync';
+import { WorkspaceBackups } from './WorkspaceBackups';
 
 const buttonClass = 'inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
 
@@ -67,6 +68,7 @@ function ReadyWorkspace({ store, revision, userId, sessionId }: { store: AppStor
   const { user } = useUser();
   const [sync, setSync] = useState<WorkspaceSync>();
   const [syncState, setSyncState] = useState<WorkspaceSyncState>({ phase: 'saved', dirty: false, conflict: false });
+  const [backupsOpen, setBackupsOpen] = useState(false);
 
   useEffect(() => {
     const instance = createWorkspaceSync({
@@ -105,6 +107,7 @@ function ReadyWorkspace({ store, revision, userId, sessionId }: { store: AppStor
     <button type="button" className={buttonClass} disabled={!sync || saving || syncState.phase === 'saved' || syncState.conflict} onClick={() => sync?.saveNow()}>
       <Save size={14} />{syncState.phase === 'error' ? 'Retry save' : 'Save now'}
     </button>
+    <button type="button" className={buttonClass} disabled={!sync} onClick={() => setBackupsOpen(true)}><History size={14} />Backups</button>
     <CopyLocalProject store={store} />
     <span className="hidden max-w-44 truncate text-xs text-slate-500 lg:inline dark:text-slate-400" title={email}>{email}</span>
     <button type="button" className={buttonClass} onClick={() => clerk.openUserProfile()}><UserRound size={14} />Account</button>
@@ -113,6 +116,15 @@ function ReadyWorkspace({ store, revision, userId, sessionId }: { store: AppStor
 
   return <AppStoreContext.Provider value={store}>
     <App accountControls={controls} />
+    {backupsOpen && sync && <WorkspaceBackups
+      store={store}
+      sync={sync}
+      syncState={syncState}
+      userId={userId}
+      sessionId={sessionId}
+      getToken={() => auth.getToken()}
+      close={() => setBackupsOpen(false)}
+    />}
   </AppStoreContext.Provider>;
 }
 
