@@ -421,7 +421,7 @@ export async function exportClientPdf(project: Project, plan: ProjectPlan, libra
     ['Total Pixels', String(totalPixels)],
     ['Estimated DC Watts', totalWatts.toFixed(1)],
     ['Mains Circuits Needed', String(plan.powerPlan.mains.circuitsNeeded)],
-    ['Controllers', String(plan.effectiveProject.controllers.length)],
+    ['Controllers', String(project.controllers.length)],
     ['Power Supplies', String(plan.powerPlan.psuGroups.reduce((sum, group) => sum + group.count, 0))],
     ['Grand Total', money(project, plan.bom.summary.grandTotal)],
     ['Deposit Due', money(project, plan.bom.summary.depositAmount)],
@@ -450,9 +450,9 @@ export async function exportClientPdf(project: Project, plan: ProjectPlan, libra
   doc.save(`${safeName(project.name)}-client-proposal.pdf`);
 }
 
-function addInstallerPatchMap(doc: jsPDF, plan: ProjectPlan, startY: number): void {
+function addInstallerPatchMap(doc: jsPDF, project: Project, plan: ProjectPlan, startY: number): void {
   const rows: string[][] = [];
-  for (const controller of plan.effectiveProject.controllers) {
+  for (const controller of project.controllers) {
     const patches = plan.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).sort((a, b) => (a.port ?? 0) - (b.port ?? 0));
     for (const patch of patches) {
       const usage = plan.dataPlan.portUsage.find((candidate) => candidate.controllerId === controller.id && candidate.port === patch.port);
@@ -553,7 +553,7 @@ export async function exportInstallerPdf(project: Project, plan: ProjectPlan, li
     ['Site Notes', project.siteNotes || '—'],
     ['Runs / Pixels', `${project.runs.length} / ${totalPixels}`],
     ['Estimated DC Load', `${totalWatts.toFixed(1)} W`],
-    ['Controllers / Ports', `${plan.effectiveProject.controllers.length} / ${plan.dataPlan.portUsage.length}`],
+    ['Controllers / Ports', `${project.controllers.length} / ${plan.dataPlan.portUsage.length}`],
     ['Mains', `${project.mainsVoltage}V · ${plan.powerPlan.mains.mainsAmps.toFixed(2)}A · ${plan.powerPlan.mains.circuitsNeeded} circuit(s)`],
   ], MARGIN, y, pageSize(doc).width - MARGIN * 2);
   if (plan.validationIssues.length > 0) validationSummary(doc, plan, y);
@@ -562,7 +562,7 @@ export async function exportInstallerPdf(project: Project, plan: ProjectPlan, li
 
   doc.addPage('a4', 'portrait');
   y = title(doc, 'Labeled Port / Run Map', project.name);
-  addInstallerPatchMap(doc, plan, y);
+  addInstallerPatchMap(doc, project, plan, y);
 
   doc.addPage('a4', 'portrait');
   y = title(doc, 'Power & Injection Field Sheet', project.name);

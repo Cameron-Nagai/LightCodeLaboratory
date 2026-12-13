@@ -119,4 +119,29 @@ describe('LocalStorageRepository', () => {
     expect(migrated.receivers.some((product) => product.id === 'rcvr-advatek-pixlite-r1f-s')).toBe(true);
     expect(migrated.controllers.some((product) => product.id === 'custom-test-controller')).toBe(true);
   });
+
+  it('merges community controller database entries and backfills manufacturer brands', () => {
+    const existing = createSeedLibraries();
+    existing.controllers = existing.controllers
+      .filter((product) => !product.id.startsWith('ctrl-sheet-'))
+      .map((product) => {
+        const { manufacturer: _manufacturer, ...rest } = product;
+        return rest;
+      });
+    const custom = { ...existing.controllers[0], id: 'custom-brandless', name: 'My Custom Board', isCustom: true, manufacturer: 'MyBrand' };
+    existing.controllers.push(custom);
+    installLocalStorage({ 'led-install-planner:libraries': JSON.stringify(existing), 'led-install-planner:library-migration-version': '4' });
+    const repository = new LocalStorageRepository();
+
+    const migrated = repository.loadLibraries();
+    expect(migrated.controllers.some((product) => product.id === 'ctrl-sheet-quinled-dig-octa')).toBe(true);
+    const digQuad = migrated.controllers.find((product) => product.id === 'ctrl-quinled-dig-quad');
+    expect(digQuad?.manufacturer).toBe('QuinLED');
+    const customAfter = migrated.controllers.find((product) => product.id === 'custom-brandless');
+    expect(customAfter?.manufacturer).toBe('MyBrand');
+
+    // Running again does not duplicate sheet entries.
+    const again = repository.loadLibraries();
+    expect(again.controllers.filter((product) => product.id === 'ctrl-sheet-quinled-dig-octa')).toHaveLength(1);
+  });
 });

@@ -71,14 +71,26 @@ describe('validateProjectPlan', () => {
     expect(codes(project)).toContain('unsupported-controller-protocol');
   });
 
+  it('explains when a standalone controller cannot receive network data', () => {
+    const base = testProject();
+    const libraries = testLibraries();
+    libraries.controllers = libraries.controllers.map((product) => ({ ...product, protocolsSupported: [] }));
+    const project = { ...base, controllers: [{ ...base.controllers[0], protocol: 'Art-Net' as const }] };
+    const issueList = calculateProjectPlan(project, libraries).validationIssues;
+    const protocolIssue = issueList.find((issue) => issue.code === 'unsupported-controller-protocol');
+    expect(protocolIssue).toBeDefined();
+    expect(protocolIssue!.message).toContain('standalone/local-control device');
+    expect(protocolIssue!.message).not.toContain('does not list support');
+  });
+
   it('reports missing custom injection intervals instead of silently choosing one', () => {
     const project = { ...testProject(), runs: [testRun({ injectionModeOverride: 'custom_interval' as const })] };
     expect(codes(project)).toContain('invalid-injection-interval');
   });
 
-  it('warns when no explicit controller instances exist and suggestions are being used', () => {
+  it('warns when no controller instances are defined', () => {
     const project = { ...testProject(), controllers: [] };
-    expect(codes(project)).toContain('using-suggested-controllers');
+    expect(codes(project)).toContain('no-controllers-defined');
   });
 
   it('includes voltage-drop and unsafe fuse/wire issues where applicable', () => {
@@ -364,5 +376,63 @@ describe('data line length validation', () => {
 
     const explicitProject = testProject({ runs: [testRun({ feedWireLengthMeters: 1, dataWireLengthMeters: 20 / 3.280839895 })] });
     expect(issuesFor(explicitProject, libraries).some((issue) => issue.code === 'data-line-length-exceeded')).toBe(true);
+  });
+});
+
+describe('explicit run chain validation', () => {
+  function issuesFor(project: ReturnType<typeof testProject>, libraries = testLibraries()) {
+    return calculateProjectPlan(project, libraries).validationIssues;
+  }
+
+  it('warns that strip power pass-through ratings are not checked for a valid same-voltage chain', () => {
+    const project = testProject({
+      runs: [
+        testRun({ id: 'run-a', name: 'A' }),
+        testRun({ id: 'run-b', name: 'B', powerFromRunId: 'run-a' }),
+      ],
+    });
+    const issue = issuesFor(project).find((candidate) => candidate.code === 'power-chain-pass-through-unrated');
+    expect(issue).toMatchObject({ severity: 'warning', runId: 'run-b' });
+    expect(issue?.message).toContain('pass-through ratings are not checked');
+  });
+
+  it('rejects power chains across effective voltage mismatches', () => {
+    const libraries = testLibraries({ leds: [ledProduct({ id: 'led-5', voltage: 5 }), ledProduct({ id: 'led-12', voltage: 12 })] });
+    const project = testProject({
+      runs: [
+        testRun({ id: 'run-a', name: 'A', ledProductId: 'led-5' }),
+        testRun({ id: 'run-b', name: 'B', ledProductId: 'led-12', powerFromRunId: 'run-a' }),
+      ],
+    });
+    expect(issuesFor(project, libraries).some((issue) => issue.code === 'power-chain-voltage-mismatch' && issue.runId === 'run-b')).toBe(true);
+  });
+
+  it('rejects cyclic, output-conflicting, and direct-conflicting links with actionable messages', () => {
+    const cyclic = testProject({
+      runs: [
+        testRun({ id: 'run-a', name: 'A', powerFromRunId: 'run-b' }),
+        testRun({ id: 'run-b', name: 'B', powerFromRunId: 'run-a' }),
+      ],
+    });
+    const cyclicIssue = issuesFor(cyclic).find((issue) => issue.code === 'invalid-power-chain');
+    expect(cyclicIssue?.suggestedFix).toContain('each power chain');
+    expect(cyclicIssue?.suggestedFix).not.toContain('${kind}');
+
+    const conflictingOutput = testProject({
+      runs: [
+        testRun({ id: 'run-a', name: 'A' }),
+        testRun({ id: 'run-b', name: 'B', dataFromRunId: 'run-a' }),
+        testRun({ id: 'run-c', name: 'C', dataFromRunId: 'run-a' }),
+      ],
+    });
+    expect(issuesFor(conflictingOutput).filter((issue) => issue.code === 'invalid-data-chain')).toHaveLength(2);
+
+    const directConflict = testProject({
+      runs: [
+        testRun({ id: 'run-a', name: 'A' }),
+        testRun({ id: 'run-b', name: 'B', powerFromRunId: 'run-a', distroInstanceId: 'distro-instance-1' }),
+      ],
+    });
+    expect(issuesFor(directConflict).some((issue) => issue.code === 'conflicting-power-chain' && issue.runId === 'run-b')).toBe(true);
   });
 });

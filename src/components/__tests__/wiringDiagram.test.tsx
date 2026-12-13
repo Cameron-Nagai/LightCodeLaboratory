@@ -23,6 +23,20 @@ function createPortChainProject(ports: number[]): Project {
   };
 }
 
+
+function createExplicitPowerChainProject(): Project {
+  const project = createExampleProject();
+  const [first, second, third] = project.runs;
+  return {
+    ...project,
+    runs: [
+      first,
+      { ...second, distroInstanceId: undefined, powerFromRunId: first.id },
+      { ...third, distroInstanceId: undefined, powerFromRunId: second.id },
+    ],
+  };
+}
+
 function createDirectPsuProject(): Project {
   const project = createExampleProject();
   return {
@@ -124,6 +138,36 @@ describe('WiringDiagramSvg', () => {
     expect(svgHeight(markup)).toBeGreaterThan(svgHeight(renderDiagram(createPortChainProject([1, 1, 1]))));
     expect(markup).toContain('P1 #1/2');
     expect(markup).toContain('P1 #2/2');
+  });
+
+
+  it('draws explicit strip-to-strip power pairs and suppresses misleading direct/distro primary feed specs', () => {
+    const project = createExplicitPowerChainProject();
+    const [first, second, third] = project.runs;
+    const markup = renderDiagram(project).replace(/&gt;/g, '>');
+    expect(markup).toContain(`data-power-chain-hop="${first.id}->${second.id}"`);
+    expect(markup).toContain(`data-power-chain-hop="${second.id}->${third.id}"`);
+    expect((markup.match(/data-power-chain-hop=/g) ?? [])).toHaveLength(2);
+    expect(markup).toContain('DC OUT');
+    expect(markup).not.toContain('— fused');
+    expect(markup).toMatch(/\d+AWG·[0-9.]+ft·\d+A/);
+  });
+
+  it('draws an explicit data chain even when its head is disconnected from a controller', () => {
+    const project = createExampleProject();
+    const [first, second] = project.runs;
+    const chained: Project = {
+      ...project,
+      runs: [
+        { ...first, controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true },
+        { ...second, controllerInstanceId: undefined, controllerPort: undefined, dataFromRunId: first.id },
+        project.runs[2],
+      ],
+    };
+    const markup = renderDiagram(chained).replace(/&gt;/g, '>');
+    expect(markup).toContain(`data-chain-hop="${first.id}->${second.id}"`);
+    expect(markup).not.toContain(`data-controller-feed="${first.id}"`);
+    expect(markup).not.toContain(`data-controller-feed="${second.id}"`);
   });
 
   it('labels color-coded mains L, N, and G terminals and wires', () => {

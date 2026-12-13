@@ -368,11 +368,15 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                 {'maxPixelsPerPort' in draft && (
                   <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
                     <h4 className="col-span-full text-sm font-semibold text-slate-200">Controller capabilities</h4>
+                    <TextInput label="Manufacturer / brand" value={draft.manufacturer ?? ''} onChange={(value) => update('manufacturer', value || undefined)} />
                     <NumberInput label="Ports" value={draft.ports} onChange={(value) => update('ports', Math.round(value))} />
                     <NumberInput label="Max pixels/port" value={draft.maxPixelsPerPort} onChange={(value) => update('maxPixelsPerPort', Math.round(value))} />
                     <NumberInput label="Max total pixels" value={draft.maxPixelsTotal} onChange={(value) => update('maxPixelsTotal', Math.round(value))} />
                     <Choices label="Protocols" values={draft.protocolsSupported} options={['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED']} change={values => update('protocolsSupported', values)} />
                     <Choices label="Output voltages" values={draft.outputVoltages} options={[5, 12, 24, 48]} change={values => update('outputVoltages', values)} />
+                    <label className="flex items-center gap-2 self-end pb-1 text-sm text-slate-300">
+                      <input type="checkbox" checked={draft.supportsExpandedMode ?? false} onChange={(event) => update('supportsExpandedMode', event.target.checked || undefined)} /> Supports expanded mode
+                    </label>
                   </section>
                 )}
 

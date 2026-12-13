@@ -6,6 +6,7 @@ import { createAppStore } from '../../store/useAppStore';
 import type { Project } from '../../types/models';
 import { projectSchema } from '../../types/schemas';
 import { connectionAction, disconnectCable, editorGraph, nodeId } from '../diagram/editorGraph';
+import { distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from '../../engine/__tests__/helpers';
 
 const libraries = createSeedLibraries();
 function graph(project: Project) {
@@ -127,4 +128,208 @@ describe('Wiring editor', () => {
     expect(nodes.find(n => n.id === runId)?.position).toEqual({ x: 0, y: 480 });
     expect(new Set(nodes.map(n => JSON.stringify(n.position))).size).toEqual(nodes.length);
   });
+
+  it('connects independent run-to-run power and data chains and rejects invalid power topology', () => {
+    const localLibraries = testLibraries();
+    const project = testProject({
+      runs: [
+        testRun({ id: 'run-a', name: 'A' }),
+        testRun({ id: 'run-b', name: 'B' }),
+        testRun({ id: 'run-c', name: 'C' }),
+      ],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const wire = (sourceRun: string, targetRun: string, kind: 'power' | 'data') => ({
+      source: nodeId('run', sourceRun),
+      target: nodeId('run', targetRun),
+      sourceHandle: `${kind}:1`,
+      targetHandle: kind,
+    });
+
+    connectionAction(project, localGraph(project).nodes, wire('run-a', 'run-b', 'power'))!(store.getState());
+    const linkedB = current().runs.find((run) => run.id === 'run-b')!;
+    expect(linkedB.powerFromRunId).toBe('run-a');
+    expect(linkedB.psuInstanceId).toBeUndefined();
+    expect(linkedB.distroInstanceId).toBeUndefined();
+    expect(linkedB.distroOutput).toBeUndefined();
+
+    connectionAction(current(), localGraph(current()).nodes, wire('run-b', 'run-c', 'power'))!(store.getState());
+    connectionAction(current(), localGraph(current()).nodes, wire('run-b', 'run-a', 'data'))!(store.getState());
+    const linkedA = current().runs.find((run) => run.id === 'run-a')!;
+    expect(linkedA.dataFromRunId).toBe('run-b');
+    expect(linkedA.controllerInstanceId).toBeUndefined();
+    expect(linkedA.controllerPort).toBeUndefined();
+
+    expect(connectionAction(current(), localGraph(current()).nodes, wire('run-c', 'run-a', 'power'))).toBeUndefined();
+    expect(connectionAction(current(), localGraph(current()).nodes, wire('run-a', 'run-a', 'power'))).toBeUndefined();
+    expect(connectionAction(current(), localGraph(current()).nodes, wire('run-a', 'run-c', 'power'))).toBeUndefined();
+  });
+
+  it('rejects power chaining strips with different effective voltages', () => {
+    const five = ledProduct({ id: 'led-5', voltage: 5 });
+    const twelve = ledProduct({ id: 'led-12', voltage: 12 });
+    const localLibraries = testLibraries({ leds: [five, twelve] });
+    const project = testProject({
+      runs: [
+        testRun({ id: 'run-a', ledProductId: five.id }),
+        testRun({ id: 'run-b', ledProductId: twelve.id }),
+      ],
+    });
+    const { nodes } = editorGraph({ project, plan: calculateProjectPlan(project, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    expect(connectionAction(project, nodes, {
+      source: nodeId('run', 'run-a'), target: nodeId('run', 'run-b'), sourceHandle: 'power:1', targetHandle: 'power',
+    })).toBeUndefined();
+    expect(connectionAction(project, nodes, {
+      source: nodeId('run', 'run-a'), target: nodeId('run', 'run-b'), sourceHandle: 'data:1', targetHandle: 'data',
+    })).toBeDefined();
+  });
+
+  it('draws explicit chains without controller/direct-power heads and never duplicates downstream primary power inputs', () => {
+    const psu = psuProduct({ id: 'psu-300-5', voltage: 5, wattage: 300 });
+    const distro = distroProduct({ outputMaxAmps: 20 });
+    const localLibraries = testLibraries({ powerSupplies: [psu], distros: [distro] });
+    const project = testProject({
+      distros: [{ id: 'distro-instance-1', distroLibraryId: distro.id, label: 'Distro A', psuProductId: psu.id }],
+      runs: [
+        testRun({ id: 'run-a', lengthMeters: 1, pixelCount: 60, distroInstanceId: 'distro-instance-1', dataDisconnected: true }),
+        testRun({ id: 'run-b', lengthMeters: 1, pixelCount: 60, powerFromRunId: 'run-a', dataFromRunId: 'run-a' }),
+        testRun({ id: 'run-c', lengthMeters: 1, pixelCount: 60, powerFromRunId: 'run-b' }),
+      ],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const { nodes, edges } = localGraph(project);
+    const powerTo = (runId: string) => edges.filter((edge) => edge.target === nodeId('run', runId) && edge.targetHandle === 'power');
+    expect(powerTo('run-a')).toHaveLength(1);
+    expect(powerTo('run-a')[0].source).toBe(nodeId('distro', 'distro-instance-1'));
+    expect(powerTo('run-b')).toHaveLength(1);
+    expect(powerTo('run-b')[0]).toMatchObject({ source: nodeId('run', 'run-a'), sourceHandle: 'power:1' });
+    expect(powerTo('run-b')[0].data.lengthMeters).toBe(project.runs[1].feedWireLengthMeters);
+    expect(powerTo('run-b')[0].data.gauge).toBeDefined();
+    expect(powerTo('run-c')).toHaveLength(1);
+    expect(powerTo('run-c')[0]).toMatchObject({ source: nodeId('run', 'run-b'), sourceHandle: 'power:1' });
+
+    const explicitData = edges.find((edge) => edge.target === nodeId('run', 'run-b') && edge.targetHandle === 'data');
+    expect(explicitData).toMatchObject({ source: nodeId('run', 'run-a'), sourceHandle: 'data:1' });
+
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const targetB = nodes.find((node) => node.id === nodeId('run', 'run-b'))!;
+    disconnectCable(store.getState(), current(), targetB.data, powerTo('run-b')[0].data);
+    expect(current().runs.find((run) => run.id === 'run-b')).toMatchObject({ powerFromRunId: undefined, powerDisconnected: true });
+    expect(localGraph(current()).edges.some((edge) => edge.target === nodeId('run', 'run-b') && edge.targetHandle === 'power')).toBe(false);
+
+    store.getState().updateRun(project.id, 'run-b', { distroInstanceId: 'distro-instance-1', powerDisconnected: undefined });
+    expect(current().runs.find((run) => run.id === 'run-b')).toMatchObject({ powerFromRunId: undefined, distroInstanceId: 'distro-instance-1' });
+    const restored = localGraph(current()).edges.filter((edge) => edge.target === nodeId('run', 'run-b') && edge.targetHandle === 'power');
+    expect(restored).toHaveLength(1);
+    expect(restored[0].source).toBe(nodeId('distro', 'distro-instance-1'));
+  });
+
+  it('keeps an automatic spare output on an unconfigured project PSU', () => {
+    const localLibraries = testLibraries();
+    const project = testProject({
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU' }],
+      runs: [testRun({ id: 'run-a', lengthMeters: 0.5, pixelCount: 30 })],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const psuNode = () => nodeId('psu', 'psu-instance-1');
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+
+    expect(localGraph(project).nodes.find((node) => node.id === psuNode())?.data.outputCount).toBe(1);
+    connectionAction(project, localGraph(project).nodes, {
+      source: psuNode(), target: nodeId('run', 'run-a'), sourceHandle: 'power:1', targetHandle: 'power',
+    })!(store.getState());
+    const wired = localGraph(current());
+    expect(wired.nodes.find((node) => node.id === psuNode())?.data.outputCount).toBe(2);
+    expect(wired.edges.find((edge) => edge.target === nodeId('run', 'run-a') && edge.targetHandle === 'power')?.sourceHandle).toBe('power:1');
+  });
+
+  it('persists arbitrary project PSU output pins without collisions or changing combined load', () => {
+    const distro = distroProduct();
+    const localLibraries = testLibraries({
+      leds: [ledProduct({ maxRunLengthBeforeInjectionMeters: 0.75 })],
+      distros: [distro],
+    });
+    const project = testProject({
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU' }],
+      distros: [{ id: 'distro-instance-1', distroLibraryId: distro.id, label: 'Bench board' }],
+      runs: [
+        testRun({ id: 'run-a', name: 'A', lengthMeters: 3, pixelCount: 180, injectionModeOverride: 'auto_voltage_drop' }),
+        testRun({ id: 'run-b', name: 'B', lengthMeters: 3, pixelCount: 180, injectionModeOverride: 'auto_voltage_drop' }),
+        testRun({ id: 'run-c', name: 'C', lengthMeters: 3, pixelCount: 180, injectionModeOverride: 'auto_voltage_drop' }),
+      ],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const psuNode = nodeId('psu', 'psu-instance-1');
+    const connect = (target: string, pin: number) => {
+      const projectNow = current();
+      const action = connectionAction(projectNow, localGraph(projectNow).nodes, {
+        source: psuNode, target, sourceHandle: `power:${pin}`, targetHandle: 'power',
+      });
+      expect(action).toBeDefined();
+      action!(store.getState());
+    };
+
+    store.getState().updateProjectPsu(project.id, 'psu-instance-1', { outputCount: 6 });
+    connect(nodeId('controller', 'controller-instance-1'), 2);
+    connect(nodeId('distro', 'distro-instance-1'), 5);
+    connect(nodeId('run', 'run-a'), 6);
+
+    expect(current().runs.find((run) => run.id === 'run-a')?.psuOutput).toBe(6);
+    expect(current().controllers[0].psuOutput).toBe(2);
+    expect(current().distros[0].psuOutput).toBe(5);
+
+    store.getState().reorderRuns(project.id, 0, 2);
+    let wired = localGraph(current());
+    const powerEdges = () => wired.edges.filter((edge) => edge.source === psuNode && edge.data.kind === 'power');
+    expect(powerEdges().find((edge) => edge.target === nodeId('run', 'run-a') && edge.targetHandle === 'power')?.sourceHandle).toBe('power:6');
+    expect(powerEdges().find((edge) => edge.target === nodeId('controller', 'controller-instance-1'))?.sourceHandle).toBe('power:2');
+    expect(powerEdges().find((edge) => edge.target === nodeId('distro', 'distro-instance-1'))?.sourceHandle).toBe('power:5');
+    expect(powerEdges().some((edge) => edge.target === nodeId('run', 'run-a') && edge.data.injectionPixel !== undefined)).toBe(true);
+    expect(new Set(powerEdges().map((edge) => edge.sourceHandle)).size).toBe(powerEdges().length);
+
+    const pinnedWatts = calculateProjectPlan(current(), localLibraries).powerPlan.psuInstancePlans[0].totalWatts;
+    const withoutPins = {
+      ...current(),
+      runs: current().runs.map((run) => ({ ...run, psuOutput: undefined })),
+      controllers: current().controllers.map((controller) => ({ ...controller, psuOutput: undefined })),
+      distros: current().distros.map((board) => ({ ...board, psuOutput: undefined })),
+    };
+    expect(calculateProjectPlan(withoutPins, localLibraries).powerPlan.psuInstancePlans[0].totalWatts).toBeCloseTo(pinnedWatts);
+
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.psus[0].outputCount).toBe(6);
+    expect(saved.runs.find((run) => run.id === 'run-a')?.psuOutput).toBe(6);
+    expect(saved.controllers[0].psuOutput).toBe(2);
+    expect(saved.distros[0].psuOutput).toBe(5);
+    const pathological = JSON.parse(JSON.stringify(current()));
+    pathological.psus[0].outputCount = 10001;
+    expect(projectSchema.safeParse(pathological).success).toBe(false);
+
+    expect(connectionAction(current(), wired.nodes, {
+      source: psuNode, target: nodeId('run', 'run-b'), sourceHandle: 'power:2', targetHandle: 'power',
+    })).toBeUndefined();
+
+    const distroEdge = wired.edges.find((edge) => edge.target === nodeId('distro', 'distro-instance-1'))!;
+    const distroNode = wired.nodes.find((node) => node.id === distroEdge.target)!;
+    disconnectCable(store.getState(), current(), distroNode.data, distroEdge.data);
+    expect(current().distros[0].psuInstanceId).toBeUndefined();
+    expect(current().distros[0].psuOutput).toBeUndefined();
+
+    wired = localGraph(current());
+    expect(wired.edges.find((edge) => edge.target === nodeId('run', 'run-a') && edge.targetHandle === 'power')?.sourceHandle).toBe('power:6');
+    expect(wired.edges.find((edge) => edge.target === nodeId('controller', 'controller-instance-1'))?.sourceHandle).toBe('power:2');
+    connect(nodeId('run', 'run-b'), 5);
+    expect(current().runs.find((run) => run.id === 'run-b')?.psuOutput).toBe(5);
+  });
+
 });

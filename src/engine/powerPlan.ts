@@ -2,6 +2,7 @@ import type { CalculationAssumptions, DcGroundTopology, DistroProduct, LedProduc
 import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
+import { structuralUpstreamId, validDownstreamRun, validUpstreamId } from './runChains';
 
 export interface VoltageDropResult {
   feedDropVolts: number;
@@ -44,6 +45,10 @@ export interface RunPowerPlan {
   recommendedWire: WireRecommendation;
   fuse: FuseRecommendation;
   injection: InjectionPlan;
+  /** Own-load current assigned to the primary feed when power-chain sizing is active. */
+  primaryAmps?: number;
+  /** Cumulative current entering this run's primary input, including downstream chain primary loads. */
+  chainInputAmps?: number;
 }
 
 export interface PsuGroupPlan {
@@ -316,6 +321,95 @@ function ampsDrop(amps: number, length: number, spec: WireSpec | undefined): num
 }
 
 /**
+ * Applies pass-through chain loading without merging the strips themselves: watts,
+ * amps, and injection positions remain per-run, while each incoming primary cable,
+ * fuse, and feed-drop estimate carries the primary current of its downstream chain.
+ */
+export function applyPowerChainSizing(
+  runPowerPlans: RunPowerPlan[],
+  runs: Run[],
+  baseProductForRun: (run: Run) => LedProduct | undefined,
+  assumptions: CalculationAssumptions,
+): RunPowerPlan[] {
+  const planByRun = new Map(runPowerPlans.map((plan) => [plan.runId, plan]));
+  const upstreamFor = (run: Run): string | undefined => {
+    const upstreamId = validUpstreamId(runs, run, 'powerFromRunId');
+    if (!upstreamId) return undefined;
+    const upstreamPlan = planByRun.get(upstreamId);
+    const plan = planByRun.get(run.id);
+    return upstreamPlan && plan && upstreamPlan.voltage === plan.voltage ? upstreamId : undefined;
+  };
+  const downstreamFor = (run: Run): Run | undefined => {
+    const downstream = validDownstreamRun(runs, run.id, 'powerFromRunId');
+    if (!downstream) return undefined;
+    const downstreamPlan = planByRun.get(downstream.id);
+    const plan = planByRun.get(run.id);
+    return downstreamPlan && plan && downstreamPlan.voltage === plan.voltage ? downstream : undefined;
+  };
+  const participants = new Set<string>();
+  for (const run of runs) {
+    if (upstreamFor(run) || downstreamFor(run)) participants.add(run.id);
+  }
+  if (participants.size === 0) return runPowerPlans;
+
+  const replacements = new Map<string, RunPowerPlan>();
+  for (const run of runs) {
+    if (!participants.has(run.id)) continue;
+    const plan = planByRun.get(run.id);
+    const baseProduct = baseProductForRun(run);
+    if (!plan || !baseProduct) continue;
+    const product = resolveEffectiveLedProduct(run, baseProduct);
+    const primaryOf = (candidate: Run) => {
+      const candidatePlan = planByRun.get(candidate.id);
+      return candidatePlan ? candidatePlan.amps / (1 + candidatePlan.injection.injectionCount) : 0;
+    };
+    let downstreamAmps = 0;
+    let downstream = downstreamFor(run);
+    const seen = new Set<string>([run.id]);
+    while (downstream && !seen.has(downstream.id)) {
+      seen.add(downstream.id);
+      downstreamAmps += primaryOf(downstream);
+      downstream = downstreamFor(downstream);
+    }
+    const primaryAmps = primaryOf(run);
+    const chainInputAmps = primaryAmps + downstreamAmps;
+    const totalBudget = voltageDropLimitVolts(product.voltage, assumptions);
+    const feedBudget = totalBudget * assumptions.feedDropBudgetRatio;
+    const recommended = run.feedWireGaugeAwg !== undefined
+      ? (() => {
+          const spec = wireSpec(run.feedWireGaugeAwg);
+          const drop = ampsDrop(chainInputAmps, run.feedWireLengthMeters, spec);
+          return {
+            awg: run.feedWireGaugeAwg,
+            feedDropVolts: drop,
+            ampacityAmps: spec?.ampacityAmps ?? 0,
+            exceedsMaxGauge: spec === undefined,
+          };
+        })()
+      : recommendWireGauge(chainInputAmps, run.feedWireLengthMeters, product.voltage, feedBudget);
+    const feedDropVolts = chainInputAmps * 2 * run.feedWireLengthMeters * (wireSpec(recommended.awg)?.ohmsPerMeter ?? Number.POSITIVE_INFINITY);
+    const stripDropVolts = plan.voltageDrop.stripDropVolts;
+    const totalDropVolts = feedDropVolts + stripDropVolts;
+    replacements.set(run.id, {
+      ...plan,
+      voltageDrop: {
+        feedDropVolts,
+        stripDropVolts,
+        totalDropVolts,
+        dropPercent: (totalDropVolts / product.voltage) * 100,
+        limitVolts: totalBudget,
+        exceedsLimit: totalDropVolts > totalBudget,
+      },
+      recommendedWire: recommended,
+      fuse: recommendFuse(chainInputAmps, assumptions.fuseMultiplier, recommended.awg),
+      primaryAmps,
+      chainInputAmps,
+    });
+  }
+  return runPowerPlans.map((plan) => replacements.get(plan.runId) ?? plan);
+}
+
+/**
  * Calculates loading for physical power-distribution board instances. Each primary
  * feed and each injection feed is allocated one fused output in project run order;
  * run current is distributed evenly across its feeds as a planning estimate.
@@ -344,15 +438,20 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
     const outputAssignments: DistroOutputAssignment[] = [];
 
     for (const plan of plans) {
+      const run = assignedRuns.find((candidate) => candidate.id === plan.runId);
+      const upstreamId = run ? structuralUpstreamId(project.runs, run, 'powerFromRunId') : undefined;
+      const upstreamPlan = upstreamId ? powerByRun.get(upstreamId) : undefined;
+      const chainedPrimary = upstreamPlan !== undefined && upstreamPlan.voltage === plan.voltage;
+      const chainSized = plan.chainInputAmps !== undefined;
       const feedCount = 1 + plan.injection.injectionCount;
       const ampsPerFeed = feedCount > 0 ? plan.amps / feedCount : plan.amps;
-      for (let feedIndex = 0; feedIndex < feedCount; feedIndex += 1) {
+      for (let feedIndex = chainedPrimary ? 1 : 0; feedIndex < feedCount; feedIndex += 1) {
         outputAssignments.push({
           output: outputAssignments.length + 1,
           runId: plan.runId,
           feedIndex,
           kind: feedIndex === 0 ? 'primary' : 'injection',
-          amps: ampsPerFeed,
+          amps: feedIndex === 0 && chainSized ? plan.chainInputAmps ?? ampsPerFeed : chainSized ? plan.primaryAmps ?? ampsPerFeed : ampsPerFeed,
           pixelPosition: feedIndex === 0 ? undefined : plan.injection.pixelPositions[feedIndex - 1],
         });
       }

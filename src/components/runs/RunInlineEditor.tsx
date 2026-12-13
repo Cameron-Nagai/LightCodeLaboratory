@@ -3,9 +3,11 @@ import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import type { PatchEntry } from '../../engine/dataPlan';
+import { controllerPortCount } from '../../engine/dataPlan';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
+import { RunChainFields } from './RunChainFields';
 import type { FeedPosition, InjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
 
 export type SectionId = 'general' | 'spec' | 'power' | 'wiring' | 'assignment';
@@ -83,10 +85,12 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
   };
   const assignmentValue = run.dataDisconnected ? 'off' : run.controllerInstanceId && run.controllerPort ? `${run.controllerInstanceId}:${run.controllerPort}` : 'auto';
   const assignedController = run.controllerInstanceId ? project.controllers.find((controller) => controller.id === run.controllerInstanceId) : undefined;
-  const assignmentSummary = run.dataDisconnected ? 'Data disconnected' : run.controllerInstanceId && run.controllerPort
+  const dataSource = project.runs.find((r) => r.id === run.dataFromRunId);
+  const powerSource = project.runs.find((r) => r.id === run.powerFromRunId);
+  const assignmentSummary = dataSource ? `Data from ${dataSource.name}` : run.dataDisconnected ? 'Data disconnected' : run.controllerInstanceId && run.controllerPort
     ? `${assignedController?.label ?? 'Controller'} P${run.controllerPort}`
     : patch?.controllerLabel && patch.port ? `Auto (${patch.controllerLabel} P${patch.port})` : 'Auto-assign';
-  const psuLabel = run.powerDisconnected ? 'Power disconnected' : run.psuInstanceId ? project.psus.find((psu) => psu.id === run.psuInstanceId)?.label : undefined;
+  const psuLabel = powerSource ? `Power from ${powerSource.name}` : run.powerDisconnected ? 'Power disconnected' : run.psuInstanceId ? project.psus.find((psu) => psu.id === run.psuInstanceId)?.label : undefined;
   const distroLabel = run.distroInstanceId ? project.distros.find((distro) => distro.id === run.distroInstanceId)?.label : undefined;
   const wattageModeLabel = run.wattageMode === 'product_default' ? 'Product default' : run.wattageMode === 'preset' ? 'Preset' : 'Custom';
   const sizingSummary = run.inputMode === 'length'
@@ -286,9 +290,10 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
 
       <Section id={`run-${run.id}-assignment`} title="Controller & Power" summary={`${assignmentSummary}${psuLabel ? ` · ${psuLabel}` : ''}${distroLabel ? ` · ${distroLabel}` : ''}`} open={openSections.assignment} onToggle={() => toggleSection('assignment')}>
         <div className="grid gap-2 sm:grid-cols-2">
+          <RunChainFields project={project} run={run} libraries={libraries} onChange={update} idPrefix={`chain-${run.id}`} inputClass={inputClass} labelClass={labelClass} />
           <div className="sm:col-span-2">
             <Field label="Controller & port" htmlFor={`assignment-${run.id}`}>
-              <select id={`assignment-${run.id}`} className={inputClass} value={assignmentValue} onChange={(event) => {
+              <select id={`assignment-${run.id}`} className={inputClass} value={assignmentValue} disabled={Boolean(run.dataFromRunId)} onChange={(event) => {
                 if (event.target.value === 'auto') update({ controllerInstanceId: undefined, controllerPort: undefined });
                 else {
                   const [controllerId, port] = event.target.value.split(':');
@@ -299,7 +304,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
                 <option value="auto">Auto-assign{patch?.controllerLabel && patch.port ? ` (resolved: ${patch.controllerLabel} P${patch.port})` : project.controllers.length === 0 ? ' — no controllers yet' : ''}</option>
                 {project.controllers.flatMap((controller) => {
                   const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
-                  return Array.from({ length: product?.ports ?? 1 }, (_, index) => index + 1).map((port) => (
+                  return Array.from({ length: controllerPortCount(product, controller) || 1 }, (_, index) => index + 1).map((port) => (
                     <option key={`${controller.id}:${port}`} value={`${controller.id}:${port}`}>{controller.label} — Port {port}</option>
                   ));
                 })}
@@ -310,27 +315,27 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
             )}
           </div>
           <Field label="Power supply (direct feed)" htmlFor={`psu-instance-${run.id}`}>
-            <select id={`psu-instance-${run.id}`} className={inputClass} value={run.powerDisconnected ? 'off' : run.psuInstanceId ?? ''} onChange={(event) => update({ powerDisconnected: undefined, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : run.distroInstanceId })}>
+            <select id={`psu-instance-${run.id}`} className={inputClass} value={run.powerDisconnected ? 'off' : run.psuInstanceId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ powerDisconnected: undefined, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : run.distroInstanceId })}>
               {run.powerDisconnected && <option disabled value="off">Disconnected</option>}
               <option value="">None — automatic grouping</option>
               {project.psus.map((psu) => <option key={psu.id} value={psu.id}>{psu.label}</option>)}
             </select>
           </Field>
           <Field label="Power distro (feeds this run)" htmlFor={`distro-${run.id}`}>
-            <select id={`distro-${run.id}`} className={inputClass} value={run.powerDisconnected ? 'off' : run.distroInstanceId ?? ''} onChange={(event) => update({ powerDisconnected: undefined, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : run.psuInstanceId })}>
+            <select id={`distro-${run.id}`} className={inputClass} value={run.powerDisconnected ? 'off' : run.distroInstanceId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ powerDisconnected: undefined, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : run.psuInstanceId })}>
               {run.powerDisconnected && <option disabled value="off">Disconnected</option>}
               <option value="">None — automatic grouping</option>
               {project.distros.map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}
             </select>
           </Field>
           <Field label="Preferred PSU override" htmlFor={`preferred-psu-${run.id}`}>
-            <select id={`preferred-psu-${run.id}`} className={inputClass} value={run.preferredPsuId ?? ''} onChange={(event) => update({ preferredPsuId: event.target.value || undefined })}>
+            <select id={`preferred-psu-${run.id}`} className={inputClass} value={run.preferredPsuId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ preferredPsuId: event.target.value || undefined })}>
               <option value="">No override</option>
               {libraries.powerSupplies.filter((psu) => !led || psu.voltage === led.voltage).map((psu) => <option key={psu.id} value={psu.id}>{psu.name} — {psu.wattage}W</option>)}
             </select>
           </Field>
           <Field label="Manual PSU group ID" htmlFor={`psu-group-${run.id}`}>
-            <input id={`psu-group-${run.id}`} className={inputClass} value={run.psuGroupId ?? ''} onChange={(event) => update({ psuGroupId: event.target.value || undefined })} />
+            <input id={`psu-group-${run.id}`} className={inputClass} value={run.psuGroupId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ psuGroupId: event.target.value || undefined })} />
           </Field>
         </div>
       </Section>

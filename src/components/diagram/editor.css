@@ -16,6 +16,7 @@
 }
 .hardware-card {
   --accent: #64748b;
+  position: relative;
   @apply w-[244px] rounded-2xl border border-slate-300 bg-white px-4 py-3 text-slate-800 shadow-md transition-shadow hover:shadow-lg dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100;
   background-image: linear-gradient(125deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 60%);
 }
@@ -53,6 +54,17 @@
   font: 600 9px/1 monospace;
   pointer-events: none;
 }
+.hardware-card.hardware-run { padding-top: 30px; }
+.hardware-run .socket-label {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font: 700 10px/1 monospace;
+  pointer-events: none;
+}
+.hardware-run .react-flow__handle-top .socket-label { top: 16px; }
+.hardware-run .react-flow__handle-bottom .socket-label { bottom: 16px; }
 .wiring-canvas .react-flow__edge, .cable-badge { cursor: pointer; }
 .cable-badge { pointer-events: all; }
 .cable-badge rect { fill: #f8fafc; }

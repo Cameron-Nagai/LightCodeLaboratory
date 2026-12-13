@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react';
-import { ChevronsDownUp, ChevronsUpDown, Cpu, Plus, Settings2, Trash2, Wand2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cpu, Plus, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
-import type { Libraries, Project, UnitSystem } from '../../types/models';
+import type { ArtNetIndexing, Libraries, Project, ProtocolType, UnitSystem } from '../../types/models';
 import { BulkEditModal } from '../runs/BulkEditModal';
 import { buildNewRunInput } from '../runs/runDefaults';
 import { RunCard } from '../runs/RunCard';
+import { ControllerOptions } from '../controllers/ControllerOptions';
+import { MODIFIED_EPSILON, THRESHOLD_FIELDS, thresholdDisplayValue, warningThresholdDefaults, type WarningThresholdKey } from '../layout/thresholdFields';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 const smallButtonClass = 'inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
@@ -34,16 +36,16 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const addProjectController = useAppStore((state) => state.addProjectController);
   const updateProjectController = useAppStore((state) => state.updateProjectController);
   const deleteProjectController = useAppStore((state) => state.deleteProjectController);
-  const applySuggestedControllers = useAppStore((state) => state.applySuggestedControllers);
   const selectedRunId = useAppStore((state) => state.selectedRunId);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
   const reorderRuns = useAppStore((state) => state.reorderRuns);
-  const setActiveTab = useAppStore((state) => state.setActiveTab);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [quickControllerId, setQuickControllerId] = useState(libraries.controllers[0]?.id ?? '');
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
+  const [expandedControllers, setExpandedControllers] = useState<Record<string, boolean>>({});
+  const [thresholdsOpen, setThresholdsOpen] = useState(true);
 
   const loadByRun = useMemo(() => new Map(plan.runLoads.map((load) => [load.runId, load])), [plan.runLoads]);
   const patchByRun = useMemo(() => new Map(plan.dataPlan.patchTable.map((patch) => [patch.runId, patch])), [plan.dataPlan.patchTable]);
@@ -69,7 +71,6 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
     if (product) updateProjectController(project.id, instanceId, { label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net' });
   };
 
-  const suggestHelpful = project.controllers.length === 0 || plan.dataPlan.unassignedRunIds.length > 0;
   const allRunsExpanded = project.runs.length > 0 && project.runs.every((run) => expandedRuns[run.id]);
   const toggleAllRuns = () => setExpandedRuns(Object.fromEntries(project.runs.map((run) => [run.id, !allRunsExpanded] as const)));
   const addRunInline = () => {
@@ -80,6 +81,18 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const dataLineInput = (meters: number) => Math.round((unitSystem === 'imperial' ? metersToFeet(meters) : meters) * 10) / 10;
   const dataLineFromInput = (value: string) => value === '' ? undefined : unitSystem === 'imperial' ? feetToMeters(Number(value)) : Number(value);
   const updateAssumptions = (updates: Partial<Project['assumptions']>) => updateProject(project.id, { assumptions: { ...project.assumptions, ...updates } });
+  const isThresholdModified = (key: WarningThresholdKey) => Math.abs(project.assumptions[key] - DEFAULT_ASSUMPTIONS[key]) > MODIFIED_EPSILON;
+  const anyThresholdModified = THRESHOLD_FIELDS.some((field) => isThresholdModified(field.key));
+  const resetWarningThresholds = () => {
+    if (window.confirm('Reset warning & threshold settings to their defaults? Injection mode, data-line lengths, Art-Net indexing, and PSU preferences are kept.')) {
+      updateAssumptions(warningThresholdDefaults(DEFAULT_ASSUMPTIONS));
+    }
+  };
+  const resetAllCalculationSettings = () => {
+    if (window.confirm('Reset ALL calculation settings to defaults? This also resets injection mode, injection intervals, data-line lengths, Art-Net indexing, and PSU preferences.')) {
+      updateProject(project.id, { assumptions: { ...DEFAULT_ASSUMPTIONS } });
+    }
+  };
 
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
@@ -128,6 +141,51 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
               <label htmlFor="site-notes" className="text-xs font-medium text-slate-500">Site notes
                 <textarea id="site-notes" className={`${inputClass} mt-1 min-h-24`} value={project.siteNotes} onChange={(event) => updateProject(project.id, { siteNotes: event.target.value })} />
               </label>
+
+              <div className="rounded-md border border-slate-200 dark:border-slate-800">
+                <button type="button" aria-expanded={thresholdsOpen} className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200" onClick={() => setThresholdsOpen((open) => !open)}>
+                  <span className="inline-flex items-center gap-1.5">
+                    Calculation &amp; Warning Thresholds
+                    {anyThresholdModified && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title="One or more thresholds differ from defaults" role="img" aria-label="Some thresholds modified from defaults" />}
+                  </span>
+                  {thresholdsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                </button>
+                {thresholdsOpen && (
+                  <div className="border-t border-slate-200 px-2.5 pb-2.5 pt-2 dark:border-slate-800">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {THRESHOLD_FIELDS.map((field) => {
+                        const stored = project.assumptions[field.key];
+                        const modified = isThresholdModified(field.key);
+                        const defaultDisplay = thresholdDisplayValue(DEFAULT_ASSUMPTIONS[field.key], field.percent);
+                        return (
+                          <label key={field.key} htmlFor={field.inputId} className="text-xs font-medium leading-snug text-slate-600 dark:text-slate-300">
+                            <span className="flex items-center gap-1">
+                              <span className="min-w-0">{field.label}</span>
+                              {modified && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={`Modified from default (${defaultDisplay})`} role="img" aria-label={`${field.label} modified from default`} />}
+                            </span>
+                            <input
+                              id={field.inputId}
+                              type="number"
+                              step={field.step}
+                              className={`${inputClass} mt-0.5 px-1.5 py-1 text-xs`}
+                              value={thresholdDisplayValue(stored, field.percent)}
+                              onChange={(event) => {
+                                const value = event.target.valueAsNumber;
+                                if (Number.isNaN(value)) return;
+                                updateAssumptions({ [field.key]: field.percent ? value / 100 : value } as Partial<Project['assumptions']>);
+                              }}
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <button type="button" className={smallButtonClass} onClick={resetWarningThresholds}><RotateCcw size={12} />Reset warnings to defaults</button>
+                      <button type="button" className={smallButtonClass} onClick={resetAllCalculationSettings}><RotateCcw size={12} />Reset all calculation settings</button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 
@@ -138,20 +196,17 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                 <h2 className="font-semibold">Controllers</h2>
                 <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs tabular-nums dark:bg-slate-700">{project.controllers.length}</span>
               </div>
-              <button type="button" className={smallButtonClass} disabled={!suggestHelpful || !plan.controllerPlan.suggestion.valid} onClick={() => applySuggestedControllers(project.id)} title={suggestHelpful ? 'Replace controllers with the cheapest suggested set' : 'All runs currently resolve to controller ports'}>
-                <Wand2 size={13} />Auto-Suggest
-              </button>
             </header>
             <div className="space-y-3 p-4">
               <div className="flex gap-2">
                 <label className="sr-only" htmlFor="quick-controller-library">Controller library</label>
                 <select id="quick-controller-library" className={`${inputClass} min-w-0 flex-1`} value={quickControllerId} onChange={(event) => setQuickControllerId(event.target.value)}>
-                  {libraries.controllers.map((controller) => <option key={controller.id} value={controller.id}>{controller.name}</option>)}
+                  <ControllerOptions controllers={libraries.controllers} />
                 </select>
                 <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500" onClick={() => quickAddController()}><Plus size={13} />Add</button>
               </div>
               {project.controllers.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">No controllers yet. Add one above or use Auto-Suggest.</div>
+                <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">No controllers yet. Add one above.</div>
               ) : (
                 <div className="space-y-2">
                   {project.controllers.map((controller) => {
@@ -159,21 +214,76 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                     const ports = plan.dataPlan.portUsage.filter((port) => port.controllerId === controller.id);
                     const used = ports.reduce((sum, port) => sum + port.pixelCount, 0);
                     const max = product?.maxPixelsTotal ?? 0;
+                    const expanded = Boolean(expandedControllers[controller.id]);
                     return (
                       <article key={controller.id} className="rounded-lg border border-slate-200 p-3 text-xs dark:border-slate-800">
                         <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <strong className="block truncate text-sm">{controller.label}</strong>
-                            <span className="mt-0.5 block truncate text-slate-500">{product?.name ?? 'Missing model'}</span>
-                          </div>
-                          <div className="flex shrink-0 gap-1.5">
-                            <button type="button" className={smallButtonClass} onClick={() => setActiveTab('controllers')}>Configure</button>
-                            <button type="button" aria-label={`Delete controller ${controller.label}`} className="rounded border border-red-200 p-1.5 text-red-500 hover:bg-red-50 dark:border-red-900 dark:hover:bg-red-950" onClick={() => {
-                              if (window.confirm(`Delete controller "${controller.label}"?`)) deleteProjectController(project.id, controller.id);
-                            }}><Trash2 size={12} /></button>
-                          </div>
+                          <button type="button" aria-expanded={expanded} aria-label={expanded ? `Collapse settings for ${controller.label}` : `Expand settings for ${controller.label}`} className="flex min-w-0 items-center gap-1.5 rounded text-left focus:outline-none focus:ring-2 focus:ring-sky-500" onClick={() => setExpandedControllers((current) => ({ ...current, [controller.id]: !expanded }))}>
+                            {expanded ? <ChevronDown size={15} className="shrink-0" /> : <ChevronRight size={15} className="shrink-0" />}
+                            <span className="min-w-0">
+                              <strong className="block truncate text-sm">{controller.label}</strong>
+                              <span className="mt-0.5 block truncate text-slate-500">{product?.name ?? 'Missing model'}</span>
+                            </span>
+                          </button>
+                          <button type="button" aria-label={`Delete controller ${controller.label}`} className="shrink-0 rounded border border-red-200 p-1.5 text-red-500 hover:bg-red-50 dark:border-red-900 dark:hover:bg-red-950" onClick={() => {
+                            if (window.confirm(`Delete controller "${controller.label}"?`)) deleteProjectController(project.id, controller.id);
+                          }}><Trash2 size={12} /></button>
                         </div>
                         <div className="mt-2 flex justify-between gap-2 tabular-nums text-slate-500"><span>{controller.protocol}</span><span className={max > 0 && used > max ? 'font-semibold text-red-500' : ''}>{used} / {max || '—'} px</span></div>
+                        {expanded && (
+                          <div className="mt-3 grid gap-2.5 border-t border-slate-200 pt-3 dark:border-slate-800">
+                            {product?.supportsExpandedMode && (
+                              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                                <input type="checkbox" checked={controller.expandedMode ?? false} onChange={(event) => updateProjectController(project.id, controller.id, { expandedMode: event.target.checked || undefined })} />
+                                Expanded mode ({product.ports * 2} outputs)
+                              </label>
+                            )}
+                            <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1`} value={controller.label} onChange={(event) => updateProjectController(project.id, controller.id, { label: event.target.value })} /></label>
+                            <label className="text-xs font-medium text-slate-500">Library model
+                              <select className={`${inputClass} mt-1`} value={controller.controllerLibraryId} onChange={(event) => {
+                                const next = libraries.controllers.find((candidate) => candidate.id === event.target.value);
+                                updateProjectController(project.id, controller.id, {
+                                  controllerLibraryId: event.target.value,
+                                  expandedMode: next?.supportsExpandedMode ? controller.expandedMode : undefined,
+                                });
+                              }}>{libraries.controllers.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}</select>
+                            </label>
+                            <div className="grid grid-cols-2 gap-2">
+                              <label className="text-xs font-medium text-slate-500">Protocol
+                                <select className={`${inputClass} mt-1`} value={controller.protocol} onChange={(event) => updateProjectController(project.id, controller.id, { protocol: event.target.value as ProtocolType })}>{(product?.protocolsSupported ?? []).map((protocol) => <option key={protocol}>{protocol}</option>)}</select>
+                              </label>
+                              <label className="text-xs font-medium text-slate-500">Start universe<input type="number" min="0" className={`${inputClass} mt-1`} value={controller.startUniverse} onChange={(event) => updateProjectController(project.id, controller.id, { startUniverse: Math.max(0, Math.round(Number(event.target.value))) })} /></label>
+                            </div>
+                            <label className="text-xs font-medium text-slate-500">IP address<input className={`${inputClass} mt-1 font-mono`} value={controller.ipAddress} onChange={(event) => updateProjectController(project.id, controller.id, { ipAddress: event.target.value })} /></label>
+                            <label className="text-xs font-medium text-slate-500">Art-Net indexing
+                              <select className={`${inputClass} mt-1`} value={controller.artNetIndexingOverride ?? 'inherit'} onChange={(event) => updateProjectController(project.id, controller.id, { artNetIndexingOverride: event.target.value === 'inherit' ? undefined : event.target.value as ArtNetIndexing })}>
+                                <option value="inherit">Inherit project default</option><option value="zero_based">0-based</option><option value="one_based">1-based</option>
+                              </select>
+                            </label>
+                            <label className="text-xs font-medium text-slate-500">Powered by
+                              <select aria-label={`Power source for ${controller.label}`} className={`${inputClass} mt-1`} value={controller.powerPsuInstanceId ? `psu:${controller.powerPsuInstanceId}` : controller.powerDistroInstanceId ? `distro:${controller.powerDistroInstanceId}` : ''} onChange={(event) => {
+                                const value = event.target.value;
+                                if (value.startsWith('psu:')) updateProjectController(project.id, controller.id, { powerPsuInstanceId: value.slice(4), powerDistroInstanceId: undefined });
+                                else if (value.startsWith('distro:')) updateProjectController(project.id, controller.id, { powerDistroInstanceId: value.slice(7), powerPsuInstanceId: undefined });
+                                else updateProjectController(project.id, controller.id, { powerPsuInstanceId: undefined, powerDistroInstanceId: undefined });
+                              }}>
+                                <option value="">Separate / unassigned</option>
+                                <optgroup label="Power supplies in this project">
+                                  {project.psus.map((psu) => {
+                                    const psuProduct = libraries.powerSupplies.find((candidate) => candidate.id === psu.psuProductId);
+                                    return <option key={psu.id} value={`psu:${psu.id}`}>{psu.label}{psuProduct ? ` — ${psuProduct.modelNumber} ${psuProduct.voltage}V` : ''}</option>;
+                                  })}
+                                </optgroup>
+                                <optgroup label="Power distribution boards">
+                                  {project.distros.map((distro) => {
+                                    const distroProduct = libraries.distros.find((candidate) => candidate.id === distro.distroLibraryId);
+                                    return <option key={distro.id} value={`distro:${distro.id}`}>{distro.label}{distroProduct ? ` — ${distroProduct.name}` : ''} (uses 1 fused output)</option>;
+                                  })}
+                                </optgroup>
+                              </select>
+                            </label>
+                          </div>
+                        )}
                       </article>
                     );
                   })}

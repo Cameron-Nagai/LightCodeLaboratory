@@ -1,8 +1,10 @@
 import type { Connection, Edge, Node } from '@xyflow/react';
 import type { ProjectPlan } from '../../engine';
+import { controllerPortCount } from '../../engine/dataPlan';
 import { metersToFeet } from '../../engine/units';
 import type { AppState } from '../../store/useAppStore';
-import type { DiagramDetail, Libraries, Project, UnitSystem } from '../../types/models';
+import type { DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
+import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
 
 export interface DiagramProps {
   project: Project;
@@ -25,16 +27,14 @@ export type HardwareNode = Node<{
   caption: string;
   stats: string;
   showPorts: boolean;
-  suggested?: boolean;
   verticalAc?: boolean;
-  chainInput?: boolean;
-  chainOutput?: boolean;
   error?: boolean;
   outputCount?: number;
   usedOutputs?: number[];
   inputCount?: number;
   powerDisconnected?: boolean;
   mainsKey?: string;
+  voltage?: Voltage;
 }, 'hardware'>;
 
 export const wireColors = { ac: '#8998b2', power: '#e69228', data: '#0da99d' };
@@ -62,7 +62,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   const outputs = new Map<string, number[]>();
   const inputs = new Map<string, number>();
   const runs = new Map(project.runs.map(run => [run.id, run]));
-  const longRange = new Set(plan.effectiveProject.controllers.filter(c =>
+  const longRange = new Set(project.controllers.filter(c =>
     libraries.controllers.find(p => p.id === c.controllerLibraryId)?.longRange).map(c => nodeId('controller', c.id)));
   const visible = (key: DiagramDetail) => !project.hiddenDiagramDetails?.includes(key);
   const length = (meters: number) => {
@@ -79,14 +79,13 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     rows[row].push({ id, data, type: 'hardware', position: { x: 0, y: 0 } });
     return id;
   }
-  function link(source: string, target: string, type: WireKind, port?: number, chain = false, injectionPixel?: number) {
+  function link(source: string, target: string, type: WireKind, port?: number, injectionPixel?: number) {
     const color = wireColors[type];
-    const used = outputs.get(source) ?? [];
+    const outputKey = source.startsWith('run:') ? `${source}:${type}` : source;
+    const used = outputs.get(outputKey) ?? [];
     const output = port ?? used.length + 1;
-    if (!chain) {
-      used.push(output);
-      outputs.set(source, used);
-    }
+    used.push(output);
+    outputs.set(outputKey, used);
     const runFeed = type === 'power' && target.startsWith('run:') ? target.slice(4) : undefined;
     const index = inputs.get(target) ?? 0;
     if (runFeed) inputs.set(target, index + 1);
@@ -95,22 +94,44 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const run = target.startsWith('run:') ? runs.get(target.slice(4)) : undefined;
     const explicitMeters = !run ? project.cableLengthsMeters?.[id] : type === 'data' ? run.dataWireLengthMeters
       : injectionPixel !== undefined ? run.injectionLengthsMeters?.[injectionPixel] : run.feedWireLengthMeters;
-    const inheritedMeters = injectionPixel !== undefined || (type === 'data' && !chain && !longRange.has(source))
+    const inheritedMeters = injectionPixel !== undefined || (type === 'data' && !source.startsWith('run:') && !longRange.has(source))
       ? run?.feedWireLengthMeters : undefined;
     const lengthMeters = explicitMeters ?? inheritedMeters;
     edges.push({
       id, source, target, type: 'cable',
       data: { kind: type, output, injectionPixel, gauge, runFeed, lengthMeters, explicitMeters, inheritedMeters,
         lengthLabel: visible('length') && lengthMeters !== undefined ? length(lengthMeters) : undefined },
-      sourceHandle: chain ? 'through' : `${type}:${output}`,
-      targetHandle: chain ? 'chain' : index && runFeed ? `injection:${index}` : type,
+      sourceHandle: `${type}:${output}`,
+      targetHandle: index && runFeed ? `injection:${index}` : type,
       style: { stroke: color, strokeWidth: 2.5, strokeDasharray: type === 'data' ? '6 4' : undefined },
       label: visible('gauge') ? `${gauge ?? '—'} AWG` : undefined, interactionWidth: 14,
     });
   }
-  function direct(source: string, key: string) {
-    link(source, nodeId('run', key), 'power');
-    feeds.get(key)?.injection.pixelPositions.forEach(pixel => link(source, nodeId('run', key), 'power', undefined, false, pixel));
+
+  const voltageByRun = new Map(plan.runLoads.map(load => [load.runId, load.voltage]));
+  const powerUpstream = (run: Run | undefined) => {
+    if (!run) return undefined;
+    const upstreamId = validUpstreamId(project.runs, run, 'powerFromRunId');
+    return upstreamId && voltageByRun.get(upstreamId) === voltageByRun.get(run.id) ? upstreamId : undefined;
+  };
+  const dataUpstream = (run: Run | undefined) => run ? validUpstreamId(project.runs, run, 'dataFromRunId') : undefined;
+  const runPrimaryInputs = new Set<string>();
+  const runDataInputs = new Set<string>();
+  for (const run of project.runs) {
+    const powerSource = powerUpstream(run);
+    if (powerSource) {
+      runPrimaryInputs.add(run.id);
+      link(nodeId('run', powerSource), nodeId('run', run.id), 'power', 1);
+    }
+    const dataSource = dataUpstream(run);
+    if (dataSource) {
+      runDataInputs.add(run.id);
+      link(nodeId('run', dataSource), nodeId('run', run.id), 'data', 1);
+    }
+  }
+  function direct(source: string, key: string, pinFor?: (target?: string) => number) {
+    if (!runPrimaryInputs.has(key)) link(source, nodeId('run', key), 'power', pinFor?.(nodeId('run', key)));
+    feeds.get(key)?.injection.pixelPositions.forEach(pixel => link(source, nodeId('run', key), 'power', pinFor?.(), pixel));
   }
   const mains = add(0, {
     kind: 'mains', key: 'ac', label: visible('voltage') ? `${project.mainsVoltage} V AC` : 'AC supply', model: { fuse: `${project.breakerRatingAmps} A breaker` },
@@ -124,12 +145,38 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       kind: 'psu', key: p.psu.id, mainsKey: `instance:${p.psu.id}`, label: p.psu.label,
       model: { model: p.product?.modelNumber ?? 'Missing product', voltage: p.product && `${p.product.voltage} V` },
       detail: { watts: `${p.totalWatts.toFixed(1)} / ${p.product?.wattage ?? '?'} W`, load: `${Math.round(p.loadPercent)}%` },
+      outputCount: p.psu.outputCount,
       error: !p.product || p.overloaded || p.voltageMismatch || p.mixedVoltage,
     });
     ac(id, `instance:${p.psu.id}`);
-    p.directRunIds.forEach(key => direct(id, key));
-    p.fedDistroIds.forEach(key => link(id, nodeId('distro', key), 'power'));
-    p.poweredControllerIds.forEach(key => link(id, nodeId('controller', key), 'power'));
+    const pins = new Map<string, number>();
+    const reserved = new Set<number>();
+    const reserve = (target: string, pin?: number) => {
+      if (pin && !reserved.has(pin)) {
+        pins.set(target, pin);
+        reserved.add(pin);
+      }
+    };
+    p.directRunIds.forEach(key => {
+      if (!runPrimaryInputs.has(key)) reserve(nodeId('run', key), runs.get(key)?.psuOutput);
+    });
+    p.fedDistroIds.forEach(key => reserve(nodeId('distro', key), project.distros.find(distro => distro.id === key)?.psuOutput));
+    p.poweredControllerIds.forEach(key => reserve(nodeId('controller', key), project.controllers.find(controller => controller.id === key)?.psuOutput));
+    let next = 1;
+    const pinFor = (target?: string) => {
+      if (target && pins.has(target)) return pins.get(target)!;
+      while (reserved.has(next)) next++;
+      return next++;
+    };
+    p.directRunIds.forEach(key => direct(id, key, pinFor));
+    p.fedDistroIds.forEach(key => {
+      const target = nodeId('distro', key);
+      link(id, target, 'power', pinFor(target));
+    });
+    p.poweredControllerIds.forEach(key => {
+      const target = nodeId('controller', key);
+      link(id, target, 'power', pinFor(target));
+    });
   }
   for (const group of power.psuGroups) {
     const id = add(0, {
@@ -155,21 +202,24 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       link(supply, id, 'power');
     }
     for (const a of [...d.outputAssignments].sort((a, b) => a.feedIndex - b.feedIndex)) {
-      if (a.runId) link(id, nodeId('run', a.runId), 'power', a.output, false, a.pixelPosition);
+      if (a.runId && !(a.kind === 'primary' && runPrimaryInputs.has(a.runId))) link(id, nodeId('run', a.runId), 'power', a.output, a.pixelPosition);
       if (a.controllerId) link(id, nodeId('controller', a.controllerId), 'power', a.output);
     }
   }
-  for (const c of plan.effectiveProject.controllers) {
+  for (const c of project.controllers) {
     const product = libraries.controllers.find(item => item.id === c.controllerLibraryId);
     const usage = dataPlan.portUsage.filter(p => p.controllerId === c.id && p.runIds.length);
     const id = add(1, {
       kind: 'controller', key: c.id, label: c.label, model: { model: product?.name ?? 'Missing controller' },
-      outputCount: product?.ports ?? 0,
-      detail: { protocol: c.protocol, capacity: `${usage.length}/${product?.ports ?? '?'} ports` }, suggested: !project.controllers.length,
+      outputCount: controllerPortCount(product, c),
+      detail: { protocol: c.protocol, capacity: `${usage.length}/${controllerPortCount(product, c) || '?'} ports${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}` },
       error: !product || usage.some(p => p.overloaded),
     });
     for (const port of usage) {
-      port.runIds.forEach((key, i) => link(i ? nodeId('run', port.runIds[i - 1]) : id, nodeId('run', key), 'data', port.port, i > 0));
+      port.runIds.forEach((key, i) => {
+        if (runDataInputs.has(key)) return;
+        link(i ? nodeId('run', port.runIds[i - 1]) : id, nodeId('run', key), 'data', i ? 1 : port.port);
+      });
     }
   }
   for (const run of project.runs) {
@@ -181,6 +231,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
         pixelType: led?.chip, voltage: `${load.voltage} V`, pixels: `${load.pixels} px`, stripLength: length(load.lengthMeters),
       } : { model: 'Missing LED' },
       inputCount: 1 + (wire?.injection.injectionCount ?? 0), powerDisconnected: run.powerDisconnected,
+      outputCount: 1, voltage: load?.voltage,
       detail: wire ? { watts: `${wire.watts.toFixed(1)} W`, gauge: `${wire.recommendedWire.awg} AWG`, fuse: `${wire.fuse.recommendedAmps} A fuse` } : { model: 'Check settings' },
       error: plan.validationIssues.some(issue => issue.runId === run.id && issue.severity === 'error'),
     });
@@ -193,20 +244,11 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   const nodes = rows.flat();
   for (const node of nodes) {
     const data = node.data;
-    data.usedOutputs = outputs.get(node.id) ?? [];
-    if (data.kind === 'psu') data.outputCount = data.usedOutputs.length + 1;
+    const outputRole = data.kind === 'mains' ? 'ac' : data.kind === 'controller' ? 'data' : 'power';
+    data.usedOutputs = outputs.get(data.kind === 'run' ? `${node.id}:${outputRole}` : node.id) ?? [];
+    if (data.kind === 'psu') data.outputCount = Math.max(data.outputCount ?? data.usedOutputs.length + 1, ...data.usedOutputs);
     if (data.kind === 'mains') data.outputCount = Math.max(1, nodes.filter(n => n.data.mainsKey).length);
-    data.outputCount ??= data.usedOutputs.length;
-  }
-  const byId = new Map(nodes.map(n => [n.id, n]));
-  for (const edge of edges) {
-    if (edge.sourceHandle !== 'through') continue;
-    const from = byId.get(edge.source);
-    const to = byId.get(edge.target);
-    if (from && to) {
-      from.data.chainOutput = true;
-      to.data.chainInput = true;
-    }
+    if (data.kind !== 'run') data.outputCount ??= data.usedOutputs.length;
   }
   const saved = project.diagramPositions ?? {};
   const placed = nodes.flatMap(n => saved[n.id] ? [{ ...saved[n.id], width: cardWidth(n.data) }] : []);
@@ -226,15 +268,19 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   return { nodes, edges };
 }
 
-// Only project instances can be rewired. Calculated suggestions remain engine-owned.
 export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection) {
   const from = nodes.find(n => n.id === connection.source)?.data;
   const to = nodes.find(n => n.id === connection.target)?.data;
   const [kind, output] = connection.sourceHandle?.split(':') ?? [];
-  if (!from || !to || from.suggested || to.suggested || kind !== connection.targetHandle) return;
+  if (!from || !to || kind !== connection.targetHandle) return;
+  const id = project.id;
+  if (from.kind === 'run' && to.kind === 'run' && (kind === 'power' || kind === 'data')) {
+    const key = kind === 'power' ? 'powerFromRunId' : 'dataFromRunId';
+    if (!canLink(project.runs, from.key, to.key, key) || (kind === 'power' && from.voltage !== to.voltage)) return;
+    return (store: AppState) => store.updateRun(id, to.key, linkPatch(key, from.key));
+  }
   const pin = Number(output);
   if (!Number.isInteger(pin) || pin < 1 || pin > (from.outputCount ?? 0)) return;
-  const id = project.id;
   if (from.kind === 'mains' && kind === 'ac' && to.mainsKey && project.disconnectedMains?.includes(to.mainsKey)) {
     return (store: AppState) => store.updateProject(id, { disconnectedMains: project.disconnectedMains?.filter(k => k !== to.mainsKey) });
   }
@@ -246,11 +292,12 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   const psuInstanceId = from.kind === 'psu' ? from.key : undefined;
   const distroInstanceId = from.kind === 'distro' ? from.key : undefined;
   const distroOutput = distroInstanceId ? pin : undefined;
-  if (to.kind === 'run') return (store: AppState) => store.updateRun(id, to.key, { psuInstanceId, distroInstanceId, distroOutput, powerDisconnected: undefined });
+  const psuOutput = psuInstanceId ? pin : undefined;
+  if (to.kind === 'run') return (store: AppState) => store.updateRun(id, to.key, { psuInstanceId, distroInstanceId, distroOutput, psuOutput, powerDisconnected: undefined });
   if (to.kind === 'controller') return (store: AppState) => store.updateProjectController(id, to.key, {
-    powerPsuInstanceId: psuInstanceId, powerDistroInstanceId: distroInstanceId, distroOutput,
+    powerPsuInstanceId: psuInstanceId, powerDistroInstanceId: distroInstanceId, distroOutput, psuOutput,
   });
-  if (to.kind === 'distro' && psuInstanceId) return (store: AppState) => store.updateProjectDistro(id, to.key, { psuInstanceId, psuProductId: undefined });
+  if (to.kind === 'distro' && psuInstanceId) return (store: AppState) => store.updateProjectDistro(id, to.key, { psuInstanceId, psuOutput, psuProductId: undefined });
 }
 
 export function disconnectCable(store: AppState, project: Project, target: HardwareNode['data'], cable: Cable) {
@@ -259,12 +306,18 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
   if (cable.kind === 'ac' && target.mainsKey) {
     store.updateProject(id, { disconnectedMains: [...(project.disconnectedMains ?? []), target.mainsKey] });
   } else if (cable.kind === 'data') {
-    store.updateRun(id, key, { controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true });
+    const run = project.runs.find(r => r.id === key);
+    store.updateRun(id, key, run?.dataFromRunId
+      ? { dataFromRunId: undefined, dataDisconnected: true }
+      : { controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true });
   } else if (cable.injectionPixel !== undefined) {
     const omitted = project.runs.find(r => r.id === key)?.omittedInjectionPixels ?? [];
     store.updateRun(id, key, { omittedInjectionPixels: [...omitted, cable.injectionPixel] });
   } else if (target.kind === 'run') {
-    store.updateRun(id, key, { psuInstanceId: undefined, distroInstanceId: undefined, powerDisconnected: true });
+    const run = project.runs.find(r => r.id === key);
+    store.updateRun(id, key, run?.powerFromRunId
+      ? { powerFromRunId: undefined, powerDisconnected: true }
+      : { psuInstanceId: undefined, distroInstanceId: undefined, powerDisconnected: true });
   } else if (target.kind === 'controller') {
     store.updateProjectController(id, key, { powerPsuInstanceId: undefined, powerDistroInstanceId: undefined, distroOutput: undefined });
   } else if (target.kind === 'distro') {

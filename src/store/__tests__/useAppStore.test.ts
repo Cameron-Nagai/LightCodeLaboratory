@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { Libraries, Project } from '../../types/models';
+import type { CalculationAssumptions, Libraries, Project } from '../../types/models';
 import type { StorageRepository, UiPrefs } from '../../data/repository';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { calculateProjectPlan } from '../../engine';
+import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { librariesSchema } from '../../types/schemas';
+import { WARNING_THRESHOLD_KEYS, warningThresholdDefaults } from '../../components/layout/thresholdFields';
 import { createAppStore } from '../useAppStore';
 
 class MemoryRepository implements StorageRepository {
@@ -187,6 +189,76 @@ describe('useAppStore', () => {
     expect(store.getState().libraries).toEqual(createSeedLibraries());
   });
 
+  it('merges single-field assumption updates without wiping other keys when using the spread pattern', () => {
+    const repository = new MemoryRepository();
+    const store = createAppStore(repository);
+    const projectId = store.getState().createProject();
+    const project = () => store.getState().projects[0];
+
+    // New projects start from the default assumptions.
+    expect(project().assumptions).toEqual(DEFAULT_ASSUMPTIONS);
+
+    // Component-level pattern: updateProject shallow-merges the project, so the
+    // assumptions object itself must be merged manually before being passed in.
+    store.getState().updateProject(projectId, { assumptions: { ...project().assumptions, psuMaxLoadFactor: 0.7 } });
+    expect(project().assumptions.psuMaxLoadFactor).toBe(0.7);
+    expect(project().assumptions.channelsPerUniverse).toBe(DEFAULT_ASSUMPTIONS.channelsPerUniverse);
+    expect(project().assumptions.injectionMode).toBe(DEFAULT_ASSUMPTIONS.injectionMode);
+    expect(project().assumptions.voltageDropLimit5V).toBe(DEFAULT_ASSUMPTIONS.voltageDropLimit5V);
+    expect(project().assumptions.minFpsWarning).toBe(DEFAULT_ASSUMPTIONS.minFpsWarning);
+
+    // Documenting why the spread is required: a partial assumptions object passed
+    // directly replaces the whole key because updateProject is a shallow project merge.
+    store.getState().updateProject(projectId, { assumptions: { fuseMultiplier: 1.5 } as CalculationAssumptions });
+    expect(project().assumptions.fuseMultiplier).toBe(1.5);
+    expect(project().assumptions.psuMaxLoadFactor).toBeUndefined();
+    expect(project().assumptions.injectionMode).toBeUndefined();
+
+    // Resetting the entire assumptions object produces a deep copy of the defaults.
+    store.getState().updateProject(projectId, { assumptions: { ...DEFAULT_ASSUMPTIONS } });
+    expect(project().assumptions).toEqual(DEFAULT_ASSUMPTIONS);
+    expect(project().assumptions).not.toBe(DEFAULT_ASSUMPTIONS);
+  });
+
+  it('resets only warning/threshold assumption fields while preserving other calculation settings', () => {
+    const repository = new MemoryRepository();
+    const store = createAppStore(repository);
+    const projectId = store.getState().createProject();
+    const project = () => store.getState().projects[0];
+
+    // Customize two threshold fields plus several non-threshold calculation settings.
+    store.getState().updateProject(projectId, {
+      assumptions: {
+        ...project().assumptions,
+        psuMaxLoadFactor: 0.7,
+        voltageDropLimit5V: 0.9,
+        injectionMode: 'common_rule',
+        commonInjectionPixels5V: 42,
+        preferredPsuSeries: 'HLG',
+        customInjectionIntervalPixels: 123,
+        artNetUniverseIndexing: 'one_based',
+      },
+    });
+    expect(project().assumptions.psuMaxLoadFactor).toBe(0.7);
+
+    // Sidebar "Reset warnings to defaults": patch only the warning/threshold keys.
+    store.getState().updateProject(projectId, { assumptions: { ...project().assumptions, ...warningThresholdDefaults(DEFAULT_ASSUMPTIONS) } });
+    for (const key of WARNING_THRESHOLD_KEYS) {
+      expect(project().assumptions[key], `threshold key ${key} reset to default`).toBe(DEFAULT_ASSUMPTIONS[key]);
+    }
+    // Everything else in assumptions is preserved.
+    expect(project().assumptions.injectionMode).toBe('common_rule');
+    expect(project().assumptions.commonInjectionPixels5V).toBe(42);
+    expect(project().assumptions.preferredPsuSeries).toBe('HLG');
+    expect(project().assumptions.customInjectionIntervalPixels).toBe(123);
+    expect(project().assumptions.artNetUniverseIndexing).toBe('one_based');
+    expect(project().assumptions.channelsPerUniverse).toBe(DEFAULT_ASSUMPTIONS.channelsPerUniverse);
+
+    // Sidebar "Reset all calculation settings": replace the whole object with defaults.
+    store.getState().updateProject(projectId, { assumptions: { ...DEFAULT_ASSUMPTIONS } });
+    expect(project().assumptions).toEqual(DEFAULT_ASSUMPTIONS);
+  });
+
   it('stores UI preferences and active tab state', () => {
     const repository = new MemoryRepository();
     const store = createAppStore(repository);
@@ -332,4 +404,106 @@ describe('useAppStore', () => {
     expect(state.libraries.leds.some((led) => led.id === 'local-only-led')).toBe(true);
     expect(state.libraries.leds.find((led) => led.id === seededLed.id)?.pricePerReelOrUnit).toBe(seededLed.pricePerReelOrUnit);
   });
+
+  it('normalizes explicit run chains through direct overrides, deletion, duplication, and round-trip import', () => {
+    const repository = new MemoryRepository();
+    const store = createAppStore(repository);
+    const projectId = store.getState().createProject({ name: 'Chain lifecycle' });
+    const runA = store.getState().addRun(projectId, { name: 'A' });
+    const runB = store.getState().addRun(projectId, { name: 'B' });
+    const runC = store.getState().addRun(projectId, { name: 'C' });
+    const distroId = store.getState().addProjectDistro(projectId, { label: 'Board' });
+    const controllerId = store.getState().addProjectController(projectId, { label: 'Controller' });
+    const run = (id: string) => store.getState().projects[0].runs.find((candidate) => candidate.id === id)!;
+
+    store.getState().updateRun(projectId, runB, { powerFromRunId: runA, dataFromRunId: runA });
+    store.getState().updateRun(projectId, runC, { powerFromRunId: runB });
+    expect(run(runB)).toMatchObject({ powerFromRunId: runA, dataFromRunId: runA });
+    expect(run(runC).powerFromRunId).toBe(runB);
+
+    store.getState().updateRun(projectId, runB, { distroInstanceId: distroId });
+    expect(run(runB).powerFromRunId).toBeUndefined();
+    store.getState().updateRun(projectId, runB, { controllerInstanceId: controllerId, controllerPort: 1 });
+    expect(run(runB).dataFromRunId).toBeUndefined();
+
+    store.getState().updateRun(projectId, runB, { powerFromRunId: runA, dataFromRunId: runA });
+    const exported = store.getState().exportProjectJson(projectId)!;
+    const target = createAppStore(new MemoryRepository());
+    expect(target.getState().importProjectJson(exported).success).toBe(true);
+    const imported = target.getState().projects[0].runs;
+    expect(imported.find((candidate) => candidate.id === runB)).toMatchObject({ powerFromRunId: runA, dataFromRunId: runA });
+    expect(imported.find((candidate) => candidate.id === runC)?.powerFromRunId).toBe(runB);
+
+    const copyId = store.getState().duplicateRun(projectId, runB)!;
+    expect(run(copyId).powerFromRunId).toBeUndefined();
+    expect(run(copyId).dataFromRunId).toBeUndefined();
+
+    store.getState().deleteRun(projectId, runA);
+    expect(run(runB)).toMatchObject({ powerDisconnected: true, dataDisconnected: true });
+    expect(run(runB).powerFromRunId).toBeUndefined();
+    expect(run(runB).dataFromRunId).toBeUndefined();
+    expect(run(runC).powerFromRunId).toBe(runB);
+  });
+
+  it('drops cyclic or conflicting imported chain links instead of preserving or looping on them', () => {
+    const source = createAppStore(new MemoryRepository());
+    const projectId = source.getState().createProject({ name: 'Invalid chain import' });
+    const runA = source.getState().addRun(projectId, { name: 'A' });
+    const runB = source.getState().addRun(projectId, { name: 'B' });
+    const exported = source.getState().exportProjectJson(projectId)!;
+    const payload = JSON.parse(exported);
+    payload.runs.find((run: { id: string }) => run.id === runA).powerFromRunId = runB;
+    payload.runs.find((run: { id: string }) => run.id === runB).powerFromRunId = runA;
+    payload.runs.find((run: { id: string }) => run.id === runA).dataFromRunId = runB;
+    payload.runs.find((run: { id: string }) => run.id === runA).controllerInstanceId = 'conflicting-controller';
+
+    const target = createAppStore(new MemoryRepository());
+    expect(target.getState().importProjectJson(JSON.stringify(payload)).success).toBe(true);
+    const imported = target.getState().projects[0].runs;
+    expect(imported.find((run) => run.id === runA)?.powerFromRunId).toBeUndefined();
+    expect(imported.find((run) => run.id === runB)?.powerFromRunId).toBeUndefined();
+    expect(imported.find((run) => run.id === runA)?.dataFromRunId).toBeUndefined();
+  });
+
+  it('clears stale PSU output pins on duplication, chaining, direct disconnects, and PSU deletion', () => {
+    const store = createAppStore(new MemoryRepository());
+    const projectId = store.getState().createProject({ name: 'PSU output lifecycle' });
+    const psuId = store.getState().addProjectPsu(projectId, { outputCount: 6 });
+    const distroId = store.getState().addProjectDistro(projectId, { label: 'Board' });
+    const controllerId = store.getState().addProjectController(projectId, { label: 'Controller' });
+    const runA = store.getState().addRun(projectId, { name: 'A' });
+    const runB = store.getState().addRun(projectId, { name: 'B' });
+    const project = () => store.getState().projects[0];
+    const run = (id: string) => project().runs.find((candidate) => candidate.id === id)!;
+
+    store.getState().updateRun(projectId, runA, { psuInstanceId: psuId, psuOutput: 4 });
+    store.getState().updateProjectController(projectId, controllerId, { powerPsuInstanceId: psuId, psuOutput: 2 });
+    store.getState().updateProjectDistro(projectId, distroId, { psuInstanceId: psuId, psuOutput: 3 });
+    expect(run(runA).psuOutput).toBe(4);
+    expect(project().controllers[0].psuOutput).toBe(2);
+    expect(project().distros[0].psuOutput).toBe(3);
+
+    const copyId = store.getState().duplicateRun(projectId, runA)!;
+    expect(run(copyId).psuInstanceId).toBe(psuId);
+    expect(run(copyId).psuOutput).toBeUndefined();
+
+    store.getState().updateRun(projectId, runB, { psuInstanceId: psuId, psuOutput: 5 });
+    store.getState().updateRun(projectId, runB, { powerFromRunId: runA });
+    expect(run(runB).psuInstanceId).toBeUndefined();
+    expect(run(runB).psuOutput).toBeUndefined();
+
+    store.getState().updateRun(projectId, runA, { powerDisconnected: true, psuInstanceId: undefined, distroInstanceId: undefined });
+    expect(run(runA).psuOutput).toBeUndefined();
+
+    store.getState().updateProjectPsu(projectId, psuId, { label: 'Renamed supply' });
+    expect(project().controllers[0].psuOutput).toBe(2);
+    expect(project().distros[0].psuOutput).toBe(3);
+
+    store.getState().updateRun(projectId, runA, { psuInstanceId: psuId, psuOutput: 4, powerDisconnected: undefined });
+    store.getState().deleteProjectPsu(projectId, psuId);
+    expect(run(runA)).toMatchObject({ psuInstanceId: undefined, psuOutput: undefined });
+    expect(project().controllers[0]).toMatchObject({ powerPsuInstanceId: undefined, psuOutput: undefined });
+    expect(project().distros[0]).toMatchObject({ psuInstanceId: undefined, psuOutput: undefined });
+  });
+
 });

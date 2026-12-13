@@ -1,0 +1,63 @@
+import { canLink, linkPatch, type LinkKey } from '../../engine/runChains';
+import { resolveEffectiveLedProduct } from '../../engine/load';
+import type { Libraries, Project, Run } from '../../types/models';
+
+interface RunChainFieldsProps {
+  project: Project;
+  run: Run;
+  libraries: Libraries;
+  onChange: (updates: Partial<Run>) => void;
+  idPrefix: string;
+  inputClass: string;
+  labelClass: string;
+}
+
+export function RunChainFields({ project, run, libraries, onChange, idPrefix, inputClass, labelClass }: RunChainFieldsProps) {
+  const voltageFor = (candidate: Run) => {
+    const product = libraries.leds.find((led) => led.id === candidate.ledProductId);
+    return product ? resolveEffectiveLedProduct(candidate, product).voltage : undefined;
+  };
+  const targetVoltage = voltageFor(run);
+  const eligible = (key: LinkKey) => project.runs.filter((candidate) => {
+    if (candidate.id === run.id) return false;
+    if (!canLink(project.runs, candidate.id, run.id, key) && candidate.id !== run[key]) return false;
+    return key === 'dataFromRunId' || targetVoltage === undefined || voltageFor(candidate) === targetVoltage;
+  });
+  const downstream = (key: LinkKey) => project.runs.find((candidate) => candidate.id !== run.id && candidate[key] === run.id);
+  const upstream = (key: LinkKey) => project.runs.find((candidate) => candidate.id === run[key]);
+
+  const select = (key: LinkKey, label: string, defaultLabel: string) => {
+    const options = eligible(key);
+    const current = upstream(key);
+    if (current && !options.some((candidate) => candidate.id === current.id)) options.unshift(current);
+    return (
+      <label htmlFor={`${idPrefix}-${key}`} className={labelClass}>
+        <span className="mb-0.5 block truncate" title={label}>{label}</span>
+        <select id={`${idPrefix}-${key}`} className={inputClass} value={run[key] ?? ''} onChange={(event) => {
+          onChange(event.target.value ? linkPatch(key, event.target.value) : key === 'powerFromRunId' ? { powerFromRunId: undefined } : { dataFromRunId: undefined });
+        }}>
+          <option value="">{defaultLabel}</option>
+          {options.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
+        </select>
+      </label>
+    );
+  };
+
+  const powerOut = downstream('powerFromRunId');
+  const dataOut = downstream('dataFromRunId');
+  const powerIn = upstream('powerFromRunId');
+  const dataIn = upstream('dataFromRunId');
+
+  return (
+    <>
+      {select('powerFromRunId', 'Power in from run', 'Use supply settings')}
+      {select('dataFromRunId', 'Data in from run', 'Use controller settings')}
+      <div className="rounded bg-white p-2 text-[11px] leading-5 dark:bg-slate-900 sm:col-span-2">
+        <div><span className="font-semibold text-[#e69228]">Power out:</span> {powerOut?.name ?? 'Not chained'}</div>
+        <div><span className="font-semibold text-[#0da99d]">Data out:</span> {dataOut?.name ?? 'Not chained'}</div>
+        {powerIn && <div className="text-slate-500">Power supply, distro, group, and disconnect settings are inherited from {powerIn.name}.</div>}
+        {dataIn && <div className="text-slate-500">Controller and port settings come through {dataIn.name}.</div>}
+      </div>
+    </>
+  );
+}

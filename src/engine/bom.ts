@@ -124,14 +124,13 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
   }
 
   const controllerCounts = new Map<string, number>();
-  if (project.controllers.length > 0) {
-    for (const instance of project.controllers) controllerCounts.set(instance.controllerLibraryId, (controllerCounts.get(instance.controllerLibraryId) ?? 0) + 1);
-  } else {
-    for (const selection of plan.controllerPlan.suggestion.selections) controllerCounts.set(selection.controller.id, selection.quantity);
-  }
+  for (const instance of project.controllers) controllerCounts.set(instance.controllerLibraryId, (controllerCounts.get(instance.controllerLibraryId) ?? 0) + 1);
   for (const [id, quantity] of controllerCounts) {
     const controller = libraries.controllers.find((candidate) => candidate.id === id);
-    if (controller) lines.push(line(`controller:${id}`, 'controller', controller.name, `${controller.ports} ports`, quantity, 'each', controller.price, controller.supplierLink, controller.notes, id));
+    if (controller) {
+      const expanded = controller.supportsExpandedMode && project.controllers.some((instance) => instance.controllerLibraryId === id && instance.expandedMode);
+      lines.push(line(`controller:${id}`, 'controller', controller.name, `${expanded ? controller.ports * 2 : controller.ports} ports${expanded ? ' (expanded mode)' : ''}`, quantity, 'each', controller.price, controller.supplierLink, controller.notes, id));
+    }
   }
 
   const receiverCounts = new Map<string, number>();

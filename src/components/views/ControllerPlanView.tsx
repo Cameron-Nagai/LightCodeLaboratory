@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { Plus, Trash2, Wand2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
+import { controllerMaxPixelsPerPort, controllerPortCount } from '../../engine/dataPlan';
 import type { ArtNetIndexing, Libraries, Project, ProtocolType } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
+import { ControllerOptions } from '../controllers/ControllerOptions';
 
 const inputClass = 'rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -17,11 +19,11 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
   const addProjectController = useAppStore((state) => state.addProjectController);
   const updateProjectController = useAppStore((state) => state.updateProjectController);
   const deleteProjectController = useAppStore((state) => state.deleteProjectController);
-  const applySuggestedControllers = useAppStore((state) => state.applySuggestedControllers);
   const updateRun = useAppStore((state) => state.updateRun);
   const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
   const [selectedLibraryId, setSelectedLibraryId] = useState(libraries.controllers[0]?.id ?? '');
-  const suggestion = plan.controllerPlan.suggestion;
+  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const toggleController = (id: string) => setCollapsedIds((current) => ({ ...current, [id]: !current[id] }));
 
   const addController = () => {
     if (!selectedLibraryId) return;
@@ -35,26 +37,10 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
       <section className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <label className="text-xs font-medium text-slate-500">Library controller
           <select aria-label="Library controller" className={`${inputClass} mt-1 block w-72`} value={selectedLibraryId} onChange={(event) => setSelectedLibraryId(event.target.value)}>
-            {libraries.controllers.map((controller) => <option key={controller.id} value={controller.id}>{controller.name} — ${controller.price}</option>)}
+            <ControllerOptions controllers={libraries.controllers} showPrice />
           </select>
         </label>
         <button type="button" className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500" onClick={addController}><Plus size={15} />Add Controller</button>
-      </section>
-
-      <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-semibold">Suggest Cheapest Set</h2>
-            <p className="text-sm text-slate-500">Demand: {plan.controllerPlan.requiredPorts} runs · {plan.controllerPlan.requiredPixels} pixels · largest run {plan.controllerPlan.largestRunPixels} px</p>
-          </div>
-          <button type="button" className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-50 dark:border-slate-700" disabled={!suggestion.valid || suggestion.selections.length === 0} onClick={() => applySuggestedControllers(project.id)}><Wand2 size={15} />Apply Suggested Controllers</button>
-        </div>
-        {suggestion.valid && suggestion.selections.length > 0 ? (
-          <div className="mt-3 grid gap-2 md:grid-cols-3">
-            {suggestion.selections.map((selection) => <div key={selection.controller.id} className="rounded bg-slate-100 p-3 text-sm dark:bg-slate-800"><strong>{selection.quantity}× {selection.controller.name}</strong><div className="text-xs text-slate-500">${selection.cost.toFixed(2)}</div></div>)}
-            <div className="rounded bg-emerald-100 p-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"><strong>Total ${suggestion.totalCost.toFixed(2)}</strong><div className="text-xs">{suggestion.totalPorts} ports · {suggestion.totalPixelCapacity} px capacity</div></div>
-          </div>
-        ) : <p className="mt-3 text-sm text-amber-600 dark:text-amber-300">{suggestion.reason ?? 'No valid controller suggestion.'}</p>}
       </section>
 
       {plan.controllerPlan.receiverPlans.length > 0 && (
@@ -63,7 +49,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
           <p className="text-sm text-slate-500">Long-range transmitters need receivers near the fixtures (up to 300 m away). Quantities follow current port assignments and are included in the BOM.</p>
           <div className="mt-3 grid gap-2 md:grid-cols-2">
             {plan.controllerPlan.receiverPlans.map((receiverPlan) => {
-              const instance = plan.effectiveProject.controllers.find((candidate) => candidate.id === receiverPlan.controllerId);
+              const instance = project.controllers.find((candidate) => candidate.id === receiverPlan.controllerId);
               return (
                 <div key={receiverPlan.controllerId} className="rounded bg-slate-100 p-3 text-sm dark:bg-slate-800">
                   <div className="flex items-center justify-between gap-2">
@@ -136,7 +122,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                     <td className="py-2 pr-3">
                       <select aria-label={`Port for ${run.name}`} className={`${inputClass} w-32`} disabled={!run.controllerInstanceId} value={run.controllerPort?.toString() ?? 'auto'} onChange={(event) => updateRun(project.id, run.id, { controllerPort: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
                         <option value="auto">Auto</option>
-                        {Array.from({ length: selectedProduct?.ports ?? 0 }, (_, index) => index + 1).map((port) => <option key={port} value={port}>Port {port}</option>)}
+                        {Array.from({ length: controllerPortCount(selectedProduct, selectedController) }, (_, index) => index + 1).map((port) => <option key={port} value={port}>Port {port}</option>)}
                       </select>
                     </td>
                     <td className="py-2">
@@ -164,12 +150,30 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
           const totalPercent = maxPixels > 0 ? Math.min(100, (usedPixels / maxPixels) * 100) : 0;
           const overloaded = maxPixels > 0 && usedPixels > maxPixels;
           const universes = ports.reduce((sum, port) => sum + port.universesUsed, 0);
+          const expanded = !collapsedIds[instance.id];
+          const expandedOutputs = product?.supportsExpandedMode && instance.expandedMode;
           return (
             <article key={instance.id} className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <button type="button" aria-expanded={expanded} aria-label={expanded ? `Collapse ${instance.label}` : `Expand ${instance.label}`} className="flex min-w-0 flex-1 items-center gap-2 rounded text-left focus:outline-none focus:ring-2 focus:ring-sky-500" onClick={() => toggleController(instance.id)}>
+                  {expanded ? <ChevronDown size={16} className="shrink-0" /> : <ChevronRight size={16} className="shrink-0" />}
+                  <span className="truncate text-sm font-semibold">{instance.label}</span>
+                  <span className="hidden truncate text-xs text-slate-500 sm:inline">{product?.name ?? 'Missing model'}</span>
+                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{instance.protocol}</span>
+                  {expandedOutputs && <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-950 dark:text-sky-200">EXPANDED · {controllerPortCount(product, instance)} OUT</span>}
+                  <span className={`ml-auto shrink-0 text-xs tabular-nums ${overloaded ? 'font-semibold text-red-500' : 'text-slate-500'}`}>{usedPixels} / {maxPixels || '—'} px</span>
+                </button>
+                <button type="button" aria-label={`Delete ${instance.label}`} className="shrink-0 rounded p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950" onClick={() => {
+                  if (window.confirm(`Delete controller "${instance.label}"?`)) deleteProjectController(project.id, instance.id);
+                }}><Trash2 size={17} /></button>
+              </div>
+
+              {expanded && (
+              <>
+              <div className="mt-3 flex items-start justify-between gap-3">
                 <div className="grid flex-1 gap-3 sm:grid-cols-2">
                   <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1 w-full`} value={instance.label} onChange={(event) => updateProjectController(project.id, instance.id, { label: event.target.value })} /></label>
-                  <label className="text-xs font-medium text-slate-500">Library model<select className={`${inputClass} mt-1 w-full`} value={instance.controllerLibraryId} onChange={(event) => updateProjectController(project.id, instance.id, { controllerLibraryId: event.target.value })}>{libraries.controllers.map((controller) => <option key={controller.id} value={controller.id}>{controller.name}</option>)}</select></label>
+                  <label className="text-xs font-medium text-slate-500">Library model<select className={`${inputClass} mt-1 w-full`} value={instance.controllerLibraryId} onChange={(event) => updateProjectController(project.id, instance.id, { controllerLibraryId: event.target.value })}><ControllerOptions controllers={libraries.controllers} /></select></label>
                   <label className="text-xs font-medium text-slate-500">Protocol<select className={`${inputClass} mt-1 w-full`} value={instance.protocol} onChange={(event) => updateProjectController(project.id, instance.id, { protocol: event.target.value as ProtocolType })}>{(product?.protocolsSupported ?? []).map((protocol) => <option key={protocol}>{protocol}</option>)}</select></label>
                   <label className="text-xs font-medium text-slate-500">IP address<input className={`${inputClass} mt-1 w-full font-mono`} value={instance.ipAddress} onChange={(event) => updateProjectController(project.id, instance.id, { ipAddress: event.target.value })} /></label>
                   <label className="text-xs font-medium text-slate-500">Start universe<input type="number" min="0" className={`${inputClass} mt-1 w-full`} value={instance.startUniverse} onChange={(event) => updateProjectController(project.id, instance.id, { startUniverse: Math.max(0, Math.round(Number(event.target.value))) })} /></label>
@@ -196,10 +200,13 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                       </optgroup>
                     </select>
                   </label>
+                  {product?.supportsExpandedMode && (
+                    <label className="flex items-center gap-2 self-end pb-1.5 text-xs font-medium text-slate-500">
+                      <input type="checkbox" checked={instance.expandedMode ?? false} onChange={(event) => updateProjectController(project.id, instance.id, { expandedMode: event.target.checked || undefined })} />
+                      Expanded mode ({product.ports * 2} outputs)
+                    </label>
+                  )}
                 </div>
-                <button type="button" aria-label={`Delete ${instance.label}`} className="rounded p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950" onClick={() => {
-                  if (window.confirm(`Delete controller "${instance.label}"?`)) deleteProjectController(project.id, instance.id);
-                }}><Trash2 size={17} /></button>
               </div>
 
               <div className="mt-4">
@@ -208,10 +215,10 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
               </div>
 
               <div className="mt-4 space-y-3">
-                {Array.from({ length: product?.ports ?? 0 }, (_, index) => index + 1).map((portNumber) => {
+                {Array.from({ length: controllerPortCount(product, instance) }, (_, index) => index + 1).map((portNumber) => {
                   const usage = ports.find((port) => port.port === portNumber);
                   const pixels = usage?.pixelCount ?? 0;
-                  const maxPerPort = product?.maxPixelsPerPort ?? 1;
+                  const maxPerPort = controllerMaxPixelsPerPort(product, instance) || 1;
                   const percent = Math.min(100, (pixels / maxPerPort) * 100);
                   const names = usage?.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ') || 'No assigned runs';
                   return (
@@ -223,10 +230,12 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                   );
                 })}
               </div>
+              </>
+              )}
             </article>
           );
         })}
-        {project.controllers.length === 0 && <div className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500 dark:border-slate-700">No controller instances. Add one or apply the cheapest suggested set.</div>}
+        {project.controllers.length === 0 && <div className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500 dark:border-slate-700">No controller instances yet. Add one from the library above.</div>}
       </section>
     </div>
   );

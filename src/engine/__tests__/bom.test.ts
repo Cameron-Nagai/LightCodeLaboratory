@@ -64,7 +64,6 @@ function fixture() {
       requiredPorts: 1,
       requiredPixels: 360,
       largestRunPixels: 360,
-      suggestion: { selections: [], totalCost: 0, totalPorts: 0, totalPixelCapacity: 0, valid: true },
       projectControllerCost: 200,
       receiverPlans: [],
       receiverCost: 0,

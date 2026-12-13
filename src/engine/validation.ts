@@ -2,6 +2,7 @@ import type { Libraries, Project, ValidationIssue, Voltage } from '../types/mode
 import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
+import { canLink } from './runChains';
 import { metersToFeet } from './units';
 
 function issue(severity: ValidationIssue['severity'], code: string, message: string, suggestedFix?: string, ids: Partial<Pick<ValidationIssue, 'runId' | 'controllerId' | 'psuId' | 'distroId' | 'port'>> = {}): ValidationIssue {
@@ -19,7 +20,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   const powerByRun = new Map(plan.powerPlan.runPowerPlans.map((power) => [power.runId, power]));
   const patchByRun = new Map(plan.dataPlan.patchTable.map((patch) => [patch.runId, patch]));
   const chainedSecondaryRunIds = new Set(plan.dataPlan.portUsage.flatMap((usage) => usage.runIds.slice(1)));
-  const effectiveControllerById = new Map(plan.effectiveProject.controllers.map((controller) => [controller.id, controller]));
+  const effectiveControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
   const dataWarnMeters = project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576;
   const dataMaxMeters = project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768;
   const DATA_LENGTH_EPS = 1e-4;
@@ -47,6 +48,30 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       continue;
     }
     const led = resolveEffectiveLedProduct(run, baseLed);
+    for (const key of ['powerFromRunId', 'dataFromRunId'] as const) {
+      const sourceId = run[key];
+      if (!sourceId) continue;
+      const kind = key === 'powerFromRunId' ? 'power' : 'data';
+      const source = project.runs.find((candidate) => candidate.id === sourceId);
+      const conflict = key === 'powerFromRunId'
+        ? Boolean(run.powerDisconnected || run.psuInstanceId || run.distroInstanceId)
+        : Boolean(run.dataDisconnected || run.controllerInstanceId);
+      if (!source) {
+        issues.push(issue('error', `missing-${kind}-chain-source`, `Run "${run.name}" references a missing upstream ${kind} run.`, 'Choose an existing upstream run or use direct settings.', { runId: run.id }));
+      } else if (!canLink(project.runs, sourceId, run.id, key)) {
+        issues.push(issue('error', `invalid-${kind}-chain`, `Run "${run.name}" has a cyclic or conflicting ${kind} chain link.`, `Keep each ${kind} chain linear with only one downstream run per output.`, { runId: run.id }));
+      } else if (conflict) {
+        issues.push(issue('error', `conflicting-${kind}-chain`, `Run "${run.name}" mixes a ${kind} chain input with direct ${kind} settings.`, 'Use either the upstream run or direct settings, not both.', { runId: run.id }));
+      } else if (key === 'powerFromRunId') {
+        const sourceBaseLed = ledById.get(source.ledProductId);
+        const sourceLed = sourceBaseLed ? resolveEffectiveLedProduct(source, sourceBaseLed) : undefined;
+        if (sourceLed && sourceLed.voltage !== led.voltage) {
+          issues.push(issue('error', 'power-chain-voltage-mismatch', `Run "${run.name}" chains ${led.voltage}V power from ${sourceLed.voltage}V run "${source.name}".`, 'Chain power only between runs with the same effective voltage.', { runId: run.id }));
+        } else {
+          issues.push(issue('warning', 'power-chain-pass-through-unrated', `Run "${run.name}" receives power through strip pass-through wiring; connector and copper pass-through ratings are not checked.`, 'Verify the strip and connectors are rated for the cumulative downstream current.', { runId: run.id }));
+        }
+      }
+    }
     const load = loadByRun.get(run.id);
     if (!load || load.pixels <= 0) {
       issues.push(issue('error', 'empty-run', `Run "${run.name}" has no pixels.`, 'Enter a positive length or pixel count.', { runId: run.id }));
@@ -123,7 +148,13 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       continue;
     }
     if (!product.protocolsSupported.includes(instance.protocol)) {
-      issues.push(issue('error', 'unsupported-controller-protocol', `Controller "${instance.label}" does not list support for ${instance.protocol}.`, 'Choose a supported protocol or a different controller.', { controllerId: instance.id }));
+      const standalone = product.protocolsSupported.length === 0;
+      issues.push(issue('error', 'unsupported-controller-protocol',
+        standalone
+          ? `Controller "${instance.label}" is a standalone/local-control device with no network input protocol, so it cannot receive ${instance.protocol} data.`
+          : `Controller "${instance.label}" does not list support for ${instance.protocol}.`,
+        standalone ? 'Use a network-capable controller for runs fed from the data plan.' : 'Choose a supported protocol or a different controller.',
+        { controllerId: instance.id }));
     }
 
     let supplyVoltage: Voltage | undefined;
@@ -156,7 +187,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
 
   for (const receiverPlan of plan.controllerPlan.receiverPlans) {
     if (!receiverPlan.valid) {
-      const instance = project.controllers.find((candidate) => candidate.id === receiverPlan.controllerId) ?? plan.effectiveProject.controllers.find((candidate) => candidate.id === receiverPlan.controllerId);
+      const instance = project.controllers.find((candidate) => candidate.id === receiverPlan.controllerId);
       issues.push(issue('error', 'receiver-plan-invalid', `Long-range transmitter "${instance?.label ?? receiverPlan.controllerId}" cannot cover its active ports with receivers: ${receiverPlan.reason ?? 'unknown reason'}.`, 'Move runs to a direct-connect controller, split oversized runs, or add compatible receivers to the library.', { controllerId: receiverPlan.controllerId }));
     }
   }
@@ -246,7 +277,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   }
 
   if (project.controllers.length === 0 && project.runs.length > 0) {
-    issues.push(issue('warning', 'using-suggested-controllers', 'No controller instances are defined; calculations use the cheapest controller suggestion.', 'Add controller instances to control labels, IP addresses, universes, and port assignments.'));
+    issues.push(issue('warning', 'no-controllers-defined', 'No controller instances are defined, so runs cannot be assigned to controller ports.', 'Add controller instances in the Controllers tab to assign runs to ports.'));
   }
 
   return issues;

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
-import { calculateRunLoad } from '../engine/load';
-import { suggestCheapestControllers } from '../engine/controllerPlan';
+import { resolveEffectiveLedProduct } from '../engine/load';
+import { sanitizeRunLinks } from '../engine/runChains';
 import type {
   AccessoryProduct,
   BomLineOverride,
@@ -61,7 +61,6 @@ export interface AppState {
   addProjectController: (projectId: string, controller?: Partial<ProjectController>) => string;
   updateProjectController: (projectId: string, controllerId: string, updates: Partial<ProjectController>) => void;
   deleteProjectController: (projectId: string, controllerId: string) => void;
-  applySuggestedControllers: (projectId: string) => void;
 
   addProjectDistro: (projectId: string, distro?: Partial<ProjectDistro>) => string;
   updateProjectDistro: (projectId: string, distroId: string, updates: Partial<ProjectDistro>) => void;
@@ -163,11 +162,33 @@ function defaultRun(projectId: string, libraries: Libraries, partial: Partial<Ru
 
 function patchRun(run: Run, updates: Partial<Run>): Run {
   const next = { ...run, ...updates, id: run.id, projectId: run.projectId };
+  if (updates.psuInstanceId || updates.distroInstanceId || updates.powerDisconnected) next.powerFromRunId = undefined;
+  if (updates.controllerInstanceId || updates.dataDisconnected) next.dataFromRunId = undefined;
+  if (updates.powerFromRunId) {
+    next.psuInstanceId = undefined;
+    next.distroInstanceId = undefined;
+    next.distroOutput = undefined;
+    next.powerDisconnected = undefined;
+  }
+  if (updates.dataFromRunId) {
+    next.controllerInstanceId = undefined;
+    next.controllerPort = undefined;
+    next.dataDisconnected = undefined;
+  }
   if (next.psuInstanceId || next.distroInstanceId) delete next.powerDisconnected;
   if (next.controllerInstanceId || ('controllerInstanceId' in updates && !updates.dataDisconnected)) delete next.dataDisconnected;
   if (next.distroInstanceId !== run.distroInstanceId) next.distroOutput = updates.distroOutput;
   if (!next.distroInstanceId) delete next.distroOutput;
+  if (next.psuInstanceId !== run.psuInstanceId) next.psuOutput = updates.psuOutput;
+  if (!next.psuInstanceId) delete next.psuOutput;
   return next;
+}
+
+function sanitizeProjectRuns(runs: Run[], libraries: Libraries): Run[] {
+  return sanitizeRunLinks(runs, (run) => {
+    const led = libraries.leds.find((product) => product.id === run.ledProductId);
+    return led ? resolveEffectiveLedProduct(run, led).voltage : undefined;
+  });
 }
 
 function initialState(repository: StorageRepository) {
@@ -275,8 +296,12 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             }
           }
           if (warnings.length && !confirmed) return { success: false, confirmation: warnings.join('\n\n') };
+          const sanitizedProject = {
+            ...project,
+            runs: sanitizeProjectRuns(project.runs, backup?.libraries ?? libraries),
+          } as Project;
           mutate(() => ({
-            projects: upsertById(state.projects, project as Project),
+            projects: upsertById(state.projects, sanitizedProject),
             activeProjectId: project.id,
             selectedRunId: undefined,
             libraries,
@@ -304,7 +329,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const runId = id();
         mutateProject(projectId, (project) => ({
           ...project,
-          runs: [...project.runs, defaultRun(projectId, get().libraries, { ...run, id: runId })],
+          runs: sanitizeProjectRuns([...project.runs, defaultRun(projectId, get().libraries, { ...run, id: runId })], get().libraries),
         }));
         set({ selectedRunId: runId });
         persist();
@@ -314,7 +339,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       updateRun: (projectId, runId, updates) => {
         mutateProject(projectId, (project) => ({
           ...project,
-          runs: project.runs.map((run) => run.id === runId ? patchRun(run, updates) : run),
+          runs: sanitizeProjectRuns(project.runs.map((run) => run.id === runId ? patchRun(run, updates) : run), get().libraries),
         }));
       },
 
@@ -324,14 +349,31 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const copyId = id();
         mutateProject(projectId, (project) => ({
           ...project,
-          runs: [...project.runs, { ...source, id: copyId, name: `${source.name} Copy`, distroOutput: undefined }],
+          runs: [...project.runs, {
+            ...source,
+            id: copyId,
+            name: `${source.name} Copy`,
+            distroOutput: undefined,
+            psuOutput: undefined,
+            powerFromRunId: undefined,
+            dataFromRunId: undefined,
+          }],
         }));
         set({ selectedRunId: copyId });
         return copyId;
       },
 
       deleteRun: (projectId, runId) => {
-        mutateProject(projectId, (project) => ({ ...project, runs: project.runs.filter((run) => run.id !== runId) }));
+        mutateProject(projectId, (project) => ({
+          ...project,
+          runs: project.runs.filter((run) => run.id !== runId).map((run) => ({
+            ...run,
+            powerDisconnected: run.powerFromRunId === runId ? true : run.powerDisconnected,
+            powerFromRunId: run.powerFromRunId === runId ? undefined : run.powerFromRunId,
+            dataDisconnected: run.dataFromRunId === runId ? true : run.dataDisconnected,
+            dataFromRunId: run.dataFromRunId === runId ? undefined : run.dataFromRunId,
+          })),
+        }));
         if (get().selectedRunId === runId) {
           set({ selectedRunId: undefined });
           persist();
@@ -353,7 +395,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const ids = new Set(runIds);
         mutateProject(projectId, (project) => ({
           ...project,
-          runs: project.runs.map((run) => ids.has(run.id) ? patchRun(run, updates) : run),
+          runs: sanitizeProjectRuns(project.runs.map((run) => ids.has(run.id) ? patchRun(run, updates) : run), get().libraries),
         }));
       },
 
@@ -381,6 +423,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             if (controller.id !== controllerId) return controller;
             const next = { ...controller, ...updates, id: controller.id };
             if (next.powerDistroInstanceId !== controller.powerDistroInstanceId) next.distroOutput = updates.distroOutput;
+            if (next.powerPsuInstanceId !== controller.powerPsuInstanceId) next.psuOutput = updates.psuOutput;
+            if (!next.powerPsuInstanceId) delete next.psuOutput;
             return next;
           }),
         }));
@@ -392,33 +436,6 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           controllers: project.controllers.filter((controller) => controller.id !== controllerId),
           distros: project.distros.map((distro) => distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro),
           runs: project.runs.map((run) => run.controllerInstanceId === controllerId ? { ...run, controllerInstanceId: undefined, controllerPort: undefined } : run),
-        }));
-      },
-
-      applySuggestedControllers: (projectId) => {
-        const state = get();
-        const project = state.projects.find((candidate) => candidate.id === projectId);
-        if (!project) return;
-        const ledById = new Map(state.libraries.leds.map((led) => [led.id, led]));
-        const runLoads = project.runs.flatMap((run) => {
-          const led = ledById.get(run.ledProductId);
-          return led ? [calculateRunLoad(run, led)] : [];
-        });
-        const suggestion = suggestCheapestControllers(project, state.libraries, runLoads);
-        const controllers: ProjectController[] = suggestion.selections.flatMap((selection) => (
-          Array.from({ length: selection.quantity }, (_, index) => ({
-            id: id(),
-            controllerLibraryId: selection.controller.id,
-            label: `${selection.controller.name} ${index + 1}`,
-            protocol: selection.controller.protocolsSupported[0] ?? 'Art-Net',
-            ipAddress: '',
-            startUniverse: project.assumptions.defaultStartUniverse,
-          }))
-        ));
-        mutateProject(projectId, (current) => ({
-          ...current,
-          controllers,
-          runs: current.runs.map((run) => ({ ...run, controllerInstanceId: undefined, controllerPort: undefined })),
         }));
       },
 
@@ -447,9 +464,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         mutateProject(projectId, (project) => ({
           ...project,
           psus: project.psus.filter((psu) => psu.id !== psuId),
-          runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined } : run),
-          distros: project.distros.map((distro) => distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined } : distro),
-          controllers: project.controllers.map((controller) => controller.powerPsuInstanceId === psuId ? { ...controller, powerPsuInstanceId: undefined } : controller),
+          runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined } : run),
+          distros: project.distros.map((distro) => distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined, psuOutput: undefined } : distro),
+          controllers: project.controllers.map((controller) => controller.powerPsuInstanceId === psuId ? { ...controller, powerPsuInstanceId: undefined, psuOutput: undefined } : controller),
         }));
       },
 
@@ -470,7 +487,13 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       updateProjectDistro: (projectId, distroId, updates) => {
         mutateProject(projectId, (project) => ({
           ...project,
-          distros: project.distros.map((distro) => distro.id === distroId ? { ...distro, ...updates, id: distro.id } : distro),
+          distros: project.distros.map((distro) => {
+            if (distro.id !== distroId) return distro;
+            const next = { ...distro, ...updates, id: distro.id };
+            if (next.psuInstanceId !== distro.psuInstanceId) next.psuOutput = updates.psuOutput;
+            if (!next.psuInstanceId) delete next.psuOutput;
+            return next;
+          }),
         }));
       },
 

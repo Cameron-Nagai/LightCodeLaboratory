@@ -23,7 +23,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 3;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 5;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -92,6 +92,32 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
       powerSupplies: mergeMissingSeedItems(migrated.powerSupplies, SEED_POWER_SUPPLIES),
       receivers: mergeMissingSeedItems(migrated.receivers ?? [], SEED_RECEIVERS),
       accessories: mergeMissingSeedItems(migrated.accessories, SEED_ACCESSORIES),
+    };
+  }
+  if (fromVersion < 4) {
+    // Refresh expanded-mode capability on seeded controllers (e.g. PixLite Mk3);
+    // libraries persisted before the flag existed only gained missing items.
+    const seedById = new Map(SEED_CONTROLLERS.map((seed) => [seed.id, seed]));
+    migrated = {
+      ...migrated,
+      controllers: migrated.controllers.map((controller) => {
+        const seed = seedById.get(controller.id);
+        return seed ? { ...controller, supportsExpandedMode: seed.supportsExpandedMode } : controller;
+      }),
+    };
+  }
+  if (fromVersion < 5) {
+    // Merge the community controller database additions and backfill the manufacturer
+    // brand on seeded controllers so pickers can group by brand. Custom items and
+    // user edits to other fields are untouched; items deleted after migration are
+    // not restored.
+    const seedById = new Map(SEED_CONTROLLERS.map((seed) => [seed.id, seed]));
+    migrated = {
+      ...migrated,
+      controllers: mergeMissingSeedItems(migrated.controllers, SEED_CONTROLLERS).map((controller) => {
+        const seed = seedById.get(controller.id);
+        return seed?.manufacturer && !controller.manufacturer ? { ...controller, manufacturer: seed.manufacturer } : controller;
+      }),
     };
   }
   return migrated;

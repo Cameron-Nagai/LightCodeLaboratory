@@ -1,12 +1,6 @@
-import type { ControllerProduct, Libraries, Project, ReceiverProduct } from '../types/models';
+import type { Libraries, Project, ReceiverProduct } from '../types/models';
 import type { DataPlan } from './dataPlan';
 import type { RunLoad } from './load';
-
-export interface ControllerSelection {
-  controller: ControllerProduct;
-  quantity: number;
-  cost: number;
-}
 
 export interface ReceiverSelection {
   receiver: ReceiverProduct;
@@ -27,81 +21,15 @@ export interface ReceiverPlan {
   reason?: string;
 }
 
-export interface ControllerSuggestion {
-  selections: ControllerSelection[];
-  totalCost: number;
-  totalPorts: number;
-  totalPixelCapacity: number;
-  valid: boolean;
-  reason?: string;
-}
-
 export interface ControllerPlan {
   requiredPorts: number;
   requiredPixels: number;
   largestRunPixels: number;
-  suggestion: ControllerSuggestion;
   projectControllerCost: number;
   receiverPlans: ReceiverPlan[];
   receiverCost: number;
   unassignedRunIds: string[];
   overloadedPorts: number;
-}
-
-function evaluate(selections: ControllerSelection[], runCount: number, totalPixels: number, largestRunPixels: number): ControllerSuggestion {
-  const totalPorts = selections.reduce((sum, selection) => sum + selection.controller.ports * selection.quantity, 0);
-  const totalPixelCapacity = selections.reduce((sum, selection) => sum + selection.controller.maxPixelsTotal * selection.quantity, 0);
-  const maxPortPixels = selections.reduce((max, selection) => Math.max(max, selection.controller.maxPixelsPerPort), 0);
-  const totalCost = selections.reduce((sum, selection) => sum + selection.cost, 0);
-  const valid = totalPorts >= runCount && totalPixelCapacity >= totalPixels && maxPortPixels >= largestRunPixels;
-  return { selections, totalCost, totalPorts, totalPixelCapacity, valid };
-}
-
-/**
- * Exhaustively evaluates small single- and multi-model controller combinations
- * (up to eight total instances) and returns the lowest-cost combination whose
- * aggregate ports, total pixel capacity, and largest per-port capacity cover demand.
- * Long-range transmitters are excluded: they cannot drive pixels without receivers,
- * so their true cost depends on run topology rather than port counts alone.
- */
-export function suggestCheapestControllers(_project: Project, libraries: Libraries, runLoads: RunLoad[]): ControllerSuggestion {
-  const totalPixels = runLoads.reduce((sum, load) => sum + load.pixels, 0);
-  const runCount = runLoads.length;
-  const largestRunPixels = runLoads.reduce((max, load) => Math.max(max, load.pixels), 0);
-  const models = libraries.controllers.filter((controller) => !controller.longRange);
-  let best: ControllerSuggestion | undefined;
-
-  if (runCount === 0) {
-    return { selections: [], totalCost: 0, totalPorts: 0, totalPixelCapacity: 0, valid: true };
-  }
-
-  const visit = (index: number, chosen: ControllerSelection[], controllerCount: number): void => {
-    if (controllerCount > 8) return;
-    if (index === models.length) {
-      if (chosen.length === 0) return;
-      const candidate = evaluate(chosen, runCount, totalPixels, largestRunPixels);
-      if (candidate.valid && (!best || candidate.totalCost < best.totalCost || (candidate.totalCost === best.totalCost && controllerCount < best.selections.reduce((sum, selection) => sum + selection.quantity, 0)))) {
-        best = candidate;
-      }
-      return;
-    }
-
-    visit(index + 1, chosen, controllerCount);
-    const model = models[index];
-    for (let quantity = 1; quantity <= 8 - controllerCount; quantity += 1) {
-      visit(index + 1, [...chosen, { controller: model, quantity, cost: quantity * model.price }], controllerCount + quantity);
-    }
-  };
-  visit(0, [], 0);
-
-  return best ?? {
-    selections: [],
-    totalCost: 0,
-    totalPorts: 0,
-    totalPixelCapacity: 0,
-    valid: false,
-    reason: 'No library controller combination up to 8 instances covers the required ports and pixels',
-  };
 }
 
 /**
@@ -162,9 +90,8 @@ export function suggestReceivers(portPixels: Array<{ port: number; pixels: numbe
   return best ?? { ...base, selections: [], valid: false, reason: `Active ports need more than the ${maxReceivers} receiver outputs this transmitter supports` };
 }
 
-/** Summarizes controller demand, cheapest suggested hardware, and assignment health from the data plan. */
+/** Summarizes controller demand, project hardware cost, receiver requirements, and assignment health from the data plan. */
 export function calculateControllerPlan(project: Project, libraries: Libraries, dataPlan: DataPlan, runLoads: RunLoad[]): ControllerPlan {
-  const suggestion = suggestCheapestControllers(project, libraries, runLoads);
   const productById = new Map(libraries.controllers.map((controller) => [controller.id, controller]));
   const projectControllerCost = project.controllers.reduce((sum, controller) => sum + (productById.get(controller.controllerLibraryId)?.price ?? 0), 0);
   const receiverById = new Map(libraries.receivers.map((receiver) => [receiver.id, receiver]));
@@ -184,7 +111,6 @@ export function calculateControllerPlan(project: Project, libraries: Libraries, 
     requiredPorts: runLoads.length,
     requiredPixels: runLoads.reduce((sum, load) => sum + load.pixels, 0),
     largestRunPixels: runLoads.reduce((max, load) => Math.max(max, load.pixels), 0),
-    suggestion,
     projectControllerCost,
     receiverPlans,
     receiverCost: receiverPlans.reduce((sum, receiverPlan) => sum + receiverPlan.totalCost, 0),

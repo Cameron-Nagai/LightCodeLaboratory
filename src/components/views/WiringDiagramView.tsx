@@ -10,6 +10,7 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import { CableInspector, CablePath } from '../diagram/Cable';
 import { HardwareInspector } from '../diagram/HardwareInspector';
+import { AutoSupplyInspector } from '../diagram/AutoSupplyInspector';
 import { DiagramDownloads } from '../diagram/DiagramDownloads';
 import { DiagramDetails } from '../diagram/DiagramDetails';
 import { SchematicPreview } from '../diagram/SchematicPreview';
@@ -84,22 +85,23 @@ function AddButton({ kind, disabled, add, canvas }: {
   </>;
 }
 
-function Socket({ type, side, id, left, fixed, index, unused }: {
-  type: 'source' | 'target'; side: Position; id: string; left?: string; fixed?: boolean; index?: number; unused?: boolean;
+function Socket({ type, side, id, left, fixed, index, unused, label }: {
+  type: 'source' | 'target'; side: Position; id: string; left?: string; fixed?: boolean; index?: number; unused?: boolean; label?: string;
 }) {
-  const role = id === 'chain' || id === 'through' ? 'data' : id.startsWith('injection:') ? 'power' : id.split(':')[0] as WireKind;
+  const role = id.startsWith('injection:') ? 'power' : id.split(':')[0] as WireKind;
   return <Handle id={id} type={type} position={side} isConnectable={!fixed}
     className={`${index ? 'numbered' : ''} ${unused ? 'unused' : ''}`}
-    title={`${role.toUpperCase()} ${type === 'source' ? 'out' : 'in'} ${index ?? ''}${unused ? ' (free)' : ''}`}
+    title={`${role.toUpperCase()} ${type === 'source' ? 'OUT' : 'IN'} ${index ?? ''}${unused ? ' (free)' : ''}`}
     style={{ left, color: wireColors[role], background: wireColors[role] }}>
     {index && <span className="socket-index">{index}</span>}
+    {label && <span className="socket-label">{label}</span>}
   </Handle>;
 }
 
 function Card({ id, data, selected }: NodeProps<HardwareNode>) {
-  const { kind, suggested, label, caption, stats, error } = data;
+  const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
-  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.chainInput, data.chainOutput, data.outputCount, data.inputCount]);
+  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.inputCount]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
@@ -109,29 +111,31 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   return <div style={{ width: cardWidth(data), paddingBottom: outputs && !horizontal ? 30 : 12 }} className={`hardware-card hardware-${kind} ${selected ? 'is-selected' : ''}`}>
     <header className="flex items-center gap-2">
       <Icon size={16} strokeWidth={2.25} />
-      <span className="mr-auto text-[10px] font-bold uppercase tracking-[.14em]">{suggested ? 'Suggested controller' : titles[kind]}</span>
+      <span className="mr-auto text-[10px] font-bold uppercase tracking-[.14em]">{titles[kind]}</span>
       {error && <AlertTriangle size={15} className="text-red-500" aria-label="Check validation" />}
       <GripVertical size={16} className="opacity-50" />
     </header>
     <h3 title={label} className="mt-1.5 truncate text-base font-semibold tracking-tight">{label || 'Untitled'}</h3>
     {caption && <p title={caption} className="text-xs text-slate-500 dark:text-slate-400">{caption}</p>}
     {stats && <div className="mt-2.5 border-t border-slate-200 pt-2 font-mono text-[11px] font-medium dark:border-slate-700">{stats}</div>}
-    {Array.from({ length: outputs }, (_, i) => {
+    {Array.from({ length: kind === 'run' ? 0 : outputs }, (_, i) => {
       const used = data.usedOutputs?.includes(i + 1);
       return <Socket key={i} id={`${role}:${i + 1}`} type="source" side={horizontal ? Position.Right : Position.Bottom}
         index={horizontal || !data.showPorts ? undefined : i + 1} unused={!used}
         left={horizontal ? undefined : `${(i + 0.5) * 92 / outputs + 4}%`}
-        fixed={suggested || kind === 'group' || kind === 'dedicated' || (role !== 'data' && used)} />;
+        fixed={kind === 'group' || kind === 'dedicated' || (role !== 'data' && used)} />;
     })}
     {supply && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} type="target" />}
-    {(kind === 'distro' || kind === 'controller') && <Socket id="power" side={Position.Top} type="target" fixed={suggested} />}
+    {(kind === 'distro' || kind === 'controller') && <Socket id="power" side={Position.Top} type="target" />}
     {kind === 'run' && <>
       {Array.from({ length: inputs }, (_, i) =>
         <Socket key={i} id={i ? `injection:${i}` : 'power'} side={Position.Top} type="target" fixed={i > 0} unused={data.powerDisconnected}
-          left={`${(i + 0.5) * 94 / (inputs + 1) + 3}%`} />)}
-      <Socket id="data" side={Position.Top} type="target" left={`${97 - 47 / (inputs + 1)}%`} />
-      {data.chainInput && <Socket id="chain" side={Position.Left} type="target" fixed />}
-      {data.chainOutput && <Socket id="through" side={Position.Right} type="source" fixed />}
+          label={i ? undefined : 'PWR IN'}
+          left={`clamp(32px, ${(i + 0.5) * 94 / (inputs + 1) + 3}%, calc(100% - 32px))`} />)}
+      <Socket id="data" side={Position.Top} type="target" label="DATA IN"
+        left={`clamp(32px, ${97 - 47 / (inputs + 1)}%, calc(100% - 32px))`} />
+      <Socket id="power:1" side={Position.Bottom} type="source" left="26.5%" label="PWR OUT" />
+      <Socket id="data:1" side={Position.Bottom} type="source" left="73.5%" label="DATA OUT" />
     </>}
   </div>;
 }
@@ -271,6 +275,7 @@ function Editor(props: DiagramProps) {
           <span aria-hidden="true" className="relative h-4 w-7 rounded-full bg-slate-400 transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-3 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-sky-600 peer-checked:after:translate-x-3 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400" />
           Auto-connect on drop
         </label>
+        <button type="button" aria-pressed={selected==='auto-supply'} onClick={()=>inspect(selected==='auto-supply'?undefined:'auto-supply')}><Zap size={15}/>Auto supply</button>
         <DiagramDetails project={project} />
         <button title="Reset saved positions and fit diagram" onClick={() => {
           store.updateProject(project.id, { diagramPositions: undefined });
@@ -330,6 +335,7 @@ function Editor(props: DiagramProps) {
             <Controls showInteractive={false} fitViewOptions={fitOptions} />
           </ReactFlow>
         </div>
+        {selected==='auto-supply' && <AutoSupplyInspector {...props} close={()=>inspect()} />}
         {active && <HardwareInspector key={active.id} {...props} item={active.data} close={() => inspect()} />}
       </div>
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">

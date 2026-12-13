@@ -1,73 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { calculateControllerPlan, suggestCheapestControllers, suggestReceivers } from '../controllerPlan';
+import { calculateControllerPlan, suggestReceivers } from '../controllerPlan';
 import { calculateDataPlan } from '../dataPlan';
 import { calculateRunLoad } from '../load';
 import { controllerProduct, receiverProduct, testLibraries, testProject, testRun } from './helpers';
-
-describe('suggestCheapestControllers', () => {
-  const small = controllerProduct({ id: 'small', name: 'Small', ports: 1, maxPixelsPerPort: 500, maxPixelsTotal: 500, price: 40 });
-  const medium = controllerProduct({ id: 'medium', name: 'Medium', ports: 2, maxPixelsPerPort: 400, maxPixelsTotal: 800, price: 70 });
-  const large = controllerProduct({ id: 'large', name: 'Large', ports: 4, maxPixelsPerPort: 300, maxPixelsTotal: 1200, price: 150 });
-
-  it('finds the cheapest multi-controller set covering ports and pixels', () => {
-    const runs = [350, 350, 350].map((pixels, index) => {
-      const run = testRun({ id: `run-${index}`, inputMode: 'pixels', pixelCount: pixels, lengthMeters: pixels / 60 });
-      return calculateRunLoad(run, testLibraries().leds[0]);
-    });
-    const result = suggestCheapestControllers(testProject(), { leds: [], controllers: [small], powerSupplies: [], distros: [], receivers: [], accessories: [] }, runs);
-    expect(result.valid).toBe(true);
-    expect(result.selections).toEqual([expect.objectContaining({ controller: small, quantity: 3 })]);
-    expect(result.totalCost).toBe(120);
-  });
-
-  it('evaluates mixed-model combinations and selects the lowest cost valid combination', () => {
-    const runs = [350, 350, 350].map((pixels, index) => {
-      const run = testRun({ id: `run-${index}`, inputMode: 'pixels', pixelCount: pixels, lengthMeters: pixels / 60 });
-      return calculateRunLoad(run, testLibraries().leds[0]);
-    });
-    const result = suggestCheapestControllers(testProject(), { leds: [], controllers: [small, medium, large], powerSupplies: [], distros: [], receivers: [], accessories: [] }, runs);
-    expect(result.valid).toBe(true);
-    expect(result.totalCost).toBe(110);
-    expect(result.selections).toEqual(expect.arrayContaining([
-      expect.objectContaining({ controller: small, quantity: 1 }),
-      expect.objectContaining({ controller: medium, quantity: 1 }),
-    ]));
-  });
-
-  it('excludes long-range transmitters since they cannot drive pixels without receivers', () => {
-    const transmitter = controllerProduct({
-      id: 'cheap-tx', name: 'Cheap TX', ports: 16, maxPixelsPerPort: 1020, maxPixelsTotal: 16320, price: 1,
-      longRange: { maxReceivers: 8, receiverProductIds: [] },
-    });
-    const runs = [300].map((pixels, index) => {
-      const run = testRun({ id: `run-${index}`, inputMode: 'pixels', pixelCount: pixels, lengthMeters: pixels / 60 });
-      return calculateRunLoad(run, testLibraries().leds[0]);
-    });
-    const result = suggestCheapestControllers(testProject(), { leds: [], controllers: [transmitter, small], powerSupplies: [], distros: [], receivers: [], accessories: [] }, runs);
-    expect(result.valid).toBe(true);
-    expect(result.selections).toEqual([expect.objectContaining({ controller: small, quantity: 1 })]);
-  });
-
-  it('never includes receiver products as controller candidates', () => {
-    const receiverAsLibraryItem = receiverProduct({ id: 'r-cheap', outputs: 16, maxPixelsPerOutput: 1020, price: 1 });
-    const libraries = { ...testLibraries(), controllers: [small], receivers: [receiverAsLibraryItem] };
-    const runs = [300].map((pixels, index) => {
-      const run = testRun({ id: `run-${index}`, inputMode: 'pixels', pixelCount: pixels, lengthMeters: pixels / 60 });
-      return calculateRunLoad(run, testLibraries().leds[0]);
-    });
-    const result = suggestCheapestControllers(testProject(), libraries, runs);
-    expect(result.valid).toBe(true);
-    expect(result.selections.every((selection) => selection.controller.id === small.id)).toBe(true);
-  });
-
-  it('rejects combinations when no controller can hold the largest run on one port', () => {
-    const run = testRun({ inputMode: 'pixels', pixelCount: 600, lengthMeters: 10 });
-    const load = calculateRunLoad(run, testLibraries().leds[0]);
-    const result = suggestCheapestControllers(testProject(), { leds: [], controllers: [small, medium, large], powerSupplies: [], distros: [], receivers: [], accessories: [] }, [load]);
-    expect(result.valid).toBe(false);
-    expect(result.reason).toMatch(/No library controller combination/);
-  });
-});
 
 describe('calculateControllerPlan', () => {
   it('summarizes demand, cost, unassigned runs, and overloaded ports', () => {

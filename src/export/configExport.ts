@@ -1,4 +1,5 @@
 import type { ProjectPlan } from '../engine';
+import { controllerPortCount } from '../engine/dataPlan';
 import type { Libraries, Project } from '../types/models';
 
 const DISCLAIMER = 'Estimates for planning only. Verify against manufacturer datasheets and local electrical code before installation.';
@@ -24,9 +25,9 @@ export function generateWledJsonConfig(project: Project, plan: ProjectPlan, libr
   const segments: WledSegment[] = [];
   let segmentId = 0;
 
-  for (const controller of plan.effectiveProject.controllers) {
+  for (const controller of project.controllers) {
     const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
-    const portCount = product?.ports ?? Math.max(0, ...plan.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).map((patch) => patch.port ?? 0));
+    const portCount = (product ? controllerPortCount(product, controller) : 0) || Math.max(0, ...plan.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).map((patch) => patch.port ?? 0));
     for (let port = 1; port <= portCount; port += 1) {
       const patches = portMap.get(`${controller.id}:${port}`) ?? [];
       const firstRun = patches.length > 0 ? project.runs.find((run) => run.id === patches[0].runId) : undefined;
@@ -86,7 +87,7 @@ export function generatePlainTextPatchList(project: Project, plan: ProjectPlan):
   lines.push(`Date:    ${new Date().toLocaleDateString()}`);
   lines.push('');
 
-  for (const controller of plan.effectiveProject.controllers) {
+  for (const controller of project.controllers) {
     lines.push(`CONTROLLER: ${controller.label}`);
     lines.push(`  IP: ${controller.ipAddress || 'not set'}   Protocol: ${controller.protocol}   Start Universe: ${controller.startUniverse}`);
     const patches = plan.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).sort((a, b) => (a.port ?? 0) - (b.port ?? 0));

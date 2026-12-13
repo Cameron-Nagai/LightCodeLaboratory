@@ -7,7 +7,7 @@ type Filter = 'all' | 'errors' | 'warnings';
 
 function relevantTab(issue: ValidationIssue): AppTab {
   if (['port-overload', 'low-fps', 'unassigned-run'].includes(issue.code)) return 'data';
-  if (['missing-controller-product', 'unsupported-controller-protocol', 'using-suggested-controllers'].includes(issue.code)) return 'controllers';
+  if (['missing-controller-product', 'unsupported-controller-protocol', 'no-controllers-defined'].includes(issue.code)) return 'controllers';
   return 'power';
 }
 

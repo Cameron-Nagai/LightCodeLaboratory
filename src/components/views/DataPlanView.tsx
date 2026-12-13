@@ -42,7 +42,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
   const universesUsed = plan.dataPlan.portUsage.reduce((sum, port) => sum + port.universesUsed, 0);
   const activePorts = plan.dataPlan.portUsage.length;
   const unassigned = plan.dataPlan.unassignedRunIds;
-  const controllerLabels = new Map(plan.effectiveProject.controllers.map((controller) => [controller.id, controller.label]));
+  const controllerLabels = new Map(project.controllers.map((controller) => [controller.id, controller.label]));
 
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">

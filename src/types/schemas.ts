@@ -66,6 +66,7 @@ export const ledProductSchema = z.object({
 
 export const controllerProductSchema = z.object({
   ...libraryItemBase,
+  manufacturer: z.string().optional(),
   ports: z.number().int().positive(),
   maxPixelsPerPort: z.number().int().positive(),
   maxPixelsTotal: z.number().int().positive(),
@@ -76,6 +77,7 @@ export const controllerProductSchema = z.object({
     maxReceivers: z.number().int().positive(),
     receiverProductIds: z.array(z.string()),
   }).optional(),
+  supportsExpandedMode: z.boolean().optional(),
 });
 
 export const receiverProductSchema = z.object({
@@ -132,6 +134,8 @@ export const projectControllerSchema = z.object({
   powerPsuInstanceId: z.string().optional(),
   powerDistroInstanceId: z.string().optional(),
   distroOutput: z.number().int().positive().optional(),
+  psuOutput: z.number().int().positive().max(10000).optional(),
+  expandedMode: z.boolean().optional(),
 });
 
 export const projectPsuSchema = z.object({
@@ -139,6 +143,7 @@ export const projectPsuSchema = z.object({
   psuProductId: z.string().min(1),
   label: z.string(),
   notes: z.string().optional(),
+  outputCount: z.number().int().positive().max(10000).optional(),
 });
 
 export const projectDistroSchema = z.object({
@@ -146,6 +151,7 @@ export const projectDistroSchema = z.object({
   distroLibraryId: z.string().min(1),
   label: z.string(),
   psuInstanceId: z.string().optional(),
+  psuOutput: z.number().int().positive().max(10000).optional(),
   psuProductId: z.string().optional(),
   controllerInstanceId: z.string().optional(),
   notes: z.string().optional(),
@@ -180,7 +186,10 @@ export const runSchema = z.object({
   controllerPort: z.number().int().positive().optional(),
   dataDisconnected: z.boolean().optional(),
   powerDisconnected: z.boolean().optional(),
+  powerFromRunId: z.string().optional(),
+  dataFromRunId: z.string().optional(),
   distroOutput: z.number().int().positive().optional(),
+  psuOutput: z.number().int().positive().max(10000).optional(),
   omittedInjectionPixels: z.array(z.number().int().nonnegative()).optional(),
   psuGroupId: z.string().optional(),
   preferredPsuId: z.string().optional(),

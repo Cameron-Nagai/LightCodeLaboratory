@@ -52,7 +52,7 @@ describe('controller exports', () => {
   it('generates a plain-text patch list with controller IP, ports, and disclaimer', () => {
     const { project, plan } = fixture();
     const text = generatePlainTextPatchList(project, plan);
-    const controller = plan.effectiveProject.controllers[0];
+    const controller = project.controllers[0];
     expect(text).toContain(controller.ipAddress || 'not set');
     expect(text).toContain('PORT 1');
     expect(text).toContain('Art-Net');

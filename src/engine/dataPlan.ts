@@ -1,5 +1,6 @@
 import type { ArtNetIndexing, ControllerProduct, Libraries, Project, ProjectController, ProtocolType, Run } from '../types/models';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
+import { chainMembers, validUpstreamId } from './runChains';
 
 export interface ArtNetAddress {
   displayUniverse: number;
@@ -99,6 +100,7 @@ interface PortState {
   controller: ProjectController;
   product: ControllerProduct;
   port: number;
+  maxPixelsPerPort: number;
   pixels: number;
   runIds: string[];
   channelsPerPixelMax: number;
@@ -106,11 +108,23 @@ interface PortState {
   ledProtocol: 'single_wire' | 'spi';
 }
 
+/** Number of selectable data outputs; expanded mode doubles the physical outputs. */
+export function controllerPortCount(product: ControllerProduct | undefined, instance?: ProjectController): number {
+  if (!product) return 0;
+  return product.supportsExpandedMode && instance?.expandedMode ? product.ports * 2 : product.ports;
+}
+
+/** Per-output pixel capacity; expanded mode halves it (hardware shares total pixel budget across more outputs). */
+export function controllerMaxPixelsPerPort(product: ControllerProduct | undefined, instance?: ProjectController): number {
+  if (!product) return 0;
+  return product.supportsExpandedMode && instance?.expandedMode ? Math.floor(product.maxPixelsPerPort / 2) : product.maxPixelsPerPort;
+}
+
 function controllerProducts(libraries: Libraries): Map<string, ControllerProduct> {
   return new Map(libraries.controllers.map((controller) => [controller.id, controller]));
 }
 
-/** Resolves manual assignments and first-fit auto assignments without splitting runs across ports. */
+/** Resolves manual assignments and first-fit auto assignments without splitting runs or explicit chains across ports. */
 export function resolvePortAssignments(project: Project, libraries: Libraries, runLoads: RunLoad[]): RunAssignment[] {
   const products = controllerProducts(libraries);
   const loadByRun = new Map(runLoads.map((load) => [load.runId, load]));
@@ -121,10 +135,11 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
     if (!product) continue;
     states.set(
       controller.id,
-      Array.from({ length: product.ports }, (_, index) => ({
+      Array.from({ length: controllerPortCount(product, controller) }, (_, index) => ({
         controller,
         product,
         port: index + 1,
+        maxPixelsPerPort: controllerMaxPixelsPerPort(product, controller),
         pixels: 0,
         runIds: [],
         channelsPerPixelMax: 3,
@@ -152,14 +167,41 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
     return { runId: run.id, controllerId: state.controller.id, port: state.port, assigned: true, manual };
   };
 
+  type AllocationUnit = { root: Run; runs: Run[]; pixels: number; missingLoad: boolean };
+  const units: AllocationUnit[] = [];
+  const grouped = new Set<string>();
+  for (const root of project.runs) {
+    if (validUpstreamId(project.runs, root, 'dataFromRunId') || grouped.has(root.id)) continue;
+    const runs = chainMembers(project.runs, root.id, 'dataFromRunId');
+    runs.forEach((run) => grouped.add(run.id));
+    const pixels = runs.reduce((sum, run) => sum + (loadByRun.get(run.id)?.pixels ?? 0), 0);
+    units.push({ root, runs, pixels, missingLoad: runs.some((run) => !loadByRun.get(run.id)) });
+  }
   for (const run of project.runs) {
+    if (grouped.has(run.id)) continue;
+    const load = loadByRun.get(run.id);
+    units.push({ root: run, runs: [run], pixels: load?.pixels ?? 0, missingLoad: !load });
+  }
+
+  const rejectUnit = (unit: AllocationUnit, manual: boolean, reason: string) => {
+    for (const run of unit.runs) assignments.push({ runId: run.id, assigned: false, manual, reason });
+  };
+  const assignUnit = (unit: AllocationUnit, state: PortState, manual: boolean) => {
+    for (const run of unit.runs) {
+      const load = loadByRun.get(run.id);
+      if (load) assignments.push(addToPort(run, load, state, manual));
+      else assignments.push({ runId: run.id, assigned: false, manual, reason: 'Missing LED product or load calculation' });
+    }
+  };
+
+  for (const unit of units) {
+    const run = unit.root;
     if (run.dataDisconnected && !run.controllerInstanceId) {
-      assignments.push({ runId: run.id, assigned: false, manual: true, reason: 'Data cable disconnected' });
+      rejectUnit(unit, true, 'Data cable disconnected');
       continue;
     }
-    const load = loadByRun.get(run.id);
-    if (!load) {
-      assignments.push({ runId: run.id, assigned: false, manual: Boolean(run.controllerInstanceId), reason: 'Missing LED product or load calculation' });
+    if (unit.missingLoad) {
+      rejectUnit(unit, Boolean(run.controllerInstanceId), 'Missing LED product or load calculation');
       continue;
     }
 
@@ -168,17 +210,17 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
       if (run.controllerPort !== undefined) {
         const port = controllerPorts.find((candidate) => candidate.port === run.controllerPort);
         if (port) {
-          assignments.push(addToPort(run, load, port, true));
+          assignUnit(unit, port, true);
         } else {
-          assignments.push({ runId: run.id, assigned: false, manual: true, reason: 'Manual controller or port does not exist' });
+          rejectUnit(unit, true, 'Manual controller or port does not exist');
         }
       } else {
         const controllerTotal = totals.get(run.controllerInstanceId) ?? 0;
-        const port = controllerPorts.find((candidate) => candidate.pixels + load.pixels <= candidate.product.maxPixelsPerPort && controllerTotal + load.pixels <= candidate.product.maxPixelsTotal);
+        const port = controllerPorts.find((candidate) => candidate.pixels + unit.pixels <= candidate.maxPixelsPerPort && controllerTotal + unit.pixels <= candidate.product.maxPixelsTotal);
         if (port) {
-          assignments.push(addToPort(run, load, port, true));
+          assignUnit(unit, port, true);
         } else {
-          assignments.push({ runId: run.id, assigned: false, manual: true, reason: 'Selected controller has no port with sufficient capacity' });
+          rejectUnit(unit, true, 'Selected controller has no port with sufficient capacity');
         }
       }
       continue;
@@ -189,8 +231,8 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
       for (const port of states.get(controller.id) ?? []) {
         const controllerTotal = totals.get(controller.id) ?? 0;
         if (
-          port.pixels + load.pixels <= port.product.maxPixelsPerPort &&
-          controllerTotal + load.pixels <= port.product.maxPixelsTotal &&
+          port.pixels + unit.pixels <= port.maxPixelsPerPort &&
+          controllerTotal + unit.pixels <= port.product.maxPixelsTotal &&
           (!selected || controller.id !== selected.controller.id || port.port < selected.port)
         ) {
           selected = port;
@@ -200,7 +242,8 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
       if (selected) break;
     }
 
-    assignments.push(selected ? addToPort(run, load, selected, false) : { runId: run.id, assigned: false, manual: false, reason: 'No controller port with sufficient pixel capacity' });
+    if (selected) assignUnit(unit, selected, false);
+    else rejectUnit(unit, false, 'No controller port with sufficient pixel capacity');
   }
 
   return assignments;
@@ -316,8 +359,8 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
       controllerId: controller.id,
       port: first.port ?? 0,
       pixelCount: portPixels,
-      maxPixelsPerPort: product.maxPixelsPerPort,
-      overloaded: portPixels > product.maxPixelsPerPort,
+      maxPixelsPerPort: controllerMaxPixelsPerPort(product, controller),
+      overloaded: portPixels > controllerMaxPixelsPerPort(product, controller),
       channels,
       universesUsed,
       maxFps: fps,

@@ -4,7 +4,9 @@ import { useAppStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
 import { LibraryEditorModal } from '../LibraryEditorModal';
 import { RunInlineEditor } from '../runs/RunInlineEditor';
+import { ControllerOptions } from '../controllers/ControllerOptions';
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
+import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
 
 interface Props extends DiagramProps {
   item: HardwareNode['data'];
@@ -83,6 +85,23 @@ export function HardwareInspector(props: Props) {
           <option value="new-model">+ Add custom power supply...</option>
           {libraries.powerSupplies.map(p => <option key={p.id} value={p.id}>{p.modelNumber} · {p.voltage} V / {p.wattage} W</option>)}
         </select></Field>
+        {(() => {
+          const outputCount = item.outputCount ?? 1;
+          const usedCount = new Set(item.usedOutputs ?? []).size;
+          return <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium text-slate-500 dark:text-slate-400">DC outputs</div>
+                <div className="font-mono text-xs text-slate-700 dark:text-slate-200">{usedCount}/{outputCount} used</div>
+              </div>
+              <div className="flex items-center gap-1">
+                <button className="rounded-md border border-slate-300 px-2 py-1 text-xs font-semibold disabled:opacity-40 dark:border-slate-600" disabled={outputCount <= 1 || (item.usedOutputs ?? []).includes(outputCount)} aria-label="Remove last output" onClick={() => store.updateProjectPsu(id, key, { outputCount: outputCount - 1 })}>−</button>
+                <button className="rounded-md border border-slate-300 px-2 py-1 text-xs font-semibold disabled:opacity-40 dark:border-slate-600" disabled={outputCount >= 10000} onClick={() => store.updateProjectPsu(id, key, { outputCount: outputCount + 1 })}>+ Add output</button>
+              </div>
+            </div>
+            <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">All outputs share the supply rating. Check physical terminals and distribution hardware.</p>
+          </div>;
+        })()}
       </>}
       {board && <>
         {kind === 'distro' && <>
@@ -125,7 +144,7 @@ export function HardwareInspector(props: Props) {
           if (product) updateCtrl({ controllerLibraryId: product.id, protocol: product.protocolsSupported.includes(ctrl.protocol) ? ctrl.protocol : product.protocolsSupported[0] ?? 'Art-Net' });
         }}>
           <option value="new-model">+ Add custom controller...</option>
-          {libraries.controllers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          <ControllerOptions controllers={libraries.controllers} />
         </select></Field>
         <Source project={project} psu={ctrl.powerPsuInstanceId} distro={ctrl.powerDistroInstanceId} fallback="Separate / unassigned"
           change={(powerPsuInstanceId, powerDistroInstanceId) => updateCtrl({ powerPsuInstanceId, powerDistroInstanceId })} />
@@ -137,13 +156,19 @@ export function HardwareInspector(props: Props) {
         <Field name="Art-Net indexing"><select value={ctrl.artNetIndexingOverride ?? ''} onChange={e => updateCtrl({ artNetIndexingOverride: (e.target.value || undefined) as ProjectController['artNetIndexingOverride'] })}>
           <option value="">Project default</option><option value="zero_based">0-based</option><option value="one_based">1-based</option>
         </select></Field>
+        {(() => {
+          const product = libraries.controllers.find(c => c.id === ctrl.controllerLibraryId);
+          return product?.supportsExpandedMode && (
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+              <input type="checkbox" checked={ctrl.expandedMode ?? false} onChange={e => updateCtrl({ expandedMode: e.target.checked || undefined })} />
+              Expanded mode ({product.ports * 2} outputs)
+            </label>
+          );
+        })()}
       </>}
-      {item.suggested && <button className="text-sm font-medium text-sky-600" onClick={() => { store.applySuggestedControllers(id); close(); }}>Add suggested controllers to edit</button>}
       {group && <>
-        <p className="text-xs text-slate-500">Sized automatically for unassigned runs. Override this group's model or connect a run to a project supply.</p>
-        <Field name="Preferred model"><select value={project.runs.find(r => group.runIds.includes(r.id))?.preferredPsuId ?? ''} onChange={e => store.bulkUpdateRuns(id, group.runIds, { preferredPsuId: e.target.value || undefined })}>
-          <option value="">Automatic</option>{libraries.powerSupplies.map(p => <option key={p.id} value={p.id}>{p.modelNumber}</option>)}
-        </select></Field>
+        <AutoSupplyGroup project={project} libraries={libraries} group={group}/>
+        <AutoSupplySettings project={project}/>
       </>}
       {remove && <button className="mt-1 flex items-center justify-center gap-2 rounded-lg border border-red-300 p-2 text-xs font-medium text-red-500" onClick={() => {
         if (!window.confirm(`Remove "${item.label}" from the project and clear its assignments?`)) return;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
+import { controllerPortCount } from '../../engine/dataPlan';
 import type { FeedPosition, Libraries, Project, Run, WattageMode } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
@@ -171,7 +172,7 @@ export function BulkEditModal({ open, onClose, project, libraries }: BulkEditMod
                 <option value="auto">Reset to Auto-assign</option>
                 {project.controllers.flatMap((controller) => {
                   const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
-                  return Array.from({ length: product?.ports ?? 1 }, (_, index) => <option key={`${controller.id}:${index + 1}`} value={`${controller.id}:${index + 1}`}>{controller.label} — Port {index + 1}</option>);
+                  return Array.from({ length: controllerPortCount(product, controller) || 1 }, (_, index) => <option key={`${controller.id}:${index + 1}`} value={`${controller.id}:${index + 1}`}>{controller.label} — Port {index + 1}</option>);
                 })}
               </select>
             </label>

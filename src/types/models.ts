@@ -108,6 +108,8 @@ export interface ControllerLongRangeSpec {
 export interface ControllerProduct {
   id: string;
   name: string;
+  /** Brand/manufacturer used for grouping in pickers; optional for backward compatibility with older backups. */
+  manufacturer?: string;
   ports: number;
   maxPixelsPerPort: number;
   maxPixelsTotal: number;
@@ -118,6 +120,8 @@ export interface ControllerProduct {
   notes?: string;
   /** Present when the controller is a long-range transmitter requiring receivers near the fixtures. */
   longRange?: ControllerLongRangeSpec;
+  /** True when the hardware supports an expanded mode that doubles pixel outputs at half the max pixels per output. */
+  supportsExpandedMode?: boolean;
   verified: boolean;
   isCustom: boolean;
 }
@@ -200,6 +204,9 @@ export interface ProjectController {
   powerPsuInstanceId?: string;
   powerDistroInstanceId?: string;
   distroOutput?: number;
+  psuOutput?: number;
+  /** Doubles data outputs at half the per-port pixel capacity; only effective on models with supportsExpandedMode. */
+  expandedMode?: boolean;
 }
 
 export interface ProjectPsu {
@@ -207,6 +214,7 @@ export interface ProjectPsu {
   psuProductId: string;
   label: string;
   notes?: string;
+  outputCount?: number;
 }
 
 export interface ProjectDistro {
@@ -215,6 +223,7 @@ export interface ProjectDistro {
   label: string;
   /** Project PSU instance feeding this distribution board; takes precedence over psuProductId. Dig-style boards accept exactly one PSU. */
   psuInstanceId?: string;
+  psuOutput?: number;
   /** Library power supply feeding this distribution board directly, without a project PSU instance. */
   psuProductId?: string;
   /** Optional controller physically associated with this distro/stack. */
@@ -251,7 +260,10 @@ export interface Run {
   controllerPort?: number;
   dataDisconnected?: boolean;
   powerDisconnected?: boolean;
+  powerFromRunId?: string;
+  dataFromRunId?: string;
   distroOutput?: number;
+  psuOutput?: number;
   omittedInjectionPixels?: number[];
   psuGroupId?: string;
   preferredPsuId?: string;

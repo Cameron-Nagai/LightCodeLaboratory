@@ -93,7 +93,12 @@ describe('seed libraries', () => {
   it('links long-range transmitters to compatible seeded receivers', () => {
     const receiverIds = new Set(SEED_RECEIVERS.map((receiver) => receiver.id));
     const transmitters = SEED_CONTROLLERS.filter((ctrl) => ctrl.longRange);
-    expect(transmitters.map((ctrl) => ctrl.id).sort()).toEqual(['ctrl-advatek-pixlite-t16x-s-mk3', 'ctrl-advatek-pixlite-t8-s-mk3']);
+    expect(transmitters.map((ctrl) => ctrl.id).sort()).toEqual([
+      'ctrl-advatek-pixlite-t16x-s-mk3',
+      'ctrl-advatek-pixlite-t8-s-mk3',
+      'ctrl-sheet-advatek-pixlite-16-long-range-mk2',
+      'ctrl-sheet-experience-lights-genius-long-range-pixel-controller',
+    ]);
     for (const transmitter of transmitters) {
       expect(transmitter.longRange!.receiverProductIds.length).toBeGreaterThan(0);
       for (const id of transmitter.longRange!.receiverProductIds) expect(receiverIds.has(id)).toBe(true);
