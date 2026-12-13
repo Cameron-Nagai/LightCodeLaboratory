@@ -670,14 +670,15 @@ export function sizePowerSupplies(
     for (const controller of context.project.controllers) {
       if (!controllerEligible(controller) || controller.autoSupply) continue;
       const product = controllerProducts.get(controller.controllerLibraryId);
-      const supportedVoltages: Voltage[] = product?.outputVoltages.length ? product.outputVoltages : [5, 12, 24, 48];
+      if (!product?.outputVoltages.length) continue;
+      const supportedVoltages: Voltage[] = product.outputVoltages;
       const patchedRunIds = new Set(context.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).map((patch) => patch.runId));
       const entries = [...groups.entries()];
       const compatible = ([key, bucket]: [string, GroupBucket]) => {
         const voltage = voltageOfBucket(key, bucket);
         return voltage !== undefined && supportedVoltages.includes(voltage);
       };
-      let chosen = entries.find(([key, bucket]) => compatible([key, bucket]) && bucket.plans.some((plan) => patchedRunIds.has(plan.runId)));
+      let chosen = entries.find(([key, bucket]) => compatible([key, bucket]) && (bucket.plans.some((plan) => patchedRunIds.has(plan.runId)) || bucket.distros.some((distro) => distro.runIds.some((runId) => patchedRunIds.has(runId)))));
       if (!chosen) chosen = entries.find(([key, bucket]) => key.startsWith('voltage:') && compatible([key, bucket]));
       if (!chosen && supportedVoltages.length > 0) {
         const voltage = supportedVoltages.find((candidate) => matchingSupplies(candidate).length > 0) ?? supportedVoltages[0];

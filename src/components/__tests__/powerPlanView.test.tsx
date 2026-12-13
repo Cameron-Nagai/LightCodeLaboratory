@@ -87,7 +87,9 @@ describe('PowerPlanView distro section', () => {
 
 describe('PowerPlanView common DC grounding', () => {
   it('renders the topology selector and neutral single-supply status', () => {
-    const markup = renderPowerPlan(createExampleProject());
+    const example = createExampleProject();
+    const project = { ...example, controllers: example.controllers.map((controller) => ({ ...controller, powerDistroInstanceId: example.distros[0]?.id })) };
+    const markup = renderPowerPlan(project);
     expect(markup).toContain('Common DC Grounding');
     expect(markup).toContain('aria-label="Common DC ground topology"');
     expect(markup).toContain('None (isolated supplies)');

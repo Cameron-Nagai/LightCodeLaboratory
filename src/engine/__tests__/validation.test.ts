@@ -280,6 +280,19 @@ describe('controller power and common DC ground validation', () => {
     expect(codes(project, libraries)).toContain('controller-power-voltage-mismatch');
   });
 
+  it('uses the automatic group voltage for a controller powered through an empty auto-fed distro', () => {
+    const libraries = testLibraries({
+      controllers: [{ ...testLibraries().controllers[0], outputVoltages: [12] }],
+    });
+    const base = testProject();
+    const project = testProject({
+      runs: [],
+      distros: [{ id: 'distro-a', distroLibraryId: 'distro-1', label: 'Distro A', autoSupply: { groupId: 'voltage:5', voltage: 5 } }],
+      controllers: [{ ...base.controllers[0], powerDistroInstanceId: 'distro-a' }],
+    });
+    expect(codes(project, libraries)).toContain('controller-power-voltage-mismatch');
+  });
+
   it('warns for a multi-supply controller with no common ground and clears when bonded', () => {
     expect(codes(multiPsuProject())).toContain('missing-common-dc-ground');
     expect(codes(multiPsuProject('none'))).toContain('missing-common-dc-ground');

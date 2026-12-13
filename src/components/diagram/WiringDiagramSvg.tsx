@@ -990,7 +990,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const distroWidth = distroWidthById.get(distroPlan.distro.id) ?? 296;
         const left = x - distroWidth / 2;
         const product = distroPlan.product;
-        const danger = distroPlan.inputOverloaded || distroPlan.outputOverloaded || distroPlan.outputCountExceeded || distroPlan.mixedVoltage || distroPlan.unsupportedVoltage || distroPlan.psuVoltageMismatch || !distroPlan.powerSupply;
+        const feed = distroPlan.powerSupply ?? plan.powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(distroPlan.distro.id))?.powerSupply;
+        const danger = distroPlan.inputOverloaded || distroPlan.outputOverloaded || distroPlan.outputCountExceeded || distroPlan.mixedVoltage || distroPlan.unsupportedVoltage || distroPlan.psuVoltageMismatch || !feed;
         const accent = danger ? colors.danger : '#4f46e5';
         const headerFill = danger ? '#fef2f2' : '#eef2ff';
         const title = distroPlan.distro.label || product?.name || 'Power Distro';
@@ -1015,8 +1016,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
               <text x={left + distroWidth - 14} y={DISTRO_Y + 36} fill={accent} fontFamily="monospace" fontSize="7.5" fontWeight="700" textAnchor="end">{product.inputCount}×{product.inputMaxAmps}A parallel</text>
             )}
             {showModel && <text x={left + 14} y={DISTRO_Y + 53} fill={colors.muted} fontFamily="sans-serif" fontSize="9.5">{truncate(product?.name ?? '', 38)}</text>}
-            <text x={left + 14} y={DISTRO_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{distroPlan.voltage ?? 'Mixed'}V · {distroPlan.totalWatts.toFixed(1)}W · {distroPlan.totalAmps.toFixed(1)}A / {distroPlan.inputLimitAmps}A</text>
-            {!distroPlan.powerSupply && (
+            <text x={left + 14} y={DISTRO_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{distroPlan.voltage ?? feed?.voltage ?? 'Mixed'}V · {distroPlan.totalWatts.toFixed(1)}W · {distroPlan.totalAmps.toFixed(1)}A / {distroPlan.inputLimitAmps}A</text>
+            {!feed && (
               <g>
                 <rect x={left + distroWidth - 70} y={DISTRO_Y + 58} width="56" height="17" rx="8" fill="#fee2e2" stroke={colors.danger} strokeWidth="1" />
                 <text x={left + distroWidth - 42} y={DISTRO_Y + 70} fill={colors.danger} fontFamily="monospace" fontSize="8" fontWeight="700" textAnchor="middle">No PSU</text>

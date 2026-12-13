@@ -234,7 +234,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   for (const group of power.psuGroups) {
     const id = add(0, {
       kind: 'group', key: group.groupId, mainsKey: group.groupId, label: group.groupId, model: { model: `${group.count} × ${group.powerSupply?.modelNumber ?? 'Unresolved'}` },
-      detail: { watts: `${group.groupWatts.toFixed(1)} W`, capacity: `${group.runIds.length} runs` }, error: group.overloaded || !group.powerSupply,
+      detail: { watts: `${group.groupWatts.toFixed(1)} W`, capacity: `${group.runIds.length} runs · ${group.poweredControllerIds.length} controllers · ${group.fedDistroIds.length} boards` }, error: group.overloaded || !group.powerSupply,
       voltage: group.voltage,
     });
     ac(id, group.groupId);
@@ -256,13 +256,14 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     });
   }
   for (const d of power.distroPlans) {
+    const autoFeed = power.psuGroups.find((group) => group.fedDistroIds.includes(d.distro.id));
     const id = add(1, {
       kind: 'distro', key: d.distro.id, label: d.distro.label, model: { model: d.product?.name ?? 'Missing board' },
       outputCount: Math.max(d.product?.outputCount ?? 0, d.outputCountRequired),
       voltage: d.voltage,
-      supportedVoltages: d.product?.supportedVoltages,
+      supportedVoltages: d.mixedVoltage ? [] : d.product?.supportedVoltages,
       detail: { amps: `${d.totalAmps.toFixed(1)} A`, capacity: `${d.outputCountRequired}/${d.product?.outputCount ?? '?'} outputs` },
-      error: d.inputOverloaded || d.outputOverloaded || d.outputCountExceeded || (!d.powerSupply && d.runIds.length > 0),
+      error: d.inputOverloaded || d.outputOverloaded || d.outputCountExceeded || (!d.powerSupply && !autoFeed?.powerSupply && d.runIds.length > 0),
     });
     if (d.distro.psuProductId && !d.distro.psuInstanceId) {
       const supply = add(0, {
@@ -320,7 +321,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     data.usedOutputs = outputs.get(data.kind === 'run' ? `${node.id}:${outputRole}` : node.id) ?? [];
     if (data.kind === 'psu') data.outputCount = Math.max(data.outputCount ?? data.usedOutputs.length + 1, ...data.usedOutputs);
     if (data.kind === 'mains') data.outputCount = Math.max(1, nodes.filter(n => n.data.mainsKey).length);
-    if (data.kind === 'group') data.outputCount = Math.max(data.usedOutputs.length + 1, ...(data.usedOutputs.length ? [Math.max(...data.usedOutputs) + 1] : [1]));
+    if (data.kind === 'group') data.outputCount = Math.min(10000, Math.max(0, ...data.usedOutputs) + 1);
     if (data.kind !== 'run' && data.kind !== 'group') data.outputCount ??= data.usedOutputs.length;
   }
   const saved = project.diagramPositions ?? {};
@@ -353,7 +354,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     return (store: AppState) => store.updateRun(id, to.key, linkPatch(key, from.key));
   }
   const pin = Number(output);
-  if (!Number.isInteger(pin) || pin < 1 || pin > (from.outputCount ?? 0)) return;
+  if (!Number.isInteger(pin) || pin < 1 || pin > 10000 || pin > (from.outputCount ?? 0)) return;
   if (from.kind === 'mains' && kind === 'ac' && to.mainsKey && project.disconnectedMains?.includes(to.mainsKey)) {
     return (store: AppState) => store.updateProject(id, { disconnectedMains: project.disconnectedMains?.filter(k => k !== to.mainsKey) });
   }
@@ -364,7 +365,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     if (!from.voltage) return;
     const compatible = to.kind === 'run'
       ? to.voltage === from.voltage
-      : (to.supportedVoltages?.length ?? 0) === 0 || to.supportedVoltages?.includes(from.voltage);
+      : to.supportedVoltages?.includes(from.voltage) && (to.kind !== 'distro' || to.voltage === undefined || to.voltage === from.voltage);
     if (!compatible) return;
     const targetNode = nodeId(to.kind, to.key);
     const binding = { groupId: from.key, voltage: from.voltage };

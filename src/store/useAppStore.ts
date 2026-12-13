@@ -185,6 +185,14 @@ function patchRun(run: Run, updates: Partial<Run>): Run {
 }
 
 
+function automaticGroupKey(run: Run, libraries: Libraries): string | undefined {
+  if (run.psuGroupId) return `manual:${run.psuGroupId}`;
+  if (run.psuInstanceId || run.distroInstanceId || run.powerDisconnected || run.powerFromRunId) return undefined;
+  const product = libraries.leds.find((candidate) => candidate.id === run.ledProductId);
+  const voltage = product ? resolveEffectiveLedProduct(run, product).voltage : undefined;
+  return voltage === undefined ? undefined : `voltage:${voltage}`;
+}
+
 function withoutAutoSupplyPins(project: Project, targetNodeIds: string[]): Pick<Project, 'autoSupplyPins'> {
   if (!project.autoSupplyPins) return { autoSupplyPins: project.autoSupplyPins };
   const targets = new Set(targetNodeIds);
@@ -403,6 +411,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
             || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
             || before.psuGroupId !== after.psuGroupId
+            || automaticGroupKey(before, get().libraries) !== automaticGroupKey(after, get().libraries)
           );
           return { ...project, runs, ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) };
         });
@@ -468,6 +477,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
               || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
               || before.psuGroupId !== after.psuGroupId
+              || automaticGroupKey(before, get().libraries) !== automaticGroupKey(after, get().libraries)
             ) ? [`run:${runId}`] : [];
           });
           return { ...project, runs, ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) };
@@ -591,8 +601,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           ...project,
           ...withoutAutoSupplyPins(project, [`distro:${distroId}`]),
           distros: project.distros.filter((distro) => distro.id !== distroId),
-          runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined } : run),
-          controllers: project.controllers.map((controller) => controller.powerDistroInstanceId === distroId ? { ...controller, powerDistroInstanceId: undefined } : controller),
+          runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined } : run),
+          controllers: project.controllers.map((controller) => controller.powerDistroInstanceId === distroId ? { ...controller, powerDistroInstanceId: undefined, distroOutput: undefined } : controller),
         }));
       },
 

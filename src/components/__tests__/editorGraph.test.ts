@@ -111,7 +111,7 @@ describe('Wiring editor', () => {
     const plan = calculateProjectPlan(saved, libraries);
     expect(graph(saved).edges.some(e => e.target === target.id)).toBe(false);
     expect(plan.dataPlan.unassignedRunIds).toContain(run.id);
-    expect(plan.powerPlan.psuGroups).toHaveLength(0);
+    expect(plan.powerPlan.psuGroups.flatMap((group) => group.runIds)).not.toContain(run.id);
     expect(plan.validationIssues.some(v => v.code === 'disconnected-power' && v.runId === run.id)).toBe(true);
     store.getState().updateRun(project.id, run.id, { controllerInstanceId: undefined, powerDisconnected: undefined });
     const restored = graph(store.getState().projects[0]);
@@ -447,6 +447,135 @@ describe('Wiring editor', () => {
       expect(droppedRunSettings(project, libraries, sources)).toEqual({ powerFromRunId: 'run-a', dataFromRunId: 'run-a' });
       expect(droppedRunSettings({ ...project, runs: [] }, libraries, sources)).toEqual({});
     });
+  });
+
+
+  it('reassigns used automatic supply outputs to a run, controller and distro while keeping prior consumers fed', () => {
+    const localLibraries = testLibraries();
+    const base = testProject();
+    const controller = base.controllers[0];
+    const smallRun = { inputMode: 'pixels' as const, pixelCount: 10, lengthMeters: 0.2, feedWireLengthMeters: 0 };
+    const project = testProject({
+      controllers: [{ ...controller, powerDisconnected: true }],
+      distros: [{ id: 'distro-a', distroLibraryId: 'distro-1', label: 'Distro A' }],
+      runs: [
+        testRun({ ...smallRun, id: 'run-a', name: 'Run A' }),
+        testRun({ ...smallRun, id: 'run-b', name: 'Run B', powerDisconnected: true }),
+      ],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const groupId = 'voltage:5';
+    const groupNode = nodeId('group', groupId);
+    const connect = (pin: number, kind: 'run' | 'controller' | 'distro', key: string) => {
+      const action = connectionAction(current(), localGraph(current()).nodes, {
+        source: groupNode,
+        target: nodeId(kind, key),
+        sourceHandle: `power:${pin}`,
+        targetHandle: 'power',
+      });
+      expect(action).toBeDefined();
+      action!(store.getState());
+    };
+
+    connect(1, 'run', 'run-b');
+    connect(2, 'controller', controller.id);
+    connect(3, 'distro', 'distro-a');
+
+    const updated = current();
+    expect(updated.autoSupplyPins?.[groupId]).toMatchObject({
+      'run:run-b': 1,
+      [`controller:${controller.id}`]: 2,
+      'distro:distro-a': 3,
+    });
+    expect(updated.runs.find((run) => run.id === 'run-b')?.powerDisconnected).toBeUndefined();
+    expect(updated.controllers[0]).toMatchObject({ powerDisconnected: undefined, autoSupply: { groupId, voltage: 5 } });
+    expect(updated.distros[0].autoSupply).toEqual({ groupId, voltage: 5 });
+
+    const wired = localGraph(updated).edges.filter((edge) => edge.source === groupNode && edge.data.kind === 'power');
+    const handleFor = (kind: 'run' | 'controller' | 'distro', key: string) => wired.find((edge) => edge.target === nodeId(kind, key))?.sourceHandle;
+    expect(handleFor('run', 'run-b')).toBe('power:1');
+    expect(handleFor('controller', controller.id)).toBe('power:2');
+    expect(handleFor('distro', 'distro-a')).toBe('power:3');
+    expect(handleFor('run', 'run-a')).toBe('power:4');
+    expect(new Set(wired.map((edge) => edge.sourceHandle)).size).toBe(wired.length);
+
+    const roundtrip = projectSchema.parse(JSON.parse(JSON.stringify(updated)));
+    expect(roundtrip.autoSupplyPins?.[groupId]?.['distro:distro-a']).toBe(3);
+    expect(roundtrip.controllers[0].autoSupply).toEqual({ groupId, voltage: 5 });
+
+    const controllerNode = localGraph(updated).nodes.find((node) => node.id === nodeId('controller', controller.id))!;
+    const controllerCable = localGraph(updated).edges.find((edge) => edge.target === controllerNode.id && edge.data.kind === 'power')!;
+    disconnectCable(store.getState(), updated, controllerNode.data, controllerCable.data);
+    const disconnected = current();
+    expect(disconnected.controllers[0].powerDisconnected).toBe(true);
+    expect(disconnected.controllers[0].autoSupply).toBeUndefined();
+    expect(disconnected.autoSupplyPins?.[groupId]?.[`controller:${controller.id}`]).toBeUndefined();
+
+    store.getState().updateProjectController(project.id, controller.id, { powerDisconnected: undefined });
+    const restoredPlan = calculateProjectPlan(current(), localLibraries);
+    expect(restoredPlan.powerPlan.psuGroups.find((group) => group.groupId === groupId)?.poweredControllerIds).toContain(controller.id);
+  });
+
+  it('does not mark a valid auto-fed distro as missing a supply', () => {
+    const localLibraries = testLibraries();
+    const base = testProject();
+    const project = testProject({
+      controllers: [{ ...base.controllers[0], powerDisconnected: true }],
+      distros: [{ id: 'distro-a', distroLibraryId: 'distro-1', label: 'Distro A', autoSupply: { groupId: 'voltage:5', voltage: 5 } }],
+      runs: [testRun({ id: 'run-a', distroInstanceId: 'distro-a', inputMode: 'pixels', pixelCount: 10, lengthMeters: 0.2, feedWireLengthMeters: 0 })],
+    });
+    const plan = calculateProjectPlan(project, localLibraries);
+    expect(plan.powerPlan.psuGroups.find((group) => group.groupId === 'voltage:5')?.powerSupply).toBeDefined();
+    const distroNode = editorGraph({ project, plan, libraries: localLibraries, unitSystem: 'metric' }).nodes.find((node) => node.id === nodeId('distro', 'distro-a'));
+    expect(distroNode?.data.error).toBe(false);
+  });
+
+  it('rejects automatic supply connections to incompatible hardware voltages', () => {
+    const localLibraries = testLibraries({ distros: [distroProduct({ supportedVoltages: [12] })] });
+    const project = testProject({
+      controllers: [{ ...testProject().controllers[0], powerDisconnected: true }],
+      distros: [{ id: 'distro-a', distroLibraryId: 'distro-1', label: 'Distro A' }],
+      runs: [testRun({ id: 'run-a', inputMode: 'pixels', pixelCount: 10, lengthMeters: 0.2, feedWireLengthMeters: 0 })],
+    });
+    const graph = editorGraph({ project, plan: calculateProjectPlan(project, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    expect(connectionAction(project, graph.nodes, {
+      source: nodeId('group', 'voltage:5'),
+      target: nodeId('distro', 'distro-a'),
+      sourceHandle: 'power:1',
+      targetHandle: 'power',
+    })).toBeUndefined();
+  });
+
+  it('rejects a multi-voltage distro when its loaded or mixed voltage does not match the group', () => {
+    const localLibraries = testLibraries({
+      leds: [ledProduct(), ledProduct({ id: 'led-12', voltage: 12 })],
+      powerSupplies: [psuProduct(), psuProduct({ id: 'psu-100-12', modelNumber: 'LRS-100-12', voltage: 12 })],
+    });
+    const smallRun = { inputMode: 'pixels' as const, pixelCount: 10, lengthMeters: 0.2, feedWireLengthMeters: 0 };
+    const project = testProject({
+      controllers: [{ ...testProject().controllers[0], powerDisconnected: true }],
+      distros: [{ id: 'distro-a', distroLibraryId: 'distro-1', label: 'Distro A' }],
+      runs: [
+        testRun({ ...smallRun, id: 'run-5-auto', ledProductId: 'led-1' }),
+        testRun({ ...smallRun, id: 'run-12-board', ledProductId: 'led-12', distroInstanceId: 'distro-a' }),
+      ],
+    });
+    const connection = (candidate: Project) => connectionAction(candidate, editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' }).nodes, {
+      source: nodeId('group', 'voltage:5'),
+      target: nodeId('distro', 'distro-a'),
+      sourceHandle: 'power:1',
+      targetHandle: 'power',
+    });
+    expect(connection(project)).toBeUndefined();
+
+    const mixed = {
+      ...project,
+      runs: [...project.runs, testRun({ ...smallRun, id: 'run-5-board', ledProductId: 'led-1', distroInstanceId: 'distro-a' })],
+    };
+    expect(connection(mixed)).toBeUndefined();
   });
 
 });

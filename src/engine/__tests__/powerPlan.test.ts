@@ -3,7 +3,7 @@ import { DEFAULT_ASSUMPTIONS, WIRE_SPECS } from '../constants';
 import { calculateProjectPlan } from '../index';
 import { calculateRunLoad } from '../load';
 import { calculateDistroPlans, calculateInjectionPoints, calculateMainsSummary, calculatePsuInstancePlans, calculateVoltageDrop, recommendFuse, recommendWireGauge, sizePowerSupplies, type RunPowerPlan } from '../powerPlan';
-import { distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
+import { controllerProduct, distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
 
 function powerStub(runId: string, voltage: 5 | 12 | 24, watts: number): RunPowerPlan {
   return {
@@ -419,6 +419,98 @@ describe('calculatePsuInstancePlans', () => {
   });
 });
 
+
+describe('automatic controller and distro supply grouping', () => {
+  it('assigns an automatic controller to the compatible group feeding its patched runs', () => {
+    const controller = testProject().controllers[0];
+    const project = testProject({
+      controllers: [controller],
+      runs: [testRun({ id: 'run-a', controllerInstanceId: controller.id, controllerPort: 1 })],
+    });
+    const plan = calculateProjectPlan(project, testLibraries());
+    const group = plan.powerPlan.psuGroups.find((candidate) => candidate.groupId === 'voltage:5');
+    expect(group?.runIds).toEqual(['run-a']);
+    expect(group?.poweredControllerIds).toEqual([controller.id]);
+  });
+
+  it('creates a one-supply controller-only group using a supported voltage with library candidates', () => {
+    const libraries = testLibraries({
+      controllers: [controllerProduct({ outputVoltages: [12] })],
+      powerSupplies: [psuProduct({ id: 'psu-100-12', modelNumber: 'LRS-100-12', voltage: 12, wattage: 100 })],
+    });
+    const project = testProject({ runs: [] });
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.psuGroups).toHaveLength(1);
+    expect(plan.powerPlan.psuGroups[0]).toMatchObject({
+      groupId: 'voltage:12',
+      voltage: 12,
+      runIds: [],
+      poweredControllerIds: ['controller-instance-1'],
+      count: 1,
+      groupWatts: 0,
+    });
+    expect(plan.powerPlan.psuGroups[0].powerSupply?.id).toBe('psu-100-12');
+  });
+
+  it('does not create a default automatic group for a controller with unknown input voltages', () => {
+    const libraries = testLibraries({ controllers: [controllerProduct({ outputVoltages: [] })] });
+    const project = testProject({ runs: [] });
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.psuGroups).toHaveLength(0);
+    expect(plan.validationIssues.some((issue) => issue.code === 'controller-power-voltages-unknown' && issue.severity === 'warning')).toBe(true);
+  });
+
+  it('excludes directly powered and disconnected controllers from automatic groups', () => {
+    const base = testProject().controllers[0];
+    const project = testProject({
+      psus: [{ id: 'psu-a', psuProductId: 'psu-100-5', label: 'PSU A' }],
+      runs: [],
+      controllers: [
+        { ...base, id: 'controller-auto', label: 'Auto' },
+        { ...base, id: 'controller-direct', label: 'Direct', powerPsuInstanceId: 'psu-a' },
+        { ...base, id: 'controller-off', label: 'Off', powerDisconnected: true },
+      ],
+    });
+    const plan = calculateProjectPlan(project, testLibraries());
+    const grouped = plan.powerPlan.psuGroups.flatMap((group) => group.poweredControllerIds);
+    expect(grouped).toEqual(['controller-auto']);
+  });
+
+  it('counts an explicitly auto-fed distro load once without inventing a dedicated distro PSU', () => {
+    const project = testProject({
+      distros: [{
+        id: 'distro-a',
+        distroLibraryId: 'distro-1',
+        label: 'Distro A',
+        autoSupply: { groupId: 'voltage:5', voltage: 5 },
+      }],
+      runs: [testRun({ id: 'run-a', distroInstanceId: 'distro-a' })],
+    });
+    const plan = calculateProjectPlan(project, testLibraries());
+    const group = plan.powerPlan.psuGroups.find((candidate) => candidate.groupId === 'voltage:5');
+    const distroPlan = plan.powerPlan.distroPlans[0];
+    expect(group?.fedDistroIds).toEqual(['distro-a']);
+    expect(group?.runIds).toEqual([]);
+    expect(group?.groupWatts).toBeCloseTo(distroPlan.totalWatts);
+    expect(group?.groupWatts).toBeCloseTo(plan.powerPlan.runPowerPlans[0].watts);
+    expect(distroPlan.powerSupply).toBeUndefined();
+    expect(plan.validationIssues.some((issue) => issue.code === 'missing-distro-psu')).toBe(false);
+  });
+
+  it('keeps a controller-only group preference in autoSupplyModels', () => {
+    const libraries = testLibraries({
+      controllers: [controllerProduct({ outputVoltages: [12] })],
+      powerSupplies: [
+        psuProduct({ id: 'psu-small-12', modelNumber: 'LRS-100-12', voltage: 12, wattage: 100, price: 20 }),
+        psuProduct({ id: 'psu-large-12', modelNumber: 'LRS-350-12', voltage: 12, wattage: 350, price: 45 }),
+      ],
+    });
+    const project = testProject({ runs: [], autoSupplyModels: { 'voltage:12': 'psu-large-12' } });
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.psuGroups[0].powerSupply?.id).toBe('psu-large-12');
+  });
+});
+
 describe('controller power and common DC grounding', () => {
   it('allocates one zero-amp fused distro output to a distro-powered controller', () => {
     const project = testProject({
@@ -443,6 +535,7 @@ describe('controller power and common DC grounding', () => {
         { id: 'psu-a', psuProductId: 'psu-100-5', label: 'PSU A' },
         { id: 'psu-b', psuProductId: 'psu-100-5', label: 'PSU B' },
       ],
+      controllers: [{ ...controller, powerPsuInstanceId: 'psu-a' }],
       runs: [
         testRun({ id: 'run-a', psuInstanceId: 'psu-a', controllerInstanceId: controller.id, controllerPort: 1 }),
         testRun({ id: 'run-b', psuInstanceId: 'psu-b', controllerInstanceId: controller.id, controllerPort: 2 }),

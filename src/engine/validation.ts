@@ -162,13 +162,17 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       supplyVoltage = plan.powerPlan.psuInstancePlans.find((candidate) => candidate.psu.id === instance.powerPsuInstanceId)?.product?.voltage;
     } else if (instance.powerDistroInstanceId) {
       const distroPlan = plan.powerPlan.distroPlans.find((candidate) => candidate.distro.id === instance.powerDistroInstanceId);
-      supplyVoltage = distroPlan?.powerSupply?.voltage ?? distroPlan?.voltage;
+      supplyVoltage = distroPlan?.powerSupply?.voltage ?? distroPlan?.voltage
+        ?? plan.powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(instance.powerDistroInstanceId!))?.voltage;
     } else if (!instance.powerDisconnected) {
       const group = plan.powerPlan.psuGroups.find((candidate) => candidate.poweredControllerIds.includes(instance.id));
       supplyVoltage = group?.voltage ?? group?.powerSupply?.voltage;
-      if (instance.autoSupply && group?.voltage !== undefined && instance.autoSupply.voltage !== group.voltage) {
-        issues.push(issue('error', 'controller-auto-supply-voltage-mismatch', `Controller "${instance.label}" is bound to a ${instance.autoSupply.voltage}V automatic supply group that is now ${group.voltage}V.`, 'Reconnect the controller to a compatible automatic supply group.', { controllerId: instance.id }));
+      if (instance.autoSupply && group && instance.autoSupply.voltage !== group.voltage) {
+        issues.push(issue('error', 'controller-auto-supply-voltage-mismatch', `Controller "${instance.label}" is bound to a ${instance.autoSupply.voltage}V automatic supply group that is now ${group.voltage === undefined ? 'mixed or unresolved' : `${group.voltage}V`}.`, 'Reconnect the controller to a compatible automatic supply group.', { controllerId: instance.id }));
       }
+    }
+    if (!instance.powerPsuInstanceId && !instance.powerDistroInstanceId && !instance.powerDisconnected && product.outputVoltages.length === 0) {
+      issues.push(issue('warning', 'controller-power-voltages-unknown', `Controller "${instance.label}" does not specify supported input voltages, so it cannot be automatically assigned to a supply group.`, 'Update the controller product with supported input voltages or assign its power source manually.', { controllerId: instance.id }));
     }
     if (supplyVoltage !== undefined && product.outputVoltages.length > 0 && !product.outputVoltages.includes(supplyVoltage)) {
       issues.push(issue('warning', 'controller-power-voltage-mismatch', `Controller "${instance.label}" is powered from a ${supplyVoltage}V source but only supports ${product.outputVoltages.join('/')}V input.`, 'Choose a power source whose voltage is supported by the controller.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
@@ -220,18 +224,18 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('error', 'missing-distro-controller', `Power distro "${label}" references a missing controller instance.`, 'Choose an existing controller or clear the controller association.', { distroId: distro.id, controllerId: distro.controllerInstanceId }));
     }
     const feedingGroup = plan.powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(distro.id));
-    if (distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !feedingGroup) {
+    if (distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !feedingGroup?.powerSupply) {
       issues.push(issue('error', 'missing-distro-psu', `Power distro "${label}" feeds ${distroPlan.runIds.length} run(s) but has no power supply assigned.`, 'Assign exactly one appropriately sized PSU to this distribution board.', { distroId: distro.id }));
     }
-    if (feedingGroup?.voltage !== undefined) {
-      if (distroPlan.voltage !== undefined && distroPlan.voltage !== feedingGroup.voltage) {
+    if (feedingGroup) {
+      if (feedingGroup.voltage !== undefined && distroPlan.voltage !== undefined && distroPlan.voltage !== feedingGroup.voltage) {
         issues.push(issue('error', 'distro-auto-supply-voltage-mismatch', `Power distro "${label}" is fed by a ${feedingGroup.voltage}V automatic supply but carries a ${distroPlan.voltage}V load.`, 'Move the distro or its runs to a matching-voltage supply.', { distroId: distro.id }));
       }
-      if (!distroPlan.product.supportedVoltages.includes(feedingGroup.voltage)) {
+      if (feedingGroup.voltage !== undefined && !distroPlan.product.supportedVoltages.includes(feedingGroup.voltage)) {
         issues.push(issue('error', 'unsupported-distro-input-voltage', `Power distro "${label}" does not support its ${feedingGroup.voltage}V automatic supply input.`, 'Choose a distro rated for the supply voltage or connect a matching supply.', { distroId: distro.id }));
       }
       if (distro.autoSupply && distro.autoSupply.voltage !== feedingGroup.voltage) {
-        issues.push(issue('error', 'distro-auto-binding-voltage-mismatch', `Power distro "${label}" is bound to a ${distro.autoSupply.voltage}V automatic supply group that is now ${feedingGroup.voltage}V.`, 'Reconnect the distro to a compatible automatic supply group.', { distroId: distro.id }));
+        issues.push(issue('error', 'distro-auto-binding-voltage-mismatch', `Power distro "${label}" is bound to a ${distro.autoSupply.voltage}V automatic supply group that is now ${feedingGroup.voltage === undefined ? 'mixed or unresolved' : `${feedingGroup.voltage}V`}.`, 'Reconnect the distro to a compatible automatic supply group.', { distroId: distro.id }));
       }
     }
     if (distro.psuInstanceId && !projectPsuIds.has(distro.psuInstanceId)) {

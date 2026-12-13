@@ -70,6 +70,23 @@ describe('useAppStore', () => {
     expect(repository.projectSaves).toBe(savesBeforeInvalidMoves);
   });
 
+  it('clears stale automatic output pins when a run voltage changes', () => {
+    const repository = new MemoryRepository();
+    const store = createAppStore(repository);
+    const projectId = store.getState().createProject();
+    const runId = store.getState().addRun(projectId);
+    const fiveVoltProduct = store.getState().libraries.leds.find((product) => product.voltage === 5);
+    const twelveVoltProduct = store.getState().libraries.leds.find((product) => product.voltage === 12);
+    expect(fiveVoltProduct).toBeDefined();
+    expect(twelveVoltProduct).toBeDefined();
+    store.getState().updateRun(projectId, runId, { ledProductId: fiveVoltProduct?.id });
+    store.getState().updateProject(projectId, { autoSupplyPins: { 'voltage:5': { [`run:${runId}`]: 2 } } });
+
+    store.getState().updateRun(projectId, runId, { ledProductId: twelveVoltProduct?.id });
+
+    expect(store.getState().projects[0].autoSupplyPins?.['voltage:5']?.[`run:${runId}`]).toBeUndefined();
+  });
+
   it('duplicates and bulk-updates runs without changing their ids', () => {
     const repository = new MemoryRepository();
     const store = createAppStore(repository);
@@ -112,13 +129,15 @@ describe('useAppStore', () => {
     store.getState().updateProjectDistro(projectId, distroId, { label: 'Renamed', psuProductId: psuId });
     expect(store.getState().projects[0].distros[0]).toMatchObject({ id: distroId, label: 'Renamed', psuProductId: psuId });
 
-    const controllerId = store.getState().addProjectController(projectId, { powerDistroInstanceId: distroId });
-    store.getState().updateRun(projectId, runId, { distroInstanceId: distroId });
+    const controllerId = store.getState().addProjectController(projectId, { powerDistroInstanceId: distroId, distroOutput: 2 });
+    store.getState().updateRun(projectId, runId, { distroInstanceId: distroId, distroOutput: 3 });
     store.getState().deleteProjectDistro(projectId, distroId);
     const project = store.getState().projects[0];
     expect(project.distros).toHaveLength(0);
     expect(project.runs[0].distroInstanceId).toBeUndefined();
+    expect(project.runs[0].distroOutput).toBeUndefined();
     expect(project.controllers.find((controller) => controller.id === controllerId)?.powerDistroInstanceId).toBeUndefined();
+    expect(project.controllers.find((controller) => controller.id === controllerId)?.distroOutput).toBeUndefined();
   });
 
   it('manages PSU instances and clears run and distro references on delete', () => {

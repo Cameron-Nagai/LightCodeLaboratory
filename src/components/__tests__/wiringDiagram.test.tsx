@@ -5,6 +5,7 @@ import { createExampleProject } from '../../data/exampleProject';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 import type { Project } from '../../types/models';
+import { testLibraries, testProject, testRun } from '../../engine/__tests__/helpers';
 
 function createPortChainProject(ports: number[]): Project {
   const project = createExampleProject();
@@ -80,8 +81,7 @@ function createMixedDirectDistroProject(): Project {
   return { ...project, runs: [distroRun, directRun] };
 }
 
-function renderDiagram(project: Project): string {
-  const libraries = createSeedLibraries();
+function renderDiagram(project: Project, libraries = createSeedLibraries()): string {
   const plan = calculateProjectPlan(project, libraries);
   return renderToStaticMarkup(<WiringDiagramSvg project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
 }
@@ -272,6 +272,40 @@ describe('WiringDiagramSvg', () => {
     expect((markup.match(/>FUSE<\/text>/g) ?? [])).toHaveLength(1);
     expect(markup).toContain('FUSES &amp; DC');
     expect(markup.indexOf('Direct PSU Run')).toBeLessThan(markup.indexOf('Distro Fed Run'));
+  });
+
+  it('renders a valid auto-fed distro without a No PSU badge and uses feed voltage for an empty board', () => {
+    const localLibraries = testLibraries();
+    const base = testProject();
+    const distro = { id: 'distro-a', distroLibraryId: 'distro-1', label: 'Distro A', autoSupply: { groupId: 'voltage:5' as const, voltage: 5 as const } };
+    const loaded = testProject({
+      controllers: [{ ...base.controllers[0], powerDisconnected: true }],
+      distros: [distro],
+      runs: [testRun({ id: 'run-a', distroInstanceId: 'distro-a', inputMode: 'pixels', pixelCount: 10, lengthMeters: 0.2, feedWireLengthMeters: 0 })],
+    });
+    const loadedMarkup = renderDiagram(loaded, localLibraries);
+    expect(loadedMarkup).toContain('data-distro-card="distro-a"');
+    expect(loadedMarkup).not.toContain('>No PSU</text>');
+
+    const empty = testProject({
+      controllers: [{ ...base.controllers[0], powerDisconnected: true }],
+      distros: [distro],
+      runs: [],
+    });
+    const emptyMarkup = renderDiagram(empty, localLibraries);
+    expect(emptyMarkup).not.toContain('>No PSU</text>');
+    expect(emptyMarkup).toContain('5V · 0.0W');
+    expect(emptyMarkup).not.toContain('MixedV · 0.0W');
+  });
+
+  it('renders controller power from an automatic supply group without an explicit power assignment', () => {
+    const project = createDirectPsuProject();
+    const controller = project.controllers[0];
+    expect(controller.powerPsuInstanceId).toBeUndefined();
+    expect(controller.powerDistroInstanceId).toBeUndefined();
+    const markup = renderDiagram(project);
+    expect(markup).toContain(`data-controller-power="${controller.id}"`);
+    expect(markup).toContain('CTRL PWR');
   });
 
 });
