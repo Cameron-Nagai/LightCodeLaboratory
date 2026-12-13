@@ -314,14 +314,14 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
           <Field label="Power supply (direct feed)" htmlFor={`psu-instance-${run.id}`}>
             <select id={`psu-instance-${run.id}`} className={inputClass} value={run.powerDisconnected ? 'off' : run.psuInstanceId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ powerDisconnected: undefined, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : run.distroInstanceId })}>
               {run.powerDisconnected && <option disabled value="off">Disconnected</option>}
-              <option value="">None — automatic grouping</option>
+              <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
               {project.psus.map((psu) => <option key={psu.id} value={psu.id}>{psu.label}</option>)}
             </select>
           </Field>
           <Field label="Power distro (feeds this run)" htmlFor={`distro-${run.id}`}>
             <select id={`distro-${run.id}`} className={inputClass} value={run.powerDisconnected ? 'off' : run.distroInstanceId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ powerDisconnected: undefined, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : run.psuInstanceId })}>
               {run.powerDisconnected && <option disabled value="off">Disconnected</option>}
-              <option value="">None — automatic grouping</option>
+              <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
               {project.distros.map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}
             </select>
           </Field>

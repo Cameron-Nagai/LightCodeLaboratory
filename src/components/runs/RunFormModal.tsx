@@ -266,14 +266,14 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
             <Field label="Power supply (direct feed)" htmlFor="psu-instance-assignment">
               <select id="psu-instance-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.psuInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : current.distroInstanceId }))}>
                 {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}
-                <option value="">None — automatic grouping</option>
+                <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
                 {project.psus.map((psu) => <option key={psu.id} value={psu.id}>{psu.label}</option>)}
               </select>
             </Field>
             <Field label="Power distro (feeds this run)" htmlFor="distro-assignment">
               <select id="distro-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.distroInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : current.psuInstanceId }))}>
                 {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}
-                <option value="">None — automatic grouping</option>
+                <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
                 {project.distros.map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}
               </select>
             </Field>

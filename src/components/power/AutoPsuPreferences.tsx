@@ -25,9 +25,29 @@ export function AutoPsuPreferences({ project, libraries }: { project: Project; l
       onClick={() => update({ autoPsuScope: value })}
     >{label}</button>
   );
+  const enabled = project.assumptions.autoPsuEnabled !== false;
+  const enableButton = (value: boolean, label: string) => (
+    <button
+      type="button"
+      aria-pressed={enabled === value}
+      className={`rounded border px-2.5 py-1 text-xs font-medium ${enabled === value
+        ? 'border-sky-500 bg-sky-50 text-sky-700 dark:border-sky-600 dark:bg-sky-950/50 dark:text-sky-300'
+        : 'border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'}`}
+      onClick={() => update({ autoPsuEnabled: value })}
+    >{label}</button>
+  );
   return (
     <div data-testid="auto-psu-preferences">
       <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Automatic PSUs</span>
+        {enableButton(true, 'On')}
+        {enableButton(false, 'Off')}
+      </div>
+      {!enabled && (
+        <p className="mt-2 rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Automatic PSUs are off. Assign a power supply or distribution board manually. Your automatic settings are saved.</p>
+      )}
+      {enabled && <>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Automatic PSU model</span>
         {scopeButton('global', 'Project-wide')}
         {scopeButton('perRun', 'Per LED run')}
@@ -57,6 +77,7 @@ export function AutoPsuPreferences({ project, libraries }: { project: Project; l
           <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">The preferred model supplies automatic groups matching its voltage; other voltages use automatic best-fit sizing. Per-run overrides are kept but inactive while project-wide.</p>
         </div>
       )}
+      </>}
     </div>
   );
 }
@@ -113,6 +134,13 @@ export function RunPreferredPsuControl({ id, project, libraries, voltage, value,
         <PreferredPsuSelect id={id} value={value} voltage={voltage} libraries={libraries} disabled onChange={onChange}/>
         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Override unavailable — {excludedReason}.</p>
       </div>
+    );
+  }
+  if (project.assumptions.autoPsuEnabled === false) {
+    return (
+      <p id={id} className="mt-1 rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+        Automatic PSUs are off — assign a power supply or distribution board manually{value ? ' (your saved override is kept)' : ''}.
+      </p>
     );
   }
   if (autoPsuScope(project) === 'series') {

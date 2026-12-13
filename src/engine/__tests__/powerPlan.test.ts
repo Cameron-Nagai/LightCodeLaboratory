@@ -817,3 +817,83 @@ describe('by-series scope', () => {
     expect(global[0].groupId).toBe('voltage:5');
   });
 });
+
+describe('automatic PSUs off', () => {
+  const supplies = [
+    psuProduct({ id: 'psu-100', wattage: 100, price: 20 }),
+    psuProduct({ id: 'psu-200', wattage: 200, price: 35, modelNumber: 'LRS-200-5' }),
+  ];
+  const libraries = testLibraries({ powerSupplies: supplies });
+
+  it('produces no automatic groups in any scope, including manual group IDs', () => {
+    const runs = [
+      testRun({ id: 'run-a', preferredPsuId: 'psu-100' }),
+      testRun({ id: 'run-b', psuGroupId: 'shared' }),
+    ];
+    for (const scope of ['global', 'perRun', 'series'] as const) {
+      const assumptions = { ...DEFAULT_ASSUMPTIONS, autoPsuScope: scope, autoPsuEnabled: false, preferredPsuId: 'psu-100' };
+      expect(sizePowerSupplies([powerStub('run-a', 5, 40), powerStub('run-b', 5, 40)], libraries, assumptions, runs)).toEqual([]);
+    }
+  });
+
+  it('project plan has no auto BOM/mains/grouping but preserves manual direct chains and stored preferences', () => {
+    const project = testProject({
+      assumptions: { ...DEFAULT_ASSUMPTIONS, autoPsuEnabled: false, autoPsuScope: 'perRun' as const },
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100', label: 'Bench PSU' }],
+      controllers: [{
+        id: 'controller-instance-1', controllerLibraryId: 'controller-1', label: 'C1', protocol: 'Art-Net', ipAddress: '', startUniverse: 0,
+        autoSupply: { groupId: 'voltage:5', voltage: 5 },
+      }],
+      distros: [{
+        id: 'distro-instance-1', distroLibraryId: 'distro-1', label: 'D1',
+        autoSupply: { groupId: 'voltage:5', voltage: 5 },
+      }],
+      runs: [
+        testRun({ id: 'run-a', lengthMeters: 1, pixelCount: 60, psuInstanceId: 'psu-instance-1', preferredPsuId: 'psu-100' }),
+        testRun({ id: 'run-b', lengthMeters: 1, pixelCount: 60, powerFromRunId: 'run-a' }),
+        testRun({ id: 'run-c', lengthMeters: 1, pixelCount: 60 }),
+      ],
+    });
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.psuGroups).toEqual([]);
+    // Manual direct feed and its chain still compute.
+    expect(plan.powerPlan.psuInstancePlans).toHaveLength(1);
+    expect(plan.powerPlan.psuInstancePlans[0].directRunIds).toEqual(['run-a', 'run-b']);
+    expect(plan.powerPlan.psuInstancePlans[0].totalWatts).toBeGreaterThan(0);
+    // No automatic PSU BOM quantities: only the single manual instance appears, once.
+    const psuLines = plan.bom.lines.filter((line) => line.category === 'power_supply' && !line.hidden);
+    expect(psuLines).toHaveLength(1);
+    expect(psuLines[0].quantity).toBe(1);
+    expect(psuLines[0].spec).toContain('LRS-100-5');
+    // No automatic mains feeds for groups.
+    expect(plan.powerPlan.mains.feeds.every((feed) => !feed.key.startsWith('voltage:') && !feed.key.startsWith('preferred:'))).toBe(true);
+    // Validation: unassigned root error for run-c only — not chained run-b or manual run-a.
+    const powerIssues = plan.validationIssues.filter((issue) => issue.code === 'unassigned-run-power');
+    expect(powerIssues).toHaveLength(1);
+    expect(powerIssues[0].runId).toBe('run-c');
+    expect(powerIssues[0].severity).toBe('error');
+    expect(powerIssues[0].suggestedFix).toMatch(/enable automatic PSUs/);
+    // Auto-bound controller gets the actionable warning, no duplicate unknown-voltage warning.
+    const ctrlWarnings = plan.validationIssues.filter((issue) => issue.code === 'controller-power-unassigned');
+    expect(ctrlWarnings).toHaveLength(1);
+    expect(plan.validationIssues.filter((issue) => issue.code === 'controller-power-voltages-unknown')).toHaveLength(0);
+    // Stored bindings and preferences are not mutated by planning.
+    expect(project.controllers[0].autoSupply).toBeDefined();
+    expect(project.runs[0].preferredPsuId).toBe('psu-100');
+  });
+
+  it('turning automatic sizing back on restores previous preferences exactly', () => {
+    const base = {
+      assumptions: { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'perRun' as const },
+      runs: [testRun({ id: 'run-a', preferredPsuId: 'psu-100' }), testRun({ id: 'run-b' })],
+    };
+    const off = calculateProjectPlan(testProject({ ...base, assumptions: { ...base.assumptions, autoPsuEnabled: false } }), libraries);
+    expect(off.powerPlan.psuGroups).toEqual([]);
+    const on = calculateProjectPlan(testProject({ ...base, assumptions: { ...base.assumptions, autoPsuEnabled: true } }), libraries);
+    expect(on.powerPlan.psuGroups.find((group) => group.groupId === 'preferred:5:psu-100')?.powerSupply?.id).toBe('psu-100');
+    expect(on.powerPlan.psuGroups.find((group) => group.groupId === 'voltage:5')).toBeDefined();
+    // Legacy projects without the flag default to on.
+    const legacy = calculateProjectPlan(testProject(base), libraries);
+    expect(legacy.powerPlan.psuGroups.length).toBeGreaterThan(0);
+  });
+});

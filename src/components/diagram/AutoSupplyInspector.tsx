@@ -28,18 +28,20 @@ export function AutoSupplySettings({ project, libraries: librariesProps }: { pro
     <p className="mb-2 text-[11px] text-slate-500 dark:text-slate-400">Global scope: applies to every automatic supply group in this project.</p>
     <div className="grid gap-2">
       <AutoPsuPreferences project={project} libraries={librariesProps}/>
-      {autoPsuScope(project) !== 'series' && (
+      {project.assumptions.autoPsuEnabled !== false && autoPsuScope(project) !== 'series' && (
         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Preferred series
           <select className={inputClass} value={project.assumptions.preferredPsuSeries ?? 'any'} onChange={(event) => update({ preferredPsuSeries: event.target.value as MeanWellSeries | 'any' })}>
             {['any', 'LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom'].map((series) => <option key={series} value={series}>{series === 'any' ? 'Any' : series}</option>)}
           </select>
         </label>
       )}
+      {project.assumptions.autoPsuEnabled !== false && (
       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Preferred IP rating
         <select className={inputClass} value={project.assumptions.preferredPsuIpRating ?? 'any'} onChange={(event) => update({ preferredPsuIpRating: event.target.value as 'IP20' | 'IP65' | 'IP66' | 'IP67' | 'any' })}>
           {['any', 'IP20', 'IP65', 'IP66', 'IP67'].map((rating) => <option key={rating} value={rating}>{rating === 'any' ? 'Any' : rating}</option>)}
         </select>
       </label>
+      )}
       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Max continuous PSU load (%)
         <input key={savedPercent} className={inputClass} type="number" min={1} max={100} step="any" defaultValue={savedPercent}
           onBlur={(event) => commitLoad(event.currentTarget)}
@@ -116,6 +118,7 @@ export function AutoSupplyGroup({ project, group, libraries }: { project: Projec
 }
 
 export function AutoSupplyInspector({ project, plan, libraries, close }: DiagramProps & { close: () => void }) {
+  const autoOn = project.assumptions.autoPsuEnabled !== false;
   const store = useWorkspaceStore();
   const disconnected = project.runs.filter((run) => run.powerDisconnected);
   const disconnectedControllers = project.controllers.filter((controller) => controller.powerDisconnected);
@@ -129,7 +132,7 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
       {plan.powerPlan.psuGroups.length === 0
         ? <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-500 dark:bg-slate-800 dark:text-slate-400">No automatic supply groups. Runs assigned to project supplies or distribution boards are excluded.</p>
         : plan.powerPlan.psuGroups.map((group) => <AutoSupplyGroup key={group.groupId} project={project} libraries={libraries} group={group}/>)}
-      {disconnected.length > 0 && <section className="rounded-lg border border-amber-200 p-3 dark:border-amber-900">
+      {disconnected.length > 0 && autoOn && <section className="rounded-lg border border-amber-200 p-3 dark:border-amber-900">
         <h4 className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Disconnected runs</h4>
         <div className="mt-2 flex flex-col gap-2">
           {disconnected.map((run) => <div key={run.id} className="flex items-center justify-between gap-2 text-sm">
@@ -138,7 +141,7 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
           </div>)}
         </div>
       </section>}
-      {disconnectedControllers.length > 0 && <section className="rounded-lg border border-amber-200 p-3 dark:border-amber-900">
+      {disconnectedControllers.length > 0 && autoOn && <section className="rounded-lg border border-amber-200 p-3 dark:border-amber-900">
         <h4 className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Disconnected controllers</h4>
         <div className="mt-2 flex flex-col gap-2">
           {disconnectedControllers.map((controller) => <div key={controller.id} className="flex items-center justify-between gap-2 text-sm">

@@ -26,6 +26,7 @@ function Field({ name, children }: { name: string; children: ReactNode }) {
 
 export function HardwareInspector(props: Props) {
   const { item, project, plan, libraries, close } = props;
+  const autoOff = project.assumptions.autoPsuEnabled === false;
   const { kind, key } = item;
   const [creating, setCreating] = useState(false);
   const store = useWorkspaceStore().getState();
@@ -112,7 +113,7 @@ export function HardwareInspector(props: Props) {
           if (!value.startsWith('a:')) store.updateProjectDistro(id, key, { psuInstanceId: value.startsWith('p:') ? value.slice(2) : undefined, psuProductId: value.startsWith('m:') ? value.slice(2) : undefined, autoSupply: undefined });
         }}>
           <option value="">Not connected</option>
-          {board.autoSupply && <option value={`a:${board.autoSupply.groupId}`}>Auto supply — {autoPsuGroupLabel(board.autoSupply.groupId, libraries)} ({board.autoSupply.voltage}V)</option>}
+          {board.autoSupply && <option value={`a:${board.autoSupply.groupId}`} disabled={autoOff}>{autoOff ? 'Unassigned (automatic PSUs off)' : `Auto supply — ${autoPsuGroupLabel(board.autoSupply.groupId, libraries)} (${board.autoSupply.voltage}V)`}</option>}
           <optgroup label="Project supplies">{project.psus.map(p => <option key={p.id} value={`p:${p.id}`}>{p.label}</option>)}</optgroup>
           <optgroup label="Dedicated supply">{libraries.powerSupplies.map(p => <option key={p.id} value={`m:${p.id}`}>{p.modelNumber} · {p.voltage} V</option>)}</optgroup>
         </select></Field>

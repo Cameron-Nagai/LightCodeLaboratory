@@ -33,6 +33,7 @@ export const calculationAssumptionsSchema = z.object({
   customInjectionIntervalMeters: z.number().positive().optional(),
   autoPsuScope: z.enum(['global', 'perRun', 'series']).optional(),
   autoPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
+  autoPsuEnabled: z.boolean().optional(),
   preferredPsuId: z.string().optional(),
   preferredPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
   preferredPsuIpRating: z.union([ipRatingSchema, z.literal('any')]).optional(),

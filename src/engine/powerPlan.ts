@@ -598,6 +598,9 @@ export function sizePowerSupplies(
   excludedRunIds: ReadonlySet<string> = new Set(),
   context?: { project: Project; distroPlans: DistroPlan[]; dataPlan: DataPlan },
 ): PsuGroupPlan[] {
+  // Automatic sizing fully off: no groups, no automatic BOM/mains/diagram supply nodes.
+  // Manual instances, distro feeds, and all stored preferences are untouched.
+  if (assumptions.autoPsuEnabled === false) return [];
   const runById = new Map(runs.map((run) => [run.id, run]));
   const scope = assumptions.autoPsuScope ?? (context ? autoPsuScope(context.project) : 'perRun');
   interface GroupBucket {

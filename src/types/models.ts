@@ -71,6 +71,7 @@ export interface CalculationAssumptions {
   /** Automatic PSU grouping scope: one preferred model project-wide vs per-run preferences. Undefined infers per-run when legacy preferences exist. */
   autoPsuScope?: 'global' | 'perRun' | 'series';
   autoPsuSeries?: MeanWellSeries | 'any';
+  autoPsuEnabled?: boolean;
   /** Project-wide preferred PSU product id used in global scope. */
   preferredPsuId?: string;
   preferredPsuSeries?: MeanWellSeries | 'any';

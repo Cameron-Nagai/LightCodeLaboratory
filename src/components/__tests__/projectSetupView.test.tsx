@@ -372,4 +372,38 @@ describe('ProjectPowerSupplies section', () => {
     // Legacy series filter remains independent so leaving series mode is unconstrained.
     expect(roundTripped.assumptions.preferredPsuSeries).toBe(project.assumptions.preferredPsuSeries);
   });
+
+  it('automatic PSUs off state: persisted, manual controls remain, model preferences hidden', async () => {
+    const { projectSchema } = await import('../../types/schemas');
+    const { project, libraries } = fixture();
+    const off = {
+      ...project,
+      assumptions: { ...project.assumptions, autoPsuEnabled: false },
+      runs: project.runs.map((run) => ({ ...run, distroInstanceId: undefined, controllerInstanceId: undefined, controllerPort: undefined })),
+    };
+    const plan = calculateProjectPlan(off, libraries);
+    expect(plan.powerPlan.psuGroups).toEqual([]);
+    const markup = renderToStaticMarkup(<ProjectSetupView project={off} plan={plan} libraries={libraries} unitSystem="imperial" />);
+    expect(markup).toContain('Automatic PSUs are off. Assign a power supply or distribution board manually. Your automatic settings are saved.');
+    expect(markup).toContain('aria-pressed="true"');
+    // Manual controls remain available.
+    expect(markup).toContain('Add PSU');
+    expect(markup).toContain('Garage LRS-350-12');
+    // Scope/model preference controls are replaced while off.
+    expect(markup).not.toContain('Automatic PSU model');
+    expect(markup).not.toContain('Per-run preferred models');
+    // Schema persists the flag; legacy projects without it still parse and default to on.
+    const roundTripped = projectSchema.parse(JSON.parse(JSON.stringify(off)));
+    expect(roundTripped.assumptions.autoPsuEnabled).toBe(false);
+    const legacy = projectSchema.parse(JSON.parse(JSON.stringify(project)));
+    expect(legacy.assumptions.autoPsuEnabled).toBeUndefined();
+
+    // Run editor: manual guidance and manual-only dropdown labels.
+    const editor = renderToStaticMarkup(
+      <RunInlineEditor project={off} run={off.runs[0]} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
+    );
+    expect(editor).toContain('Automatic PSUs are off — assign a power supply or distribution board manually');
+    expect(editor).toContain('None — manual only');
+    expect(editor).not.toContain('None — automatic grouping');
+  });
 });

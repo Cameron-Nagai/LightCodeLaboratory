@@ -98,6 +98,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (run.psuInstanceId && projectPsuIds.has(run.psuInstanceId) && run.distroInstanceId && projectDistroIds.has(run.distroInstanceId)) {
       issues.push(issue('error', 'conflicting-power-assignment', `Run "${run.name}" is assigned to both a power supply and a power distro.`, 'Power the run either directly from the supply or through the distro, not both.', { runId: run.id, psuId: run.psuInstanceId, distroId: run.distroInstanceId }));
     }
+    if (!run.powerDisconnected && !run.powerFromRunId && !run.psuInstanceId && !run.distroInstanceId && project.assumptions.autoPsuEnabled === false) {
+      issues.push(issue('error', 'unassigned-run-power', `Run "${run.name}" has no power source and automatic PSU sizing is off.`, 'Assign a power supply or distribution board manually, or enable automatic PSUs in Project Setup.', { runId: run.id }));
+    }
 
     const power = powerByRun.get(run.id);
     if (power) {
@@ -172,7 +175,11 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         issues.push(issue('error', 'controller-auto-supply-voltage-mismatch', `Controller "${instance.label}" is bound to a ${instance.autoSupply.voltage}V automatic supply group that is now ${group.voltage === undefined ? 'mixed or unresolved' : `${group.voltage}V`}.`, 'Reconnect the controller to a compatible automatic supply group.', { controllerId: instance.id }));
       }
     }
-    if (!instance.powerPsuInstanceId && !instance.powerDistroInstanceId && !instance.powerDisconnected && product.outputVoltages.length === 0) {
+    const autoPsuOff = project.assumptions.autoPsuEnabled === false;
+    if (!instance.powerPsuInstanceId && !instance.powerDistroInstanceId && !instance.powerDisconnected && autoPsuOff) {
+      issues.push(issue('warning', 'controller-power-unassigned', `Controller "${instance.label}" has no explicit power feed and automatic PSUs are off.`, 'Assign a power supply or distribution board manually, or enable automatic PSUs.', { controllerId: instance.id }));
+    }
+    if (!instance.powerPsuInstanceId && !instance.powerDistroInstanceId && !instance.powerDisconnected && !autoPsuOff && product.outputVoltages.length === 0) {
       issues.push(issue('warning', 'controller-power-voltages-unknown', `Controller "${instance.label}" does not specify supported input voltages, so it cannot be automatically assigned to a supply group.`, 'Update the controller product with supported input voltages or assign its power source manually.', { controllerId: instance.id }));
     }
     if (supplyVoltage !== undefined && product.outputVoltages.length > 0 && !product.outputVoltages.includes(supplyVoltage)) {

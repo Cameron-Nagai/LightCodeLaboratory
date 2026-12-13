@@ -24,6 +24,7 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
   const [quickPsuId, setQuickPsuId] = useState(libraries.powerSupplies[0]?.id ?? '');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const scope = autoPsuScope(project);
+  const autoOn = project.assumptions.autoPsuEnabled !== false;
 
   const voltages = [...new Set(libraries.powerSupplies.map((psu) => psu.voltage))].sort((a, b) => a - b);
   // Validate against the live library so a refresh never adds a supply with a missing product.
@@ -102,7 +103,9 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
                   )}
                   <div>
                     <button type="button" className="inline-flex items-center gap-1 rounded border border-red-300 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950" onClick={() => {
-                      if (window.confirm(`Delete power supply "${psu.label}"? Assigned runs, boards, and controllers fall back to automatic grouping.`)) deleteProjectPsu(project.id, psu.id);
+                      if (window.confirm(autoOn
+                        ? `Delete power supply "${psu.label}"? Assigned runs, boards, and controllers fall back to automatic grouping.`
+                        : `Delete power supply "${psu.label}"? Automatic PSUs are off — assigned runs, boards, and controllers will need manual reassignment.`)) deleteProjectPsu(project.id, psu.id);
                     }}><Trash2 size={12} />Delete PSU</button>
                   </div>
                 </div>
@@ -113,10 +116,10 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
 
         <section className="rounded-lg border border-dashed border-slate-300 p-3 dark:border-slate-600" aria-label="Automatic PSU sizing">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Automatic sizing</h3>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Runs without an explicit supply are grouped by voltage and sized automatically. Quantities below are computed purchase counts for the BOM — no supply instances are added to your project for these groups.</p>
           <div className="mt-2"><AutoPsuPreferences project={project} libraries={libraries} /></div>
+          {autoOn && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Automatic groups contribute to the BOM without adding manual PSU cards.</p>}
 
-          {scope === 'perRun' && (
+          {autoOn && scope === 'perRun' && (
             <div className="mt-3">
               <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Per-run preferred models</h4>
               {autoRoots.length === 0 && <p className="mt-1 text-[11px] text-slate-500">No automatically powered runs.</p>}
@@ -135,7 +138,7 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
             </div>
           )}
 
-          {plan.powerPlan.psuGroups.length > 0 && (
+          {autoOn && plan.powerPlan.psuGroups.length > 0 && (
             <div className="mt-3">
               <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Automatic groups (computed)</h4>
               <ul className="mt-1 grid gap-1">

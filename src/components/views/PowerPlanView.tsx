@@ -31,6 +31,7 @@ function pct(value: number): string {
 }
 
 export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPlanViewProps) {
+  const autoOff = project.assumptions.autoPsuEnabled === false;
   const store = useWorkspaceStore();
   const updateProject = useAppStore((state) => state.updateProject);
   const selectedRunId = useAppStore((state) => state.selectedRunId);
@@ -180,13 +181,14 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-end gap-3">
           <h2 className="mr-auto font-semibold">Automatic PSU Grouping — Unassigned Strips</h2>
+          {autoOff && <span className="rounded bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Automatic PSUs off</span>}
           <label className="text-xs font-medium text-slate-500">Preferred series
-            <select className={`${inputClass} mt-1 block w-36`} value={autoPsuScope(project) === 'series' ? selectedPsuSeries(project.assumptions) : (project.assumptions.preferredPsuSeries ?? 'any')} onChange={(event) => updateAssumptions(autoPsuScope(project) === 'series' ? { autoPsuSeries: event.target.value as MeanWellSeries | 'any' } : { preferredPsuSeries: event.target.value as MeanWellSeries | 'any' })}>
+            <select disabled={autoOff} className={`${inputClass} mt-1 block w-36`} value={autoPsuScope(project) === 'series' ? selectedPsuSeries(project.assumptions) : (project.assumptions.preferredPsuSeries ?? 'any')} onChange={(event) => updateAssumptions(autoPsuScope(project) === 'series' ? { autoPsuSeries: event.target.value as MeanWellSeries | 'any' } : { preferredPsuSeries: event.target.value as MeanWellSeries | 'any' })}>
               {['any', 'LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom'].map((series) => <option key={series} value={series}>{series === 'any' ? 'Any' : series}</option>)}
             </select>
           </label>
           <label className="text-xs font-medium text-slate-500">Preferred IP rating
-            <select className={`${inputClass} mt-1 block w-32`} value={project.assumptions.preferredPsuIpRating ?? 'any'} onChange={(event) => updateAssumptions({ preferredPsuIpRating: event.target.value as 'IP20' | 'IP65' | 'IP66' | 'IP67' | 'any' })}>
+            <select disabled={autoOff} className={`${inputClass} mt-1 block w-32`} value={project.assumptions.preferredPsuIpRating ?? 'any'} onChange={(event) => updateAssumptions({ preferredPsuIpRating: event.target.value as 'IP20' | 'IP65' | 'IP66' | 'IP67' | 'any' })}>
               {['any', 'IP20', 'IP65', 'IP66', 'IP67'].map((rating) => <option key={rating} value={rating}>{rating === 'any' ? 'Any' : rating}</option>)}
             </select>
           </label>
@@ -223,7 +225,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         {project.runs.filter(run => run.powerDisconnected).map(run => (
           <p key={run.id} className="mt-2 text-sm text-amber-600">
             {run.name}: power disconnected.{' '}
-            <button className="underline" onClick={() => store.getState().updateRun(project.id, run.id, { powerDisconnected: undefined })}>Restore automatic grouping</button>
+            {!autoOff && <button className="underline" onClick={() => store.getState().updateRun(project.id, run.id, { powerDisconnected: undefined })}>Restore automatic grouping</button>}
           </p>
         ))}
         {plan.powerPlan.psuGroups.length > 0 && project.runs.some((run) => run.distroInstanceId || run.psuInstanceId) && <p className="mt-3 text-xs text-slate-500">Runs assigned to a power supply or distribution board are excluded from these automatic groups.</p>}
@@ -277,6 +279,7 @@ function LoadBar({ percent, limitPercent, label }: { percent: number; limitPerce
 }
 
 function DistroCard({ project, distroPlan, libraries }: { project: Project; distroPlan: DistroPlan; libraries: Libraries }) {
+  const autoOff = project.assumptions.autoPsuEnabled === false;
   const updateProjectDistro = useAppStore((state) => state.updateProjectDistro);
   const deleteProjectDistro = useAppStore((state) => state.deleteProjectDistro);
   const updateRun = useAppStore((state) => state.updateRun);
@@ -306,7 +309,7 @@ function DistroCard({ project, distroPlan, libraries }: { project: Project; dist
             else if (!value) updateProjectDistro(project.id, distro.id, { psuInstanceId: undefined, psuProductId: undefined, autoSupply: undefined });
           }}>
             <option value="">No PSU assigned</option>
-            {distro.autoSupply && <option value={`auto:${distro.autoSupply.groupId}`}>Auto supply — {autoPsuGroupLabel(distro.autoSupply.groupId, libraries)} ({distro.autoSupply.voltage}V)</option>}
+            {distro.autoSupply && <option value={`auto:${distro.autoSupply.groupId}`} disabled={autoOff}>{autoOff ? 'Unassigned (automatic PSUs off)' : `Auto supply — ${autoPsuGroupLabel(distro.autoSupply.groupId, libraries)} (${distro.autoSupply.voltage}V)`}</option>}
             {distro.psuInstanceId && !project.psus.some((instance) => instance.id === distro.psuInstanceId) && <option value={`inst:${distro.psuInstanceId}`}>Missing supply instance</option>}
             {!distro.psuInstanceId && distro.psuProductId && !libraries.powerSupplies.some((candidate) => candidate.id === distro.psuProductId) && <option value={`prod:${distro.psuProductId}`}>Missing product</option>}
             {project.psus.length > 0 && (

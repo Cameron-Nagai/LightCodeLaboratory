@@ -8,6 +8,7 @@ export function ControllerPowerSourceSelect({ project, controller, libraries, cl
   className?: string;
 }) {
   const store = useWorkspaceStore();
+  const autoOff = project.assumptions.autoPsuEnabled === false;
   const value = controller.powerPsuInstanceId
     ? `psu:${controller.powerPsuInstanceId}`
     : controller.powerDistroInstanceId
@@ -30,8 +31,8 @@ export function ControllerPowerSourceSelect({ project, controller, libraries, cl
       update(project.id, controller.id, { powerPsuInstanceId: undefined, powerDistroInstanceId: undefined, autoSupply: undefined, powerDisconnected: undefined });
     }
   }}>
-    <option value="auto">Auto supply</option>
-    {controller.autoSupply && <option value={`bound:${controller.autoSupply.groupId}`}>Auto supply — {controller.autoSupply.groupId} ({controller.autoSupply.voltage}V)</option>}
+    <option value="auto" disabled={autoOff}>{autoOff ? 'Unassigned (automatic PSUs off)' : 'Auto supply'}</option>
+    {controller.autoSupply && <option value={`bound:${controller.autoSupply.groupId}`} disabled={autoOff}>{autoOff ? 'Unassigned (automatic PSUs off)' : `Auto supply — ${controller.autoSupply.groupId} (${controller.autoSupply.voltage}V)`}</option>}
     <option value="off">Separate / disconnected</option>
     <optgroup label="Power supplies in this project">
       {project.psus.map((psu) => {
