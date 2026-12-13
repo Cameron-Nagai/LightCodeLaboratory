@@ -5,7 +5,7 @@ import { calculateProjectPlan } from '../../engine';
 import { createAppStore } from '../../store/useAppStore';
 import type { Project } from '../../types/models';
 import { projectSchema } from '../../types/schemas';
-import { connectionAction, disconnectCable, editorGraph, nodeId } from '../diagram/editorGraph';
+import { connectionAction, disconnectCable, droppedRunSettings, editorGraph, nodeId, recordDrop } from '../diagram/editorGraph';
 import { distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from '../../engine/__tests__/helpers';
 
 const libraries = createSeedLibraries();
@@ -330,6 +330,123 @@ describe('Wiring editor', () => {
     expect(wired.edges.find((edge) => edge.target === nodeId('controller', 'controller-instance-1'))?.sourceHandle).toBe('power:2');
     connect(nodeId('run', 'run-b'), 5);
     expect(current().runs.find((run) => run.id === 'run-b')?.psuOutput).toBe(5);
+  });
+
+  describe('dropped run automatic chaining', () => {
+    it('treats undefined or false as opt-out and leaves the first enabled run normally assigned', () => {
+      const libraries = testLibraries();
+      const base = testProject({ runs: [] });
+      expect(droppedRunSettings({ ...base, autoConnectDroppedRuns: undefined }, libraries)).toEqual({ powerDisconnected: true, dataDisconnected: true });
+      expect(droppedRunSettings({ ...base, autoConnectDroppedRuns: false }, libraries)).toEqual({ powerDisconnected: true, dataDisconnected: true });
+      expect(droppedRunSettings({ ...base, autoConnectDroppedRuns: true }, libraries)).toEqual({});
+    });
+
+    it('chains A to B to C in the graph even when A is disconnected', () => {
+      const libraries = testLibraries();
+      const runA = testRun({ id: 'run-a', name: 'A', powerDisconnected: true, dataDisconnected: true });
+      const projectA = testProject({ autoConnectDroppedRuns: true, runs: [runA] });
+      let sources = recordDrop({}, 'run', 'run-a');
+      const settingsB = droppedRunSettings(projectA, libraries, sources);
+      expect(settingsB).toEqual({ powerFromRunId: 'run-a', dataFromRunId: 'run-a' });
+      const runB = testRun({ id: 'run-b', name: 'B', ...settingsB });
+      const projectB = { ...projectA, runs: [runA, runB] };
+
+      sources = recordDrop(sources, 'run', 'run-b');
+      const settingsC = droppedRunSettings(projectB, libraries, sources);
+      expect(settingsC).toEqual({ powerFromRunId: 'run-b', dataFromRunId: 'run-b' });
+      const runC = testRun({ id: 'run-c', name: 'C', ...settingsC });
+      const projectC = { ...projectB, runs: [runA, runB, runC] };
+      const { edges } = editorGraph({ project: projectC, plan: calculateProjectPlan(projectC, libraries), libraries, unitSystem: 'metric' });
+
+      for (const [source, target] of [['run-a', 'run-b'], ['run-b', 'run-c']] as const) {
+        expect(edges.some((edge) => edge.source === nodeId('run', source) && edge.target === nodeId('run', target) && edge.data.kind === 'power')).toBe(true);
+        expect(edges.some((edge) => edge.source === nodeId('run', source) && edge.target === nodeId('run', target) && edge.data.kind === 'data')).toBe(true);
+      }
+    });
+
+    it('keeps an occupied power output intact while still chaining data', () => {
+      const libraries = testLibraries();
+      const runA = testRun({ id: 'run-a', name: 'A' });
+      const runX = testRun({ id: 'run-x', name: 'X', powerFromRunId: 'run-a' });
+      const project = testProject({ autoConnectDroppedRuns: true, runs: [runA, runX] });
+      const settings = droppedRunSettings(project, libraries, recordDrop({}, 'run', 'run-a'));
+      expect(settings).toEqual({ powerDisconnected: true, dataFromRunId: 'run-a' });
+      const runB = testRun({ id: 'run-b', name: 'B', ...settings });
+      const withB = { ...project, runs: [runA, runX, runB] };
+      const { edges } = editorGraph({ project: withB, plan: calculateProjectPlan(withB, libraries), libraries, unitSystem: 'metric' });
+
+      expect(edges.some((edge) => edge.source === nodeId('run', 'run-a') && edge.target === nodeId('run', 'run-x') && edge.data.kind === 'power')).toBe(true);
+      expect(edges.some((edge) => edge.source === nodeId('run', 'run-a') && edge.target === nodeId('run', 'run-b') && edge.data.kind === 'data')).toBe(true);
+      expect(edges.some((edge) => edge.target === nodeId('run', 'run-b') && edge.data.kind === 'power')).toBe(false);
+    });
+
+    it('chains only data when the previous run voltage does not match the default LED', () => {
+      const five = ledProduct({ id: 'led-5', voltage: 5 });
+      const twelve = ledProduct({ id: 'led-12', voltage: 12 });
+      const libraries = testLibraries({ leds: [five, twelve] });
+      const runA = testRun({ id: 'run-a', ledProductId: twelve.id });
+      const project = testProject({ autoConnectDroppedRuns: true, runs: [runA] });
+      expect(droppedRunSettings(project, libraries, recordDrop({}, 'run', 'run-a'))).toEqual({ powerDisconnected: true, dataFromRunId: 'run-a' });
+    });
+
+    it('uses a dropped PSU and controller for the first run, then chains the next run from it', () => {
+      const libraries = testLibraries();
+      const project = testProject({
+        autoConnectDroppedRuns: true,
+        runs: [],
+        psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Dropped PSU' }],
+      });
+      let sources = recordDrop({}, 'psu', 'psu-instance-1');
+      sources = recordDrop(sources, 'controller', 'controller-instance-1');
+      const settingsA = droppedRunSettings(project, libraries, sources);
+      expect(settingsA).toEqual({ psuInstanceId: 'psu-instance-1', controllerInstanceId: 'controller-instance-1' });
+
+      const runA = testRun({ id: 'run-a', ...settingsA });
+      const withA = { ...project, runs: [runA] };
+      sources = recordDrop(sources, 'run', 'run-a');
+      expect(droppedRunSettings(withA, libraries, sources)).toEqual({ powerFromRunId: 'run-a', dataFromRunId: 'run-a' });
+    });
+
+    it('lets dropped PSUs and controllers supersede only their own signal after a dropped run', () => {
+      const libraries = testLibraries();
+      const runA = testRun({ id: 'run-a' });
+      const project = testProject({
+        autoConnectDroppedRuns: true,
+        runs: [runA],
+        psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Dropped PSU' }],
+      });
+      const runSources = recordDrop({}, 'run', 'run-a');
+      expect(droppedRunSettings(project, libraries, recordDrop(runSources, 'psu', 'psu-instance-1'))).toEqual({
+        psuInstanceId: 'psu-instance-1', dataFromRunId: 'run-a',
+      });
+      expect(droppedRunSettings(project, libraries, recordDrop(runSources, 'controller', 'controller-instance-1'))).toEqual({
+        powerFromRunId: 'run-a', controllerInstanceId: 'controller-instance-1',
+      });
+    });
+
+    it('lets the switch override otherwise valid dropped sources', () => {
+      const libraries = testLibraries();
+      const project = testProject({
+        autoConnectDroppedRuns: false,
+        runs: [],
+        psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Dropped PSU' }],
+      });
+      let sources = recordDrop({}, 'psu', 'psu-instance-1');
+      sources = recordDrop(sources, 'controller', 'controller-instance-1');
+      expect(droppedRunSettings(project, libraries, sources)).toEqual({ powerDisconnected: true, dataDisconnected: true });
+    });
+
+    it('does not reuse deleted sources and falls back to the last project run when present', () => {
+      const libraries = testLibraries();
+      const runA = testRun({ id: 'run-a' });
+      const project = testProject({ autoConnectDroppedRuns: true, runs: [runA] });
+      const sources = {
+        power: { kind: 'psu' as const, id: 'deleted-psu' },
+        data: { kind: 'controller' as const, id: 'deleted-controller' },
+      };
+      expect(droppedRunSettings(project, libraries, sources)).toEqual({ powerFromRunId: 'run-a', dataFromRunId: 'run-a' });
+      expect(droppedRunSettings({ ...project, runs: [] }, libraries, sources)).toEqual({});
+    });
   });
 
 });

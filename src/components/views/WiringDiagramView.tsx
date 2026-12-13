@@ -15,8 +15,8 @@ import { DiagramDownloads } from '../diagram/DiagramDownloads';
 import { DiagramDetails } from '../diagram/DiagramDetails';
 import { SchematicPreview } from '../diagram/SchematicPreview';
 import {
-  cardWidth, connectionAction, editorGraph, nodeId, titles, wireColors,
-  type CableEdge, type DiagramProps, type HardwareNode, type Kind, type WireKind,
+  cardWidth, connectionAction, droppedRunSettings, editorGraph, nodeId, recordDrop, titles, wireColors,
+  type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
 import '@xyflow/react/dist/style.css';
 import '../diagram/editor.css';
@@ -161,6 +161,7 @@ function Editor(props: DiagramProps) {
   const draggingNode = useRef(false);
   const [frontId, setFrontId] = useState<string>();
   const pendingDrop = useRef<string>();
+  const dropSources = useRef<DropSources>({});
   const graph = useMemo(() => editorGraph(props), [props]);
   const active = graph.nodes.find(n => n.id === selected);
   const cable = graph.edges.find(e => e.id === cableId);
@@ -230,7 +231,7 @@ function Editor(props: DiagramProps) {
     const id = project.id;
     const key = kind === 'run' ? store.addRun(id, {
       name: `Run ${project.runs.length + 1}`,
-      ...(point && project.autoConnectDroppedRuns === false ? { powerDisconnected: true, dataDisconnected: true } : {}),
+      ...(point ? droppedRunSettings(project, libraries, dropSources.current) : {}),
     })
       : kind === 'psu' ? store.addProjectPsu(id)
       : kind === 'distro' ? store.addProjectDistro(id)
@@ -239,6 +240,7 @@ function Editor(props: DiagramProps) {
         protocol: libraries.controllers[0]?.protocolsSupported[0] ?? 'Art-Net',
       });
     const addedId = nodeId(kind, key);
+    if (point) dropSources.current = recordDrop(dropSources.current, kind, key);
     if (!point) {
       select(addedId);
       return;
@@ -269,8 +271,8 @@ function Editor(props: DiagramProps) {
       {!preview && <>
         <span className="mx-1 hidden h-5 border-l border-slate-300 md:block dark:border-slate-700" />
         {addKinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
-        <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" title="Automatically assign power and data when dragging a new LED run onto the canvas">
-          <input type="checkbox" role="switch" className="peer sr-only" checked={project.autoConnectDroppedRuns !== false}
+        <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" title="When dragging a new LED run onto the canvas, use the most recently dropped PSU or controller, or chain power and data from the previous dropped run when possible; the first run uses automatic assignment">
+          <input type="checkbox" role="switch" className="peer sr-only" checked={project.autoConnectDroppedRuns === true}
             onChange={event => store.updateProject(project.id, { autoConnectDroppedRuns: event.target.checked })} />
           <span aria-hidden="true" className="relative h-4 w-7 rounded-full bg-slate-400 transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-3 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-sky-600 peer-checked:after:translate-x-3 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400" />
           Auto-connect on drop

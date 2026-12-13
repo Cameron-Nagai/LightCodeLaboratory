@@ -1,6 +1,7 @@
 import type { Connection, Edge, Node } from '@xyflow/react';
 import type { ProjectPlan } from '../../engine';
 import { controllerPortCount } from '../../engine/dataPlan';
+import { resolveEffectiveLedProduct } from '../../engine/load';
 import { metersToFeet } from '../../engine/units';
 import type { AppState } from '../../store/useAppStore';
 import type { DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
@@ -52,6 +53,49 @@ export type Cable = {
 };
 export type CableEdge = Edge<Cable> & { data: Cable };
 export const nodeId = (kind: Kind, key: string) => `${kind}:${key}`;
+
+export type DropSources = {
+  power?: { kind: 'run' | 'psu'; id: string };
+  data?: { kind: 'run' | 'controller'; id: string };
+};
+
+export function recordDrop(sources: DropSources, kind: Kind, id: string): DropSources {
+  if (kind === 'run') return { power: { kind, id }, data: { kind, id } };
+  if (kind === 'psu') return { ...sources, power: { kind, id } };
+  if (kind === 'controller') return { ...sources, data: { kind, id } };
+  return sources;
+}
+
+export function droppedRunSettings(project: Project, libraries: Libraries, sources: DropSources = {}): Partial<Run> {
+  if (!project.autoConnectDroppedRuns) return { powerDisconnected: true, dataDisconnected: true };
+  const lastRun = project.runs[project.runs.length - 1];
+  const fallback = lastRun ? { kind: 'run' as const, id: lastRun.id } : undefined;
+  const powerSource = sources.power?.kind === 'psu'
+    ? project.psus.some((psu) => psu.id === sources.power?.id) ? sources.power : fallback
+    : sources.power?.kind === 'run' && project.runs.some((run) => run.id === sources.power?.id) ? sources.power : fallback;
+  const dataSource = sources.data?.kind === 'controller'
+    ? project.controllers.some((controller) => controller.id === sources.data?.id) ? sources.data : fallback
+    : sources.data?.kind === 'run' && project.runs.some((run) => run.id === sources.data?.id) ? sources.data : fallback;
+
+  const powerSettings = (): Partial<Run> => {
+    if (!powerSource) return {};
+    if (powerSource.kind === 'psu') {
+      const psu = project.psus.find((candidate) => candidate.id === powerSource.id);
+      const product = libraries.powerSupplies.find((candidate) => candidate.id === psu?.psuProductId);
+      return product?.voltage === libraries.leds[0]?.voltage ? { psuInstanceId: powerSource.id } : { powerDisconnected: true };
+    }
+    const run = project.runs.find((candidate) => candidate.id === powerSource.id);
+    const led = libraries.leds.find((product) => product.id === run?.ledProductId);
+    const canChainPower = run && led && resolveEffectiveLedProduct(run, led).voltage === libraries.leds[0]?.voltage && canLink(project.runs, run.id, '', 'powerFromRunId');
+    return canChainPower ? { powerFromRunId: powerSource.id } : { powerDisconnected: true };
+  };
+  const dataSettings = (): Partial<Run> => {
+    if (!dataSource) return {};
+    if (dataSource.kind === 'controller') return { controllerInstanceId: dataSource.id };
+    return canLink(project.runs, dataSource.id, '', 'dataFromRunId') ? { dataFromRunId: dataSource.id } : { dataDisconnected: true };
+  };
+  return { ...powerSettings(), ...dataSettings() };
+}
 export const cardWidth = (data: HardwareNode['data']) => Math.max(244, 24 + (data.outputCount ?? 0) * 18, 56 * (1 + (data.inputCount ?? 0)));
 
 export function editorGraph({ project, plan, libraries, unitSystem }: DiagramProps) {
