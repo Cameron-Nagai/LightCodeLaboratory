@@ -1,8 +1,9 @@
-import type { CalculationAssumptions, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, Voltage } from '../types/models';
+import type { CalculationAssumptions, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, Voltage, AutoSupplyBinding } from '../types/models';
 import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
 import { structuralUpstreamId, validDownstreamRun, validUpstreamId } from './runChains';
+import { autoPsuScope, parsePreferredGroupKey, preferredGroupKey, selectedPsuSeries } from './autoPsu';
 
 export interface VoltageDropResult {
   feedDropVolts: number;
@@ -598,6 +599,7 @@ export function sizePowerSupplies(
   context?: { project: Project; distroPlans: DistroPlan[]; dataPlan: DataPlan },
 ): PsuGroupPlan[] {
   const runById = new Map(runs.map((run) => [run.id, run]));
+  const scope = assumptions.autoPsuScope ?? (context ? autoPsuScope(context.project) : 'perRun');
   interface GroupBucket {
     plans: RunPowerPlan[];
     controllers: ProjectController[];
@@ -635,8 +637,11 @@ export function sizePowerSupplies(
     if (preferredPsuId) {
       candidates = candidates.filter((psu) => psu.id === preferredPsuId);
     } else {
-      if (assumptions.preferredPsuSeries && assumptions.preferredPsuSeries !== 'any') {
-        candidates = candidates.filter((psu) => psu.series === assumptions.preferredPsuSeries);
+      // By-series scope filters to the selected series; other scopes use the legacy series
+      // preference so leaving series mode never stays constrained by it.
+      const series = scope === 'series' ? selectedPsuSeries(assumptions) : assumptions.preferredPsuSeries;
+      if (series && series !== 'any') {
+        candidates = candidates.filter((psu) => psu.series === series);
       }
       if (assumptions.preferredPsuIpRating && assumptions.preferredPsuIpRating !== 'any') {
         candidates = candidates.filter((psu) => psu.ipRating === assumptions.preferredPsuIpRating);
@@ -647,24 +652,49 @@ export function sizePowerSupplies(
 
   for (const plan of runPowerPlans) {
     if (excludedRunIds.has(plan.runId) || runById.get(plan.runId)?.powerDisconnected) continue;
-    const manualGroup = runById.get(plan.runId)?.psuGroupId;
-    const key = manualGroup ? `manual:${manualGroup}` : `voltage:${plan.voltage}`;
+    const run = runById.get(plan.runId);
+    const manualGroup = run?.psuGroupId;
+    let key = manualGroup ? `manual:${manualGroup}` : `voltage:${plan.voltage}`;
+    // Per-run scope: automatic runs sharing the same preferred model group together by
+    // voltage AND model, even when the model is missing or mismatched (surfaced as a
+    // group reason). Global scope intentionally ignores per-run preferences here.
+    if (!manualGroup && scope === 'perRun' && run?.preferredPsuId) {
+      key = preferredGroupKey(plan.voltage, run.preferredPsuId);
+    }
     bucketFor(key).plans.push(plan);
   }
 
   if (context) {
+    // Explicit controller/distro auto-supply bindings may reference groups that no longer
+    // exist after scope switches or model changes. Redirect unpinned stale bindings onto the
+    // single matching run group (or the plain voltage group in global scope) so they don't
+    // spawn phantom duplicate supply groups. Manual bindings, explicit per-group model
+    // overrides, and groups with saved mains wiring always keep their own identity.
+    const runGroupKeys = [...groups.keys()];
+    const bindingKey = ({ groupId, voltage }: AutoSupplyBinding): string => {
+      if (groupId.startsWith('manual:') || runGroupKeys.includes(groupId)) return groupId;
+      const pinned = Boolean(context.project.autoSupplyModels?.[groupId])
+        || Boolean(context.project.mainsAssignments?.[groupId])
+        || Boolean(context.project.disconnectedMains?.includes(groupId));
+      if (!pinned) {
+        const candidates = runGroupKeys.filter((key) => key === `voltage:${voltage}` || parsePreferredGroupKey(key)?.voltage === voltage);
+        if (candidates.length === 1) return candidates[0];
+        if ((scope === 'global' || scope === 'series') && parsePreferredGroupKey(groupId)) return `voltage:${voltage}`;
+      }
+      return groupId;
+    };
     const controllerProducts = new Map(libraries.controllers.map((product) => [product.id, product]));
     const controllerEligible = (controller: ProjectController) => !controller.powerPsuInstanceId && !controller.powerDistroInstanceId && !controller.powerDisconnected;
 
     for (const distro of context.project.distros) {
       if (!distro.autoSupply || distro.psuInstanceId || distro.psuProductId) continue;
       const plan = context.distroPlans.find((candidate) => candidate.distro.id === distro.id);
-      if (plan) bucketFor(distro.autoSupply.groupId, distro.autoSupply.voltage).distros.push(plan);
+      if (plan) bucketFor(bindingKey(distro.autoSupply), distro.autoSupply.voltage).distros.push(plan);
     }
 
     for (const controller of context.project.controllers) {
       if (!controller.autoSupply || !controllerEligible(controller)) continue;
-      bucketFor(controller.autoSupply.groupId, controller.autoSupply.voltage).controllers.push(controller);
+      bucketFor(bindingKey(controller.autoSupply), controller.autoSupply.voltage).controllers.push(controller);
     }
 
     for (const controller of context.project.controllers) {
@@ -699,9 +729,40 @@ export function sizePowerSupplies(
     const mixedVoltage = voltages.size > 1;
     const voltage = mixedVoltage ? undefined : [...voltages][0] ?? bucket.requestedVoltage ?? (key.startsWith('voltage:') ? Number(key.slice(8)) as Voltage : undefined);
     const groupWatts = plans.reduce((sum, plan) => sum + plan.watts, 0) + bucket.distros.reduce((sum, distro) => sum + distro.totalWatts, 0);
-    const runPreferredPsuId = plans.map((plan) => runById.get(plan.runId)?.preferredPsuId).find(Boolean);
-    const preferredPsuId = runPreferredPsuId ?? context?.project.autoSupplyModels?.[key];
-    const candidates = voltage !== undefined ? matchingSupplies(voltage, preferredPsuId) : [];
+
+    // Resolve the effective preferred model for this group by scope.
+    let preferredPsuId: string | undefined;
+    let conflictReason: string | undefined;
+    let preferredProblem: string | undefined;
+    if (scope === 'series') {
+      // By-series scope: exact model choices (per-run, project-wide, legacy per-group) are
+      // inactive everywhere but never erased — sizing picks within the series automatically.
+      preferredPsuId = undefined;
+    } else if (scope === 'global') {
+      // Global scope: the project-wide model applies to groups matching its voltage;
+      // per-run and legacy per-group choices are retained but ignored.
+      const globalProduct = assumptions.preferredPsuId ? libraries.powerSupplies.find((psu) => psu.id === assumptions.preferredPsuId) : undefined;
+      if (globalProduct && voltage !== undefined && globalProduct.voltage === voltage) preferredPsuId = globalProduct.id;
+    } else if (key.startsWith('manual:')) {
+      const prefs = new Set(plans.map((plan) => runById.get(plan.runId)?.preferredPsuId).filter((id): id is string => Boolean(id)));
+      if (prefs.size > 1) conflictReason = 'Conflicting preferred PSUs in manual group';
+      else preferredPsuId = [...prefs][0] ?? context?.project.autoSupplyModels?.[key];
+    } else {
+      const preferredKey = parsePreferredGroupKey(key);
+      if (preferredKey) {
+        // Run-free preferred groups (controller/distro-only bindings) take the explicit
+        // group-only override when present — the parsed key alone may be a stale phantom.
+        preferredPsuId = (plans.length === 0 ? context?.project.autoSupplyModels?.[key] : undefined) ?? preferredKey.modelId;
+        const product = libraries.powerSupplies.find((psu) => psu.id === preferredPsuId);
+        if (!product) preferredProblem = 'Preferred power supply is missing from the library — pick another model or clear the run preference';
+        else if (voltage !== undefined && product.voltage !== voltage) preferredProblem = `Preferred PSU ${product.modelNumber} is ${product.voltage}V and cannot supply this ${voltage}V group — choose a ${voltage}V model`;
+      } else {
+        // Legacy per-group overrides keep applying to voltage/manual groups; they never
+        // resurrect cleared run preferences because preferred runs group by their own key.
+        preferredPsuId = context?.project.autoSupplyModels?.[key];
+      }
+    }
+    const candidates = voltage !== undefined && !conflictReason ? matchingSupplies(voltage, preferredPsuId) : [];
 
     let best: { psu: PowerSupplyProduct; count: number; cost: number } | undefined;
     for (const psu of candidates) {
@@ -728,7 +789,16 @@ export function sizePowerSupplies(
       count: best?.count ?? 0,
       loadPercent,
       overloaded: best ? loadPercent > assumptions.psuMaxLoadFactor * 100 : true,
-      reason: mixedVoltage ? 'Manual PSU group contains mixed voltages' : best ? undefined : 'No matching power supply in library',
+      reason: conflictReason ?? (mixedVoltage ? 'Manual PSU group contains mixed voltages' : preferredProblem ?? (best ? undefined : (() => {
+        if (scope === 'series' && voltage !== undefined) {
+          const series = selectedPsuSeries(assumptions);
+          if (series !== 'any') {
+            const ipSet = Boolean(assumptions.preferredPsuIpRating && assumptions.preferredPsuIpRating !== 'any');
+            return `No ${series} power supply matches ${voltage} V${ipSet ? ' and the selected IP rating' : ''}`;
+          }
+        }
+        return 'No matching power supply in library';
+      })())),
     };
   });
 }

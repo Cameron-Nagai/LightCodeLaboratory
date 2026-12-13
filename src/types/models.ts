@@ -68,6 +68,11 @@ export interface CalculationAssumptions {
   commonInjectionPixels24V: number;
   customInjectionIntervalPixels?: number;
   customInjectionIntervalMeters?: number;
+  /** Automatic PSU grouping scope: one preferred model project-wide vs per-run preferences. Undefined infers per-run when legacy preferences exist. */
+  autoPsuScope?: 'global' | 'perRun' | 'series';
+  autoPsuSeries?: MeanWellSeries | 'any';
+  /** Project-wide preferred PSU product id used in global scope. */
+  preferredPsuId?: string;
   preferredPsuSeries?: MeanWellSeries | 'any';
   preferredPsuIpRating?: 'IP20' | 'IP65' | 'IP66' | 'IP67' | 'any';
 }

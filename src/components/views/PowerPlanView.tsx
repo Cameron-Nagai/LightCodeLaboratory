@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { autoPsuGroupLabel, autoPsuScope, selectedPsuSeries } from '../../engine/autoPsu';
 import { AlertTriangle, ChevronDown, ChevronRight, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import type { DistroPlan, ProjectPlan, PsuInstancePlan } from '../../engine';
@@ -30,8 +31,8 @@ function pct(value: number): string {
 }
 
 export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPlanViewProps) {
-  const updateProject = useAppStore((state) => state.updateProject);
   const store = useWorkspaceStore();
+  const updateProject = useAppStore((state) => state.updateProject);
   const selectedRunId = useAppStore((state) => state.selectedRunId);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
   const [assumptionsOpen, setAssumptionsOpen] = useState(false);
@@ -180,7 +181,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         <div className="flex flex-wrap items-end gap-3">
           <h2 className="mr-auto font-semibold">Automatic PSU Grouping — Unassigned Strips</h2>
           <label className="text-xs font-medium text-slate-500">Preferred series
-            <select className={`${inputClass} mt-1 block w-36`} value={project.assumptions.preferredPsuSeries ?? 'any'} onChange={(event) => updateAssumptions({ preferredPsuSeries: event.target.value as MeanWellSeries | 'any' })}>
+            <select className={`${inputClass} mt-1 block w-36`} value={autoPsuScope(project) === 'series' ? selectedPsuSeries(project.assumptions) : (project.assumptions.preferredPsuSeries ?? 'any')} onChange={(event) => updateAssumptions(autoPsuScope(project) === 'series' ? { autoPsuSeries: event.target.value as MeanWellSeries | 'any' } : { preferredPsuSeries: event.target.value as MeanWellSeries | 'any' })}>
               {['any', 'LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom'].map((series) => <option key={series} value={series}>{series === 'any' ? 'Any' : series}</option>)}
             </select>
           </label>
@@ -197,7 +198,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
             return (
               <article key={group.groupId} className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
                 <div className="flex flex-wrap justify-between gap-2">
-                  <div><h3 className="font-semibold">{group.groupId}</h3><p className={`text-xs ${group.mixedVoltage ? 'font-semibold text-red-500' : 'text-slate-500'}`}>{group.mixedVoltage ? 'Mixed voltages' : `${group.voltage}V DC`}</p></div>
+                  <div><h3 className="font-semibold">{autoPsuGroupLabel(group.groupId, libraries)}</h3><p className={`text-xs ${group.mixedVoltage ? 'font-semibold text-red-500' : 'text-slate-500'}`}>{group.mixedVoltage ? 'Mixed voltages' : `${group.voltage}V DC`}</p></div>
                   {group.powerSupply && <div className="text-right text-sm"><strong>{group.powerSupply.modelNumber}</strong><div className="text-xs text-slate-500">{group.powerSupply.wattage}W · {group.powerSupply.ipRating} · eff {pct(group.powerSupply.efficiency)} · ${group.powerSupply.price}</div></div>}
                 </div>
                 <div className="mt-3 grid grid-cols-3 gap-2 text-sm tabular-nums">
@@ -305,7 +306,7 @@ function DistroCard({ project, distroPlan, libraries }: { project: Project; dist
             else if (!value) updateProjectDistro(project.id, distro.id, { psuInstanceId: undefined, psuProductId: undefined, autoSupply: undefined });
           }}>
             <option value="">No PSU assigned</option>
-            {distro.autoSupply && <option value={`auto:${distro.autoSupply.groupId}`}>Auto supply — {distro.autoSupply.groupId} ({distro.autoSupply.voltage}V)</option>}
+            {distro.autoSupply && <option value={`auto:${distro.autoSupply.groupId}`}>Auto supply — {autoPsuGroupLabel(distro.autoSupply.groupId, libraries)} ({distro.autoSupply.voltage}V)</option>}
             {distro.psuInstanceId && !project.psus.some((instance) => instance.id === distro.psuInstanceId) && <option value={`inst:${distro.psuInstanceId}`}>Missing supply instance</option>}
             {!distro.psuInstanceId && distro.psuProductId && !libraries.powerSupplies.some((candidate) => candidate.id === distro.psuProductId) && <option value={`prod:${distro.psuProductId}`}>Missing product</option>}
             {project.psus.length > 0 && (

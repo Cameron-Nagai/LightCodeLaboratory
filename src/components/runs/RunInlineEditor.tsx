@@ -8,6 +8,7 @@ import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
 import { RunChainFields } from './RunChainFields';
+import { RunPreferredPsuControl } from '../power/AutoPsuPreferences';
 import type { FeedPosition, InjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
 
 export type SectionId = 'general' | 'spec' | 'power' | 'wiring' | 'assignment';
@@ -325,10 +326,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
             </select>
           </Field>
           <Field label="Preferred PSU override" htmlFor={`preferred-psu-${run.id}`}>
-            <select id={`preferred-psu-${run.id}`} className={inputClass} value={run.preferredPsuId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ preferredPsuId: event.target.value || undefined })}>
-              <option value="">No override</option>
-              {libraries.powerSupplies.filter((psu) => !led || psu.voltage === led.voltage).map((psu) => <option key={psu.id} value={psu.id}>{psu.name} — {psu.wattage}W</option>)}
-            </select>
+            <RunPreferredPsuControl id={`preferred-psu-${run.id}`} project={project} libraries={libraries} voltage={led?.voltage} value={run.preferredPsuId} chained={Boolean(run.powerFromRunId)} direct={Boolean(run.psuInstanceId)} distroFed={Boolean(run.distroInstanceId)} disconnected={Boolean(run.powerDisconnected)} onChange={(preferredPsuId) => update({ preferredPsuId })} />
           </Field>
           <Field label="Manual PSU group ID" htmlFor={`psu-group-${run.id}`}>
             <input id={`psu-group-${run.id}`} className={inputClass} value={run.psuGroupId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ psuGroupId: event.target.value || undefined })} />

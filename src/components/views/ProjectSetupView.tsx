@@ -12,6 +12,7 @@ import { buildNewRunInput } from '../runs/runDefaults';
 import { RunCard } from '../runs/RunCard';
 import { ControllerOptions } from '../controllers/ControllerOptions';
 import { MainsSettings } from '../MainsSettings';
+import { ProjectPowerSupplies } from '../ProjectPowerSupplies';
 import { MODIFIED_EPSILON, THRESHOLD_FIELDS, thresholdDisplayValue, warningThresholdDefaults, type WarningThresholdKey } from '../layout/thresholdFields';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
@@ -271,6 +272,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
               )}
             </div>
           </section>
+          <ProjectPowerSupplies project={project} plan={plan} libraries={libraries} />
         </div>
 
         <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 xl:col-span-7">

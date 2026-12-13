@@ -8,6 +8,7 @@ import type { FeedPosition, InjectionMode, LedType, Libraries, Project, Run, Uni
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
 import { RunChainFields } from './RunChainFields';
+import { RunPreferredPsuControl } from '../power/AutoPsuPreferences';
 
 interface RunFormModalProps {
   open: boolean;
@@ -259,11 +260,8 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
               </select>
             </Field>
             <Field label="Manual PSU group ID (optional)" htmlFor="psu-group"><input id="psu-group" className={inputClass} value={draft.psuGroupId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => set('psuGroupId', event.target.value || undefined)} /></Field>
-            <Field label="Preferred Mean Well PSU override" htmlFor="preferred-psu">
-              <select id="preferred-psu" className={inputClass} value={draft.preferredPsuId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => set('preferredPsuId', event.target.value || undefined)}>
-                <option value="">No override</option>
-                {libraries.powerSupplies.filter((psu) => !effectiveLed || psu.voltage === effectiveLed.voltage).map((psu) => <option key={psu.id} value={psu.id}>{psu.name} — {psu.wattage}W</option>)}
-              </select>
+            <Field label="Preferred PSU override" htmlFor="preferred-psu">
+              <RunPreferredPsuControl id="preferred-psu" project={project} libraries={libraries} voltage={effectiveLed?.voltage} value={draft.preferredPsuId} chained={Boolean(draft.powerFromRunId)} direct={Boolean(draft.psuInstanceId)} distroFed={Boolean(draft.distroInstanceId)} disconnected={Boolean(draft.powerDisconnected)} onChange={(preferredPsuId) => set('preferredPsuId', preferredPsuId)} />
             </Field>
             <Field label="Power supply (direct feed)" htmlFor="psu-instance-assignment">
               <select id="psu-instance-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.psuInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : current.distroInstanceId }))}>

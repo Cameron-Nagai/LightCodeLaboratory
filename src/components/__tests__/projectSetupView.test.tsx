@@ -207,3 +207,169 @@ describe('RunInlineEditor', () => {
     expect(markup.match(/aria-expanded="true"/g)).toHaveLength(5);
   });
 });
+
+describe('ProjectPowerSupplies section', () => {
+  function automaticFixture(scope: 'global' | 'perRun') {
+    const { project, libraries } = fixture();
+    const automatic = {
+      ...project,
+      assumptions: { ...project.assumptions, autoPsuScope: scope },
+      runs: project.runs.map((run, index) => ({
+        ...run,
+        distroInstanceId: undefined,
+        controllerInstanceId: undefined,
+        controllerPort: undefined,
+        preferredPsuId: index === 0 && scope === 'perRun' ? 'psu-lrs-350-12' : undefined,
+      })),
+    };
+    return { project: automatic, libraries, plan: calculateProjectPlan(automatic, libraries) };
+  }
+
+  it('renders the Power Supplies section with manual cards, scope controls, and automatic groups in global scope', () => {
+    const { project, libraries, plan } = automaticFixture('global');
+    const markup = renderToStaticMarkup(<ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
+    expect(markup).toContain('Power Supplies');
+    expect(markup).toContain('Add PSU');
+    expect(markup).toContain('Project-wide');
+    expect(markup).toContain('Per LED run');
+    expect(markup).toContain('Automatic (best fit)');
+    expect(markup).toContain('Garage LRS-350-12');
+    expect(markup).toContain('Automatic sizing');
+    expect(markup).toContain('Automatic groups (computed)');
+    expect(markup).toContain('LRS-350-12');
+    // Per-run override list is hidden in global scope.
+    expect(markup).not.toContain('Per-run preferred models');
+    // Global fallback explanation present.
+    expect(markup).toContain('use automatic best-fit sizing');
+  });
+
+  it('renders per-run preferred dropdowns for automatic runs and exclusions note in per-run scope', () => {
+    const { project, libraries, plan } = automaticFixture('perRun');
+    const markup = renderToStaticMarkup(<ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
+    expect(markup).toContain('Per-run preferred models');
+    expect(markup).toContain(`aria-label="Preferred PSU for ${project.runs[0].name}"`);
+    // No chained or disconnected runs in this fixture, so no exclusion note.
+    expect(markup).not.toContain('excluded —');
+  });
+
+  it('communicates exclusions for chained, direct-fed, distro-fed, and disconnected runs', () => {
+    const { project, libraries } = fixture();
+    const custom = {
+      ...project,
+      assumptions: { ...project.assumptions, autoPsuScope: 'perRun' as const },
+      runs: project.runs.map((run) => ({ ...run, controllerInstanceId: undefined, controllerPort: undefined })),
+    };
+    // Runs stay distro-fed in the example, so every run is excluded.
+    const customPlan = calculateProjectPlan(custom, libraries);
+    const markup = renderToStaticMarkup(<ProjectSetupView project={custom} plan={customPlan} libraries={libraries} unitSystem="imperial" />);
+    expect(markup).toContain('No automatically powered runs');
+    expect(markup).toContain('excluded —');
+  });
+
+  it('shows the global scope inherited summary in the run editor without a select', () => {
+    const { project, libraries } = fixture();
+    const run = { ...project.runs[0], distroInstanceId: undefined, preferredPsuId: 'psu-lrs-350-12' };
+    const globalProject = { ...project, assumptions: { ...project.assumptions, autoPsuScope: 'global' as const, preferredPsuId: 'psu-lrs-350-12' } };
+    const markup = renderToStaticMarkup(
+      <RunInlineEditor project={globalProject} run={run} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
+    );
+    expect(markup).toContain('Project-wide scope: inherits');
+    expect(markup).toContain('your saved override is kept');
+    expect(markup).not.toContain('<select id="preferred-psu-');
+  });
+
+  it('shows a voltage-filtered select in per-run scope and disables excluded runs', () => {
+    const { project, libraries } = fixture();
+    const perRunProject = { ...project, assumptions: { ...project.assumptions, autoPsuScope: 'perRun' as const } };
+    const editable = renderToStaticMarkup(
+      <RunInlineEditor project={perRunProject} run={{ ...project.runs[0], distroInstanceId: undefined }} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
+    );
+    expect(editable).toContain('<select id="preferred-psu-');
+    expect(editable).not.toContain('(wrong voltage)');
+    const chained = renderToStaticMarkup(
+      <RunInlineEditor project={perRunProject} run={{ ...project.runs[0], distroInstanceId: undefined, powerFromRunId: 'some-root' }} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
+    );
+    expect(chained).toContain('chained runs inherit their root feed');
+  });
+
+  it('persists preferred PSU choices through schema round-trips in both scopes', async () => {
+    const { projectSchema } = await import('../../types/schemas');
+    const { project } = fixture();
+    const legacy = {
+      ...project,
+      assumptions: { ...project.assumptions, autoPsuScope: 'perRun' as const, preferredPsuId: 'psu-lrs-350-12' },
+      runs: project.runs.map((run) => ({ ...run, preferredPsuId: 'psu-lrs-350-12' })),
+    };
+    const roundTripped = projectSchema.parse(JSON.parse(JSON.stringify(legacy)));
+    expect(roundTripped.assumptions.autoPsuScope).toBe('perRun');
+    expect(roundTripped.assumptions.preferredPsuId).toBe('psu-lrs-350-12');
+    expect(roundTripped.runs[0].preferredPsuId).toBe('psu-lrs-350-12');
+  });
+
+  it('never claims a wrong-voltage inherited model in the global summary', () => {
+    const { project, libraries } = fixture();
+    // Global preferred model is 5V while the run strip is 12V — the summary must fall
+    // back to automatic best fit instead of claiming the mismatched model.
+    const mismatched = {
+      ...project,
+      assumptions: { ...project.assumptions, autoPsuScope: 'global' as const, preferredPsuId: 'psu-lrs-350-5' },
+    };
+    const run = { ...project.runs[0], distroInstanceId: undefined };
+    const markup = renderToStaticMarkup(
+      <RunInlineEditor project={mismatched} run={run} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
+    );
+    expect(markup).toContain('automatic best fit');
+    expect(markup).not.toMatch(/inherits <strong>LRS-350-5/);
+  });
+
+  it('shows the exclusion reason instead of an inheritance claim for distro-fed runs in global scope', () => {
+    const { project, libraries } = fixture();
+    const globalProject = { ...project, assumptions: { ...project.assumptions, autoPsuScope: 'global' as const } };
+    const markup = renderToStaticMarkup(
+      <RunInlineEditor project={globalProject} run={project.runs[0]} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
+    );
+    expect(markup).toContain('distro-fed runs are powered by their distribution board');
+    expect(markup).not.toContain('Project-wide scope: inherits');
+  });
+
+  it('by-series mode rendering: scope button, series select, helper, and no exact-model override UI', () => {
+    const { project, libraries } = fixture();
+    const seriesProject = {
+      ...project,
+      assumptions: { ...project.assumptions, autoPsuScope: 'series' as const, autoPsuSeries: 'HLG' as never },
+      runs: project.runs.map((run) => ({ ...run, distroInstanceId: undefined, controllerInstanceId: undefined, controllerPort: undefined })),
+    };
+    const plan = calculateProjectPlan(seriesProject, libraries);
+    const markup = renderToStaticMarkup(<ProjectSetupView project={seriesProject} plan={plan} libraries={libraries} unitSystem="imperial" />);
+    expect(markup).toContain('By series');
+    expect(markup).toContain('PSU series');
+    expect(markup).toContain('Voltage follows the LEDs');
+    expect(markup).toContain('80% limit');
+    // No per-run exact override list in series scope.
+    expect(markup).not.toContain('Per-run preferred models');
+    // Automatic group lines distinguish rated watts per unit from demanded load.
+    expect(markup).toMatch(/\d+ × [^<]+ \(\d+ W each\) · load/);
+
+    // Run editor shows the read-only series summary instead of a select.
+    const editor = renderToStaticMarkup(
+      <RunInlineEditor project={seriesProject} run={seriesProject.runs[0]} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
+    );
+    expect(editor).toContain('By-series scope: automatic');
+    expect(editor).toContain('HLG');
+    expect(editor).not.toContain('<select id="preferred-psu-');
+  });
+
+  it('persists autoPsuSeries through schema round-trips', async () => {
+    const { projectSchema } = await import('../../types/schemas');
+    const { project } = fixture();
+    const seriesProject = {
+      ...project,
+      assumptions: { ...project.assumptions, autoPsuScope: 'series' as const, autoPsuSeries: 'HLG' as const },
+    };
+    const roundTripped = projectSchema.parse(JSON.parse(JSON.stringify(seriesProject)));
+    expect(roundTripped.assumptions.autoPsuScope).toBe('series');
+    expect(roundTripped.assumptions.autoPsuSeries).toBe('HLG');
+    // Legacy series filter remains independent so leaving series mode is unconstrained.
+    expect(roundTripped.assumptions.preferredPsuSeries).toBe(project.assumptions.preferredPsuSeries);
+  });
+});

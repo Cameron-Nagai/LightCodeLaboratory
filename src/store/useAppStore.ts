@@ -3,6 +3,7 @@ import { create, useStore } from 'zustand';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { resolveEffectiveLedProduct } from '../engine/load';
 import { compatibleReceivers, controllerOutputs, senderWidth } from '../engine/receivers';
+import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
 import { sanitizeRunLinks } from '../engine/runChains';
 import type {
   AccessoryProduct,
@@ -192,12 +193,19 @@ function patchRun(run: Run, updates: Partial<Run>): Run {
 }
 
 
-function automaticGroupKey(run: Run, libraries: Libraries): string | undefined {
+function automaticGroupKey(run: Run, libraries: Libraries, project?: Project): string | undefined {
   if (run.psuGroupId) return `manual:${run.psuGroupId}`;
   if (run.psuInstanceId || run.distroInstanceId || run.powerDisconnected || run.powerFromRunId) return undefined;
   const product = libraries.leds.find((candidate) => candidate.id === run.ledProductId);
   const voltage = product ? resolveEffectiveLedProduct(run, product).voltage : undefined;
-  return voltage === undefined ? undefined : `voltage:${voltage}`;
+  if (voltage === undefined) return undefined;
+  // Mirror engine grouping so pin cleanup tracks preferred-model group moves.
+  // Mirror engine grouping so pin cleanup tracks preferred-model group moves —
+  // including missing/removed models, which still group by their own key in the engine.
+  if (project && run.preferredPsuId && autoPsuScope(project) === 'perRun') {
+    return preferredGroupKey(voltage, run.preferredPsuId);
+  }
+  return `voltage:${voltage}`;
 }
 
 function withoutAutoSupplyPins(project: Project, targetNodeIds: string[]): Pick<Project, 'autoSupplyPins'> {
@@ -528,7 +536,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
             || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
             || before.psuGroupId !== after.psuGroupId
-            || automaticGroupKey(before, get().libraries) !== automaticGroupKey(after, get().libraries)
+            || automaticGroupKey(before, get().libraries, project) !== automaticGroupKey(after, get().libraries, project)
           );
           return { ...project, runs, ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) };
         });
@@ -594,7 +602,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
               || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
               || before.psuGroupId !== after.psuGroupId
-              || automaticGroupKey(before, get().libraries) !== automaticGroupKey(after, get().libraries)
+              || automaticGroupKey(before, get().libraries, project) !== automaticGroupKey(after, get().libraries, project)
             ) ? [`run:${runId}`] : [];
           });
           return { ...project, runs, ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) };

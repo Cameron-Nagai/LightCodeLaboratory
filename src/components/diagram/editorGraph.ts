@@ -2,6 +2,7 @@ import type { Connection, Edge, Node } from '@xyflow/react';
 import type { ProjectPlan } from '../../engine';
 import { controllerPortCount } from '../../engine/dataPlan';
 import { compatibleReceivers, controllerOutputs } from '../../engine/receivers';
+import { autoPsuGroupLabel, autoPsuScope, parsePreferredGroupKey } from '../../engine/autoPsu';
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { setMainSource } from '../../engine/mains';
 import { metersToFeet } from '../../engine/units';
@@ -270,7 +271,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   }
   for (const group of power.psuGroups) {
     const id = add(0, {
-      kind: 'group', key: group.groupId, mainsKey: group.groupId, label: group.groupId, model: { model: `${group.count} × ${group.powerSupply?.modelNumber ?? 'Unresolved'}` },
+      kind: 'group', key: group.groupId, mainsKey: group.groupId, label: autoPsuGroupLabel(group.groupId, libraries), model: { model: `${group.count} × ${group.powerSupply?.modelNumber ?? 'Unresolved'}` },
       detail: { watts: `${group.groupWatts.toFixed(1)} W`, capacity: `${group.runIds.length} runs · ${group.poweredControllerIds.length} controllers · ${group.fedDistroIds.length} boards` }, error: group.overloaded || !group.powerSupply,
       voltage: group.voltage,
     });
@@ -545,12 +546,21 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
       groupPins[targetNode] = pin;
       nextPins[from.key] = groupPins;
       const manualGroup = from.key.startsWith('manual:') ? from.key.slice(7) : undefined;
+      const preferredKey = parsePreferredGroupKey(from.key);
+      const perRun = autoPsuScope(project) === 'perRun';
       store.updateProject(id, {
         autoSupplyPins: nextPins,
         runs: project.runs.map((run) => {
           if (to.kind !== 'run' || run.id !== to.key) return run;
           const wasAutomatic = !run.psuInstanceId && !run.distroInstanceId && !run.powerDisconnected && !run.powerFromRunId;
           const alreadyInGroup = wasAutomatic && (manualGroup ? run.psuGroupId === manualGroup : !run.psuGroupId);
+          // Per-run scope: wiring onto a preferred-model group adopts its model, wiring onto
+          // a plain voltage group clears the preference; manual groups retain existing choices.
+          // Global scope: per-run choices are inactive but must survive the drag untouched.
+          const preferredPsuId = !perRun ? run.preferredPsuId
+            : preferredKey ? preferredKey.modelId
+            : manualGroup && alreadyInGroup ? run.preferredPsuId
+            : undefined;
           return {
             ...run,
             psuInstanceId: undefined,
@@ -560,7 +570,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
             powerDisconnected: undefined,
             powerFromRunId: undefined,
             psuGroupId: manualGroup,
-            preferredPsuId: alreadyInGroup ? run.preferredPsuId : undefined,
+            preferredPsuId,
           };
         }),
         controllers: project.controllers.map((controller) => to.kind === 'controller' && controller.id === to.key ? {

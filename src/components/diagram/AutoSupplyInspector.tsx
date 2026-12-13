@@ -1,5 +1,7 @@
 import { X } from 'lucide-react';
+import { autoPsuGroupLabel, autoPsuScope, parsePreferredGroupKey, selectedPsuSeries } from '../../engine/autoPsu';
 import { useWorkspaceStore } from '../../store/useAppStore';
+import { AutoPsuPreferences, PreferredPsuSelect } from '../power/AutoPsuPreferences';
 import type { CalculationAssumptions, Libraries, MeanWellSeries, Project } from '../../types/models';
 import type { DiagramProps } from './editorGraph';
 
@@ -7,7 +9,7 @@ const inputClass = 'mt-1 block w-full rounded-md border border-slate-300 bg-whit
 
 type PsuGroup = DiagramProps['plan']['powerPlan']['psuGroups'][number];
 
-export function AutoSupplySettings({ project }: { project: Project }) {
+export function AutoSupplySettings({ project, libraries: librariesProps }: { project: Project; libraries: Libraries }) {
   const store = useWorkspaceStore();
   const update = (patch: Partial<CalculationAssumptions>) => store.getState().updateProject(project.id, {
     assumptions: { ...project.assumptions, ...patch },
@@ -25,11 +27,14 @@ export function AutoSupplySettings({ project }: { project: Project }) {
     <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Project settings</legend>
     <p className="mb-2 text-[11px] text-slate-500 dark:text-slate-400">Global scope: applies to every automatic supply group in this project.</p>
     <div className="grid gap-2">
-      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Preferred series
-        <select className={inputClass} value={project.assumptions.preferredPsuSeries ?? 'any'} onChange={(event) => update({ preferredPsuSeries: event.target.value as MeanWellSeries | 'any' })}>
-          {['any', 'LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom'].map((series) => <option key={series} value={series}>{series === 'any' ? 'Any' : series}</option>)}
-        </select>
-      </label>
+      <AutoPsuPreferences project={project} libraries={librariesProps}/>
+      {autoPsuScope(project) !== 'series' && (
+        <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Preferred series
+          <select className={inputClass} value={project.assumptions.preferredPsuSeries ?? 'any'} onChange={(event) => update({ preferredPsuSeries: event.target.value as MeanWellSeries | 'any' })}>
+            {['any', 'LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom'].map((series) => <option key={series} value={series}>{series === 'any' ? 'Any' : series}</option>)}
+          </select>
+        </label>
+      )}
       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Preferred IP rating
         <select className={inputClass} value={project.assumptions.preferredPsuIpRating ?? 'any'} onChange={(event) => update({ preferredPsuIpRating: event.target.value as 'IP20' | 'IP65' | 'IP66' | 'IP67' | 'any' })}>
           {['any', 'IP20', 'IP65', 'IP66', 'IP67'].map((rating) => <option key={rating} value={rating}>{rating === 'any' ? 'Any' : rating}</option>)}
@@ -50,13 +55,11 @@ export function AutoSupplySettings({ project }: { project: Project }) {
 
 export function AutoSupplyGroup({ project, group, libraries }: { project: Project; group: PsuGroup; libraries: Libraries }) {
   const store = useWorkspaceStore();
+  const scope = autoPsuScope(project);
   const roots = project.runs.filter((run) => group.runIds.includes(run.id) && !run.powerFromRunId);
-  const preferred = roots.find((run) => run.preferredPsuId)?.preferredPsuId ?? project.autoSupplyModels?.[group.groupId];
-  const compatible = libraries.powerSupplies.filter((supply) => group.voltage !== undefined && supply.voltage === group.voltage);
-  const current = preferred ? libraries.powerSupplies.find((supply) => supply.id === preferred) : undefined;
-  const options = [...compatible];
-  if (current && !options.some((supply) => supply.id === current.id)) options.push(current);
-  const title = group.groupId.startsWith('manual:') ? `Manual group ${group.groupId.slice(7)}` : group.voltage !== undefined ? `${group.voltage}V automatic group` : 'Mixed-voltage automatic group';
+  const preferred = roots.find((run) => run.preferredPsuId)?.preferredPsuId ?? project.autoSupplyModels?.[group.groupId] ?? parsePreferredGroupKey(group.groupId)?.modelId;
+  const globalProduct = project.assumptions.preferredPsuId ? libraries.powerSupplies.find((psu) => psu.id === project.assumptions.preferredPsuId) : undefined;
+  const title = group.groupId.startsWith('manual:') ? `Manual group ${group.groupId.slice(7)}` : `${autoPsuGroupLabel(group.groupId, libraries)} automatic group`;
   const overLimit = group.loadPercent > project.assumptions.psuMaxLoadFactor * 100;
   const memberNames = [
     ...group.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId),
@@ -64,11 +67,23 @@ export function AutoSupplyGroup({ project, group, libraries }: { project: Projec
     ...group.fedDistroIds.map((distroId) => project.distros.find((distro) => distro.id === distroId)?.label ?? distroId),
   ];
   const setPreferred = (preferredPsuId?: string) => {
+    if (roots.length > 0) {
+      // Run-bearing groups: preference lives on the runs themselves (including existing
+      // model-specific preferred groups) — never write a stale voltage-group override,
+      // and clear any legacy per-group override so it can't stay stuck behind the runs.
+      if (project.autoSupplyModels?.[group.groupId]) {
+        const models = { ...project.autoSupplyModels };
+        delete models[group.groupId];
+        store.getState().updateProject(project.id, { autoSupplyModels: Object.keys(models).length ? models : undefined });
+      }
+      store.getState().bulkUpdateRuns(project.id, roots.map((run) => run.id), { preferredPsuId });
+      return;
+    }
+    // Controller/distro-only bindings have no runs to carry a preference: keep the legacy per-group override.
     const models = { ...(project.autoSupplyModels ?? {}) };
     if (preferredPsuId) models[group.groupId] = preferredPsuId;
     else delete models[group.groupId];
     store.getState().updateProject(project.id, { autoSupplyModels: Object.keys(models).length ? models : undefined });
-    if (roots.length > 0) store.getState().bulkUpdateRuns(project.id, roots.map((run) => run.id), { preferredPsuId });
   };
   return <article className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
     <div className="flex items-start justify-between gap-2">
@@ -85,14 +100,18 @@ export function AutoSupplyGroup({ project, group, libraries }: { project: Projec
     <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Members: {memberNames.length ? memberNames.join(', ') : 'None'}</p>
     {group.poweredControllerIds.length > 0 && <p className="mt-1 text-[11px] font-medium text-amber-600 dark:text-amber-300">Controller draw excluded — verify capacity and input voltage.</p>}
     <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Drag an output to a run, controller or board. Existing loads move to a free output.</p>
-    <label className="mt-3 block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred model
-      <select className={inputClass} value={preferred ?? ''} onChange={(event) => setPreferred(event.target.value || undefined)}>
-        <option value="">Automatic</option>
-        {preferred && !current && <option value={preferred}>Missing product</option>}
-        {options.map((supply) => <option key={supply.id} value={supply.id}>{supply.modelNumber} · {supply.voltage} V / {supply.wattage} W{group.voltage !== undefined && supply.voltage !== group.voltage ? ' (incompatible)' : ''}</option>)}
-      </select>
-    </label>
-    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">A preferred model overrides the project series and IP preferences for this group.</p>
+    {scope === 'series' ? (
+      <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">By-series scope: automatic <strong>{selectedPsuSeries(project.assumptions) === 'any' ? 'best-fit' : selectedPsuSeries(project.assumptions)}</strong> sizing{group.voltage !== undefined ? ` at ${group.voltage} V` : ''}. Exact model overrides are kept but inactive.</p>
+    ) : scope === 'global' ? (
+      <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">Project-wide scope: inherits <strong>{group.voltage !== undefined && globalProduct?.voltage === group.voltage ? globalProduct.modelNumber : 'automatic best fit'}</strong>. Per-run overrides are kept but inactive.</p>
+    ) : (
+      <>
+        <label className="mt-3 block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred model
+          <PreferredPsuSelect ariaLabel={`Preferred model for ${title}`} value={preferred} voltage={group.voltage} libraries={libraries} onChange={setPreferred}/>
+        </label>
+        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">A preferred model overrides the project series and IP preferences for this group.</p>
+      </>
+    )}
   </article>;
 }
 
@@ -106,7 +125,7 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
       <button aria-label="Close properties" className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close}><X size={16}/></button>
     </header>
     <div className="hardware-fields flex flex-col gap-3 overflow-y-auto p-4">
-      <AutoSupplySettings project={project}/>
+      <AutoSupplySettings project={project} libraries={libraries}/>
       {plan.powerPlan.psuGroups.length === 0
         ? <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-500 dark:bg-slate-800 dark:text-slate-400">No automatic supply groups. Runs assigned to project supplies or distribution boards are excluded.</p>
         : plan.powerPlan.psuGroups.map((group) => <AutoSupplyGroup key={group.groupId} project={project} libraries={libraries} group={group}/>)}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_ASSUMPTIONS, WIRE_SPECS } from '../constants';
 import { calculateProjectPlan } from '../index';
+import { calculateDataPlan } from '../dataPlan';
 import { calculateRunLoad } from '../load';
 import { calculateDistroPlans, calculateInjectionPoints, calculateMainsSummary, calculatePsuInstancePlans, calculateVoltageDrop, recommendFuse, recommendWireGauge, sizePowerSupplies, type RunPowerPlan } from '../powerPlan';
 import { controllerProduct, distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
@@ -546,5 +547,273 @@ describe('controller power and common DC grounding', () => {
     expect(plan.commonGround.groups).toHaveLength(1);
     expect(plan.commonGround.groups[0].psuSourceIds).toEqual(['instance:psu-a', 'instance:psu-b']);
     expect(plan.commonGround.participatingPsuIds).toEqual(['instance:psu-a', 'instance:psu-b']);
+  });
+});
+
+describe('auto PSU scope grouping', () => {
+  const supplies = [
+    psuProduct({ id: 'psu-100', wattage: 100, price: 20 }),
+    psuProduct({ id: 'psu-200', wattage: 200, price: 35, modelNumber: 'LRS-200-5' }),
+    psuProduct({ id: 'psu-12v', wattage: 150, price: 30, voltage: 12, modelNumber: 'LRS-150-12' }),
+  ];
+  const libraries = { leds: [], controllers: [], powerSupplies: supplies, distros: [], receivers: [], accessories: [] };
+  const sizeWith = (stubs: RunPowerPlan[], runs: ReturnType<typeof testRun>[], assumptions = DEFAULT_ASSUMPTIONS) =>
+    sizePowerSupplies(stubs, libraries, assumptions, runs);
+
+  it('groups same-voltage runs by their distinct preferred models in per-run scope', () => {
+    const runs = [
+      testRun({ id: 'run-a', preferredPsuId: 'psu-100' }),
+      testRun({ id: 'run-b', preferredPsuId: 'psu-200' }),
+      testRun({ id: 'run-c' }),
+    ];
+    const groups = sizeWith([powerStub('run-a', 5, 40), powerStub('run-b', 5, 40), powerStub('run-c', 5, 40)], runs);
+    expect(groups).toHaveLength(3);
+    const byId = new Map(groups.map((group) => [group.groupId, group]));
+    expect(byId.get('preferred:5:psu-100')).toMatchObject({ powerSupply: expect.objectContaining({ id: 'psu-100' }), runIds: ['run-a'] });
+    expect(byId.get('preferred:5:psu-200')).toMatchObject({ powerSupply: expect.objectContaining({ id: 'psu-200' }), runIds: ['run-b'] });
+    expect(byId.get('voltage:5')).toMatchObject({ runIds: ['run-c'] });
+    expect(byId.get('voltage:5')?.powerSupply).toBeDefined();
+  });
+
+  it('shares one preferred group for runs choosing the same model', () => {
+    const runs = [testRun({ id: 'run-a', preferredPsuId: 'psu-100' }), testRun({ id: 'run-b', preferredPsuId: 'psu-100' })];
+    const groups = sizeWith([powerStub('run-a', 5, 40), powerStub('run-b', 5, 40)], runs);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({ groupId: 'preferred:5:psu-100', runIds: ['run-a', 'run-b'], groupWatts: 80 });
+  });
+
+  it('applies the project-wide model to matching voltage groups in global scope and ignores per-run choices', () => {
+    const assumptions = { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'global' as const, preferredPsuId: 'psu-200' };
+    const runs = [testRun({ id: 'run-a', preferredPsuId: 'psu-100' }), testRun({ id: 'run-b' })];
+    const groups = sizeWith([powerStub('run-a', 5, 40), powerStub('run-b', 5, 40)], runs, assumptions);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({ groupId: 'voltage:5', powerSupply: expect.objectContaining({ id: 'psu-200' }) });
+    // Per-run preferences are retained on the runs themselves, not erased.
+    expect(runs[0].preferredPsuId).toBe('psu-100');
+  });
+
+  it('uses automatic series/IP sizing for voltages not matching the global preferred model', () => {
+    const assumptions = { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'global' as const, preferredPsuId: 'psu-12v' };
+    const groups = sizeWith([powerStub('run-a', 5, 150)], [testRun({ id: 'run-a' })], assumptions);
+    expect(groups[0].powerSupply?.id).toBe('psu-200');
+  });
+
+  it('treats a missing global preferred model as automatic fallback rather than failure', () => {
+    const assumptions = { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'global' as const, preferredPsuId: 'psu-gone' };
+    const groups = sizeWith([powerStub('run-a', 5, 150)], [testRun({ id: 'run-a' })], assumptions);
+    expect(groups[0].powerSupply?.id).toBe('psu-200');
+  });
+
+  it('reports conflicting preferred models in a manual group instead of picking the first', () => {
+    const runs = [
+      testRun({ id: 'run-a', psuGroupId: 'shared', preferredPsuId: 'psu-100' }),
+      testRun({ id: 'run-b', psuGroupId: 'shared', preferredPsuId: 'psu-200' }),
+    ];
+    const groups = sizeWith([powerStub('run-a', 5, 40), powerStub('run-b', 5, 40)], runs);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].reason).toBe('Conflicting preferred PSUs in manual group');
+    expect(groups[0].powerSupply).toBeUndefined();
+  });
+
+  it('never supplies the wrong voltage for a mismatched or missing per-run preferred model', () => {
+    const runs = [testRun({ id: 'run-a', preferredPsuId: 'psu-12v' }), testRun({ id: 'run-b', preferredPsuId: 'psu-gone' })];
+    const groups = sizeWith([powerStub('run-a', 5, 40), powerStub('run-b', 5, 40)], runs);
+    const mismatch = groups.find((group) => group.groupId === 'preferred:5:psu-12v');
+    expect(mismatch?.powerSupply).toBeUndefined();
+    expect(mismatch?.reason).toMatch(/cannot supply/);
+    const missing = groups.find((group) => group.groupId === 'preferred:5:psu-gone');
+    expect(missing?.powerSupply).toBeUndefined();
+    expect(missing?.reason).toMatch(/missing/);
+  });
+
+  it('restores per-run choices when switching back from global scope without erasing values', () => {
+    const runs = [testRun({ id: 'run-a', preferredPsuId: 'psu-100' })];
+    const globalGroups = sizeWith([powerStub('run-a', 5, 40)], runs, { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'global' as const, preferredPsuId: 'psu-200' });
+    expect(globalGroups[0].powerSupply?.id).toBe('psu-200');
+    const perRunGroups = sizeWith([powerStub('run-a', 5, 40)], runs, { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'perRun' as const });
+    expect(perRunGroups[0]).toMatchObject({ groupId: 'preferred:5:psu-100', powerSupply: expect.objectContaining({ id: 'psu-100' }) });
+  });
+
+  it('applies legacy per-group overrides in per-run scope without resurrecting cleared run preferences', () => {
+    const project = testProject({
+      autoSupplyModels: { 'voltage:5': 'psu-200' },
+      runs: [testRun({ id: 'run-a' }), testRun({ id: 'run-b', preferredPsuId: 'psu-100' })],
+    });
+    const groups = sizePowerSupplies(
+      [powerStub('run-a', 5, 40), powerStub('run-b', 5, 40)],
+      libraries,
+      { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'perRun' as const },
+      project.runs,
+      new Set(),
+      { project, distroPlans: [], dataPlan: calculateDataPlan(project, libraries, []) },
+    );
+    expect(groups.find((group) => group.groupId === 'voltage:5')?.powerSupply?.id).toBe('psu-200');
+    expect(groups.find((group) => group.groupId === 'preferred:5:psu-100')).toBeDefined();
+  });
+
+  it('chains inherit their root feed preference and direct or disconnected runs stay out of automatic groups', () => {
+    const led = ledProduct();
+    const localLibraries = testLibraries({ powerSupplies: supplies });
+    const project = testProject({
+      assumptions: { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'perRun' as const },
+      runs: [
+        testRun({ id: 'run-a', ledProductId: led.id, lengthMeters: 1, pixelCount: 60, preferredPsuId: 'psu-100' }),
+        testRun({ id: 'run-b', ledProductId: led.id, lengthMeters: 1, pixelCount: 60, powerFromRunId: 'run-a' }),
+        testRun({ id: 'run-c', ledProductId: led.id, lengthMeters: 1, pixelCount: 60, powerDisconnected: true }),
+      ],
+    });
+    void localLibraries;
+    const groups = sizePowerSupplies(
+      [powerStub('run-a', 5, 40), powerStub('run-b', 5, 20), powerStub('run-c', 5, 20)],
+      libraries,
+      project.assumptions,
+      project.runs.map((run) => run.id === 'run-b' ? { ...run, preferredPsuId: 'psu-100' } : run),
+    );
+    const preferred = groups.find((group) => group.groupId === 'preferred:5:psu-100');
+    expect(preferred?.runIds.sort()).toEqual(['run-a', 'run-b']);
+    expect(groups.every((group) => !group.runIds.includes('run-c'))).toBe(true);
+  });
+
+  it('model quantity scales with load within a preferred group', () => {
+    const runs = [testRun({ id: 'run-a', preferredPsuId: 'psu-100' })];
+    const groups = sizeWith([powerStub('run-a', 5, 170)], runs);
+    expect(groups[0]).toMatchObject({ powerSupply: expect.objectContaining({ id: 'psu-100' }), count: 3 });
+  });
+});
+
+describe('stale auto-supply binding redirection', () => {
+  const supplies = [
+    psuProduct({ id: 'psu-100', wattage: 100, price: 20 }),
+    psuProduct({ id: 'psu-200', wattage: 200, price: 35, modelNumber: 'LRS-200-5' }),
+  ];
+  const libraries = testLibraries({ powerSupplies: supplies });
+  const controller = { id: 'ctrl-1', controllerLibraryId: 'controller-1', label: 'C1', protocol: 'Art-Net' as const, ipAddress: '', startUniverse: 0 };
+
+  function planFor(projectOverrides: Partial<ReturnType<typeof testProject>>) {
+    const project = testProject({ controllers: [], ...projectOverrides });
+    return calculateProjectPlan(project, libraries).powerPlan.psuGroups;
+  }
+
+  it('a controller bound to a preferred group follows the run group when switching to global scope — no phantom duplicate', () => {
+    const run = testRun({ id: 'run-a', lengthMeters: 1, pixelCount: 60, preferredPsuId: 'psu-100' });
+    const bound = { ...controller, autoSupply: { groupId: 'preferred:5:psu-100', voltage: 5 as const } };
+    const perRunGroups = planFor({
+      assumptions: { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'perRun' as const },
+      controllers: [bound],
+      runs: [run],
+    });
+    const perRunPreferred = perRunGroups.filter((group) => group.groupId === 'preferred:5:psu-100');
+    expect(perRunPreferred).toHaveLength(1);
+    expect(perRunPreferred[0].poweredControllerIds).toEqual(['ctrl-1']);
+    expect(perRunPreferred[0].powerSupply?.id).toBe('psu-100');
+
+    // Same project after the user switches to global scope: the stale preferred binding
+    // must not spawn a phantom second group.
+    const globalGroups = planFor({
+      assumptions: { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'global' as const },
+      controllers: [bound],
+      runs: [run],
+    });
+    expect(globalGroups).toHaveLength(1);
+    expect(globalGroups[0].groupId).toBe('voltage:5');
+    expect(globalGroups[0].poweredControllerIds).toEqual(['ctrl-1']);
+    expect(globalGroups[0].powerSupply).toBeDefined();
+  });
+
+  it('a controller bound to a since-changed model joins the sole surviving run group instead of duplicating it', () => {
+    const run = testRun({ id: 'run-a', lengthMeters: 1, pixelCount: 60, preferredPsuId: 'psu-100' });
+    // Binding still points at psu-200 from before the run preference changed to psu-100.
+    const bound = { ...controller, autoSupply: { groupId: 'preferred:5:psu-200', voltage: 5 as const } };
+    const groups = planFor({
+      assumptions: { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'perRun' as const },
+      controllers: [bound],
+      runs: [run],
+    });
+    expect(groups).toHaveLength(1);
+    expect(groups[0].groupId).toBe('preferred:5:psu-100');
+    expect(groups[0].poweredControllerIds).toEqual(['ctrl-1']);
+    expect(groups[0].powerSupply?.id).toBe('psu-100');
+  });
+
+  it('pinned bindings keep their own group identity', () => {
+    const run = testRun({ id: 'run-a', lengthMeters: 1, pixelCount: 60, preferredPsuId: 'psu-100' });
+    const bound = { ...controller, autoSupply: { groupId: 'preferred:5:psu-200', voltage: 5 as const } };
+    const groups = planFor({
+      assumptions: { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'perRun' as const },
+      controllers: [bound],
+      runs: [run],
+      autoSupplyModels: { 'preferred:5:psu-200': 'psu-200' },
+    });
+    expect(groups).toHaveLength(2);
+    const pinned = groups.find((group) => group.groupId === 'preferred:5:psu-200');
+    expect(pinned?.poweredControllerIds).toEqual(['ctrl-1']);
+    expect(pinned?.powerSupply?.id).toBe('psu-200');
+  });
+});
+
+describe('by-series scope', () => {
+  const supplies = [
+    psuProduct({ id: 'lrs-5', wattage: 100, price: 10, voltage: 5, series: 'LRS', modelNumber: 'LRS-100-5' }),
+    psuProduct({ id: 'hlg-5', wattage: 100, price: 50, voltage: 5, series: 'HLG', modelNumber: 'HLG-100-5', ipRating: 'IP67' }),
+    psuProduct({ id: 'lrs-12', wattage: 350, price: 20, voltage: 12, series: 'LRS', modelNumber: 'LRS-350-12' }),
+    psuProduct({ id: 'hlg-12', wattage: 240, price: 80, voltage: 12, series: 'HLG', modelNumber: 'HLG-240-12', ipRating: 'IP67' }),
+  ];
+  const libraries = { leds: [], controllers: [], powerSupplies: supplies, distros: [], receivers: [], accessories: [] };
+  const seriesAssumptions = (series: 'HLG' | 'LRS' | 'any' = 'HLG') => ({ ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'series' as const, autoPsuSeries: series });
+
+  it('sizes each voltage group within the selected series, ignoring cheaper families and all stale exact-model preferences', () => {
+    const project = testProject({
+      assumptions: { ...seriesAssumptions(), preferredPsuId: 'lrs-5' },
+      autoSupplyModels: { 'voltage:5': 'lrs-5', 'voltage:12': 'lrs-12' },
+      runs: [
+        testRun({ id: 'run-a', preferredPsuId: 'lrs-5' }),
+        testRun({ id: 'run-b', preferredPsuId: 'lrs-12' }),
+      ],
+    });
+    const groups = sizePowerSupplies(
+      [powerStub('run-a', 5, 40), powerStub('run-b', 12, 100)],
+      libraries,
+      project.assumptions,
+      project.runs,
+      new Set(),
+      { project, distroPlans: [], dataPlan: calculateDataPlan(project, libraries, []) },
+    );
+    // Voltage grouping like global scope — no preferred: keys despite per-run preferences.
+    expect(groups.map((group) => group.groupId).sort()).toEqual(['voltage:12', 'voltage:5']);
+    // HLG chosen even though LRS is cheaper in both voltages.
+    expect(groups.find((group) => group.groupId === 'voltage:5')?.powerSupply?.id).toBe('hlg-5');
+    expect(groups.find((group) => group.groupId === 'voltage:12')?.powerSupply?.id).toBe('hlg-12');
+  });
+
+  it('scales quantity with the continuous load limit inside the series', () => {
+    const groups = sizePowerSupplies([powerStub('run-a', 5, 170)], libraries, seriesAssumptions(), [testRun({ id: 'run-a' })]);
+    // hlg-5 is 100 W; at the 80% limit 170 W needs 3 units.
+    expect(groups[0]).toMatchObject({ powerSupply: expect.objectContaining({ id: 'hlg-5' }), count: 3 });
+    const light = sizePowerSupplies([powerStub('run-a', 5, 50)], libraries, seriesAssumptions(), [testRun({ id: 'run-a' })]);
+    expect(light[0].count).toBe(1);
+  });
+
+  it('reports a series-specific reason with voltage and IP when nothing matches', () => {
+    const no5vHlg = { ...libraries, powerSupplies: supplies.filter((psu) => psu.id !== 'hlg-5') };
+    const groups = sizePowerSupplies([powerStub('run-a', 5, 40)], no5vHlg, seriesAssumptions(), [testRun({ id: 'run-a' })]);
+    expect(groups[0].powerSupply).toBeUndefined();
+    expect(groups[0].reason).toBe('No HLG power supply matches 5 V');
+    const withIp = sizePowerSupplies([powerStub('run-a', 5, 40)], libraries, { ...seriesAssumptions(), preferredPsuIpRating: 'IP20' }, [testRun({ id: 'run-a' })]);
+    // HLG units are IP67 here, so the IP20 filter excludes them.
+    expect(withIp[0].powerSupply).toBeUndefined();
+    expect(withIp[0].reason).toBe('No HLG power supply matches 5 V and the selected IP rating');
+  });
+
+  it('leaving series scope restores the other scopes without constraint or lost values', () => {
+    const runs = [testRun({ id: 'run-a', preferredPsuId: 'lrs-5' })];
+    const seriesGroups = sizePowerSupplies([powerStub('run-a', 5, 40)], libraries, seriesAssumptions(), runs);
+    expect(seriesGroups[0].powerSupply?.id).toBe('hlg-5');
+    // Back to per-run: the retained exact preference applies again.
+    const perRun = sizePowerSupplies([powerStub('run-a', 5, 40)], libraries, { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'perRun' as const }, runs);
+    expect(perRun[0]).toMatchObject({ groupId: 'preferred:5:lrs-5', powerSupply: expect.objectContaining({ id: 'lrs-5' }) });
+    // Back to global: the project-wide model applies, unconstrained by the series choice.
+    const global = sizePowerSupplies([powerStub('run-a', 5, 40)], libraries, { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'global' as const, autoPsuSeries: 'HLG', preferredPsuId: 'lrs-12' }, runs);
+    expect(global[0].powerSupply?.id).not.toBe('hlg-5');
+    expect(global[0].groupId).toBe('voltage:5');
   });
 });

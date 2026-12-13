@@ -10,6 +10,7 @@ import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
 import { bondTargetKinds } from './dcReturns';
 import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
+import { autoPsuGroupLabel } from '../../engine/autoPsu';
 import { MainFields, MainsSourceSelect } from '../MainsSettings';
 
 interface Props extends DiagramProps {
@@ -111,7 +112,7 @@ export function HardwareInspector(props: Props) {
           if (!value.startsWith('a:')) store.updateProjectDistro(id, key, { psuInstanceId: value.startsWith('p:') ? value.slice(2) : undefined, psuProductId: value.startsWith('m:') ? value.slice(2) : undefined, autoSupply: undefined });
         }}>
           <option value="">Not connected</option>
-          {board.autoSupply && <option value={`a:${board.autoSupply.groupId}`}>Auto supply — {board.autoSupply.groupId} ({board.autoSupply.voltage}V)</option>}
+          {board.autoSupply && <option value={`a:${board.autoSupply.groupId}`}>Auto supply — {autoPsuGroupLabel(board.autoSupply.groupId, libraries)} ({board.autoSupply.voltage}V)</option>}
           <optgroup label="Project supplies">{project.psus.map(p => <option key={p.id} value={`p:${p.id}`}>{p.label}</option>)}</optgroup>
           <optgroup label="Dedicated supply">{libraries.powerSupplies.map(p => <option key={p.id} value={`m:${p.id}`}>{p.modelNumber} · {p.voltage} V</option>)}</optgroup>
         </select></Field>
@@ -176,7 +177,7 @@ export function HardwareInspector(props: Props) {
       {receiverOwner && <ReceiverSettings project={project} libraries={libraries} controller={receiverOwner} receiverId={key} />}
       {group && <>
         <AutoSupplyGroup project={project} libraries={libraries} group={group}/>
-        <AutoSupplySettings project={project}/>
+        <AutoSupplySettings project={project} libraries={libraries}/>
       </>}
       {remove && <button className="mt-1 flex items-center justify-center gap-2 rounded-lg border border-red-300 p-2 text-xs font-medium text-red-500" onClick={() => {
         if (!window.confirm(`Remove "${item.label}" from the project and clear its assignments?`)) return;

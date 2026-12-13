@@ -890,4 +890,48 @@ describe('Multiple AC mains wiring', () => {
     const localGraph = editorGraph({ project, plan: calculateProjectPlan(project, testLibraries()), libraries: testLibraries(), unitSystem: 'metric' });
     expect(localGraph.nodes.find((node) => node.id === 'mains:ac')?.position).toEqual({ x: 123, y: 456 });
   });
+
+  it('dragging a run onto a preferred auto-supply group adopts its model in per-run scope and clears it on a voltage group', () => {
+    const supplies = [
+      psuProduct({ id: 'psu-100', wattage: 100, price: 20 }),
+      psuProduct({ id: 'psu-200', wattage: 200, price: 35, modelNumber: 'LRS-200-5' }),
+    ];
+    const localLibraries = testLibraries({ powerSupplies: supplies });
+    const project = testProject({
+      assumptions: { ...testProject().assumptions, autoPsuScope: 'perRun' as const },
+      controllers: [],
+      runs: [
+        testRun({ id: 'run-a', lengthMeters: 1, pixelCount: 60, preferredPsuId: 'psu-100' }),
+        testRun({ id: 'run-b', lengthMeters: 1, pixelCount: 60 }),
+        testRun({ id: 'run-c', lengthMeters: 1, pixelCount: 60 }),
+      ],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+
+    // Both a preferred-model group and a plain voltage group exist, with a friendly label.
+    const initial = localGraph(project);
+    const preferredNode = initial.nodes.find((node) => node.data.kind === 'group' && node.data.key === 'preferred:5:psu-100');
+    const voltageNode = initial.nodes.find((node) => node.data.kind === 'group' && node.data.key === 'voltage:5');
+    expect(preferredNode?.data.label).toBe('5 V · LRS-100-5');
+    expect(voltageNode).toBeDefined();
+
+    // Dragging run-b onto the preferred group adopts psu-100.
+    connectionAction(project, initial.nodes, {
+      source: preferredNode!.id, target: nodeId('run', 'run-b'), sourceHandle: 'power:1', targetHandle: 'power',
+    })!(store.getState());
+    expect(current().runs.find((run) => run.id === 'run-b')?.preferredPsuId).toBe('psu-100');
+
+    // Dragging it back onto the plain voltage group clears the preference.
+    const wired = localGraph(current());
+    const plainNode = wired.nodes.find((node) => node.data.kind === 'group' && node.data.key === 'voltage:5');
+    expect(plainNode).toBeDefined();
+    connectionAction(current(), wired.nodes, {
+      source: plainNode!.id, target: nodeId('run', 'run-b'), sourceHandle: 'power:1', targetHandle: 'power',
+    })!(store.getState());
+    expect(current().runs.find((run) => run.id === 'run-b')?.preferredPsuId).toBeUndefined();
+  });
+
 });

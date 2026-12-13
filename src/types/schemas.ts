@@ -31,6 +31,9 @@ export const calculationAssumptionsSchema = z.object({
   commonInjectionPixels24V: z.number().positive(),
   customInjectionIntervalPixels: z.number().positive().optional(),
   customInjectionIntervalMeters: z.number().positive().optional(),
+  autoPsuScope: z.enum(['global', 'perRun', 'series']).optional(),
+  autoPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
+  preferredPsuId: z.string().optional(),
   preferredPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
   preferredPsuIpRating: z.union([ipRatingSchema, z.literal('any')]).optional(),
 });
