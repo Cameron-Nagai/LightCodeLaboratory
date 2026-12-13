@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { calculateRunLoad, resolveEffectiveLedProduct } from '../../engine/load';
-import { controllerPortCount } from '../../engine/dataPlan';
+import { controllerOutputs } from '../../engine/receivers';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { FeedPosition, InjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
@@ -70,7 +70,6 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
   const led = libraries.leds.find((product) => product.id === draft.ledProductId);
   const effectiveLed = useMemo(() => led ? resolveEffectiveLedProduct(draft, led) : undefined, [draft, led]);
   const load = useMemo(() => led ? calculateRunLoad(draft, led) : undefined, [draft, led]);
-  const selectedControllerProduct = (controllerLibraryId: string) => libraries.controllers.find((controller) => controller.id === controllerLibraryId);
   const unitLabel = unitSystem === 'imperial' ? 'ft' : 'm';
 
   if (!open) return null;
@@ -254,12 +253,9 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
               }}>
                 {draft.dataDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="auto">Auto-assign</option>
-                {project.controllers.flatMap((controller) => {
-                  const product = selectedControllerProduct(controller.controllerLibraryId);
-                  return Array.from({ length: controllerPortCount(product, controller) || 1 }, (_, index) => (
-                    <option key={`${controller.id}:${index + 1}`} value={`${controller.id}:${index + 1}`}>{controller.label} — Port {index + 1}</option>
-                  ));
-                })}
+                {project.controllers.flatMap((controller) => controllerOutputs(controller, libraries).map((output) => (
+                  <option key={`${controller.id}:${output.port}`} value={`${controller.id}:${output.port}`}>{controller.label} — Port {output.port}{output.receiver ? ` · ${output.label}` : ''}</option>
+                )))}
               </select>
             </Field>
             <Field label="Manual PSU group ID (optional)" htmlFor="psu-group"><input id="psu-group" className={inputClass} value={draft.psuGroupId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => set('psuGroupId', event.target.value || undefined)} /></Field>

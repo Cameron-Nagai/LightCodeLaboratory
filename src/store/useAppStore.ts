@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { resolveEffectiveLedProduct } from '../engine/load';
+import { compatibleReceivers, controllerOutputs, senderWidth } from '../engine/receivers';
 import { sanitizeRunLinks } from '../engine/runChains';
 import type {
   AccessoryProduct,
@@ -15,13 +16,14 @@ import type {
   ProjectController,
   ProjectDistro,
   ProjectPsu,
+  ProjectReceiver,
   ReceiverProduct,
   Run,
   UnitSystem,
 } from '../types/models';
 import { librariesSchema, projectBackupSchema, projectSchema } from '../types/schemas';
 import { createExampleProject } from '../data/exampleProject';
-import { localStorageRepository, type StorageRepository } from '../data/repository';
+import { localStorageRepository, normalizeImportedLibraries, type StorageRepository } from '../data/repository';
 import { createSeedLibraries } from '../data/seedLibraries';
 
 export type AppTab = 'setup' | 'data' | 'power' | 'controllers' | 'bom' | 'diagram';
@@ -62,6 +64,11 @@ export interface AppState {
   updateProjectController: (projectId: string, controllerId: string, updates: Partial<ProjectController>) => void;
   deleteProjectController: (projectId: string, controllerId: string) => void;
 
+  addReceiver: (projectId: string, controllerId: string) => string | undefined;
+  updateReceiver: (projectId: string, controllerId: string, receiverId: string, updates: Partial<ProjectReceiver>, targetControllerId?: string) => void;
+  deleteReceiver: (productId: string) => void;
+  deleteProjectReceiver: (projectId: string, controllerId: string, receiverId: string) => void;
+
   addProjectDistro: (projectId: string, distro?: Partial<ProjectDistro>) => string;
   updateProjectDistro: (projectId: string, distroId: string, updates: Partial<ProjectDistro>) => void;
   deleteProjectDistro: (projectId: string, distroId: string) => void;
@@ -87,7 +94,6 @@ export interface AppState {
   upsertAccessory: (product: AccessoryProduct) => void;
   deleteAccessory: (productId: string) => void;
   upsertReceiver: (product: ReceiverProduct) => void;
-  deleteReceiver: (productId: string) => void;
   resetLibrariesToDefaults: () => void;
 
   setTheme: (theme: Theme) => void;
@@ -257,13 +263,122 @@ function sanitizeProjectRuns(runs: Run[], libraries: Libraries): Run[] {
   });
 }
 
+function longRangeProductOf(controller: ProjectController, libraries: Libraries): ControllerProduct | undefined {
+  const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
+  return product?.longRange ? product : undefined;
+}
+
+function firstFreeSenderPort(controller: ProjectController, product: ControllerProduct, excludeReceiverId?: string): number | undefined {
+  const max = product.longRange?.maxReceivers ?? 0;
+  const used = new Set((controller.receivers ?? []).filter((board) => board.id !== excludeReceiverId && board.senderPort !== undefined).map((board) => board.senderPort));
+  for (let port = 1; port <= max; port += 1) {
+    if (!used.has(port)) return port;
+  }
+  return undefined;
+}
+
+/** Neutral board label; model-independent so mode swaps never leave stale model names. */
+function receiverLabel(index: number): string {
+  return `Receiver ${index}`;
+}
+
+/** Smallest positive index not already used by existing board labels, so add-after-delete never duplicates. */
+function nextReceiverLabel(boards: ProjectReceiver[]): string {
+  const used = new Set(boards.map((board) => board.label));
+  let index = 1;
+  while (used.has(receiverLabel(index))) index += 1;
+  return receiverLabel(index);
+}
+
+/**
+ * Builds initial receiver boards for a long-range sender that has no receivers array yet.
+ * Manual run ports already pointing at the sender are covered by boards at the RJ45
+ * positions those ports map to; otherwise a single board on RJ45 1 is created.
+ */
+function createInitialReceivers(controller: ProjectController, product: ControllerProduct, libraries: Libraries, project?: Project): ProjectReceiver[] {
+  const receiverProduct = compatibleReceivers(product, controller, libraries)[0];
+  if (!receiverProduct || !product.longRange) return [];
+  const width = Math.max(1, senderWidth(product, controller));
+  const needed = new Set<number>();
+  if (project) {
+    for (const run of project.runs) {
+      if (run.controllerInstanceId !== controller.id || run.controllerPort === undefined) continue;
+      const senderPort = Math.ceil(run.controllerPort / width);
+      if (senderPort >= 1 && senderPort <= product.longRange.maxReceivers) needed.add(senderPort);
+    }
+  }
+  if (needed.size === 0) needed.add(1);
+  return [...needed].sort((a, b) => a - b).map((senderPort, index) => ({
+    id: id(),
+    label: receiverLabel(index + 1),
+    receiverProductId: receiverProduct.id,
+    senderPort,
+  }));
+}
+
+/** Initializes receiver arrays for legacy long-range senders missing them; explicit arrays (including empty) are preserved. */
+function initializeLegacyReceivers(project: Project, libraries: Libraries): Project {
+  let changed = false;
+  const controllers = project.controllers.map((controller) => {
+    if (controller.receivers !== undefined) return controller;
+    const product = longRangeProductOf(controller, libraries);
+    if (!product?.longRange) return controller;
+    // Legacy Mk2 projects predate mode tracking: they treated the sender as 32 outputs
+    // at 510 px. When high ports (17+) are still assigned, preserve them by initializing
+    // in expanded mode instead of dropping the assignments.
+    let initialized = controller;
+    if (controller.expandedMode === undefined && product.supportsExpandedMode) {
+      const hasHighPorts = project.runs.some((run) => run.controllerInstanceId === controller.id && (run.controllerPort ?? 0) > product.ports);
+      if (hasHighPorts) initialized = { ...controller, expandedMode: true };
+    }
+    const receivers = createInitialReceivers(initialized, product, libraries, project);
+    if (receivers.length === 0) return controller;
+    changed = true;
+    return { ...initialized, receivers };
+  });
+  return changed ? { ...project, controllers } : project;
+}
+
+/**
+ * Re-maps manual run port assignments that reference receiver outputs after receiver
+ * boards move, change model, or are removed. Runs follow their receiver id + local
+ * output to the new global port (or owning controller); outputs that vanish leave the
+ * run data-disconnected instead of silently repatching elsewhere.
+ */
+function reconcileReceiverRunPorts(before: Project, next: Project, libraries: Libraries): Project {
+  const outputsBefore = new Map(before.controllers.map((controller) => [controller.id, controllerOutputs(controller, libraries)]));
+  const outputsAfter = new Map(next.controllers.map((controller) => [controller.id, controllerOutputs(controller, libraries)]));
+  const ownerAfter = new Map<string, string>();
+  for (const controller of next.controllers) {
+    for (const board of controller.receivers ?? []) ownerAfter.set(board.id, controller.id);
+  }
+  let changed = false;
+  const runs = next.runs.map((run) => {
+    if (!run.controllerInstanceId || run.controllerPort === undefined || run.dataFromRunId) return run;
+    const beforeEntry = outputsBefore.get(run.controllerInstanceId)?.find((output) => output.port === run.controllerPort);
+    if (!beforeEntry?.receiver) return run;
+    const receiverId = beforeEntry.receiver.id;
+    const ownerId = ownerAfter.get(receiverId);
+    const afterEntry = ownerId ? outputsAfter.get(ownerId)?.find((output) => output.receiver?.id === receiverId && output.output === beforeEntry.output) : undefined;
+    if (!ownerId || !afterEntry) {
+      changed = true;
+      return { ...run, controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true };
+    }
+    if (ownerId === run.controllerInstanceId && afterEntry.port === run.controllerPort) return run;
+    changed = true;
+    return { ...run, controllerInstanceId: ownerId, controllerPort: afterEntry.port };
+  });
+  return changed ? { ...next, runs } : next;
+}
+
 function initialState(repository: StorageRepository) {
   const prefs = repository.loadUiPrefs();
-  const projects = repository.loadProjects();
+  const libraries = repository.loadLibraries();
+  const projects = repository.loadProjects().map((project) => initializeLegacyReceivers(project, libraries));
   return {
     projects,
     activeProjectId: projects.some((project) => project.id === prefs.activeProjectId) ? prefs.activeProjectId : projects[0]?.id,
-    libraries: repository.loadLibraries(),
+    libraries,
     theme: prefs.theme,
     unitSystem: prefs.unitSystem,
     activeTab: 'setup' as AppTab,
@@ -332,6 +447,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           }
           let libraries = state.libraries;
           if (backup) {
+            backup.libraries = normalizeImportedLibraries(backup.libraries as Libraries) as typeof backup.libraries;
             const localParsed = librariesSchema.safeParse(state.libraries);
             const local = localParsed.success ? localParsed.data : state.libraries;
             const seedParsed = librariesSchema.safeParse(createSeedLibraries());
@@ -362,10 +478,10 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             }
           }
           if (warnings.length && !confirmed) return { success: false, confirmation: warnings.join('\n\n') };
-          const sanitizedProject = {
+          const sanitizedProject = initializeLegacyReceivers({
             ...project,
             runs: sanitizeProjectRuns(project.runs, backup?.libraries ?? libraries),
-          } as Project;
+          } as Project, backup?.libraries ?? libraries);
           mutate(() => ({
             projects: upsertById(state.projects, sanitizedProject),
             activeProjectId: project.id,
@@ -486,9 +602,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
 
       addProjectController: (projectId, controller = {}) => {
         const controllerId = id();
-        mutateProject(projectId, (project) => ({
-          ...project,
-          controllers: [...project.controllers, {
+        mutateProject(projectId, (project) => {
+          const instance: ProjectController = {
             id: controllerId,
             controllerLibraryId: get().libraries.controllers[0]?.id ?? '',
             label: 'New Controller',
@@ -496,24 +611,72 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             ipAddress: '',
             startUniverse: project.assumptions.defaultStartUniverse,
             ...controller,
-          }],
-        }));
+          };
+          const product = longRangeProductOf(instance, get().libraries);
+          if (product && instance.receivers === undefined) {
+            const receivers = createInitialReceivers(instance, product, get().libraries);
+            if (receivers.length > 0) instance.receivers = receivers;
+          }
+          return { ...project, controllers: [...project.controllers, instance] };
+        });
         return controllerId;
       },
 
       updateProjectController: (projectId, controllerId, updates) => {
-        mutateProject(projectId, (project) => ({
-          ...project,
-          controllers: project.controllers.map((controller) => {
+        mutateProject(projectId, (project) => {
+          const libraries = get().libraries;
+          const patchOne = (controller: ProjectController): ProjectController => {
             if (controller.id !== controllerId) return controller;
-            return controllerPowerPatch(controller, updates);
-          }),
-          ...(() => {
-            const before = project.controllers.find((controller) => controller.id === controllerId);
-            const after = before ? controllerPowerPatch(before, updates) : undefined;
-            return before && after && controllerPowerChanged(before, after) ? withoutAutoSupplyPins(project, [`controller:${controllerId}`]) : {};
-          })(),
-        }));
+            let next = controllerPowerPatch(controller, updates);
+            const modelChanged = updates.controllerLibraryId !== undefined && updates.controllerLibraryId !== controller.controllerLibraryId;
+            if (modelChanged) {
+              const product = longRangeProductOf(next, libraries);
+              if (product) {
+                if (next.receivers === undefined) {
+                  const receivers = createInitialReceivers(next, product, libraries);
+                  if (receivers.length > 0) next = { ...next, receivers };
+                }
+              } else if (next.receivers !== undefined) {
+                next = { ...next, receivers: undefined };
+              }
+            }
+            // The UI unchecks expanded mode by passing undefined, so compare effective values.
+            const modeChanged = Boolean(next.expandedMode) !== Boolean(controller.expandedMode);
+            if (modeChanged || modelChanged) {
+              const product = longRangeProductOf(next, libraries);
+              if (product?.longRange && next.receivers?.length) {
+                const compatible = compatibleReceivers(product, next, libraries);
+                next = {
+                  ...next,
+                  receivers: next.receivers.map((board) => {
+                    let patched = board;
+                    // Swap receiver models that are incompatible in the new mode/model
+                    // to the first compatible model (e.g. T8-S R2F-S <-> R4D-S).
+                    if (!compatible.some((receiver) => receiver.id === patched.receiverProductId) && compatible.length > 0) {
+                      patched = { ...patched, receiverProductId: compatible[0].id };
+                    }
+                    // Never leave boards connected outside the new sender's RJ45 range.
+                    if (patched.senderPort !== undefined && patched.senderPort > product.longRange!.maxReceivers) {
+                      patched = { ...patched, senderPort: undefined };
+                    }
+                    return patched;
+                  }),
+                };
+              }
+            }
+            return next;
+          };
+          // Compute the patched controller once so generated receiver ids are stable.
+          const before = project.controllers.find((controller) => controller.id === controllerId);
+          const patchedById = new Map(project.controllers.map((controller) => [controller.id, patchOne(controller)]));
+          const after = before ? patchedById.get(before.id) : undefined;
+          const nextProject = {
+            ...project,
+            controllers: project.controllers.map((controller) => patchedById.get(controller.id) ?? controller),
+            ...(before && after && controllerPowerChanged(before, after) ? withoutAutoSupplyPins(project, [`controller:${controllerId}`]) : {}),
+          };
+          return reconcileReceiverRunPorts(project, nextProject, libraries);
+        });
       },
 
       deleteProjectController: (projectId, controllerId) => {
@@ -524,6 +687,101 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           distros: project.distros.map((distro) => distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro),
           runs: project.runs.map((run) => run.controllerInstanceId === controllerId ? { ...run, controllerInstanceId: undefined, controllerPort: undefined } : run),
         }));
+      },
+
+      addReceiver: (projectId, controllerId) => {
+        const state = get();
+        const project = state.projects.find((candidate) => candidate.id === projectId);
+        const controller = project?.controllers.find((candidate) => candidate.id === controllerId);
+        const product = controller ? longRangeProductOf(controller, state.libraries) : undefined;
+        if (!project || !controller || !product?.longRange) return undefined;
+        if ((controller.receivers ?? []).length >= product.longRange.maxReceivers) return undefined;
+        const receiverProduct = compatibleReceivers(product, controller, state.libraries)[0];
+        if (!receiverProduct) return undefined;
+        const receiverId = id();
+        mutateProject(projectId, (current) => ({
+          ...current,
+          controllers: current.controllers.map((candidate) => {
+            if (candidate.id !== controllerId) return candidate;
+            const boards = candidate.receivers ?? [];
+            return {
+              ...candidate,
+              receivers: [...boards, {
+                id: receiverId,
+                label: nextReceiverLabel(boards),
+                receiverProductId: receiverProduct.id,
+                senderPort: firstFreeSenderPort(candidate, product),
+              }],
+            };
+          }),
+        }));
+        return receiverId;
+      },
+
+      updateReceiver: (projectId, controllerId, receiverId, updates, targetControllerId) => {
+        mutateProject(projectId, (project) => {
+          const libraries = get().libraries;
+          const source = project.controllers.find((candidate) => candidate.id === controllerId);
+          const board = (source?.receivers ?? []).find((candidate) => candidate.id === receiverId);
+          if (!source || !board) return project;
+          const targetId = targetControllerId ?? controllerId;
+          const target = project.controllers.find((candidate) => candidate.id === targetId);
+          const targetProduct = target ? longRangeProductOf(target, libraries) : undefined;
+          if (!target || !targetProduct?.longRange) return project;
+
+          const crossOwner = targetId !== controllerId;
+          // Reject cross-owner moves onto a sender already at board capacity.
+          if (crossOwner && (target.receivers ?? []).length >= targetProduct.longRange.maxReceivers) return project;
+          const nextBoard: ProjectReceiver = { ...board, ...updates, id: board.id };
+          // Enforce a compatible target: the board model must be compatible with the owning sender.
+          if (!compatibleReceivers(targetProduct, target, libraries).some((receiver) => receiver.id === nextBoard.receiverProductId)) {
+            if (crossOwner) return project;
+            if (updates.receiverProductId) nextBoard.receiverProductId = board.receiverProductId;
+          }
+          // Moves through the sender dropdown carry no explicit RJ45 port: pick the first free one.
+          if (crossOwner && !('senderPort' in updates)) {
+            nextBoard.senderPort = firstFreeSenderPort(target, targetProduct);
+          }
+          // Enforce capacity and uniqueness of the RJ45 assignment.
+          if (nextBoard.senderPort !== undefined) {
+            const max = targetProduct.longRange.maxReceivers;
+            const occupied = (target.receivers ?? []).some((candidate) => candidate.id !== receiverId && candidate.senderPort === nextBoard.senderPort);
+            if (!Number.isInteger(nextBoard.senderPort) || nextBoard.senderPort < 1 || nextBoard.senderPort > max || occupied) {
+              nextBoard.senderPort = crossOwner ? firstFreeSenderPort(target, targetProduct, receiverId) : board.senderPort;
+            }
+          }
+
+          const controllers = project.controllers.flatMap((candidate) => {
+            if (candidate.id === controllerId && targetId !== controllerId) {
+              return [{ ...candidate, receivers: (candidate.receivers ?? []).filter((receiver) => receiver.id !== receiverId) }];
+            }
+            if (candidate.id === targetId) {
+              const boards = targetId === controllerId
+                ? (candidate.receivers ?? []).map((receiver) => receiver.id === receiverId ? nextBoard : receiver)
+                : [...(candidate.receivers ?? []), nextBoard];
+              return [{ ...candidate, receivers: boards }];
+            }
+            return [candidate];
+          });
+          const nextProject = { ...project, controllers };
+          return reconcileReceiverRunPorts(project, nextProject, libraries);
+        });
+      },
+
+      deleteReceiver: (productId) => {
+        mutate((state) => ({ libraries: { ...state.libraries, receivers: state.libraries.receivers.filter((product) => product.id !== productId) } }));
+      },
+
+      deleteProjectReceiver: (projectId, controllerId, receiverId) => {
+        mutateProject(projectId, (project) => {
+          const nextProject = {
+            ...project,
+            controllers: project.controllers.map((candidate) => candidate.id === controllerId
+              ? { ...candidate, receivers: (candidate.receivers ?? []).filter((receiver) => receiver.id !== receiverId) }
+              : candidate),
+          };
+          return reconcileReceiverRunPorts(project, nextProject, get().libraries);
+        });
       },
 
       addProjectPsu: (projectId, psu = {}) => {
@@ -649,7 +907,6 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       upsertAccessory: (product) => mutate((state) => ({ libraries: { ...state.libraries, accessories: upsertById(state.libraries.accessories, product) } })),
       deleteAccessory: (productId) => mutate((state) => ({ libraries: { ...state.libraries, accessories: state.libraries.accessories.filter((product) => product.id !== productId) } })),
       upsertReceiver: (product) => mutate((state) => ({ libraries: { ...state.libraries, receivers: upsertById(state.libraries.receivers, product) } })),
-      deleteReceiver: (productId) => mutate((state) => ({ libraries: { ...state.libraries, receivers: state.libraries.receivers.filter((product) => product.id !== productId) } })),
       resetLibrariesToDefaults: () => mutate(() => ({ libraries: createSeedLibraries() })),
 
       setTheme: (theme) => mutate(() => ({ theme })),

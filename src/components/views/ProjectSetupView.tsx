@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
+import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cpu, Plus, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
@@ -264,6 +265,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                             <label className="text-xs font-medium text-slate-500">Powered by
                               <ControllerPowerSourceSelect project={project} controller={controller} libraries={libraries} className={`${inputClass} mt-1`} />
                             </label>
+                            <ReceiverSettings project={project} libraries={libraries} controller={controller} />
                           </div>
                         )}
                       </article>

@@ -23,7 +23,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 5;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 6;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -120,7 +120,45 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
       }),
     };
   }
+  if (fromVersion < 6) {
+    // Refresh long-range capability data on the built-in Advatek transmitters (RJ45
+    // counts, per-mode receiver compatibility, expanded mode) and seed the Mk2
+    // receiver boards. Only capability fields are patched; user edits to pricing,
+    // labels, and non-long-range hardware are preserved.
+    migrated = {
+      ...migrated,
+      controllers: patchLongRangeCapabilities(migrated.controllers),
+      receivers: mergeMissingSeedItems(migrated.receivers ?? [], SEED_RECEIVERS),
+    };
+  }
   return migrated;
+}
+
+/** Capability fields describing long-range transmitter hardware that seed data owns. */
+const LONG_RANGE_CAPABILITY_KEYS = ['longRange', 'supportsExpandedMode', 'ports', 'maxPixelsPerPort', 'maxPixelsTotal'] as const;
+
+/** Patches built-in long-range capability fields on seed-matching controllers, preserving user edits elsewhere. */
+export function patchLongRangeCapabilities(controllers: Libraries['controllers']): Libraries['controllers'] {
+  const seedById = new Map(SEED_CONTROLLERS.map((seed) => [seed.id, seed]));
+  return controllers.map((controller) => {
+    const seed = seedById.get(controller.id);
+    if (!seed?.longRange) return controller;
+    const next = { ...controller };
+    for (const key of LONG_RANGE_CAPABILITY_KEYS) {
+      if (seed[key] === undefined) delete next[key];
+      else (next as Record<string, unknown>)[key] = seed[key];
+    }
+    return next;
+  });
+}
+
+/** Normalizes libraries imported from older backups: merges missing seed receivers and patches built-in long-range capability fields. */
+export function normalizeImportedLibraries(libraries: Libraries): Libraries {
+  return {
+    ...libraries,
+    controllers: patchLongRangeCapabilities(libraries.controllers),
+    receivers: mergeMissingSeedItems(libraries.receivers ?? [], SEED_RECEIVERS),
+  };
 }
 
 export class LocalStorageRepository implements StorageRepository {

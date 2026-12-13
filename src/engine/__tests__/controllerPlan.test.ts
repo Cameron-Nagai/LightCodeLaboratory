@@ -21,19 +21,25 @@ describe('calculateControllerPlan', () => {
     expect(result.receiverPlans).toEqual([]);
   });
 
-  it('plans receivers for long-range transmitters from assigned port usage', () => {
+  it('counts explicit receiver boards including idle boards for the BOM', () => {
     const transmitter = controllerProduct({
       id: 'tx', ports: 16, maxPixelsPerPort: 1020, maxPixelsTotal: 16320,
       longRange: { maxReceivers: 8, receiverProductIds: ['r1', 'r2', 'r4'] },
     });
     const r1 = receiverProduct({ id: 'r1', outputs: 1, maxPixelsPerOutput: 1020, price: 99 });
     const r2 = receiverProduct({ id: 'r2', outputs: 2, maxPixelsPerOutput: 1020, price: 149 });
-    const r4 = receiverProduct({ id: 'r4', outputs: 4, maxPixelsPerOutput: 510, price: 175 });
-    const libraries = testLibraries({ controllers: [transmitter], receivers: [r1, r2, r4] });
+    const libraries = testLibraries({ controllers: [transmitter], receivers: [r1, r2] });
     const project = {
       ...testProject(),
-      controllers: [{ id: 'tx-1', controllerLibraryId: 'tx', label: 'TX', protocol: 'Art-Net' as const, ipAddress: '', startUniverse: 0 }],
-      runs: [300, 300, 300, 300, 800].map((pixels, index) => testRun({ id: `run-${index}`, inputMode: 'pixels', pixelCount: pixels, lengthMeters: pixels / 60, controllerInstanceId: 'tx-1', controllerPort: index + 1 })),
+      controllers: [{
+        id: 'tx-1', controllerLibraryId: 'tx', label: 'TX', protocol: 'Art-Net' as const, ipAddress: '', startUniverse: 0,
+        receivers: [
+          { id: 'board-1', label: 'Connected', receiverProductId: 'r2', senderPort: 1 },
+          { id: 'board-2', label: 'Idle', receiverProductId: 'r1' },
+          { id: 'board-3', label: 'Second R2', receiverProductId: 'r2', senderPort: 2 },
+        ],
+      }],
+      runs: [testRun({ id: 'run-0', inputMode: 'pixels', pixelCount: 300, lengthMeters: 5, controllerInstanceId: 'tx-1', controllerPort: 1 })],
     };
     const loads = project.runs.map((run) => calculateRunLoad(run, libraries.leds[0]));
     const dataPlan = calculateDataPlan(project, libraries, loads);
@@ -41,14 +47,15 @@ describe('calculateControllerPlan', () => {
     expect(result.receiverPlans).toHaveLength(1);
     const plan = result.receiverPlans[0];
     expect(plan.valid).toBe(true);
-    // 4×300px ports fit one R4 (≤510/output); the 800px port needs an R1 or R2 slot.
+    // Actual boards are counted as installed — including the idle disconnected board —
+    // rather than fictitious auto-purchased receivers derived from port usage.
     expect(plan.selections).toEqual(expect.arrayContaining([
-      expect.objectContaining({ receiver: r4, quantity: 1 }),
+      expect.objectContaining({ receiver: r2, quantity: 2 }),
       expect.objectContaining({ receiver: r1, quantity: 1 }),
     ]));
-    expect(plan.totalCost).toBe(175 + 99);
-    expect(plan.receiversUsed).toBe(2);
-    expect(result.receiverCost).toBe(274);
+    expect(plan.totalCost).toBe(2 * 149 + 99);
+    expect(plan.receiversUsed).toBe(3);
+    expect(result.receiverCost).toBe(397);
   });
 });
 

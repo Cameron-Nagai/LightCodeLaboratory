@@ -1,0 +1,263 @@
+import { describe, expect, it } from 'vitest';
+import type { Libraries, Project } from '../../types/models';
+import type { StorageRepository, UiPrefs } from '../../data/repository';
+import { createSeedLibraries } from '../../data/seedLibraries';
+import { calculateProjectPlan } from '../../engine';
+import { validateProjectPlan } from '../../engine/validation';
+import { createAppStore } from '../useAppStore';
+
+const T8 = 'ctrl-advatek-pixlite-t8-s-mk3';
+const R2F = 'rcvr-advatek-pixlite-r2f-s';
+const R4D = 'rcvr-advatek-pixlite-r4d-s';
+
+class MemoryRepository implements StorageRepository {
+  projects: Project[] = [];
+  libraries: Libraries = createSeedLibraries();
+  prefs: UiPrefs = { theme: 'dark', unitSystem: 'imperial' };
+  loadProjects(): Project[] { return structuredClone(this.projects); }
+  saveProjects(projects: Project[]): void { this.projects = structuredClone(projects); }
+  loadLibraries(): Libraries { return structuredClone(this.libraries); }
+  saveLibraries(libraries: Libraries): void { this.libraries = structuredClone(libraries); }
+  loadUiPrefs(): UiPrefs { return { ...this.prefs }; }
+  saveUiPrefs(prefs: UiPrefs): void { this.prefs = { ...prefs }; }
+}
+
+function setup() {
+  const repository = new MemoryRepository();
+  const store = createAppStore(repository);
+  const projectId = store.getState().createProject({ name: 'Long Range Test' });
+  return { repository, store, projectId };
+}
+
+function controllerOf(store: ReturnType<typeof createAppStore>, projectId: string, controllerId: string) {
+  return store.getState().projects.find((p) => p.id === projectId)?.controllers.find((c) => c.id === controllerId);
+}
+
+describe('long-range receivers in the store', () => {
+  it('auto-creates exactly one compatible receiver when adding a long-range sender', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const ctrl = controllerOf(store, projectId, controllerId);
+    expect(ctrl?.receivers).toHaveLength(1);
+    expect(ctrl?.receivers?.[0].receiverProductId).toBe(R2F);
+    expect(ctrl?.receivers?.[0].senderPort).toBe(1);
+  });
+
+  it('does not create receivers for direct controllers', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId);
+    expect(controllerOf(store, projectId, controllerId)?.receivers).toBeUndefined();
+  });
+
+  it('deleting the last receiver leaves an explicit empty array that survives reload with a warning', () => {
+    const { repository, store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const receiverId = controllerOf(store, projectId, controllerId)!.receivers![0].id;
+    store.getState().deleteProjectReceiver(projectId, controllerId, receiverId);
+    expect(controllerOf(store, projectId, controllerId)?.receivers).toEqual([]);
+
+    // reload from persistence: the empty array must not be regenerated
+    const reloaded = createAppStore(repository);
+    const persisted = reloaded.getState().projects.find((p) => p.id === projectId)
+      ?.controllers.find((c) => c.id === controllerId);
+    expect(persisted?.receivers).toEqual([]);
+
+    const project = reloaded.getState().projects.find((p) => p.id === projectId)!;
+    const plan = calculateProjectPlan(project, reloaded.getState().libraries);
+    const issues = validateProjectPlan(project, reloaded.getState().libraries, plan);
+    expect(issues.some((issue) => issue.code === 'sender-without-receiver')).toBe(true);
+  });
+
+  it('initializes legacy projects missing the receivers array on load', () => {
+    const repository = new MemoryRepository();
+    const seedStore = createAppStore(repository);
+    const projectId = seedStore.getState().createProject({ name: 'Legacy' });
+    const controllerId = seedStore.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    // simulate a legacy project written before receivers existed
+    repository.projects = repository.projects.map((project) => ({
+      ...project,
+      controllers: project.controllers.map((controller) => {
+        const { receivers: _dropped, ...rest } = controller;
+        return rest;
+      }),
+    }));
+    const store = createAppStore(repository);
+    const ctrl = store.getState().projects.find((p) => p.id === projectId)?.controllers.find((c) => c.id === controllerId);
+    expect(ctrl?.receivers?.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('manual runs follow the same receiver local output when the board moves RJ45 ports', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const ctrl = controllerOf(store, projectId, controllerId)!;
+    const receiverId = ctrl.receivers![0].id;
+    const runId = store.getState().addRun(projectId, { name: 'Manual', pixelCount: 100, inputMode: 'pixels' });
+    // manual assignment on RJ45 1 local output 2 -> global port 2
+    store.getState().updateRun(projectId, runId, { controllerInstanceId: controllerId, controllerPort: 2 });
+    // move board to RJ45 3: output 2 becomes global port (3-1)*2+2 = 6
+    store.getState().updateReceiver(projectId, controllerId, receiverId, { senderPort: 3 });
+    const run = store.getState().projects[0].runs.find((r) => r.id === runId);
+    expect(run?.controllerPort).toBe(6);
+  });
+
+  it('disconnecting a board drops manual runs with dataDisconnected instead of silent repatch', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const receiverId = controllerOf(store, projectId, controllerId)!.receivers![0].id;
+    const runId = store.getState().addRun(projectId, { name: 'Manual', pixelCount: 100, inputMode: 'pixels' });
+    store.getState().updateRun(projectId, runId, { controllerInstanceId: controllerId, controllerPort: 1 });
+    store.getState().updateReceiver(projectId, controllerId, receiverId, { senderPort: undefined });
+    const run = store.getState().projects[0].runs.find((r) => r.id === runId);
+    expect(run?.controllerPort).toBeUndefined();
+    expect(run?.controllerInstanceId).toBeUndefined();
+    expect(run?.dataDisconnected).toBe(true);
+  });
+
+  it('T8 expanded mode swaps R2F-S boards to R4D-S', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    store.getState().updateProjectController(projectId, controllerId, { expandedMode: true });
+    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R4D);
+  });
+
+  it('unchecking expanded mode with undefined swaps R4D-S boards back to R2F-S', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    store.getState().updateProjectController(projectId, controllerId, { expandedMode: true });
+    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R4D);
+    store.getState().updateProjectController(projectId, controllerId, { expandedMode: undefined });
+    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R2F);
+  });
+
+  it('auto-generated labels are model-neutral and never duplicate after delete and re-add', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const first = controllerOf(store, projectId, controllerId)!.receivers![0];
+    expect(first.label).toBe('Receiver 1');
+    store.getState().deleteProjectReceiver(projectId, controllerId, first.id);
+    const addedId = store.getState().addReceiver(projectId, controllerId);
+    const labels = controllerOf(store, projectId, controllerId)!.receivers!.map((board) => board.label);
+    expect(labels).toEqual(['Receiver 1']);
+    store.getState().addReceiver(projectId, controllerId);
+    const labelsAfter = controllerOf(store, projectId, controllerId)!.receivers!.map((board) => board.label);
+    expect(new Set(labelsAfter).size).toBe(labelsAfter.length);
+    expect(labelsAfter).toEqual(['Receiver 1', 'Receiver 2']);
+    expect(addedId).toBeTruthy();
+  });
+
+  it('switching to another sender model swaps incompatible boards to the first compatible model', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    store.getState().updateProjectController(projectId, controllerId, { controllerLibraryId: 'ctrl-sheet-advatek-pixlite-16-long-range-mk2' });
+    const board = controllerOf(store, projectId, controllerId)?.receivers?.[0];
+    expect(board?.receiverProductId).toBe('rcvr-advatek-pixlite-mk2-long-range-receiver');
+  });
+
+  it('switching models disconnects boards left outside the new RJ45 range', () => {
+    const { store, projectId } = setup();
+    // T16X has 16 RJ45; fill a high port then switch to T8 (8 RJ45)
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: 'ctrl-advatek-pixlite-t16x-s-mk3' });
+    const board = controllerOf(store, projectId, controllerId)!.receivers![0];
+    store.getState().updateReceiver(projectId, controllerId, board.id, { senderPort: 12 });
+    store.getState().updateProjectController(projectId, controllerId, { controllerLibraryId: T8 });
+    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].senderPort).toBeUndefined();
+  });
+
+  it('cross-sender moves are rejected when the target sender is full', () => {
+    const { store, projectId } = setup();
+    const sourceId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const targetId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    for (let i = 0; i < 7; i += 1) store.getState().addReceiver(projectId, targetId);
+    expect(controllerOf(store, projectId, targetId)?.receivers).toHaveLength(8);
+    const board = controllerOf(store, projectId, sourceId)!.receivers![0];
+    store.getState().updateReceiver(projectId, sourceId, board.id, {}, targetId);
+    // rejected: board stays on the source sender
+    expect(controllerOf(store, projectId, sourceId)?.receivers).toHaveLength(1);
+    expect(controllerOf(store, projectId, targetId)?.receivers?.some((candidate) => candidate.id === board.id)).toBeFalsy();
+  });
+
+  it('cross-sender dropdown moves pick the first free RJ45 on the new sender', () => {
+    const { store, projectId } = setup();
+    const sourceId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const targetId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const board = controllerOf(store, projectId, sourceId)!.receivers![0];
+    // target already has a board on RJ45 1; the moved board should land on RJ45 2
+    store.getState().updateReceiver(projectId, sourceId, board.id, {}, targetId);
+    const targetBoards = controllerOf(store, projectId, targetId)!.receivers!;
+    const moved = targetBoards.find((candidate) => candidate.id === board.id);
+    expect(moved).toBeDefined();
+    expect(moved?.senderPort).toBe(2);
+    expect(controllerOf(store, projectId, sourceId)?.receivers).toHaveLength(0);
+  });
+
+  it('legacy Mk2 projects with high port assignments initialize in expanded mode', () => {
+    const repository = new MemoryRepository();
+    const seedStore = createAppStore(repository);
+    const projectId = seedStore.getState().createProject({ name: 'Legacy Mk2' });
+    const controllerId = seedStore.getState().addProjectController(projectId, { controllerLibraryId: 'ctrl-sheet-advatek-pixlite-16-long-range-mk2' });
+    const runId = seedStore.getState().addRun(projectId, { name: 'High Port Run', pixelCount: 100, inputMode: 'pixels' });
+    seedStore.getState().updateRun(projectId, runId, { controllerInstanceId: controllerId, controllerPort: 20 });
+    // simulate a legacy project written before receivers existed
+    repository.projects = repository.projects.map((project) => ({
+      ...project,
+      controllers: project.controllers.map((controller) => {
+        const { receivers: _dropped, ...rest } = controller;
+        return rest;
+      }),
+    }));
+    const store = createAppStore(repository);
+    const ctrl = store.getState().projects[0].controllers.find((candidate) => candidate.id === controllerId);
+    expect(ctrl?.expandedMode).toBe(true);
+    // expanded width 4 -> port 20 = RJ45 5 output 4; board coverage must exist for RJ45 5
+    expect(ctrl?.receivers?.some((board) => board.senderPort === 5)).toBe(true);
+  });
+
+  it('addReceiver enforces capacity and first free RJ45 port', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const secondId = store.getState().addReceiver(projectId, controllerId);
+    expect(secondId).toBeTruthy();
+    expect(controllerOf(store, projectId, controllerId)?.receivers).toHaveLength(2);
+    expect(controllerOf(store, projectId, controllerId)?.receivers?.[1].senderPort).toBe(2);
+    // fill to capacity 8
+    for (let i = 0; i < 6; i += 1) store.getState().addReceiver(projectId, controllerId);
+    expect(controllerOf(store, projectId, controllerId)?.receivers).toHaveLength(8);
+    expect(store.getState().addReceiver(projectId, controllerId)).toBeUndefined();
+    expect(controllerOf(store, projectId, controllerId)?.receivers).toHaveLength(8);
+  });
+
+  it('deleting the sender removes its nested receiver boards', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    store.getState().deleteProjectController(projectId, controllerId);
+    expect(store.getState().projects[0].controllers).toHaveLength(0);
+  });
+
+  it('idle boards still count in the BOM', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    store.getState().addReceiver(projectId, controllerId);
+    // disconnect both boards: no valid outputs, but BOM still lists two receivers
+    for (const board of controllerOf(store, projectId, controllerId)!.receivers!) {
+      store.getState().updateReceiver(projectId, controllerId, board.id, { senderPort: undefined });
+    }
+    const project = store.getState().projects[0];
+    const plan = calculateProjectPlan(project, store.getState().libraries);
+    const receiverLines = plan.bom.lines.filter((line) => line.id.startsWith('receiver:'));
+    const total = receiverLines.reduce((sum, line) => sum + line.quantity, 0);
+    expect(total).toBe(2);
+  });
+
+  it('imported project JSON round-trips receivers', () => {
+    const { store, projectId } = setup();
+    store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const exported = store.getState().exportProjectJson(projectId)!;
+    expect(exported).toContain(R2F);
+    const fresh = createAppStore(new MemoryRepository());
+    const result = fresh.getState().importProjectJson(exported);
+    expect(result.success).toBe(true);
+    const imported = fresh.getState().projects[0];
+    expect(imported?.controllers[0]?.receivers).toHaveLength(1);
+    expect(imported?.controllers[0]?.receivers?.[0].receiverProductId).toBe(R2F);
+  });
+});

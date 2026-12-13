@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
-import { controllerPortCount } from '../../engine/dataPlan';
+import { controllerOutputs } from '../../engine/receivers';
 import type { FeedPosition, Libraries, Project, Run, WattageMode } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
@@ -174,10 +174,7 @@ export function BulkEditModal({ open, onClose, project, libraries }: BulkEditMod
               <select aria-label="Bulk controller assignment" className={inputClass} value={controllerMode} onChange={(event) => setControllerMode(event.target.value)}>
                 <option value="unchanged">Leave unchanged</option>
                 <option value="auto">Reset to Auto-assign</option>
-                {project.controllers.flatMap((controller) => {
-                  const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
-                  return Array.from({ length: controllerPortCount(product, controller) || 1 }, (_, index) => <option key={`${controller.id}:${index + 1}`} value={`${controller.id}:${index + 1}`}>{controller.label} — Port {index + 1}</option>);
-                })}
+                {project.controllers.flatMap((controller) => controllerOutputs(controller, libraries).map((output) => <option key={`${controller.id}:${output.port}`} value={`${controller.id}:${output.port}`}>{controller.label} — Port {output.port}{output.receiver ? ` · ${output.label}` : ''}</option>))}
               </select>
             </label>
           </div>

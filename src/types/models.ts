@@ -103,6 +103,8 @@ export interface ControllerLongRangeSpec {
   maxReceivers: number;
   /** Receiver library product ids compatible with this transmitter. */
   receiverProductIds: string[];
+  /** Receiver library product ids compatible while expanded mode is active; defaults to receiverProductIds when omitted. */
+  expandedReceiverProductIds?: string[];
 }
 
 export interface ControllerProduct {
@@ -196,6 +198,14 @@ export interface AutoSupplyBinding {
   voltage: Voltage;
 }
 
+export interface ProjectReceiver {
+  id: string;
+  label: string;
+  receiverProductId: string;
+  /** 1-based RJ45 output on the owning sender; undefined means the board is not connected. */
+  senderPort?: number;
+}
+
 export interface ProjectController {
   id: string;
   controllerLibraryId: string;
@@ -214,6 +224,8 @@ export interface ProjectController {
   psuOutput?: number;
   /** Doubles data outputs at half the per-port pixel capacity; only effective on models with supportsExpandedMode. */
   expandedMode?: boolean;
+  /** Receiver boards owned by this long-range sender; undefined on legacy projects that have not been initialized. */
+  receivers?: ProjectReceiver[];
 }
 
 export interface ProjectPsu {

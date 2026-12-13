@@ -5,7 +5,7 @@ import {
 } from '@xyflow/react';
 import {
   AlertTriangle, Cable, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
-  LayoutGrid, Minimize2, PlugZap, Plus, Sparkles, Workflow, Zap,
+  LayoutGrid, Minimize2, Network, PlugZap, Plus, Sparkles, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { CableInspector, CablePath } from '../diagram/Cable';
@@ -21,7 +21,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import '../diagram/editor.css';
 
-const icons = { mains: PlugZap, psu: Zap, dedicated: Zap, group: Zap, controller: Cpu, distro: CircuitBoard, run: Sparkles };
+const icons = { mains: PlugZap, psu: Zap, dedicated: Zap, group: Zap, controller: Cpu, distro: CircuitBoard, run: Sparkles, receiver: Network };
 const addKinds = ['psu', 'distro', 'controller', 'run'] as const;
 type AddKind = typeof addKinds[number];
 const fitOptions = { padding: 0.16, maxZoom: 1.1 };
@@ -101,10 +101,10 @@ function Socket({ type, side, id, left, fixed, index, unused, label }: {
 function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
-  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.inputCount]);
+  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.inputCount, data.isSender]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
-  const role = kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
+  const role = data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
   const outputs = data.outputCount ?? 0;
   const inputs = Math.max(1, data.inputCount ?? 0);
   const horizontal = kind === 'mains' && !data.verticalAc;
@@ -127,6 +127,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     })}
     {supply && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} type="target" />}
     {(kind === 'distro' || kind === 'controller') && <Socket id="power" side={Position.Top} type="target" />}
+    {kind === 'receiver' && <Socket id="rj45" side={Position.Top} type="target" label="RJ45 IN" />}
     {kind === 'run' && <>
       {Array.from({ length: inputs }, (_, i) =>
         <Socket key={i} id={i ? `injection:${i}` : 'power'} side={Position.Top} type="target" fixed={i > 0} unused={data.powerDisconnected}

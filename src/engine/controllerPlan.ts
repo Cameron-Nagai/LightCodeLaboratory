@@ -1,4 +1,5 @@
 import type { Libraries, Project, ReceiverProduct } from '../types/models';
+import { compatibleReceivers, controllerOutputs } from './receivers';
 import type { DataPlan } from './dataPlan';
 import type { RunLoad } from './load';
 
@@ -96,15 +97,57 @@ export function calculateControllerPlan(project: Project, libraries: Libraries, 
   const projectControllerCost = project.controllers.reduce((sum, controller) => sum + (productById.get(controller.controllerLibraryId)?.price ?? 0), 0);
   const receiverById = new Map(libraries.receivers.map((receiver) => [receiver.id, receiver]));
 
+  // Count only receiver boards actually attached to each sender — including idle boards —
+  // never fictitious automatic purchases.
   const receiverPlans: ReceiverPlan[] = [];
   for (const instance of project.controllers) {
     const product = productById.get(instance.controllerLibraryId);
     if (!product?.longRange) continue;
-    const compatible = product.longRange.receiverProductIds.map((id) => receiverById.get(id)).filter((receiver): receiver is ReceiverProduct => Boolean(receiver));
-    const portPixels = dataPlan.portUsage
-      .filter((port) => port.controllerId === instance.id)
-      .map((port) => ({ port: port.port, pixels: port.pixelCount }));
-    receiverPlans.push({ ...suggestReceivers(portPixels, compatible, product.longRange.maxReceivers), controllerId: instance.id });
+    const counts = new Map<string, number>();
+    for (const board of instance.receivers ?? []) {
+      counts.set(board.receiverProductId, (counts.get(board.receiverProductId) ?? 0) + 1);
+    }
+    const selections: ReceiverSelection[] = [];
+    for (const [id, quantity] of counts) {
+      const receiver = receiverById.get(id);
+      if (receiver) selections.push({ receiver, quantity, cost: quantity * receiver.price });
+    }
+    const boardsUsed = instance.receivers?.length ?? 0;
+    // Validity and coverage reflect the real board configuration: count how many active
+    // (run-bearing) ports are backed by valid receiver outputs, and flag boards that are
+    // missing, incompatible, duplicated or out of range instead of blindly passing.
+    const validOutputs = controllerOutputs(instance, libraries);
+    const activePorts = dataPlan.portUsage.filter((port) => port.controllerId === instance.id && port.runIds.length > 0);
+    const portsCovered = activePorts.filter((port) => validOutputs.some((output) => output.port === port.port)).length;
+    const uncoveredPorts = activePorts.filter((port) => !validOutputs.some((output) => output.port === port.port)).map((port) => port.port);
+    const compatibleIds = new Set(compatibleReceivers(product, instance, libraries).map((receiver) => receiver.id));
+    const claimedPorts = new Set<number>();
+    const invalidReasons: string[] = [];
+    for (const board of instance.receivers ?? []) {
+      if (!receiverById.has(board.receiverProductId)) invalidReasons.push(`Receiver "${board.label}" references a missing product`);
+      else if (!compatibleIds.has(board.receiverProductId)) invalidReasons.push(`Receiver "${board.label}" is incompatible in the current mode`);
+      if (board.senderPort !== undefined) {
+        if (!Number.isInteger(board.senderPort) || board.senderPort < 1 || board.senderPort > product.longRange.maxReceivers) {
+          invalidReasons.push(`Receiver "${board.label}" is connected outside the RJ45 range`);
+        } else if (claimedPorts.has(board.senderPort)) {
+          invalidReasons.push(`Multiple receivers share RJ45 ${board.senderPort}`);
+        } else {
+          claimedPorts.add(board.senderPort);
+        }
+      }
+    }
+    const valid = invalidReasons.length === 0 && uncoveredPorts.length === 0;
+    receiverPlans.push({
+      controllerId: instance.id,
+      selections,
+      totalCost: selections.reduce((sum, selection) => sum + selection.cost, 0),
+      receiversUsed: boardsUsed,
+      maxReceivers: product.longRange.maxReceivers,
+      portsCovered,
+      uncoveredPorts,
+      valid,
+      reason: invalidReasons[0] ?? (uncoveredPorts.length ? `Port(s) ${uncoveredPorts.join(', ')} are not backed by a connected receiver` : undefined),
+    });
   }
 
   return {

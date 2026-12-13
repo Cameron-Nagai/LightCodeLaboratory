@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calculateProjectPlan } from '../index';
-import { distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
+import { distroProduct, ledProduct, psuProduct, receiverProduct, testLibraries, testProject, testRun } from './helpers';
 
 function codes(project: ReturnType<typeof testProject>, libraries = testLibraries()): string[] {
   return calculateProjectPlan(project, libraries).validationIssues.map((issue) => issue.code);
@@ -383,11 +383,18 @@ describe('data line length validation', () => {
   });
 
   it('skips implicit length checks for long-range controller runs but validates explicit overrides', () => {
-    const libraries = testLibraries({ controllers: [{ ...testLibraries().controllers[0], longRange: { maxReceivers: 2, receiverProductIds: ['receiver-1'] } }] });
-    const project = testProject({ runs: [testRun({ feedWireLengthMeters: 20 / 3.280839895 })] });
+    const libraries = testLibraries({
+      controllers: [{ ...testLibraries().controllers[0], longRange: { maxReceivers: 2, receiverProductIds: ['receiver-1'] } }],
+      receivers: [receiverProduct({ id: 'receiver-1' })],
+    });
+    const longRangeControllers = [{
+      ...testProject().controllers[0],
+      receivers: [{ id: 'board-1', label: 'Receiver 1', receiverProductId: 'receiver-1', senderPort: 1 }],
+    }];
+    const project = testProject({ controllers: longRangeControllers, runs: [testRun({ feedWireLengthMeters: 20 / 3.280839895 })] });
     expect(issuesFor(project, libraries).some((issue) => issue.code === 'data-line-length-exceeded')).toBe(false);
 
-    const explicitProject = testProject({ runs: [testRun({ feedWireLengthMeters: 1, dataWireLengthMeters: 20 / 3.280839895 })] });
+    const explicitProject = testProject({ controllers: longRangeControllers, runs: [testRun({ feedWireLengthMeters: 1, dataWireLengthMeters: 20 / 3.280839895 })] });
     expect(issuesFor(explicitProject, libraries).some((issue) => issue.code === 'data-line-length-exceeded')).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import type { ArtNetIndexing, ControllerProduct, Libraries, Project, ProjectController, ProtocolType, Run } from '../types/models';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
+import { controllerMaxPixelsPerPort, controllerOutputs } from './receivers';
 import { chainMembers, validUpstreamId } from './runChains';
 
 export interface ArtNetAddress {
@@ -37,6 +38,12 @@ export interface PatchEntry {
   protocolDetail?: string;
   ipAddress?: string;
   artNet: ArtNetAddress;
+  /** Receiver board label when the port is a receiver local output of a long-range sender. */
+  receiverLabel?: string;
+  /** RJ45 output number on the sender feeding the receiver. */
+  senderPort?: number;
+  /** Local output number on the receiver board. */
+  receiverOutput?: number;
 }
 
 export interface PortUsage {
@@ -109,16 +116,7 @@ interface PortState {
 }
 
 /** Number of selectable data outputs; expanded mode doubles the physical outputs. */
-export function controllerPortCount(product: ControllerProduct | undefined, instance?: ProjectController): number {
-  if (!product) return 0;
-  return product.supportsExpandedMode && instance?.expandedMode ? product.ports * 2 : product.ports;
-}
-
-/** Per-output pixel capacity; expanded mode halves it (hardware shares total pixel budget across more outputs). */
-export function controllerMaxPixelsPerPort(product: ControllerProduct | undefined, instance?: ProjectController): number {
-  if (!product) return 0;
-  return product.supportsExpandedMode && instance?.expandedMode ? Math.floor(product.maxPixelsPerPort / 2) : product.maxPixelsPerPort;
-}
+export { controllerPortCount, controllerMaxPixelsPerPort } from './receivers';
 
 function controllerProducts(libraries: Libraries): Map<string, ControllerProduct> {
   return new Map(libraries.controllers.map((controller) => [controller.id, controller]));
@@ -135,11 +133,11 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
     if (!product) continue;
     states.set(
       controller.id,
-      Array.from({ length: controllerPortCount(product, controller) }, (_, index) => ({
+      controllerOutputs(controller, libraries).map((output) => ({
         controller,
         product,
-        port: index + 1,
-        maxPixelsPerPort: controllerMaxPixelsPerPort(product, controller),
+        port: output.port,
+        maxPixelsPerPort: output.maxPixelsPerPort,
         pixels: 0,
         runIds: [],
         channelsPerPixelMax: 3,
@@ -278,6 +276,16 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
   });
 
   const controllerOffsets = new Map<string, number>();
+  const outputLookup = new Map<string, ReturnType<typeof controllerOutputs>>();
+  const outputFor = (controllerId: string, port: number) => {
+    let list = outputLookup.get(controllerId);
+    if (!list) {
+      const instance = controllerById.get(controllerId);
+      list = instance ? controllerOutputs(instance, libraries) : [];
+      outputLookup.set(controllerId, list);
+    }
+    return list.find((output) => output.port === port);
+  };
 
   for (const key of orderedKeys) {
     const portAssignments = grouped.get(key) ?? [];
@@ -325,12 +333,16 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
           break;
       }
 
+      const output = outputFor(controller.id, assignment.port ?? 0);
       patchTable.push({
         runId: run.id,
         runName: run.name,
         controllerId: controller.id,
         controllerLabel: controller.label,
         port: assignment.port,
+        receiverLabel: output?.receiver?.label,
+        senderPort: output?.receiver?.senderPort,
+        receiverOutput: output?.receiver ? output.output : undefined,
         startUniverse,
         startChannel: (absoluteStart % cpu) + 1,
         endUniverse,
@@ -355,12 +367,13 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
     const channels = portChannelOffset;
     const fps = calculatePortFps(portPixels, maxChannelsPerPixel, spi ? 'spi' : 'single_wire', minDataRate);
     const universesUsed = channels === 0 ? 0 : Math.ceil(channels / project.assumptions.channelsPerUniverse);
+    const usageMax = outputFor(controller.id, first.port ?? 0)?.maxPixelsPerPort ?? controllerMaxPixelsPerPort(product, controller);
     portUsage.push({
       controllerId: controller.id,
       port: first.port ?? 0,
       pixelCount: portPixels,
-      maxPixelsPerPort: controllerMaxPixelsPerPort(product, controller),
-      overloaded: portPixels > controllerMaxPixelsPerPort(product, controller),
+      maxPixelsPerPort: usageMax,
+      overloaded: portPixels > usageMax,
       channels,
       universesUsed,
       maxFps: fps,

@@ -1,6 +1,7 @@
 import type { Connection, Edge, Node } from '@xyflow/react';
 import type { ProjectPlan } from '../../engine';
 import { controllerPortCount } from '../../engine/dataPlan';
+import { compatibleReceivers, controllerOutputs } from '../../engine/receivers';
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { metersToFeet } from '../../engine/units';
 import type { AppState } from '../../store/useAppStore';
@@ -16,7 +17,7 @@ export interface DiagramProps {
 
 export const titles = {
   mains: 'AC mains', psu: 'Power supply', distro: 'Distribution', controller: 'Controller',
-  run: 'LED run', group: 'Auto supply', dedicated: 'Dedicated PSU',
+  run: 'LED run', group: 'Auto supply', dedicated: 'Dedicated PSU', receiver: 'Receiver',
 };
 export type Kind = keyof typeof titles;
 export type HardwareNode = Node<{
@@ -37,9 +38,19 @@ export type HardwareNode = Node<{
   mainsKey?: string;
   voltage?: Voltage;
   supportedVoltages?: Voltage[];
+  /** Owning sender controller id for receiver nodes. */
+  senderId?: string;
+  /** Receiver local output index (1-based) to global controller port mapping. */
+  receiverPorts?: number[];
+  /** True for long-range sender controllers whose outputs are RJ45 transmitter ports. */
+  isSender?: boolean;
+  compatibleReceiverIds?: string[];
+  /** Number of receiver boards owned by a sender (for cross-sender capacity checks). */
+  receiverCount?: number;
+  receiverProductId?: string;
 }, 'hardware'>;
 
-export const wireColors = { ac: '#8998b2', power: '#e69228', data: '#0da99d' };
+export const wireColors = { ac: '#8998b2', power: '#e69228', data: '#0da99d', rj45: '#4385dc' };
 export type WireKind = keyof typeof wireColors;
 export type Cable = {
   kind: WireKind;
@@ -121,7 +132,7 @@ export const cardWidth = (data: HardwareNode['data']) => Math.max(244, 24 + (dat
 
 export function editorGraph({ project, plan, libraries, unitSystem }: DiagramProps) {
   const { powerPlan: power, dataPlan } = plan;
-  const rows: HardwareNode[][] = [[], [], []];
+  const rows: HardwareNode[][] = [[], [], [], []];
   const edges: CableEdge[] = [];
   const feeds = new Map(power.runPowerPlans.map(w => [w.runId, w]));
   const outputs = new Map<string, number[]>();
@@ -169,7 +180,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       sourceHandle: `${type}:${output}`,
       targetHandle: index && runFeed ? `injection:${index}` : type,
       style: { stroke: color, strokeWidth: 2.5, strokeDasharray: type === 'data' ? '6 4' : undefined },
-      label: visible('gauge') ? `${gauge ?? '—'} AWG` : undefined, interactionWidth: 14,
+      label: type === 'rj45' ? `RJ45 ${output}` : visible('gauge') ? `${gauge ?? '—'} AWG` : undefined, interactionWidth: 14,
     });
   }
 
@@ -278,20 +289,52 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       if (a.controllerId) link(id, nodeId('controller', a.controllerId), 'power', a.output);
     }
   }
+  const outputsByController = new Map(project.controllers.map(c => [c.id, controllerOutputs(c, libraries)]));
+  const receiverNodes = new Map<string, string>();
   for (const c of project.controllers) {
     const product = libraries.controllers.find(item => item.id === c.controllerLibraryId);
     const usage = dataPlan.portUsage.filter(p => p.controllerId === c.id && p.runIds.length);
+    const sender = Boolean(product?.longRange);
     const id = add(1, {
       kind: 'controller', key: c.id, label: c.label, model: { model: product?.name ?? 'Missing controller' },
-      outputCount: controllerPortCount(product, c),
+      outputCount: sender ? product?.longRange?.maxReceivers : controllerPortCount(product, c),
       supportedVoltages: product?.outputVoltages,
-      detail: { protocol: c.protocol, capacity: `${usage.length}/${controllerPortCount(product, c) || '?'} ports${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}` },
-      error: !product || usage.some(p => p.overloaded),
+      isSender: sender || undefined,
+      receiverCount: sender ? (c.receivers ?? []).length : undefined,
+      compatibleReceiverIds: sender && product ? compatibleReceivers(product, c, libraries).map(receiver => receiver.id) : undefined,
+      detail: { protocol: c.protocol, capacity: sender
+        ? `${(c.receivers ?? []).filter(board => board.senderPort !== undefined).length}/${product?.longRange?.maxReceivers ?? '?'} RJ45${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}`
+        : `${usage.length}/${controllerPortCount(product, c) || '?'} ports${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}` },
+      error: !product || usage.some(p => p.overloaded) || (sender && !(c.receivers ?? []).some(board => board.senderPort !== undefined)),
     });
+    if (sender && product?.longRange) {
+      const outputs = outputsByController.get(c.id) ?? [];
+      const boards = [...(c.receivers ?? [])].sort((a, b) => (a.senderPort ?? 0) - (b.senderPort ?? 0));
+      for (const board of boards) {
+        const receiverProduct = libraries.receivers.find(item => item.id === board.receiverProductId);
+        const boardOutputs = outputs.filter(output => output.receiver?.id === board.id);
+        const receiverNodeId = add(2, {
+          kind: 'receiver', key: board.id, label: board.label, model: { model: receiverProduct?.name ?? 'Missing receiver' },
+          outputCount: boardOutputs.length,
+          senderId: c.id,
+          receiverPorts: boardOutputs.map(output => output.port),
+          receiverProductId: board.receiverProductId,
+          detail: { ports: board.senderPort ? `RJ45 ${board.senderPort}` : 'Disconnected', capacity: boardOutputs.length ? `${boardOutputs.length} out · ${boardOutputs[0].maxPixelsPerPort} px` : 'No active outputs' },
+          error: !boardOutputs.length,
+        });
+        receiverNodes.set(board.id, receiverNodeId);
+        if (boardOutputs.length) link(id, receiverNodeId, 'rj45', board.senderPort);
+      }
+    }
     for (const port of usage) {
+      const output = (outputsByController.get(c.id) ?? []).find(candidate => candidate.port === port.port);
+      const sourceNode = output?.receiver ? receiverNodes.get(output.receiver.id) : undefined;
       port.runIds.forEach((key, i) => {
         if (runDataInputs.has(key)) return;
-        link(i ? nodeId('run', port.runIds[i - 1]) : id, nodeId('run', key), 'data', i ? 1 : port.port);
+        const startNode = i ? nodeId('run', port.runIds[i - 1]) : sourceNode ?? id;
+        const startOutput = i ? 1 : output?.receiver ? output.output : port.port;
+        if (!i && output?.receiver && !sourceNode) return;
+        link(startNode, nodeId('run', key), 'data', startOutput);
       });
     }
   }
@@ -299,7 +342,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const load = plan.runLoads.find(l => l.runId === run.id);
     const wire = power.runPowerPlans.find(p => p.runId === run.id);
     const led = libraries.leds.find(l => l.id === run.ledProductId);
-    add(2, {
+    add(3, {
       kind: 'run', key: run.id, label: run.name, model: load ? {
         pixelType: led?.chip, voltage: `${load.voltage} V`, pixels: `${load.pixels} px`, stripLength: length(load.lengthMeters),
       } : { model: 'Missing LED' },
@@ -326,11 +369,12 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   }
   const saved = project.diagramPositions ?? {};
   const placed = nodes.flatMap(n => saved[n.id] ? [{ ...saved[n.id], width: cardWidth(n.data) }] : []);
-  rows.forEach((row, y) => {
+  const layoutRows = rows.filter(row => row.length > 0);
+  layoutRows.forEach((row, y) => {
     let x = 122 - row.reduce((sum, node) => sum + cardWidth(node.data) + 64, 0) / 2 + 32;
     for (const node of row) {
       const width = cardWidth(node.data);
-      const position = { x, y: (y + 3 - rows.length) * 260 };
+      const position = { x, y: (y + 3 - layoutRows.length) * 260 };
       x += width + 64;
       if (!saved[node.id]) {
         while (placed.some(p => p.x < position.x + width + 16 && position.x < p.x + p.width + 16 && Math.abs(p.y - position.y) < 168)) position.x += width + 64;
@@ -359,7 +403,24 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     return (store: AppState) => store.updateProject(id, { disconnectedMains: project.disconnectedMains?.filter(k => k !== to.mainsKey) });
   }
   if (from.kind === 'controller' && to.kind === 'run' && kind === 'data') {
+    // Long-range senders have no direct pixel outputs; runs must wire through a receiver.
+    if (from.isSender) return;
     return (store: AppState) => store.updateRun(id, to.key, { controllerInstanceId: from.key, controllerPort: pin, dataDisconnected: undefined });
+  }
+  if (from.kind === 'receiver' && to.kind === 'run' && kind === 'data') {
+    if (!from.senderId) return;
+    const globalPort = from.receiverPorts?.[pin - 1];
+    if (!globalPort) return;
+    if (from.usedOutputs?.includes(pin)) return;
+    return (store: AppState) => store.updateRun(id, to.key, { controllerInstanceId: from.senderId, controllerPort: globalPort, dataDisconnected: undefined });
+  }
+  if (from.kind === 'controller' && to.kind === 'receiver' && kind === 'rj45') {
+    if (!from.isSender || !to.senderId) return;
+    if (from.usedOutputs?.includes(pin)) return;
+    if (!to.receiverProductId || !from.compatibleReceiverIds?.includes(to.receiverProductId)) return;
+    // Moving to a different sender requires a free board slot on it.
+    if (to.senderId !== from.key && (from.receiverCount ?? 0) >= (from.outputCount ?? 0)) return;
+    return (store: AppState) => store.updateReceiver(id, to.senderId!, to.key, { senderPort: pin }, from.key);
   }
   if (kind === 'power' && from.kind === 'group' && ['run', 'controller', 'distro'].includes(to.kind)) {
     if (!from.voltage) return;
@@ -437,6 +498,10 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
   const id = project.id;
   if (cable.kind === 'ac' && target.mainsKey) {
     store.updateProject(id, { disconnectedMains: [...(project.disconnectedMains ?? []), target.mainsKey] });
+  } else if (cable.kind === 'rj45') {
+    if (target.kind === 'receiver' && target.senderId) {
+      store.updateReceiver(id, target.senderId, key, { senderPort: undefined });
+    }
   } else if (cable.kind === 'data') {
     const run = project.runs.find(r => r.id === key);
     store.updateRun(id, key, run?.dataFromRunId

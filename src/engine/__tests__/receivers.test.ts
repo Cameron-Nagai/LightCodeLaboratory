@@ -1,0 +1,232 @@
+import { describe, expect, it } from 'vitest';
+import { createSeedLibraries } from '../../data/seedLibraries';
+import { calculateDataPlan } from '../dataPlan';
+import { compatibleReceivers, controllerOutputs, isLongRangeSender } from '../receivers';
+import { validateProjectPlan } from '../validation';
+import { calculateProjectPlan, calculateRunLoad } from '..';
+import { DEFAULT_ASSUMPTIONS } from '../constants';
+import type { Project, ProjectController, Run } from '../../types/models';
+
+const libraries = createSeedLibraries();
+const T8 = 'ctrl-advatek-pixlite-t8-s-mk3';
+const T16X = 'ctrl-advatek-pixlite-t16x-s-mk3';
+const R1F = 'rcvr-advatek-pixlite-r1f-s';
+const R2F = 'rcvr-advatek-pixlite-r2f-s';
+const R4D = 'rcvr-advatek-pixlite-r4d-s';
+
+function sender(controllerLibraryId: string, overrides: Partial<ProjectController> = {}): ProjectController {
+  return {
+    id: 'ctrl-instance-1',
+    controllerLibraryId,
+    label: 'Sender',
+    protocol: 'Art-Net',
+    ipAddress: '',
+    startUniverse: 0,
+    ...overrides,
+  };
+}
+
+describe('controllerOutputs', () => {
+  it('exposes sequential ports for direct controllers', () => {
+    const outputs = controllerOutputs(sender('ctrl-advatek-pixlite-16-mkii'), libraries);
+    expect(outputs).toHaveLength(16);
+    expect(outputs[0]).toMatchObject({ port: 1, output: 1 });
+    expect(outputs[0].receiver).toBeUndefined();
+    expect(outputs[15].port).toBe(16);
+  });
+
+  it('T8 normal mode is compatible only with R2F-S, never R1F-S', () => {
+    const ctrl = sender(T8);
+    const product = libraries.controllers.find((candidate) => candidate.id === T8)!;
+    const compatible = compatibleReceivers(product, ctrl, libraries).map((receiver) => receiver.id);
+    expect(compatible).toEqual([R2F]);
+    expect(compatible).not.toContain(R1F);
+  });
+
+  it('T8 expanded mode is compatible only with R4D-S', () => {
+    const ctrl = sender(T8, { expandedMode: true });
+    const product = libraries.controllers.find((candidate) => candidate.id === T8)!;
+    expect(compatibleReceivers(product, ctrl, libraries).map((receiver) => receiver.id)).toEqual([R4D]);
+  });
+
+  it('maps T8 receiver outputs to global ports by RJ45 position (width 2 normal)', () => {
+    const ctrl = sender(T8, {
+      receivers: [
+        { id: 'b1', label: 'R1', receiverProductId: R2F, senderPort: 1 },
+        { id: 'b2', label: 'R2', receiverProductId: R2F, senderPort: 3 },
+      ],
+    });
+    const outputs = controllerOutputs(ctrl, libraries);
+    expect(outputs.map((output) => [output.port, output.output, output.receiver?.id])).toEqual([
+      [1, 1, 'b1'], [2, 2, 'b1'], [5, 1, 'b2'], [6, 2, 'b2'],
+    ]);
+    expect(outputs[0].label).toContain('RJ45 1');
+    expect(outputs[0].label).toContain('R1');
+    expect(outputs[0].maxPixelsPerPort).toBe(1020);
+  });
+
+  it('maps T8 expanded outputs with width 4 and caps pixels by R4D limit', () => {
+    const ctrl = sender(T8, {
+      expandedMode: true,
+      receivers: [{ id: 'b1', label: 'R1', receiverProductId: R4D, senderPort: 2 }],
+    });
+    const outputs = controllerOutputs(ctrl, libraries);
+    expect(outputs.map((output) => output.port)).toEqual([5, 6, 7, 8]);
+    expect(outputs[0].maxPixelsPerPort).toBe(510);
+  });
+
+  it('T16X allows R1F and R2F in both modes with 1-wide normal / 2-wide expanded stride', () => {
+    const product = libraries.controllers.find((candidate) => candidate.id === T16X)!;
+    for (const expandedMode of [undefined, true]) {
+      const ctrl = sender(T16X, { expandedMode });
+      expect(compatibleReceivers(product, ctrl, libraries).map((receiver) => receiver.id)).toEqual([R1F, R2F]);
+    }
+    const normal = controllerOutputs(sender(T16X, { receivers: [{ id: 'b1', label: 'R', receiverProductId: R2F, senderPort: 1 }] }), libraries);
+    expect(normal.map((output) => output.port)).toEqual([1]);
+    const expanded = controllerOutputs(sender(T16X, { expandedMode: true, receivers: [{ id: 'b1', label: 'R', receiverProductId: R2F, senderPort: 1 }] }), libraries);
+    expect(expanded.map((output) => output.port)).toEqual([1, 2]);
+  });
+
+  it('T16X expanded gives R1F-S the full 2-wide stride despite its single physical output in normal mode', () => {
+    const normal = controllerOutputs(sender(T16X, { receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 1 }] }), libraries);
+    expect(normal.map((output) => output.port)).toEqual([1]);
+    const expanded = controllerOutputs(sender(T16X, { expandedMode: true, receivers: [{ id: 'b1', label: 'R', receiverProductId: R1F, senderPort: 1 }] }), libraries);
+    expect(expanded.map((output) => output.port)).toEqual([1, 2]);
+    expect(expanded[1].output).toBe(2);
+  });
+
+  it('Mk2 receivers carry 1020 px in normal mode and 510 px in expanded mode', () => {
+    const MK2 = 'ctrl-sheet-advatek-pixlite-16-long-range-mk2';
+    const MK2_RX = 'rcvr-advatek-pixlite-mk2-long-range-receiver';
+    const normal = controllerOutputs(sender(MK2, { receivers: [{ id: 'b1', label: 'R', receiverProductId: MK2_RX, senderPort: 1 }] }), libraries);
+    // normal mode width = 16/8 = 2 outputs per RJ45
+    expect(normal.map((output) => output.port)).toEqual([1, 2]);
+    expect(normal[0].maxPixelsPerPort).toBe(1020);
+    const expanded = controllerOutputs(sender(MK2, { expandedMode: true, receivers: [{ id: 'b1', label: 'R', receiverProductId: MK2_RX, senderPort: 1 }] }), libraries);
+    // expanded width = 32/8 = 4 outputs per RJ45, halved pixel capacity
+    expect(expanded.map((output) => output.port)).toEqual([1, 2, 3, 4]);
+    expect(expanded[0].maxPixelsPerPort).toBe(510);
+  });
+
+  it('excludes disconnected, incompatible, missing and duplicate-RJ45 boards', () => {
+    const ctrl = sender(T8, {
+      receivers: [
+        { id: 'ok', label: 'OK', receiverProductId: R2F, senderPort: 1 },
+        { id: 'disconnected', label: 'D', receiverProductId: R2F },
+        { id: 'incompatible', label: 'I', receiverProductId: R1F, senderPort: 2 },
+        { id: 'missing', label: 'M', receiverProductId: 'no-such-product', senderPort: 3 },
+        { id: 'dupe', label: 'Dupe', receiverProductId: R2F, senderPort: 1 },
+        { id: 'oor', label: 'OOR', receiverProductId: R2F, senderPort: 99 },
+      ],
+    });
+    const outputs = controllerOutputs(ctrl, libraries);
+    expect(outputs.map((output) => output.receiver?.id)).toEqual(['ok', 'ok']);
+  });
+
+  it('isLongRangeSender distinguishes senders from direct controllers', () => {
+    expect(isLongRangeSender(sender(T8), libraries)).toBe(true);
+    expect(isLongRangeSender(sender('ctrl-advatek-pixlite-16-mkii'), libraries)).toBe(false);
+  });
+});
+
+describe('dataPlan with receivers', () => {
+  const baseRun: Run = {
+    id: 'run-1', projectId: 'p1', name: 'Run 1', ledProductId: libraries.leds[0].id,
+    inputMode: 'length', lengthMeters: 5, pixelCount: 100, brightnessCapPercent: 100,
+    wattageMode: 'product_default', feedPosition: 'start', feedWireLengthMeters: 2,
+  };
+  function projectWithSender(runPort?: number, receivers?: ProjectController['receivers']): Project {
+    return {
+      id: 'p1', schemaVersion: 1, name: 'P', client: '', siteNotes: '', mainsVoltage: 120, breakerRatingAmps: 15,
+      currency: 'USD', markupPercent: 0, laborHours: 0, laborRate: 0, taxPercent: 0,
+      assumptions: { ...DEFAULT_ASSUMPTIONS },
+      controllers: [sender(T8, {
+        receivers: receivers ?? [{ id: 'b1', label: 'R1', receiverProductId: R2F, senderPort: 1 }],
+      })],
+      psus: [], distros: [],
+      runs: [{ ...baseRun, controllerInstanceId: 'ctrl-instance-1', controllerPort: runPort }],
+      bomOverrides: {}, customBomLines: [], createdAt: '', updatedAt: '',
+    };
+  }
+  function dataPlanOf(project: Project) {
+    const runLoads = project.runs.map((run) => {
+      const led = libraries.leds.find((candidate) => candidate.id === run.ledProductId)!;
+      return calculateRunLoad(run, led);
+    });
+    return calculateDataPlan(project, libraries, runLoads);
+  }
+
+  it('accepts manual runs on receiver-mapped ports and reports usage', () => {
+    const plan = dataPlanOf(projectWithSender(2));
+    const patch = plan.patchTable.find((entry) => entry.runId === 'run-1');
+    expect(patch?.port).toBe(2);
+    const usage = plan.portUsage.find((entry) => entry.controllerId === 'ctrl-instance-1' && entry.port === 2);
+    expect(usage?.runIds).toContain('run-1');
+  });
+
+  it('does not expose ports of a sender without receivers', () => {
+    const plan = dataPlanOf(projectWithSender(1, []));
+    expect(plan.portUsage.filter((entry) => entry.controllerId === 'ctrl-instance-1')).toHaveLength(0);
+    const patch = plan.patchTable.find((entry) => entry.runId === 'run-1');
+    expect(patch?.port).toBeUndefined();
+  });
+
+  it('sparse RJ45 placement leaves gaps in the global port space', () => {
+    const project = projectWithSender(undefined, [
+      { id: 'b1', label: 'R1', receiverProductId: R2F, senderPort: 4 },
+    ]);
+    project.runs = [
+      { ...project.runs[0], controllerPort: 7 },
+      { ...project.runs[0], id: 'run-2', name: 'Run 2', controllerPort: 8 },
+      { ...project.runs[0], id: 'run-3', name: 'Run 3', controllerPort: 3 },
+    ];
+    const plan = dataPlanOf(project);
+    const ports = plan.portUsage.filter((entry) => entry.controllerId === 'ctrl-instance-1').map((entry) => entry.port);
+    expect(ports).toEqual([7, 8]);
+    expect(plan.patchTable.find((entry) => entry.runId === 'run-1')?.port).toBe(7);
+    expect(plan.patchTable.find((entry) => entry.runId === 'run-2')?.port).toBe(8);
+    // port 3 is a gap with no receiver behind it: never wired direct to the sender
+    expect(plan.patchTable.find((entry) => entry.runId === 'run-3')?.port).toBeUndefined();
+    // receiver pixel caps flow into usage
+    expect(plan.portUsage.find((entry) => entry.port === 7)?.maxPixelsPerPort).toBe(1020);
+  });
+});
+
+describe('validation', () => {
+  function validate(controllers: ProjectController[]) {
+    const project: Project = {
+      id: 'p1', schemaVersion: 1, name: 'P', client: '', siteNotes: '', mainsVoltage: 120, breakerRatingAmps: 15,
+      currency: 'USD', markupPercent: 0, laborHours: 0, laborRate: 0, taxPercent: 0,
+      assumptions: { ...DEFAULT_ASSUMPTIONS },
+      controllers, psus: [], distros: [], runs: [], bomOverrides: {}, customBomLines: [],
+      createdAt: '', updatedAt: '',
+    };
+    const plan = calculateProjectPlan(project, libraries);
+    return validateProjectPlan(project, libraries, plan);
+  }
+
+  it('warns sender-without-receiver even when no runs exist', () => {
+    const issues = validate([sender(T8, { receivers: [] })]);
+    expect(issues.some((issue) => issue.code === 'sender-without-receiver')).toBe(true);
+    const noBoards = validate([sender(T8)]);
+    expect(noBoards.some((issue) => issue.code === 'sender-without-receiver')).toBe(true);
+  });
+
+  it('reports duplicate, incompatible, out-of-range and disconnected receivers', () => {
+    const issues = validate([sender(T8, {
+      receivers: [
+        { id: 'a', label: 'A', receiverProductId: R2F, senderPort: 1 },
+        { id: 'b', label: 'B', receiverProductId: R2F, senderPort: 1 },
+        { id: 'c', label: 'C', receiverProductId: R1F, senderPort: 2 },
+        { id: 'd', label: 'D', receiverProductId: R2F, senderPort: 99 },
+        { id: 'e', label: 'E', receiverProductId: R2F },
+      ],
+    })]);
+    const codes = issues.map((issue) => issue.code);
+    expect(codes).toContain('receiver-duplicate-port');
+    expect(codes).toContain('receiver-incompatible');
+    expect(codes).toContain('receiver-port-out-of-range');
+    expect(codes).toContain('receiver-disconnected');
+    expect(issues.some((issue) => issue.code === 'sender-without-receiver')).toBe(false);
+  });
+});

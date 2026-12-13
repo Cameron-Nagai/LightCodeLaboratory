@@ -3,6 +3,8 @@ import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { controllerMaxPixelsPerPort, controllerPortCount } from '../../engine/dataPlan';
+import { controllerOutputs } from '../../engine/receivers';
+import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import type { ArtNetIndexing, Libraries, Project, ProtocolType } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
@@ -47,7 +49,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
       {plan.controllerPlan.receiverPlans.length > 0 && (
         <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="font-semibold">Long-Range Receivers</h2>
-          <p className="text-sm text-slate-500">Long-range transmitters need receivers near the fixtures (up to 300 m away). Quantities follow current port assignments and are included in the BOM.</p>
+          <p className="text-sm text-slate-500">Long-range transmitters need receivers near the fixtures (up to 300 m away). Costs count the receiver boards actually attached to each sender — including idle boards — and are included in the BOM.</p>
           <div className="mt-3 grid gap-2 md:grid-cols-2">
             {plan.controllerPlan.receiverPlans.map((receiverPlan) => {
               const instance = project.controllers.find((candidate) => candidate.id === receiverPlan.controllerId);
@@ -55,12 +57,12 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                 <div key={receiverPlan.controllerId} className="rounded bg-slate-100 p-3 text-sm dark:bg-slate-800">
                   <div className="flex items-center justify-between gap-2">
                     <strong>{instance?.label ?? receiverPlan.controllerId}</strong>
-                    <span className="text-xs tabular-nums text-slate-500">{receiverPlan.receiversUsed}/{receiverPlan.maxReceivers} receiver outputs used</span>
+                    <span className="text-xs tabular-nums text-slate-500">{receiverPlan.receiversUsed}/{receiverPlan.maxReceivers} receiver boards</span>
                   </div>
                   {!receiverPlan.valid ? (
                     <div className="mt-1 text-xs text-red-600 dark:text-red-400">{receiverPlan.reason}</div>
                   ) : receiverPlan.selections.length === 0 ? (
-                    <div className="mt-1 text-xs text-slate-500">No active ports — no receivers needed yet.</div>
+                    <div className="mt-1 text-xs text-slate-500">No receiver boards attached yet.</div>
                   ) : (
                     <ul className="mt-1 space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
                       {receiverPlan.selections.map((selection) => (
@@ -102,7 +104,6 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                 const load = plan.runLoads.find((candidate) => candidate.runId === run.id);
                 const patch = plan.dataPlan.patchTable.find((candidate) => candidate.runId === run.id);
                 const selectedController = project.controllers.find((candidate) => candidate.id === run.controllerInstanceId);
-                const selectedProduct = selectedController ? libraries.controllers.find((candidate) => candidate.id === selectedController.controllerLibraryId) : undefined;
                 const mode = run.controllerInstanceId && run.controllerPort ? 'Manual' : run.controllerInstanceId ? 'Controller Auto-port' : 'Auto';
                 return (
                   <tr key={run.id}>
@@ -123,7 +124,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                     <td className="py-2 pr-3">
                       <select aria-label={`Port for ${run.name}`} className={`${inputClass} w-32`} disabled={!run.controllerInstanceId} value={run.controllerPort?.toString() ?? 'auto'} onChange={(event) => updateRun(project.id, run.id, { controllerPort: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
                         <option value="auto">Auto</option>
-                        {Array.from({ length: controllerPortCount(selectedProduct, selectedController) }, (_, index) => index + 1).map((port) => <option key={port} value={port}>Port {port}</option>)}
+                        {(selectedController ? controllerOutputs(selectedController, libraries) : []).map((output) => <option key={output.port} value={output.port}>{output.receiver ? `Port ${output.port} · ${output.label}` : `Port ${output.port}`}</option>)}
                       </select>
                     </td>
                     <td className="py-2">
@@ -191,21 +192,24 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                 </div>
               </div>
 
+              <ReceiverSettings project={project} libraries={libraries} controller={instance} />
+
               <div className="mt-4">
                 <div className="flex justify-between text-xs tabular-nums"><span>Total pixel usage</span><strong className={overloaded ? 'text-red-500' : ''}>{usedPixels} / {maxPixels || '—'} px · {universes} universes</strong></div>
                 <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div className={`h-full ${overloaded ? 'bg-red-500' : 'bg-sky-500'}`} style={{ width: `${totalPercent}%` }} /></div>
               </div>
 
               <div className="mt-4 space-y-3">
-                {Array.from({ length: controllerPortCount(product, instance) }, (_, index) => index + 1).map((portNumber) => {
+                {controllerOutputs(instance, libraries).map((output) => {
+                  const portNumber = output.port;
                   const usage = ports.find((port) => port.port === portNumber);
                   const pixels = usage?.pixelCount ?? 0;
-                  const maxPerPort = controllerMaxPixelsPerPort(product, instance) || 1;
+                  const maxPerPort = output.maxPixelsPerPort || controllerMaxPixelsPerPort(product, instance) || 1;
                   const percent = Math.min(100, (pixels / maxPerPort) * 100);
                   const names = usage?.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ') || 'No assigned runs';
                   return (
                     <div key={portNumber} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>Port {portNumber}</strong><span className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${usage?.lowFpsWarning ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{usage ? `${usage.maxFps.toFixed(1)} FPS` : 'idle'}</span></div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>Port {portNumber}</strong>{output.receiver && <span className="min-w-0 truncate text-[10px] text-slate-500" title={output.label}>{output.label}</span>}<span className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${usage?.lowFpsWarning ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{usage ? `${usage.maxFps.toFixed(1)} FPS` : 'idle'}</span></div>
                       <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div className={`h-full ${usage?.overloaded ? 'bg-red-500' : 'bg-sky-500'}`} style={{ width: `${percent}%` }} /></div>
                       <div className="mt-1 flex justify-between gap-2 text-xs tabular-nums text-slate-500"><span className={usage?.overloaded ? 'font-semibold text-red-500' : ''}>{pixels} / {maxPerPort} px</span><span className="min-w-0 truncate text-right">{names}</span></div>
                     </div>

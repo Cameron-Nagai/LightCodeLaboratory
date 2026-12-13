@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import type { PatchEntry } from '../../engine/dataPlan';
-import { controllerPortCount } from '../../engine/dataPlan';
+import { controllerOutputs } from '../../engine/receivers';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
@@ -301,12 +301,9 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
               }}>
                 {run.dataDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="auto">Auto-assign{patch?.controllerLabel && patch.port ? ` (resolved: ${patch.controllerLabel} P${patch.port})` : project.controllers.length === 0 ? ' — no controllers yet' : ''}</option>
-                {project.controllers.flatMap((controller) => {
-                  const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
-                  return Array.from({ length: controllerPortCount(product, controller) || 1 }, (_, index) => index + 1).map((port) => (
-                    <option key={`${controller.id}:${port}`} value={`${controller.id}:${port}`}>{controller.label} — Port {port}</option>
-                  ));
-                })}
+                {project.controllers.flatMap((controller) => controllerOutputs(controller, libraries).map((output) => (
+                  <option key={`${controller.id}:${output.port}`} value={`${controller.id}:${output.port}`}>{controller.label} — Port {output.port}{output.receiver ? ` · ${output.label}` : ''}</option>
+                )))}
               </select>
             </Field>
             {project.controllers.length === 0 && onQuickAddController && (

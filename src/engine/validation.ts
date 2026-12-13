@@ -2,6 +2,7 @@ import type { Libraries, Project, ValidationIssue, Voltage } from '../types/mode
 import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
+import { compatibleReceivers } from './receivers';
 import { canLink } from './runChains';
 import { metersToFeet } from './units';
 
@@ -177,6 +178,35 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (supplyVoltage !== undefined && product.outputVoltages.length > 0 && !product.outputVoltages.includes(supplyVoltage)) {
       issues.push(issue('warning', 'controller-power-voltage-mismatch', `Controller "${instance.label}" is powered from a ${supplyVoltage}V source but only supports ${product.outputVoltages.join('/')}V input.`, 'Choose a power source whose voltage is supported by the controller.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
     }
+
+    if (product.longRange) {
+      const boards = instance.receivers ?? [];
+      const compatibleIds = new Set(compatibleReceivers(product, instance, libraries).map((receiver) => receiver.id));
+      const connected = boards.filter((board) => board.senderPort !== undefined);
+      if (connected.length === 0) {
+        issues.push(issue('warning', 'sender-without-receiver', `Long-range sender "${instance.label}" has no connected receiver boards, so it cannot drive any pixel runs.`, 'Add a compatible receiver board and connect it to an RJ45 output.', { controllerId: instance.id }));
+      }
+      const claimedPorts = new Map<number, string>();
+      for (const board of boards) {
+        const receiverProduct = libraries.receivers.find((candidate) => candidate.id === board.receiverProductId);
+        if (!receiverProduct) {
+          issues.push(issue('error', 'receiver-missing-product', `Receiver "${board.label}" on "${instance.label}" references missing library product ${board.receiverProductId}.`, 'Select a valid receiver product for this board.', { controllerId: instance.id }));
+        } else if (!compatibleIds.has(board.receiverProductId)) {
+          issues.push(issue('error', 'receiver-incompatible', `Receiver "${board.label}" (${receiverProduct.name}) is not compatible with "${instance.label}" in its current mode.`, 'Choose a compatible receiver model or change the sender mode.', { controllerId: instance.id }));
+        }
+        if (board.senderPort !== undefined) {
+          if (!Number.isInteger(board.senderPort) || board.senderPort < 1 || board.senderPort > product.longRange.maxReceivers) {
+            issues.push(issue('error', 'receiver-port-out-of-range', `Receiver "${board.label}" is connected to RJ45 ${board.senderPort}, outside the 1–${product.longRange.maxReceivers} range of "${instance.label}".`, 'Move the board to a valid RJ45 output.', { controllerId: instance.id, port: board.senderPort }));
+          } else if (claimedPorts.has(board.senderPort)) {
+            issues.push(issue('error', 'receiver-duplicate-port', `Receivers "${claimedPorts.get(board.senderPort)}" and "${board.label}" are both connected to RJ45 ${board.senderPort} on "${instance.label}".`, 'Move one of the boards to a free RJ45 output.', { controllerId: instance.id, port: board.senderPort }));
+          } else {
+            claimedPorts.set(board.senderPort, board.label);
+          }
+        } else {
+          issues.push(issue('warning', 'receiver-disconnected', `Receiver "${board.label}" on "${instance.label}" is not connected to an RJ45 output.`, 'Connect the board to an RJ45 output or delete it.', { controllerId: instance.id }));
+        }
+      }
+    }
   }
 
   for (const assignment of plan.dataPlan.assignments) {
@@ -192,13 +222,6 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
     if (port.lowFpsWarning) {
       issues.push(issue('warning', 'low-fps', `Controller port ${port.port} refresh rate is about ${port.maxFps.toFixed(1)} FPS.`, 'Reduce pixels per port or use a controller/protocol with a higher data rate.', { controllerId: port.controllerId, port: port.port }));
-    }
-  }
-
-  for (const receiverPlan of plan.controllerPlan.receiverPlans) {
-    if (!receiverPlan.valid) {
-      const instance = project.controllers.find((candidate) => candidate.id === receiverPlan.controllerId);
-      issues.push(issue('error', 'receiver-plan-invalid', `Long-range transmitter "${instance?.label ?? receiverPlan.controllerId}" cannot cover its active ports with receivers: ${receiverPlan.reason ?? 'unknown reason'}.`, 'Move runs to a direct-connect controller, split oversized runs, or add compatible receivers to the library.', { controllerId: receiverPlan.controllerId }));
     }
   }
 

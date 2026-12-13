@@ -6,6 +6,7 @@ import { LibraryEditorModal } from '../LibraryEditorModal';
 import { RunInlineEditor } from '../runs/RunInlineEditor';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ControllerOptions } from '../controllers/ControllerOptions';
+import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
 import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
 
@@ -29,6 +30,7 @@ export function HardwareInspector(props: Props) {
   const psu = kind === 'psu' && project.psus.find(p => p.id === key);
   const board = (kind === 'distro' || kind === 'dedicated') && project.distros.find(d => d.id === key);
   const ctrl = kind === 'controller' && project.controllers.find(c => c.id === key);
+  const receiverOwner = kind === 'receiver' ? project.controllers.find(c => (c.receivers ?? []).some(r => r.id === key)) : undefined;
   const group = kind === 'group' && plan.powerPlan.psuGroups.find(g => g.groupId === key);
   const updateCtrl = (patch: Partial<ProjectController>) => store.updateProjectController(id, key, patch);
   const remove = run ? store.deleteRun : psu ? store.deleteProjectPsu : ctrl ? store.deleteProjectController
@@ -149,7 +151,9 @@ export function HardwareInspector(props: Props) {
             </label>
           );
         })()}
+        <ReceiverSettings project={project} libraries={libraries} controller={ctrl} />
       </>}
+      {receiverOwner && <ReceiverSettings project={project} libraries={libraries} controller={receiverOwner} receiverId={key} />}
       {group && <>
         <AutoSupplyGroup project={project} libraries={libraries} group={group}/>
         <AutoSupplySettings project={project}/>

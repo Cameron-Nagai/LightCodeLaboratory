@@ -91,7 +91,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, clos
     }
   }
   const description = cable.injectionPixel !== undefined ? `Injection at pixel ${cable.injectionPixel}`
-    : cable.kind === 'data' ? `Data · Port ${cable.output}` : cable.kind === 'ac' ? 'AC mains' : `Power · Output ${cable.output}`;
+    : cable.kind === 'rj45' ? `RJ45 ${cable.output} · Cat cable` : cable.kind === 'data' ? `Data · Port ${cable.output}` : cable.kind === 'ac' ? 'AC mains' : `Power · Output ${cable.output}`;
   return <div aria-label="Cable properties" role="region" className="absolute inset-x-2 top-2 z-10 mx-auto flex w-fit max-w-[96%] flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-xl dark:border-slate-600 dark:bg-slate-900">
     <div className="min-w-0">
       <div className="font-semibold" style={{ color: wireColors[cable.kind] }}>{description}</div>
@@ -108,11 +108,11 @@ export function CableInspector({ project, unitSystem, edge, source, target, clos
         onChange={event => setLength(event.target.value)}
         onBlur={event => { event.target.value = cable.explicitMeters === undefined ? '' : String(display(cable.explicitMeters)); }} />
     </label>
-    <select aria-label="Cable gauge" className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
+    {cable.kind !== 'rj45' && <select aria-label="Cable gauge" className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
       value={(run ? run.feedWireGaugeAwg : cable.gauge) ?? ''} onChange={event => setGauge(event.target.value)}>
       <option value="">{run ? `Auto · ${cable.gauge} AWG` : 'Set AWG'}</option>
       {(run ? WIRE_SPECS.map(w => w.awg) : Array.from({ length: 32 }, (_, i) => i + 1)).map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}
-    </select>
+    </select>}
     <button className="flex items-center gap-1 rounded-md bg-red-50 p-2 font-semibold text-red-600 dark:bg-red-950 dark:text-red-300" onClick={remove}>
       <Trash2 size={14}/>Delete cable
     </button>

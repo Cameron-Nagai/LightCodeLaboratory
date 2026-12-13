@@ -156,7 +156,7 @@ function patchRows(plan: ProjectPlan): string[][] {
   return plan.dataPlan.patchTable.map((patch) => [
     patch.runName,
     patch.controllerLabel ?? 'Unassigned',
-    patch.port?.toString() ?? '—',
+    patch.receiverLabel ? `${patch.port ?? '—'} (${patch.receiverLabel} RJ45 ${patch.senderPort} Out ${patch.receiverOutput})` : patch.port?.toString() ?? '—',
     `U${patch.startUniverse} Ch${patch.startChannel} → U${patch.endUniverse} Ch${patch.endChannel}`,
     `${patch.pixelStart}–${patch.pixelEnd}`,
     String(patch.channels),

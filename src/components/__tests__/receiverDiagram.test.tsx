@@ -1,0 +1,245 @@
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { calculateProjectPlan } from '../../engine';
+import { createSeedLibraries } from '../../data/seedLibraries';
+import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
+import { createAppStore } from '../../store/useAppStore';
+import type { Project, ProjectController } from '../../types/models';
+import { connectionAction, disconnectCable, editorGraph, nodeId } from '../diagram/editorGraph';
+import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
+
+const libraries = createSeedLibraries();
+const T8 = 'ctrl-advatek-pixlite-t8-s-mk3';
+const R2F = 'rcvr-advatek-pixlite-r2f-s';
+
+function senderProject(receivers?: ProjectController['receivers']): Project {
+  const controller: ProjectController = {
+    id: 'ctrl-1', controllerLibraryId: T8, label: 'T8 Sender', protocol: 'Art-Net',
+    ipAddress: '', startUniverse: 0,
+    receivers: receivers ?? [{ id: 'board-1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 1 }],
+  };
+  return {
+    id: 'p1', schemaVersion: 1, name: 'LR Project', client: '', siteNotes: '', mainsVoltage: 120, breakerRatingAmps: 15,
+    currency: 'USD', markupPercent: 0, laborHours: 0, laborRate: 0, taxPercent: 0,
+    assumptions: { ...DEFAULT_ASSUMPTIONS },
+    controllers: [controller], psus: [], distros: [],
+    runs: [{
+      id: 'run-1', projectId: 'p1', name: 'Run 1', ledProductId: libraries.leds[0].id,
+      inputMode: 'pixels', lengthMeters: 2, pixelCount: 100, brightnessCapPercent: 100,
+      wattageMode: 'product_default', feedPosition: 'start', feedWireLengthMeters: 2,
+      controllerInstanceId: 'ctrl-1', controllerPort: 1,
+    }],
+    bomOverrides: {}, customBomLines: [], createdAt: '', updatedAt: '',
+  };
+}
+
+function graph(project: Project) {
+  return editorGraph({ project, plan: calculateProjectPlan(project, libraries), libraries, unitSystem: 'metric' });
+}
+
+describe('editorGraph long-range receivers', () => {
+  it('creates receiver nodes wired to the sender with rj45 links', () => {
+    const { nodes, edges } = graph(senderProject());
+    const receiver = nodes.find((node) => node.data.kind === 'receiver');
+    expect(receiver).toBeDefined();
+    expect(receiver?.data.senderId).toBe('ctrl-1');
+    expect(receiver?.data.receiverPorts).toEqual([1, 2]);
+    const rj45 = edges.find((edge) => edge.data.kind === 'rj45');
+    expect(rj45).toBeDefined();
+    expect(rj45?.source).toBe(nodeId('controller', 'ctrl-1'));
+    expect(rj45?.target).toBe(receiver?.id);
+    expect(rj45?.data.output).toBe(1);
+    expect(String(rj45?.label)).toContain('RJ45');
+    expect(String(rj45?.label)).not.toContain('AWG');
+  });
+
+  it('routes run data edges from the receiver, never direct from the sender', () => {
+    const { edges } = graph(senderProject());
+    const data = edges.find((edge) => edge.data.kind === 'data' && edge.target === nodeId('run', 'run-1'));
+    expect(data).toBeDefined();
+    expect(data?.source).toBe(nodeId('receiver', 'board-1'));
+    expect(data?.source).not.toBe(nodeId('controller', 'ctrl-1'));
+  });
+
+  it('blocks direct sender-to-run connections', () => {
+    const project = senderProject();
+    const { nodes } = graph(project);
+    const action = connectionAction(project, nodes, {
+      source: nodeId('controller', 'ctrl-1'), target: nodeId('run', 'run-1'),
+      sourceHandle: 'data:1', targetHandle: 'data',
+    });
+    expect(action).toBeUndefined();
+  });
+
+  it('receiver-to-run connections translate the local pin to the sender global port', () => {
+    const project = senderProject([{ id: 'board-1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 3 }]);
+    const disconnectedRunProject = { ...project, runs: [{ ...project.runs[0], controllerInstanceId: undefined, controllerPort: undefined }] };
+    const { nodes } = graph(disconnectedRunProject);
+    const action = connectionAction(disconnectedRunProject, nodes, {
+      source: nodeId('receiver', 'board-1'), target: nodeId('run', 'run-1'),
+      sourceHandle: 'data:2', targetHandle: 'data',
+    });
+    expect(action).toBeDefined();
+    const store = createAppStore();
+    store.getState().createProject(disconnectedRunProject);
+    action!(store.getState());
+    const run = store.getState().projects[0].runs[0];
+    expect(run.controllerInstanceId).toBe('ctrl-1');
+    // RJ45 3 local output 2 -> global (3-1)*2+2 = 6
+    expect(run.controllerPort).toBe(6);
+  });
+
+  it('compatible sender-to-receiver rewiring updates the board senderPort', () => {
+    const project = senderProject([{ id: 'board-1', label: 'Receiver 1', receiverProductId: R2F }]);
+    const { nodes } = graph(project);
+    const action = connectionAction(project, nodes, {
+      source: nodeId('controller', 'ctrl-1'), target: nodeId('receiver', 'board-1'),
+      sourceHandle: 'rj45:4', targetHandle: 'rj45',
+    });
+    expect(action).toBeDefined();
+    const store = createAppStore();
+    store.getState().createProject(project);
+    action!(store.getState());
+    expect(store.getState().projects[0].controllers[0].receivers?.[0].senderPort).toBe(4);
+  });
+
+  it('disconnecting an rj45 cable clears senderPort but keeps the board', () => {
+    const project = senderProject();
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const { nodes, edges } = graph(store.getState().projects[0]);
+    const rj45 = edges.find((edge) => edge.data.kind === 'rj45')!;
+    const receiverNode = nodes.find((node) => node.data.kind === 'receiver')!;
+    disconnectCable(store.getState(), store.getState().projects[0], receiverNode.data, rj45.data);
+    const ctrl = store.getState().projects[0].controllers[0];
+    expect(ctrl.receivers).toHaveLength(1);
+    expect(ctrl.receivers?.[0].senderPort).toBeUndefined();
+  });
+});
+
+describe('editorGraph cross-sender receiver moves', () => {
+  function twoSenderProject(): Project {
+    const project = senderProject();
+    project.controllers = [
+      { ...project.controllers[0], receivers: [{ id: 'board-1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 1 }] },
+      { id: 'ctrl-2', controllerLibraryId: T8, label: 'Second Sender', protocol: 'Art-Net', ipAddress: '', startUniverse: 0, receivers: [] },
+    ];
+    return project;
+  }
+
+  it('moving a receiver to a free RJ45 on another sender changes owner and repatches the run controller', () => {
+    const project = twoSenderProject();
+    const { nodes } = graph(project);
+    const action = connectionAction(project, nodes, {
+      source: nodeId('controller', 'ctrl-2'), target: nodeId('receiver', 'board-1'),
+      sourceHandle: 'rj45:3', targetHandle: 'rj45',
+    });
+    expect(action).toBeDefined();
+    const store = createAppStore();
+    store.getState().createProject(project);
+    action!(store.getState());
+    const updated = store.getState().projects[0];
+    expect(updated.controllers.find((c) => c.id === 'ctrl-1')?.receivers).toHaveLength(0);
+    const moved = updated.controllers.find((c) => c.id === 'ctrl-2')?.receivers?.find((b) => b.id === 'board-1');
+    expect(moved?.senderPort).toBe(3);
+    // the manual run follows its receiver: ctrl-2 RJ45 3 output 1 -> global (3-1)*2+1 = 5
+    expect(updated.runs[0].controllerInstanceId).toBe('ctrl-2');
+    expect(updated.runs[0].controllerPort).toBe(5);
+  });
+
+  it('blocks moves to a full sender and incompatible receiver models', () => {
+    const project = twoSenderProject();
+    // fill ctrl-2 to capacity 8
+    project.controllers[1].receivers = Array.from({ length: 8 }, (_, index) => ({
+      id: `fill-${index}`, label: `Fill ${index}`, receiverProductId: R2F, senderPort: index + 1,
+    }));
+    const fullGraph = graph(project);
+    const fullMove = connectionAction(project, fullGraph.nodes, {
+      source: nodeId('controller', 'ctrl-2'), target: nodeId('receiver', 'board-1'),
+      sourceHandle: 'rj45:2', targetHandle: 'rj45',
+    });
+    expect(fullMove).toBeUndefined();
+
+    // incompatible: R1F-S board cannot wire to a T8 sender
+    const incompatible = twoSenderProject();
+    incompatible.controllers[0].receivers = [{ id: 'board-1', label: 'R1F board', receiverProductId: 'rcvr-advatek-pixlite-r1f-s' }];
+    const incompatibleGraph = graph(incompatible);
+    const badMove = connectionAction(incompatible, incompatibleGraph.nodes, {
+      source: nodeId('controller', 'ctrl-1'), target: nodeId('receiver', 'board-1'),
+      sourceHandle: 'rj45:1', targetHandle: 'rj45',
+    });
+    expect(badMove).toBeUndefined();
+  });
+
+  it('expanded T8 allows reconnecting R4D-S boards', () => {
+    const project = senderProject();
+    project.controllers[0].expandedMode = true;
+    project.controllers[0].receivers = [{ id: 'board-1', label: 'R4 board', receiverProductId: 'rcvr-advatek-pixlite-r4d-s' }];
+    const { nodes } = graph(project);
+    const action = connectionAction(project, nodes, {
+      source: nodeId('controller', 'ctrl-1'), target: nodeId('receiver', 'board-1'),
+      sourceHandle: 'rj45:2', targetHandle: 'rj45',
+    });
+    expect(action).toBeDefined();
+  });
+});
+
+describe('WiringDiagramSvg receiver tier', () => {
+  it('renders receiver cards and physical RJ45 links, no fictitious sender data wires', () => {
+    const project = senderProject();
+    const plan = calculateProjectPlan(project, libraries);
+    const svg = renderToStaticMarkup(<WiringDiagramSvg project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
+    expect(svg).toContain('data-receiver-card="board-1"');
+    expect(svg).toContain('data-rj45-link="ctrl-1:1"');
+    expect(svg).toContain('RECEIVERS');
+    expect(svg).toContain('RJ45 1');
+    expect(svg).toContain('data-controller-feed="run-1"');
+  });
+
+  it('renders idle disconnected boards with room in the receiver tier', () => {
+    const project = senderProject([
+      { id: 'board-1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 1 },
+      { id: 'board-2', label: 'Idle Board', receiverProductId: R2F },
+    ]);
+    const plan = calculateProjectPlan(project, libraries);
+    const svg = renderToStaticMarkup(<WiringDiagramSvg project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
+    expect(svg).toContain('data-receiver-card="board-2"');
+    expect(svg).not.toContain('data-rj45-link="ctrl-1:undefined"');
+    expect(svg).toContain('no RJ45');
+  });
+
+  it('keeps many idle boards inside the view bounds without overlapping', () => {
+    const project = senderProject([
+      { id: 'board-1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 1 },
+      ...Array.from({ length: 5 }, (_, index) => ({ id: `idle-${index}`, label: `Idle ${index}`, receiverProductId: R2F })),
+    ]);
+    const plan = calculateProjectPlan(project, libraries);
+    const svg = renderToStaticMarkup(<WiringDiagramSvg project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
+    for (let index = 0; index < 5; index += 1) {
+      expect(svg).toContain(`data-receiver-card="idle-${index}"`);
+    }
+    // every idle receiver card's left edge must lie inside the svg width without overlap.
+    // idle boards have no rj45 link, so the first rect in their group is the card itself.
+    const width = Number(svg.match(/viewBox="0 0 (\d+) \d+"/)?.[1]);
+    const positions = [...svg.matchAll(/data-receiver-card="idle-\d"[\s\S]{0,200}?<rect x="([\d.]+)"/g)].map((match) => Number(match[1]));
+    expect(positions.length).toBe(5);
+    for (const x of positions) {
+      expect(x).toBeGreaterThan(0);
+      expect(x + 200).toBeLessThanOrEqual(width);
+    }
+    const sorted = positions.sort((a, b) => a - b);
+    for (let index = 1; index < sorted.length; index += 1) {
+      expect(sorted[index] - sorted[index - 1]).toBeGreaterThanOrEqual(200);
+    }
+  });
+
+  it('direct controllers render unchanged without a receiver tier', () => {
+    const project = senderProject();
+    project.controllers = [{ ...project.controllers[0], controllerLibraryId: 'ctrl-advatek-pixlite-16-mkii', receivers: undefined }];
+    const plan = calculateProjectPlan(project, libraries);
+    const svg = renderToStaticMarkup(<WiringDiagramSvg project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
+    expect(svg).not.toContain('data-receiver-card');
+    expect(svg).not.toContain('RECEIVERS');
+    expect(svg).toContain('data-controller-feed="run-1"');
+  });
+});

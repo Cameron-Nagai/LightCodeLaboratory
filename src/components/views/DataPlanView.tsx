@@ -142,7 +142,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
                 <tr key={patch.runId} className={`cursor-pointer ${selectedRunId === patch.runId ? 'bg-sky-50 dark:bg-sky-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'}`} onClick={() => setSelectedRunId(patch.runId)}>
                   <td className="px-3 py-2 font-medium">{patch.runName}</td>
                   <td className="px-3 py-2">{patch.controllerLabel ?? controllerLabels.get(patch.controllerId ?? '') ?? '—'}</td>
-                  <td className="px-3 py-2">{patch.port ?? '—'}</td>
+                  <td className="px-3 py-2">{patch.port ?? '—'}{patch.receiverLabel && <div className="text-[10px] text-slate-500">{patch.receiverLabel} · RJ45 {patch.senderPort} · Out {patch.receiverOutput}</div>}</td>
                   <td className="px-3 py-2 font-mono text-xs">U{patch.startUniverse} Ch {patch.startChannel} → U{patch.endUniverse} Ch {patch.endChannel}</td>
                   <td className="px-3 py-2">{patch.pixelStart}–{patch.pixelEnd}</td>
                   <td className="px-3 py-2">{patch.channels}</td>

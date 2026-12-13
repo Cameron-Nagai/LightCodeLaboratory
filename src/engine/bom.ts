@@ -139,7 +139,7 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
   }
   for (const [id, quantity] of receiverCounts) {
     const receiver = libraries.receivers.find((candidate) => candidate.id === id);
-    if (receiver) lines.push(line(`receiver:${id}`, 'controller', receiver.name, `${receiver.outputs}-output long-range receiver`, quantity, 'each', receiver.price, receiver.supplierLink, receiver.notes, receiver.id));
+    if (receiver) lines.push(line(`receiver:${id}`, 'controller', receiver.name, 'Long-range receiver (output count depends on sender mode)', quantity, 'each', receiver.price, receiver.supplierLink, receiver.notes, receiver.id));
   }
 
   const powerByRun = new Map(plan.runPowerPlans.map((power) => [power.runId, power]));

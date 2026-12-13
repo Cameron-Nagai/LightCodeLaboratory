@@ -77,6 +77,7 @@ export const controllerProductSchema = z.object({
   longRange: z.object({
     maxReceivers: z.number().int().positive(),
     receiverProductIds: z.array(z.string()),
+    expandedReceiverProductIds: z.array(z.string()).optional(),
   }).optional(),
   supportsExpandedMode: z.boolean().optional(),
 });
@@ -122,6 +123,13 @@ export const accessoryProductSchema = z.object({
   quantityMultiplier: z.number().nonnegative(),
 });
 
+export const projectReceiverSchema = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  receiverProductId: z.string().min(1),
+  senderPort: z.number().int().positive().optional(),
+});
+
 export const projectControllerSchema = z.object({
   id: z.string().min(1),
   controllerLibraryId: z.string().min(1),
@@ -139,6 +147,7 @@ export const projectControllerSchema = z.object({
   distroOutput: z.number().int().positive().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
   expandedMode: z.boolean().optional(),
+  receivers: z.array(projectReceiverSchema).optional(),
 });
 
 export const projectPsuSchema = z.object({
