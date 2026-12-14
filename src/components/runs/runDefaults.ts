@@ -27,5 +27,7 @@ export function buildNewRunInput(project: Project, libraries: Libraries, lastUse
     dataDisconnected: undefined,
     powerDisconnected: undefined,
     omittedInjectionPixels: undefined,
+    manualInjectionPositionsMeters: undefined,
+    injectionModeOverride: template.injectionModeOverride === 'manual' ? undefined : template.injectionModeOverride,
   };
 }

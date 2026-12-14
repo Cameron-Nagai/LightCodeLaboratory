@@ -264,7 +264,22 @@ describe('WiringDiagramSvg', () => {
     const plan = calculateProjectPlan(project, libraries);
     const markup = renderToStaticMarkup(<WiringDiagramSvg project={project} plan={plan} libraries={libraries} unitSystem="metric" />);
     expect(markup).toContain('AWG');
-    expect(markup).toContain('Inj @');
+    expect(markup).toContain('Injection at');
+  });
+
+  it('labels every manual injection terminal in feet on the run in the schematic', () => {
+    const project = createInstanceDistroProject();
+    const run = project.runs[0];
+    run.injectionModeOverride = 'manual';
+    run.manualInjectionPositionsMeters = [0.9144, 2.7432];
+    const markup = renderDiagram(project);
+    expect(markup.match(new RegExp(`data-injection-terminal="${run.id}:`, 'g'))).toHaveLength(2);
+    expect(markup).toContain('Injection at 3 ft from start');
+    expect(markup).toContain('Injection at 9 ft from start');
+    const landing = markup.match(new RegExp(`<g data-injection-terminal="${run.id}:[^"]+"><line x1="([\\d.]+)" x2="([\\d.]+)" y1="([\\d.]+)" y2="([\\d.]+)"`));
+    expect(landing).not.toBeNull();
+    expect(Number(landing?.[1])).toBeGreaterThan(Number(landing?.[2]));
+    expect(landing?.[3]).toBe(landing?.[4]);
   });
 
   it('omits the power distro tier entirely when no distros exist', () => {

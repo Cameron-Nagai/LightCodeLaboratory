@@ -2,6 +2,7 @@ import type { Libraries, Project, ValidationIssue, Voltage } from '../types/mode
 import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
+import { manualInjectionPixel } from './powerPlan';
 import { compatibleReceivers, controllerOutputs, usesT8LimitedPinout } from './receivers';
 import { receiverPowerSpec } from './receiverPower';
 import { canLink } from './runChains';
@@ -21,6 +22,11 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   const loadByRun = new Map(plan.runLoads.map((load) => [load.runId, load]));
   const powerByRun = new Map(plan.powerPlan.runPowerPlans.map((power) => [power.runId, power]));
   const patchByRun = new Map(plan.dataPlan.patchTable.map((patch) => [patch.runId, patch]));
+  const injectionFeedRunIds = new Set([
+    ...plan.powerPlan.psuGroups.flatMap((group) => group.runIds),
+    ...plan.powerPlan.psuInstancePlans.flatMap((supply) => supply.directRunIds),
+    ...plan.powerPlan.distroPlans.flatMap((distro) => distro.outputAssignments.flatMap((output) => output.kind === 'injection' && output.runId ? [output.runId] : [])),
+  ]);
   const chainedSecondaryRunIds = new Set(plan.dataPlan.portUsage.flatMap((usage) => usage.runIds.slice(1)));
   const effectiveControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
   const dataWarnMeters = project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576;
@@ -75,6 +81,19 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       }
     }
     const load = loadByRun.get(run.id);
+    if (load && run.manualInjectionPositionsMeters?.length) {
+      const pixels = run.manualInjectionPositionsMeters.map((meters) => manualInjectionPixel(meters, load));
+      const validPixels = pixels.filter((pixel): pixel is number => pixel !== undefined);
+      if (pixels.length !== validPixels.length) {
+        issues.push(issue('warning', 'manual-injection-outside-run', `Run "${run.name}" has a manual injection point outside its length.`, 'Move or remove the point under Wiring & Injection.', { runId: run.id }));
+      }
+      if (new Set(validPixels).size < validPixels.length) {
+        issues.push(issue('warning', 'duplicate-manual-injection', `Run "${run.name}" has multiple manual injection points at the same pixel.`, 'Review the distances under Wiring & Injection.', { runId: run.id }));
+      }
+      if (!injectionFeedRunIds.has(run.id) && validPixels.length) {
+        issues.push(issue('warning', 'manual-injection-unwired', `Run "${run.name}" has manual injection points without a power feed.`, 'Assign a PSU or distribution board if these taps should be wired in the plan.', { runId: run.id }));
+      }
+    }
     if (!load || load.pixels <= 0) {
       issues.push(issue('error', 'empty-run', `Run "${run.name}" has no pixels.`, 'Enter a positive length or pixel count.', { runId: run.id }));
     }

@@ -5,7 +5,7 @@ import { WIRE_SPECS } from '../../engine/constants';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
-import { disconnectCable, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
+import { disconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
 import { returnKey, returnSourceKinds } from './dcReturns';
 
 export function CablePath(props: EdgeProps<CableEdge>) {
@@ -22,7 +22,7 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const x = targetX - (top ? 0 : tail) + shiftX;
   const y = targetY - (top ? tail : 0) + shiftY;
   const [curve] = getBezierPath({ ...props, sourceX: sourceX + shiftX, sourceY: sourceY + shiftY, targetX: x, targetY: y });
-  const color = wireColors[data.kind];
+  const color = data.kind === 'power' && data.injectionKey !== undefined ? injectionColor : wireColors[data.kind];
   const lines = negative ? [] : [label, data.lengthLabel].filter(Boolean);
   const width = 46;
   const height = lines.length === 2 ? 26 : 15;
@@ -78,10 +78,10 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     if (meters !== undefined && (!Number.isFinite(meters) || meters < 0)) return;
     if (cable.kind === 'data') {
       store.updateRun(project.id, target.key, { dataWireLengthMeters: meters });
-    } else if (run && cable.injectionPixel !== undefined) {
+    } else if (run && cable.injectionKey !== undefined) {
       const injectionLengthsMeters = { ...run.injectionLengthsMeters };
-      if (meters === undefined) delete injectionLengthsMeters[cable.injectionPixel];
-      else injectionLengthsMeters[cable.injectionPixel] = meters;
+      if (meters === undefined) delete injectionLengthsMeters[cable.injectionKey];
+      else injectionLengthsMeters[cable.injectionKey] = meters;
       store.updateRun(project.id, run.id, { injectionLengthsMeters });
     } else if (run) {
       store.updateRun(project.id, run.id, { feedWireLengthMeters: meters ?? 0 });
@@ -119,11 +119,13 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     }
   }
   const negative = cable.kind === 'negative';
+  const tap = target.injectionTaps?.find((candidate) => candidate.key === cable.injectionKey);
+  const injectionLocation = tap ? `${tap.distance} from strip start` : `pixel ${cable.injectionPixel}`;
   const description = negative
-    ? cable.groundControllerId ? 'Controller signal ground' : cable.injectionPixel !== undefined ? `Negative return · injection pixel ${cable.injectionPixel}` : 'Negative return'
-    : cable.injectionPixel !== undefined ? `Injection at pixel ${cable.injectionPixel}`
+    ? cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : 'Negative return'
+    : cable.injectionKey !== undefined ? `Injection at ${injectionLocation}`
     : cable.kind === 'rj45' ? `RJ45 ${cable.output} · Cat cable` : cable.kind === 'data' ? `Data · Port ${cable.output}` : cable.kind === 'ac' ? 'AC mains' : `Power · Output ${cable.output}`;
-  const retKey = cable.returnKey ?? (!negative && cable.kind === 'power' ? returnKey(edge.target, cable.injectionPixel) : undefined);
+  const retKey = cable.returnKey ?? (!negative && cable.kind === 'power' ? returnKey(edge.target, cable.injectionKey) : undefined);
   const retOverride = retKey ? project.dcReturns?.[retKey] : undefined;
   const retValue = !retKey ? '' : retOverride === undefined ? 'follow' : retOverride === null ? 'off' : retOverride;
   const returnSources = (nodes ?? []).filter(n => returnSourceKinds.includes(n.data.kind) && !(n.data.kind === target.kind && n.data.key === target.key));
@@ -136,10 +138,10 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   }
   return <div aria-label="Cable properties" role="region" className="absolute inset-x-2 top-2 z-10 mx-auto flex w-fit max-w-[96%] flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-xl dark:border-slate-600 dark:bg-slate-900">
     <div className="min-w-0">
-      <div className="font-semibold" style={{ color: wireColors[cable.kind] }}>{description}</div>
+      <div className="font-semibold" style={{ color: cable.kind === 'power' && cable.injectionKey !== undefined ? injectionColor : wireColors[cable.kind] }}>{description}</div>
       <div className="max-w-72 truncate">{source.label} → {target.label}</div>
       {run && !negative && <div className="mt-1 text-[10px] text-slate-500">Gauge applies to all feeds on this run.</div>}
-      {run && !negative && cable.injectionPixel === undefined && (target.inputCount ?? 0) > 1 &&
+      {run && !negative && cable.injectionKey === undefined && target.injectionTaps?.some((tap) => tap.connected) && !run.powerFromRunId &&
         <div className="text-[10px] text-amber-600">Removing the main feed disconnects its injections too.</div>}
     </div>
     {retKey && !cable.groundControllerId && <label className="flex flex-col gap-1 font-medium">

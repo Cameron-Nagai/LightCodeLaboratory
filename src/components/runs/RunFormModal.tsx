@@ -5,12 +5,13 @@ import { calculateRunLoad, resolveEffectiveLedProduct } from '../../engine/load'
 import { controllerOutputs } from '../../engine/receivers';
 import { RunControllerPreference } from '../controllers/AutoControllerPreferences';
 import { feetToMeters, metersToFeet } from '../../engine/units';
-import type { FeedPosition, InjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
+import type { FeedPosition, RunInjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
 import { RunChainFields } from './RunChainFields';
 import { RunPreferredPsuControl } from '../power/AutoPsuPreferences';
 import { ReceiverPowerPicker, receiverPowerOptions } from '../power/ReceiverPowerPicker';
+import { ManualInjectionPoints } from './ManualInjectionPoints';
 
 interface RunFormModalProps {
   open: boolean;
@@ -231,11 +232,12 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
             <Field label="Manual wire gauge override (blank = Auto)" htmlFor="wire-gauge"><input id="wire-gauge" type="number" min="8" max="22" step="2" className={inputClass} value={draft.feedWireGaugeAwg ?? ''} onChange={(event) => set('feedWireGaugeAwg', Number(event.target.value) || undefined)} placeholder="Auto" /></Field>
 
             <Field label="Injection mode" htmlFor="injection-mode">
-              <select id="injection-mode" className={inputClass} value={draft.injectionModeOverride ?? 'inherit'} onChange={(event) => set('injectionModeOverride', event.target.value === 'inherit' ? undefined : event.target.value as InjectionMode)}>
+              <select id="injection-mode" className={inputClass} value={draft.injectionModeOverride ?? 'inherit'} onChange={(event) => set('injectionModeOverride', event.target.value === 'inherit' ? undefined : event.target.value as RunInjectionMode)}>
                 <option value="inherit">Inherit project default</option>
                 <option value="auto_voltage_drop">Auto voltage drop</option>
                 <option value="common_rule">Common pixel rule</option>
                 <option value="custom_interval">Custom interval</option>
+                <option value="manual">Manual points only</option>
               </select>
             </Field>
             {draft.injectionModeOverride === 'custom_interval' && (
@@ -245,6 +247,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
               </>
             )}
 
+            <div className="md:col-span-2"><ManualInjectionPoints run={draft} load={load} unitSystem={unitSystem} onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))} /></div>
             <RunChainFields project={project} run={draft} libraries={libraries} idPrefix="run-chain" inputClass={inputClass} labelClass={labelClass} onChange={(updates) => setDraft((current) => ({ ...current, ...updates }))} />
             <Field label="Controller & port assignment" htmlFor="controller-assignment">
               <select id="controller-assignment" className={inputClass} value={assignmentValue} disabled={Boolean(draft.dataFromRunId)} onChange={(event) => {

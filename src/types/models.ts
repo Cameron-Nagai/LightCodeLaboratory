@@ -44,6 +44,7 @@ export type ArtNetIndexing = 'zero_based' | 'one_based';
 export type AutoControllerPortMode = 'daisyChain' | 'onePerOutput';
 export type WattageMode = 'product_default' | 'preset' | 'custom';
 export type InjectionMode = 'auto_voltage_drop' | 'common_rule' | 'custom_interval';
+export type RunInjectionMode = InjectionMode | 'manual';
 export type MeanWellSeries = 'LRS' | 'HLG' | 'ELG' | 'RSP' | 'SE' | 'Custom';
 export type DcGroundTopology = 'none' | 'bridge_psu' | 'bridge_distro' | 'busbar_psu' | 'busbar_distro';
 export type BomOptionalCategory = AccessoryProduct['category'];
@@ -299,7 +300,9 @@ export interface Run {
   dataWireLengthMeters?: number;
   injectionLengthsMeters?: Record<string, number>;
   feedWireGaugeAwg?: number;
-  injectionModeOverride?: InjectionMode;
+  /** User-placed power taps, measured from the physical start of the strip. */
+  manualInjectionPositionsMeters?: number[];
+  injectionModeOverride?: RunInjectionMode;
   customInjectionIntervalPixels?: number;
   customInjectionIntervalMeters?: number;
   controllerInstanceId?: string;

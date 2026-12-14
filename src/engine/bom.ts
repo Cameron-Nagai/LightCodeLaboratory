@@ -150,8 +150,8 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
     const power = powerByRun.get(run.id);
     if (!power || run.powerDisconnected) continue;
     injectionTotal += power.injection.injectionCount;
-    const physicalMeters = power.injection.pixelPositions.reduce(
-      (total, pixel) => total + (run.injectionLengthsMeters?.[pixel] ?? run.feedWireLengthMeters),
+    const physicalMeters = power.injection.pointKeys.reduce<number>(
+      (total, key) => total + (run.injectionLengthsMeters?.[key] ?? run.feedWireLengthMeters),
       run.feedWireLengthMeters,
     );
     const withSlack = physicalMeters * (1 + project.assumptions.wireSlackFactor);

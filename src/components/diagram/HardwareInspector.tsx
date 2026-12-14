@@ -72,8 +72,8 @@ export function HardwareInspector(props: Props) {
         </select></Field>
       </>}
       {run && <div className="diagram-run-editor min-w-0">
-        {!!run.omittedInjectionPixels?.length && <button className="text-xs font-medium text-sky-500" onClick={() => store.updateRun(id, run.id, { omittedInjectionPixels: undefined })}>Restore removed injections ({run.omittedInjectionPixels.length})</button>}
-        <RunInlineEditor project={project} run={run} libraries={libraries} unitSystem={props.unitSystem} load={plan.runLoads.find(l => l.runId === run.id)} patch={plan.dataPlan.patchTable.find(p => p.runId === run.id)} defaultOpenSections={['general','spec']} />
+        {!!run.omittedInjectionPixels?.length && <button className="text-xs font-medium text-sky-500" onClick={() => store.updateRun(id, run.id, { omittedInjectionPixels: undefined })}>Restore removed automatic injections ({run.omittedInjectionPixels.length})</button>}
+        <RunInlineEditor project={project} run={run} libraries={libraries} unitSystem={props.unitSystem} load={plan.runLoads.find(l => l.runId === run.id)} patch={plan.dataPlan.patchTable.find(p => p.runId === run.id)} defaultOpenSections={['wiring']} />
       </div>}
       {psu && <>
         <Field name="Label"><input value={psu.label} onChange={e => store.updateProjectPsu(id, key, { label: e.target.value })} /></Field>

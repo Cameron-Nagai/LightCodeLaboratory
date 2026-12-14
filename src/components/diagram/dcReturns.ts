@@ -1,7 +1,8 @@
 import type { Kind } from './editorGraph';
+import type { InjectionPointKey } from '../../engine/powerPlan';
 
-/** Stable key for a negative return: the positive edge target node id plus injection pixel for injections. */
-export const returnKey = (target: string, pixel?: number) => JSON.stringify([target, pixel ?? null]);
+/** Stable key for a negative return: target node and optional injection point key. */
+export const returnKey = (target: string, injectionKey?: InjectionPointKey) => JSON.stringify([target, injectionKey ?? null]);
 
 /** Node kinds that may serve as a negative return source. Mains carries AC only and is excluded. */
 export const returnSourceKinds: Kind[] = ['psu', 'group', 'dedicated', 'distro', 'run', 'receiver'];

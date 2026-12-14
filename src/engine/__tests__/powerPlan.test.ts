@@ -15,7 +15,7 @@ function powerStub(runId: string, voltage: 5 | 12 | 24, watts: number): RunPower
     voltageDrop: { feedDropVolts: 0, stripDropVolts: 0, totalDropVolts: 0, dropPercent: 0, limitVolts: 1, exceedsLimit: false },
     recommendedWire: { awg: 18, feedDropVolts: 0, ampacityAmps: 10, exceedsMaxGauge: false },
     fuse: { recommendedAmps: 5, exactRequiredAmps: 5, exceedsWireAmpacity: false },
-    injection: { modeUsed: 'common_rule', injectionCount: 0, intervalMeters: 1, intervalPixels: 1, positionsMeters: [], pixelPositions: [], feedDropExceedsBudget: false },
+    injection: { modeUsed: 'common_rule', injectionCount: 0, intervalMeters: 1, intervalPixels: 1, positionsMeters: [], pixelPositions: [], pointKeys: [], feedDropExceedsBudget: false },
   };
 }
 
@@ -131,6 +131,34 @@ describe('calculateInjectionPoints', () => {
     expect(result.intervalMeters).toBe(1);
     expect(result.intervalPixels).toBe(60);
     expect(result.injectionCount).toBe(4);
+  });
+
+  it('merges measured taps with interval suggestions without doubling the same pixel', () => {
+    const product = ledProduct();
+    const run = testRun({ injectionModeOverride: 'custom_interval', customInjectionIntervalMeters: 2, manualInjectionPositionsMeters: [5, 2, 0.5, 6], omittedInjectionPixels: [120] });
+    const result = calculateInjectionPoints(run, product, calculateRunLoad(run, product), assumptions, 0);
+    expect(result.positionsMeters).toEqual([0.5, 2, 4, 5]);
+    expect(result.pixelPositions).toEqual([30, 120, 240, 300]);
+    expect(result.pointKeys).toEqual(['manual:0.5', 'manual:2', 240, 'manual:5']);
+  });
+
+  it('retains explicit taps even when auto sizing cannot find a positive interval, or when manual-only is selected', () => {
+    const product = ledProduct();
+    const run = testRun({ manualInjectionPositionsMeters: [1.5, 3.25] });
+    const load = calculateRunLoad(run, product);
+    expect(calculateInjectionPoints(run, product, load, assumptions, 1)).toMatchObject({ positionsMeters: [1.5, 3.25], feedDropExceedsBudget: true });
+    expect(calculateInjectionPoints({ ...run, injectionModeOverride: 'manual' }, product, load, assumptions, 0)).toMatchObject({ modeUsed: 'manual', positionsMeters: [1.5, 3.25], feedDropExceedsBudget: false });
+  });
+  it('separates physical tap distances when explicit length differs from nominal pixel density', () => {
+    const product = ledProduct({ pixelsPerUnit: 50 });
+    const run = testRun({ inputMode: 'pixels', pixelCount: 120, lengthMeters: 12, injectionModeOverride: 'custom_interval', customInjectionIntervalMeters: 5, manualInjectionPositionsMeters: [2.4384, 5.02, 9.144] });
+    const result = calculateInjectionPoints(run, product, calculateRunLoad(run, product), assumptions, 0);
+    expect(result.positionsMeters).toEqual([2.4384, 5, 5.02, 9.144, 10]);
+    expect(result.pointKeys).toEqual(['manual:2.4384', 250, 'manual:5.02', 'manual:9.144', 500]);
+    run.manualInjectionPositionsMeters = [4.99];
+    const overlap = calculateInjectionPoints(run, product, calculateRunLoad(run, product), assumptions, 0);
+    expect(overlap.positionsMeters).toEqual([4.99, 10]);
+    expect(overlap.pointKeys).toEqual([250, 500]);
   });
 });
 

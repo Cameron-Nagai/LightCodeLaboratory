@@ -106,6 +106,22 @@ describe('receiver power in the wiring graph', () => {
     expect(receiver.data.usedPowerOutputs).toEqual(expect.arrayContaining([1, 2]));
   });
 
+  it('does not reduce pass-through current for an unwired injection on a receiver-fed chain', () => {
+    const project = receiverProject();
+    project.runs[1] = {
+      ...project.runs[1],
+      powerReceiverId: undefined,
+      receiverPowerOutput: undefined,
+      powerFromRunId: 'run-1',
+      injectionModeOverride: 'manual',
+      manualInjectionPositionsMeters: [1.5],
+    };
+    const plan = calculateProjectPlan(project, libraries);
+    const child = plan.powerPlan.runPowerPlans.find((run) => run.runId === 'run-2')!;
+    expect(child.primaryAmps).toBeCloseTo(child.amps);
+    expect(plan.validationIssues.some(issue => issue.code === 'manual-injection-unwired' && issue.runId === 'run-2')).toBe(true);
+  });
+
   it('routes the PSU feed into the receiver power input', () => {
     const project = receiverProject();
     const { edges } = graph(project);

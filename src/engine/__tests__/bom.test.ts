@@ -41,7 +41,7 @@ function fixture() {
     voltageDrop: { feedDropVolts: 0, stripDropVolts: 0, totalDropVolts: 0, dropPercent: 0, limitVolts: 0.5, exceedsLimit: false },
     recommendedWire: { awg: 18, feedDropVolts: 0, ampacityAmps: 10, exceedsMaxGauge: false },
     fuse: { recommendedAmps: 5, exactRequiredAmps: 5, exceedsWireAmpacity: false },
-    injection: { modeUsed: 'common_rule', injectionCount: 1, intervalMeters: 3, intervalPixels: 180, positionsMeters: [3], pixelPositions: [180], feedDropExceedsBudget: false },
+    injection: { modeUsed: 'common_rule', injectionCount: 1, intervalMeters: 3, intervalPixels: 180, positionsMeters: [3], pixelPositions: [180], pointKeys: [180], feedDropExceedsBudget: false },
   };
   const psuGroup: PsuGroupPlan = {
     groupId: 'voltage:5',

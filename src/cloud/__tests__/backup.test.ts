@@ -42,6 +42,8 @@ describe('workspace backup format', () => {
 
   it('round trips the real seed libraries and example project with optional fields', () => {
     const example = createExampleProject();
+    example.runs[0].injectionModeOverride = 'manual';
+    example.runs[0].manualInjectionPositionsMeters = [2.4384, 9.144];
     const original = workspaceSchema.parse({
       projects: [example],
       libraries: createSeedLibraries(),

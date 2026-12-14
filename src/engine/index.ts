@@ -80,19 +80,25 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const controllerPlan = calculateControllerPlan(project, libraries, dataPlan, runLoads);
   const loadByRun = new Map(runLoads.map((load) => [load.runId, load]));
   const baseRunPowerPlans = validPairs.map(({ run, led }) => calculateRunPowerPlan(run, led, loadByRun.get(run.id) ?? calculateRunLoad(run, led), project.assumptions));
+  const voltageByRun = new Map(runLoads.map((load) => [load.runId, load.voltage]));
+  const powerProject = withInheritedPowerChains(project, voltageByRun);
+  const distroIds = new Set(project.distros.map((distro) => distro.id));
+  const psuInstanceIds = new Set(project.psus.map((psu) => psu.id));
+  const injectionFeedRunIds = new Set(powerProject.runs.filter((run) =>
+    !run.powerDisconnected && !run.powerReceiverId && (
+      distroIds.has(run.distroInstanceId ?? '') || psuInstanceIds.has(run.psuInstanceId ?? '') || project.assumptions.autoPsuEnabled !== false
+    )
+  ).map((run) => run.id));
   const runPowerPlans = applyPowerChainSizing(
     baseRunPowerPlans,
     project.runs,
     (run) => ledById.get(run.ledProductId),
     project.assumptions,
+    injectionFeedRunIds,
   );
-  const voltageByRun = new Map(runLoads.map((load) => [load.runId, load.voltage]));
-  const powerProject = withInheritedPowerChains(project, voltageByRun);
   const receiverPlans = calculateReceiverPowerPlans(powerProject, libraries, runPowerPlans);
   const distroPlans = calculateDistroPlans(runPowerPlans, powerProject, libraries, receiverPlans);
   const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, powerProject, libraries, receiverPlans);
-  const distroIds = new Set(project.distros.map((distro) => distro.id));
-  const psuInstanceIds = new Set(project.psus.map((psu) => psu.id));
   const instancePoweredRunIds = new Set(powerProject.runs.flatMap((run) => {
     if (run.distroInstanceId && distroIds.has(run.distroInstanceId)) return [run.id];
     if (run.psuInstanceId && psuInstanceIds.has(run.psuInstanceId)) return [run.id];

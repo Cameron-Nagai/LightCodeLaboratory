@@ -41,6 +41,39 @@ describe('Wiring editor', () => {
     expect(graph(saved).edges.find(e => e.id === injection.id)?.data).toMatchObject({ lengthMeters: 0.6096, lengthLabel: undefined });
   });
 
+  it('round trips measured taps and gives each its own side input and paired distro cable', () => {
+    const project = createExampleProject();
+    const run = project.runs[0];
+    run.injectionModeOverride = 'manual';
+    run.manualInjectionPositionsMeters = [2.4384, 9.144];
+    run.injectionLengthsMeters = { 'manual:2.4384': 0.6096 };
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(project)));
+    const plan = calculateProjectPlan(saved, libraries);
+    const { nodes, edges } = editorGraph({ project: saved, plan, libraries, unitSystem: 'imperial' });
+    const target = nodes.find(n => n.id === nodeId('run', run.id))!;
+    expect(target.data.injectionTaps?.map(tap => [tap.distance, tap.connected])).toEqual([['8 ft', true], ['30 ft', true]]);
+    for (const tap of target.data.injectionTaps ?? []) {
+      const wires = edges.filter(edge => edge.target === target.id && edge.targetHandle === `injection:${tap.key}`);
+      expect(wires.map(edge => edge.data.kind)).toEqual(['power', 'negative']);
+      expect(wires.every(edge => edge.source === nodeId('distro', run.distroInstanceId!))).toBe(true);
+    }
+    expect(edges.some(edge => edge.target === target.id && edge.targetHandle === 'power' && edge.data.kind === 'power')).toBe(true);
+    const store = createAppStore();
+    store.getState().createProject(saved);
+    const cable = edges.find(edge => edge.target === target.id && edge.data.kind === 'power' && edge.data.injectionPixel !== undefined)!;
+    expect(cable.data.lengthLabel).toBe('2 ft');
+    expect(cable.data.injectionKey).toBe('manual:2.4384');
+    disconnectCable(store.getState(), saved, target.data, cable.data);
+    expect(store.getState().projects.find(candidate => candidate.id === project.id)?.runs[0].manualInjectionPositionsMeters).toEqual([9.144]);
+
+    saved.runs[0] = { ...saved.runs[0], powerDisconnected: true, distroInstanceId: undefined };
+    const unwiredPlan = calculateProjectPlan(saved, libraries);
+    const unwired = editorGraph({ project: saved, plan: unwiredPlan, libraries, unitSystem: 'imperial' });
+    const unwiredTarget = unwired.nodes.find(n => n.id === nodeId('run', run.id))!;
+    expect(unwiredTarget.data.injectionTaps?.every(tap => !tap.connected)).toBe(true);
+    expect(unwiredPlan.validationIssues.some(issue => issue.code === 'manual-injection-unwired' && issue.runId === run.id)).toBe(true);
+  });
+
   it('moves a distro run to a direct feed in the real project without duplicating its load', () => {
     const store = createAppStore();
     const id = store.getState().loadExampleProject();

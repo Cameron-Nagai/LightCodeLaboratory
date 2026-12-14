@@ -16,7 +16,7 @@ import { DiagramDetails } from '../diagram/DiagramDetails';
 import { SchematicPreview } from '../diagram/SchematicPreview';
 import { placeDrop, revealDrop } from '../diagram/dropPlacement';
 import {
-  cardWidth, connectionAction, editorGraph, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
+  cardWidth, connectionAction, editorGraph, injectionColor, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
   type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
 import { addDiagramHardware } from '../diagram/addHardware';
@@ -90,14 +90,16 @@ function AddButton({ kind, disabled, add, canvas }: {
   </>;
 }
 
-function Socket({ type, side, id, left, fixed, index, unused, label }: {
-  type: 'source' | 'target'; side: Position; id: string; left?: string; fixed?: boolean; index?: number; unused?: boolean; label?: string;
+function Socket({ type, side, id, left, fixed, index, unused, label, title }: {
+  type: 'source' | 'target'; side: Position; id: string; left?: string; fixed?: boolean; index?: number; unused?: boolean; label?: string; title?: string;
 }) {
-  const role = id === 'gnd' ? 'negative' : id.startsWith('injection:') ? 'power' : id.split(':')[0] as WireKind;
+  const injection = id.startsWith('injection:');
+  const role = id === 'gnd' ? 'negative' : injection ? 'power' : id.split(':')[0] as WireKind;
+  const color = injection ? injectionColor : wireColors[role];
   return <Handle id={id} type={type} position={side} isConnectable={!fixed}
     className={`${index ? 'numbered' : ''} ${unused ? 'unused' : ''}`}
-    title={`${role === 'negative' ? 'GND' : role.toUpperCase()} ${type === 'source' ? 'OUT' : 'IN'} ${index ?? ''}${unused ? ' (free)' : ''}`}
-    style={{ left, color: wireColors[role], background: wireColors[role] }}>
+    title={title ?? `${role === 'negative' ? 'GND' : role.toUpperCase()} ${type === 'source' ? 'OUT' : 'IN'} ${index ?? ''}${unused ? ' (free)' : ''}`}
+    style={{ left, color, background: color }}>
     {index && <span className="socket-index">{index}</span>}
     {label && <span className="socket-label">{label}</span>}
   </Handle>;
@@ -106,12 +108,11 @@ function Socket({ type, side, id, left, fixed, index, unused, label }: {
 function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
-  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.inputCount, data.isSender, data.signalGroundEnabled, data.receiverPowerCount]);
+  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.isSender, data.signalGroundEnabled, data.receiverPowerCount]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
   const outputs = data.outputCount ?? 0;
-  const inputs = Math.max(1, data.inputCount ?? 0);
   const horizontal = kind === 'mains' && !data.verticalAc;
   const bottomSockets = outputs + (kind === 'receiver' ? data.receiverPowerCount ?? 0 : 0);
   return <div style={{ width: cardWidth(data), paddingBottom: bottomSockets && !horizontal ? 30 : 12 }} className={`hardware-card hardware-${kind} ${selected ? 'is-selected' : ''}`}>
@@ -163,12 +164,16 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" />
     </>}
     {kind === 'run' && <>
-      {Array.from({ length: inputs }, (_, i) =>
-        <Socket key={i} id={i ? `injection:${i}` : 'power'} side={Position.Top} type="target" unused={data.powerDisconnected}
-          label={i ? undefined : 'PWR IN'}
-          left={`clamp(32px, ${(i + 0.5) * 94 / (inputs + 1) + 3}%, calc(100% - 32px))`} />)}
-      <Socket id="data" side={Position.Top} type="target" label="DATA IN"
-        left={`clamp(32px, ${97 - 47 / (inputs + 1)}%, calc(100% - 32px))`} />
+      <Socket id="power" side={Position.Top} type="target" unused={data.powerDisconnected} label="PWR IN" left="26.5%" />
+      <Socket id="data" side={Position.Top} type="target" label="DATA IN" left="73.5%" />
+      {!!data.injectionTaps?.length && <div className="-mx-4 mt-2.5 border-y border-slate-200 dark:border-slate-700">
+        {data.injectionTaps.map(({ key, distance, connected }) => <div key={key} className="relative flex min-h-7 items-center px-4 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+          <Socket id={`injection:${key}`} side={Position.Left} type="target" unused={!connected} fixed={!connected}
+            title={`Power injection at ${distance} from strip start${connected ? '' : ' (no cable)'}`} />
+          <span>Injection at {distance}</span>
+          {!connected && <span className="ml-auto text-slate-500">No cable</span>}
+        </div>)}
+      </div>}
       <Socket id="power:1" side={Position.Bottom} type="source" left="26.5%" label="PWR OUT" />
       <Socket id="data:1" side={Position.Bottom} type="source" left="73.5%" label="DATA OUT" />
     </>}
@@ -428,6 +433,7 @@ function Editor(props: DiagramProps) {
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>DC +
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.data }}/>Data
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.negative }}/>DC −
+          <i className="h-2 w-2 rounded-full" style={{ background: injectionColor }}/>Injection
         </span>
         <span className="ml-auto hidden text-slate-500 xl:block">Layout saves with project</span>
       </footer>

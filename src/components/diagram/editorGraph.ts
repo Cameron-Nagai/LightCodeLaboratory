@@ -6,6 +6,7 @@ import { receiverPowerSpec } from '../../engine/receiverPower';
 import { autoPsuGroupLabel, autoPsuScope, parsePreferredGroupKey } from '../../engine/autoPsu';
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { setMainSource } from '../../engine/mains';
+import type { InjectionPointKey } from '../../engine/powerPlan';
 import { metersToFeet } from '../../engine/units';
 import type { AppState } from '../../store/useAppStore';
 import type { DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
@@ -38,7 +39,7 @@ export type HardwareNode = Node<{
   outputCount?: number;
   usedOutputs?: number[];
   acOutputTargets?: Record<number, string>;
-  inputCount?: number;
+  injectionTaps?: { key: InjectionPointKey; distance: string; connected: boolean }[];
   powerDisconnected?: boolean;
   mainsKey?: string;
   voltage?: Voltage;
@@ -64,11 +65,14 @@ export type HardwareNode = Node<{
 }, 'hardware'>;
 
 export const wireColors = { ac: '#8998b2', power: '#dc2626', data: '#0da99d', negative: '#3d7be0', rj45: '#4385dc' };
+export const injectionColor = '#7c3aed';
 export type WireKind = keyof typeof wireColors;
 export type Cable = {
   kind: WireKind;
   output: number;
   injectionPixel?: number;
+  injectionKey?: InjectionPointKey;
+  injectionPositionMeters?: number;
   gauge?: number;
   runFeed?: string;
   lengthMeters?: number;
@@ -177,7 +181,7 @@ export const cardWidth = (data: HardwareNode['data']) => {
   // Receiver bottom rows carry spelled-out DATA n / PWR n labels (~38px each); other
   // cards use compact index numbers.
   const perSocket = data.kind === 'receiver' ? 40 : 18;
-  return Math.max(244, 24 + sockets * perSocket, 56 * (1 + (data.inputCount ?? 0)));
+  return Math.max(244, 24 + sockets * perSocket);
 };
 
 export function editorGraph({ project, plan, libraries, unitSystem }: DiagramProps) {
@@ -186,7 +190,6 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   const edges: CableEdge[] = [];
   const feeds = new Map(power.runPowerPlans.map(w => [w.runId, w]));
   const outputs = new Map<string, number[]>();
-  const inputs = new Map<string, number>();
   const runs = new Map(project.runs.map(run => [run.id, run]));
   const longRange = new Set(project.controllers.filter(c =>
     libraries.controllers.find(p => p.id === c.controllerLibraryId)?.longRange).map(c => nodeId('controller', c.id)));
@@ -205,31 +208,32 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     rows[row].push({ id, data, type: 'hardware', position: { x: 0, y: 0 } });
     return id;
   }
-  function link(source: string, target: string, type: WireKind, port?: number, injectionPixel?: number) {
-    const color = wireColors[type];
+  function link(source: string, target: string, type: WireKind, port?: number, injectionPixel?: number, injectionKey?: InjectionPointKey) {
+    const color = injectionKey !== undefined ? injectionColor : wireColors[type];
     const outputKey = source.startsWith('run:') || source.startsWith('receiver:') ? `${source}:${type}` : source;
     const used = outputs.get(outputKey) ?? [];
     const output = port ?? used.length + 1;
     used.push(output);
     outputs.set(outputKey, used);
     const runFeed = type === 'power' && target.startsWith('run:') ? target.slice(4) : undefined;
-    const index = inputs.get(target) ?? 0;
-    if (runFeed) inputs.set(target, index + 1);
-    const id = JSON.stringify([source, target, type, injectionPixel ?? null]);
+    const id = JSON.stringify([source, target, type, injectionKey ?? null]);
     const gauge = runFeed ? feeds.get(runFeed)?.recommendedWire.awg : project.cableGauges?.[id];
     const run = target.startsWith('run:') ? runs.get(target.slice(4)) : undefined;
+    const injection = injectionKey === undefined ? undefined : feeds.get(target.slice(4))?.injection;
+    const positionIndex = injection && injectionKey !== undefined ? injection.pointKeys.indexOf(injectionKey) : -1;
+    const injectionPositionMeters = positionIndex < 0 ? undefined : injection?.positionsMeters[positionIndex];
     const explicitMeters = !run ? project.cableLengthsMeters?.[id] : type === 'data' ? run.dataWireLengthMeters
-      : injectionPixel !== undefined ? run.injectionLengthsMeters?.[injectionPixel] : run.feedWireLengthMeters;
-    const inheritedMeters = injectionPixel !== undefined || (type === 'data' && !source.startsWith('run:') && !longRange.has(source))
+      : injectionKey !== undefined ? run.injectionLengthsMeters?.[injectionKey] : run.feedWireLengthMeters;
+    const inheritedMeters = injectionKey !== undefined || (type === 'data' && !source.startsWith('run:') && !longRange.has(source))
       ? run?.feedWireLengthMeters : undefined;
     const lengthMeters = explicitMeters ?? inheritedMeters;
     edges.push({
       id, source, target, type: 'cable',
-      data: { kind: type, output, injectionPixel, gauge, runFeed, lengthMeters, explicitMeters, inheritedMeters,
+      data: { kind: type, output, injectionPixel, injectionKey, injectionPositionMeters, gauge, runFeed, lengthMeters, explicitMeters, inheritedMeters,
         lengthLabel: visible('length') && lengthMeters !== undefined ? length(lengthMeters) : undefined },
       sourceHandle: `${type}:${output}`,
-      targetHandle: index && runFeed ? `injection:${index}` : type,
-      style: { stroke: color, strokeWidth: 2.5, strokeDasharray: type === 'data' ? '6 4' : undefined },
+      targetHandle: type === 'power' && injectionKey !== undefined ? `injection:${injectionKey}` : type,
+      style: { stroke: color, strokeWidth: 2.5, strokeDasharray: injectionKey !== undefined ? '4 3' : type === 'data' ? '6 4' : undefined },
       label: type === 'rj45' ? `RJ45 ${output}` : visible('gauge') ? `${gauge ?? '—'} AWG` : undefined, interactionWidth: 14,
     });
   }
@@ -257,7 +261,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   }
   function direct(source: string, key: string, pinFor?: (target?: string) => number) {
     if (!runPrimaryInputs.has(key)) link(source, nodeId('run', key), 'power', pinFor?.(nodeId('run', key)));
-    feeds.get(key)?.injection.pixelPositions.forEach(pixel => link(source, nodeId('run', key), 'power', pinFor?.(), pixel));
+    const injection = feeds.get(key)?.injection;
+    injection?.pointKeys.forEach((pointKey, index) => link(source, nodeId('run', key), 'power', pinFor?.(), injection.pixelPositions[index], pointKey));
   }
   const mainsNodes = new Map<string, string>();
   for (const circuit of power.mains.circuits) {
@@ -358,7 +363,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       link(supply, id, 'power');
     }
     for (const a of [...d.outputAssignments].sort((a, b) => a.feedIndex - b.feedIndex)) {
-      if (a.runId && !(a.kind === 'primary' && runPrimaryInputs.has(a.runId))) link(id, nodeId('run', a.runId), 'power', a.output, a.pixelPosition);
+      if (a.runId && !(a.kind === 'primary' && runPrimaryInputs.has(a.runId))) link(id, nodeId('run', a.runId), 'power', a.output, a.pixelPosition, a.injectionKey);
       if (a.controllerId) link(id, nodeId('controller', a.controllerId), 'power', a.output);
       if (a.receiverId) link(id, nodeId('receiver', a.receiverId), 'power', a.output);
     }
@@ -442,6 +447,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       });
     }
   }
+  const wiredInjectionHandles = new Set(edges.flatMap((edge) => edge.data.kind === 'power' && edge.data.injectionKey !== undefined ? [`${edge.target}:${edge.targetHandle}`] : []));
   for (const run of project.runs) {
     const load = plan.runLoads.find(l => l.runId === run.id);
     const wire = power.runPowerPlans.find(p => p.runId === run.id);
@@ -450,7 +456,12 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       kind: 'run', key: run.id, label: run.name, model: load ? {
         pixelType: led?.chip, voltage: `${load.voltage} V`, pixels: `${load.pixels} px`, stripLength: length(load.lengthMeters),
       } : { model: 'Missing LED' },
-      inputCount: 1 + (wire?.injection.injectionCount ?? 0), powerDisconnected: run.powerDisconnected,
+      injectionTaps: wire?.injection.pointKeys.map((key, index) => ({
+        key,
+        distance: length(wire.injection.positionsMeters[index]),
+        connected: wiredInjectionHandles.has(`${nodeId('run', run.id)}:injection:${key}`),
+      })),
+      powerDisconnected: run.powerDisconnected,
       outputCount: 1, voltage: load?.voltage,
       detail: wire ? { watts: `${wire.watts.toFixed(1)} W`, gauge: `${wire.recommendedWire.awg} AWG`, fuse: `${wire.fuse.recommendedAmps} A fuse` } : { model: 'Check settings' },
       error: plan.validationIssues.some(issue => issue.runId === run.id && issue.severity === 'error'),
@@ -501,7 +512,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   const positive = edges.filter(edge => edge.data.kind === 'power');
   const negatives: CableEdge[] = [];
   for (const edge of positive) {
-    const key = returnKey(edge.target, edge.data.injectionPixel);
+    const key = returnKey(edge.target, edge.data.injectionKey);
     const load = byId.get(edge.target);
     if (load && edge.targetHandle) (load.data.returnKeys ??= {})[edge.targetHandle] = key;
     const override = project.dcReturns?.[key];
@@ -516,11 +527,11 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     edge.data.returnKey = key;
     edge.data.pairedSource = edge.source;
     negatives.push({
-      id: JSON.stringify([source, edge.target, 'negative', edge.data.injectionPixel ?? null]),
+      id: JSON.stringify([source, edge.target, 'negative', edge.data.injectionKey ?? null]),
       source, target: edge.target, type: 'cable',
       sourceHandle: override === undefined ? edge.sourceHandle : 'gnd',
       targetHandle: edge.targetHandle,
-      data: { kind: 'negative', output: edge.data.output, injectionPixel: edge.data.injectionPixel, returnKey: key, pairedSource: edge.source, runFeed: edge.data.runFeed },
+      data: { kind: 'negative', output: edge.data.output, injectionPixel: edge.data.injectionPixel, injectionKey: edge.data.injectionKey, injectionPositionMeters: edge.data.injectionPositionMeters, returnKey: key, pairedSource: edge.source, runFeed: edge.data.runFeed },
       style: { stroke: wireColors.negative, strokeWidth: 1.75 },
       interactionWidth: 8,
     });
@@ -699,15 +710,15 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
   const id = project.id;
   // Explicitly deleting a positive feed clears its custom negative returns so a reconnected feed pairs cleanly.
   // Injections clear only their own pixel; deleting a main feed clears every override for that load.
-  const clearReturns = (pixel?: number) => {
+  const clearReturns = (injectionKey?: InjectionPointKey) => {
     if (!project.dcReturns) return;
     const targetNode = nodeId(target.kind, key);
     const dcReturns = { ...project.dcReturns };
     let changed = false;
     for (const k of Object.keys(dcReturns)) {
       try {
-        const [t, p] = JSON.parse(k) as [string, number | null];
-        if (t === targetNode && (pixel === undefined || p === pixel)) { delete dcReturns[k]; changed = true; }
+        const [t, p] = JSON.parse(k) as [string, InjectionPointKey | null];
+        if (t === targetNode && (injectionKey === undefined || p === injectionKey)) { delete dcReturns[k]; changed = true; }
       } catch { /* ignore malformed keys */ }
     }
     if (changed) store.updateProject(id, { dcReturns });
@@ -731,10 +742,18 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
     store.updateRun(id, key, run?.dataFromRunId
       ? { dataFromRunId: undefined, dataDisconnected: true }
       : { controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true });
-  } else if (cable.injectionPixel !== undefined) {
-    const omitted = project.runs.find(r => r.id === key)?.omittedInjectionPixels ?? [];
-    store.updateRun(id, key, { omittedInjectionPixels: [...omitted, cable.injectionPixel] });
-    clearReturns(cable.injectionPixel);
+  } else if (cable.injectionKey !== undefined) {
+    const run = project.runs.find(r => r.id === key);
+    if (!run) return;
+    const remaining = run.manualInjectionPositionsMeters?.filter(meters => meters !== cable.injectionPositionMeters);
+    const injectionLengthsMeters = { ...run.injectionLengthsMeters };
+    delete injectionLengthsMeters[cable.injectionKey];
+    store.updateRun(id, key, {
+      manualInjectionPositionsMeters: remaining?.length ? remaining : undefined,
+      omittedInjectionPixels: typeof cable.injectionKey === 'number' ? [...new Set([...(run.omittedInjectionPixels ?? []), cable.injectionKey])] : run.omittedInjectionPixels,
+      injectionLengthsMeters: Object.keys(injectionLengthsMeters).length ? injectionLengthsMeters : undefined,
+    });
+    clearReturns(cable.injectionKey);
   } else if (target.kind === 'receiver' && cable.kind === 'power') {
     if (target.senderId) store.updateReceiver(id, target.senderId, key, { powerPsuInstanceId: undefined, powerDistroInstanceId: undefined, distroOutput: undefined, psuOutput: undefined });
     clearReturns();

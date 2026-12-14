@@ -193,7 +193,7 @@ function powerRows(project: Project, plan: ProjectPlan, unitSystem: UnitSystem):
       `${power.recommendedWire.awg} AWG / ${formatLength(run?.feedWireLengthMeters ?? 0, unitSystem, 1)}`,
       `${power.voltageDrop.totalDropVolts.toFixed(2)}V (${power.voltageDrop.dropPercent.toFixed(1)}%)`,
       `${power.fuse.recommendedAmps}A`,
-      power.injection.injectionCount > 0 ? `${power.injection.injectionCount} @ px ${power.injection.pixelPositions.join(', ')}` : 'None',
+      power.injection.injectionCount > 0 ? power.injection.positionsMeters.map(meters => formatLength(meters, unitSystem, 2)).join(', ') : 'None',
     ];
   });
 }
@@ -503,7 +503,7 @@ function addInstallerPowerSheet(doc: jsPDF, project: Project, plan: ProjectPlan,
         power ? `${power.recommendedWire.awg} AWG · ${formatLength(run.feedWireLengthMeters, unitSystem, 1)}` : '—',
         power ? `${power.fuse.recommendedAmps}A` : '—',
         power && power.injection.injectionCount > 0
-          ? power.injection.pixelPositions.map((pixel, index) => `${formatLength(power.injection.positionsMeters[index] ?? 0, unitSystem, 1)} / px ${pixel}`).join('; ')
+          ? power.injection.positionsMeters.map(meters => formatLength(meters, unitSystem, 2)).join('; ')
           : 'None',
         plan.powerPlan.mains.feeds.find((feed) => feed.runIds.includes(run.id))?.model ?? group?.powerSupply?.modelNumber ?? '—',
         (() => {

@@ -1,4 +1,4 @@
-import type { CalculationAssumptions, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, Voltage, AutoSupplyBinding } from '../types/models';
+import type { CalculationAssumptions, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, RunInjectionMode, Voltage, AutoSupplyBinding } from '../types/models';
 import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
@@ -28,13 +28,16 @@ export interface FuseRecommendation {
   exceedsWireAmpacity: boolean;
 }
 
+export type InjectionPointKey = number | `manual:${number}`;
+
 export interface InjectionPlan {
-  modeUsed: 'auto_voltage_drop' | 'common_rule' | 'custom_interval';
+  modeUsed: RunInjectionMode;
   injectionCount: number;
   intervalMeters: number;
   intervalPixels: number;
   positionsMeters: number[];
   pixelPositions: number[];
+  pointKeys: InjectionPointKey[];
   feedDropExceedsBudget: boolean;
 }
 
@@ -77,6 +80,8 @@ export interface DistroOutputAssignment {
   kind: 'primary' | 'injection' | 'controller' | 'receiver';
   amps: number;
   pixelPosition?: number;
+  injectionKey?: InjectionPointKey;
+  positionMeters?: number;
 }
 
 export interface DistroPlan {
@@ -212,6 +217,12 @@ export function recommendFuse(amps: number, fuseMultiplier: number, feedWireAwg:
   };
 }
 
+/** Maps a measured position to a pixel using the actual length and pixel count of this run. */
+export function manualInjectionPixel(positionMeters: number, load: Pick<RunLoad, 'lengthMeters' | 'pixels'>): number | undefined {
+  if (!Number.isFinite(positionMeters) || positionMeters <= 0 || positionMeters > load.lengthMeters + 1e-9 || load.lengthMeters <= 0 || load.pixels < 1) return undefined;
+  return Math.max(1, Math.min(load.pixels, Math.ceil(positionMeters / load.lengthMeters * load.pixels - 1e-9)));
+}
+
 /**
  * Determines additional power-injection points (not counting the initial feed).
  * Auto mode solves uniform end-fed strip drop I(L)R(L)/2 <= remaining budget:
@@ -228,8 +239,8 @@ export function calculateInjectionPoints(
 ): InjectionPlan {
   const product = resolveEffectiveLedProduct(run, baseProduct);
   const modeUsed = run.injectionModeOverride ?? assumptions.injectionMode;
-  let intervalPixels = load.pixels;
-  let intervalMeters = load.lengthMeters;
+  let intervalPixels = 0;
+  let intervalMeters = 0;
 
   if (modeUsed === 'common_rule') {
     intervalPixels = product.voltage === 5
@@ -251,7 +262,7 @@ export function calculateInjectionPoints(
       intervalPixels = 0;
       intervalMeters = 0;
     }
-  } else {
+  } else if (modeUsed === 'auto_voltage_drop') {
     const totalBudget = voltageDropLimitVolts(product.voltage, assumptions);
     const remainingStripBudget = totalBudget - feedDropVolts;
     const denominator = load.wattsPerMeter * product.stripResistanceOhmsPerMeter;
@@ -265,18 +276,33 @@ export function calculateInjectionPoints(
   }
 
   if (!Number.isFinite(intervalMeters)) intervalMeters = Math.max(load.lengthMeters, product.maxRunLengthBeforeInjectionMeters);
-  if (intervalMeters <= 0) {
-    return { modeUsed, injectionCount: 0, intervalMeters: 0, intervalPixels: 0, positionsMeters: [], pixelPositions: [], feedDropExceedsBudget: true };
+  const byKey = new Map<InjectionPointKey, { pixel: number; positionMeters: number }>();
+  const automaticKeysByActualPixel = new Map<number, number[]>();
+  const omitted = new Set(run.omittedInjectionPixels);
+  for (let position = intervalMeters; intervalMeters > 0 && position < load.lengthMeters - 1e-9; position += intervalMeters) {
+    const key = Math.ceil(position * load.pixelsPerMeter);
+    if (omitted.has(key) || byKey.has(key)) continue;
+    byKey.set(key, { pixel: key, positionMeters: position });
+    const actualPixel = manualInjectionPixel(position, load);
+    if (actualPixel !== undefined) {
+      const keys = automaticKeysByActualPixel.get(actualPixel) ?? [];
+      keys.push(key);
+      automaticKeysByActualPixel.set(actualPixel, keys);
+    }
   }
-
-  const positionsMeters: number[] = [];
-  const pixelPositions: number[] = [];
-  for (let position = intervalMeters; position < load.lengthMeters - 1e-9; position += intervalMeters) {
-    const pixel = Math.ceil(position * load.pixelsPerMeter);
-    if (run.omittedInjectionPixels?.includes(pixel)) continue;
-    positionsMeters.push(position);
-    pixelPositions.push(pixel);
+  const manualPixels = new Set<number>();
+  for (const position of run.manualInjectionPositionsMeters ?? []) {
+    const pixel = manualInjectionPixel(position, load);
+    if (pixel === undefined || manualPixels.has(pixel)) continue;
+    manualPixels.add(pixel);
+    const automaticKeys = automaticKeysByActualPixel.get(pixel);
+    automaticKeys?.forEach(key => byKey.delete(key));
+    const key: InjectionPointKey = automaticKeys?.[0] ?? `manual:${position}`;
+    byKey.set(key, { pixel, positionMeters: position });
   }
+  const points = [...byKey].sort((a, b) => a[1].positionMeters - b[1].positionMeters);
+  const positionsMeters = points.map(([, point]) => point.positionMeters);
+  const pixelPositions = points.map(([, point]) => point.pixel);
 
   return {
     modeUsed,
@@ -285,6 +311,7 @@ export function calculateInjectionPoints(
     intervalPixels,
     positionsMeters,
     pixelPositions,
+    pointKeys: points.map(([key]) => key),
     feedDropExceedsBudget: feedDropVolts > voltageDropLimitVolts(product.voltage, assumptions),
   };
 }
@@ -336,6 +363,7 @@ export function applyPowerChainSizing(
   runs: Run[],
   baseProductForRun: (run: Run) => LedProduct | undefined,
   assumptions: CalculationAssumptions,
+  injectionFeedRunIds: ReadonlySet<string>,
 ): RunPowerPlan[] {
   const planByRun = new Map(runPowerPlans.map((plan) => [plan.runId, plan]));
   const upstreamFor = (run: Run): string | undefined => {
@@ -367,7 +395,7 @@ export function applyPowerChainSizing(
     const product = resolveEffectiveLedProduct(run, baseProduct);
     const primaryOf = (candidate: Run) => {
       const candidatePlan = planByRun.get(candidate.id);
-      return candidatePlan ? candidatePlan.amps / (1 + candidatePlan.injection.injectionCount) : 0;
+      return candidatePlan ? candidatePlan.amps / (1 + (injectionFeedRunIds.has(candidate.id) ? candidatePlan.injection.injectionCount : 0)) : 0;
     };
     let downstreamAmps = 0;
     let downstream = downstreamFor(run);
@@ -466,6 +494,8 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
           kind: feedIndex === 0 ? 'primary' : 'injection',
           amps: feedIndex === 0 && chainSized ? plan.chainInputAmps ?? ampsPerFeed : chainSized ? plan.primaryAmps ?? ampsPerFeed : ampsPerFeed,
           pixelPosition: feedIndex === 0 ? undefined : plan.injection.pixelPositions[feedIndex - 1],
+          injectionKey: plan.injection.pointKeys[feedIndex - 1],
+          positionMeters: plan.injection.positionsMeters[feedIndex - 1],
         });
       }
     }
