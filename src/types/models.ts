@@ -111,7 +111,7 @@ export interface LedProduct {
 }
 
 export interface ControllerLongRangeSpec {
-  /** Number of transmitter outputs (RJ45 runs) available to drive receivers. */
+  /** Number of transmitter outputs (RJ45 runs) available to drive receivers. For chain-capable senders this is the total board capacity across all chains (chainPorts × chainSlotsPerPort). */
   maxReceivers: number;
   /** Receiver library product ids compatible with this transmitter. */
   receiverProductIds: string[];
@@ -119,6 +119,17 @@ export interface ControllerLongRangeSpec {
   expandedReceiverProductIds?: string[];
   /** Differential pairs wired per RJ45 output: 4 uses all 8 pins, 2 uses 4 of 8. Determines the per-RJ45 output stride. */
   differentialPairsPerPort?: 2 | 4;
+  /**
+   * Chain-capable sender (Falcon-style differential): receiver boards daisy-chain on each
+   * RJ45 port and share that port's pixel budget. The number is the maximum chain slots per
+   * port (v4/v5 generation: 6); each board consumes its product's chainSlots. Undefined or 1
+   * means one receiver per port (PixLite-style point-to-point).
+   */
+  chainSlotsPerPort?: number;
+  /** Number of chain-capable RJ45 ports. Defaults to maxReceivers (one receiver per port). */
+  chainPorts?: number;
+  /** Direct fused local pixel outputs preceding the receiver-chain logical address space on hybrid controllers (F16v5: 16 local ports + 4 chain ports; F48v5: 4 embedded-receiver ports + 12 chains). */
+  localOutputs?: number;
 }
 
 export interface ControllerProduct {
@@ -150,6 +161,8 @@ export interface ReceiverProduct {
   price: number;
   supplierLink: string;
   notes?: string;
+  /** Chain slots consumed when daisy-chained on a Falcon-style differential port (SRx1=1, SRx2=2, SRx4=4). Default 1 — point-to-point receivers always occupy a whole port. */
+  chainSlots?: number;
   verified: boolean;
   isCustom: boolean;
 }

@@ -113,7 +113,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const outputs = data.outputCount ?? 0;
   const inputs = Math.max(1, data.inputCount ?? 0);
   const horizontal = kind === 'mains' && !data.verticalAc;
-  const bottomSockets = outputs + (kind === 'receiver' ? data.receiverPowerCount ?? 0 : 0);
+  const bottomSockets = outputs + (kind === 'receiver' ? (data.receiverPowerCount ?? 0) + (data.chainOut ? 1 : 0) : 0);
   return <div style={{ width: cardWidth(data), paddingBottom: bottomSockets && !horizontal ? 30 : 12 }} className={`hardware-card hardware-${kind} ${selected ? 'is-selected' : ''}`}>
     <header className="flex items-center gap-2">
       <Icon size={16} strokeWidth={2.25} />
@@ -126,7 +126,10 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     {stats && <div className="mt-2.5 border-t border-slate-200 pt-2 font-mono text-[11px] font-medium dark:border-slate-700">{stats}</div>}
     {Array.from({ length: kind === 'run' || kind === 'receiver' ? 0 : outputs }, (_, i) => {
       const used = data.usedOutputs?.includes(i + 1);
-      return <Socket key={i} id={`${role}:${i + 1}`} type="source" side={horizontal ? Position.Right : Position.Bottom}
+      // Hybrid chain senders socket their direct local outputs first (plain data), then
+      // the RJ45 chain ports — matching the logical address space the data plan uses.
+      const socketRole = data.chainSender && (data.localOutputCount ?? 0) > 0 && i < (data.localOutputCount ?? 0) ? 'data' : role;
+      return <Socket key={i} id={`${socketRole}:${i + 1}`} type="source" side={horizontal ? Position.Right : Position.Bottom}
         index={horizontal || !data.showPorts ? undefined : i + 1} unused={!used}
         left={horizontal ? undefined : `${(i + 0.5) * 92 / outputs + 4}%`}
         fixed={kind === 'dedicated' || (kind !== 'group' && role !== 'data' && used)} />;
@@ -138,7 +141,8 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       // DATA 1+2, PWR 2 feeds DATA 3+4).
       const powerCount = data.receiverPowerCount ?? 0;
       const slots = receiverSocketSlots(outputs, powerCount);
-      const total = slots.length || 1;
+      const chainOut = Boolean(data.chainOut);
+      const total = slots.length + (chainOut ? 1 : 0) || 1;
       return <>
         {slots.map((slot, index) => {
           const used = slot.role === 'data' ? data.usedOutputs?.includes(slot.n) : data.usedPowerOutputs?.includes(slot.n);
@@ -146,6 +150,14 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
             label={`${slot.role === 'data' ? 'DATA' : 'PWR'} ${slot.n}`} unused={!used}
             left={`${(index + 0.5) * 92 / total + 4}%`} />;
         })}
+        {chainOut && (() => {
+          // Chain pass-through output: physically the second RJ45 jack on the smart
+          // receiver, daisy-chaining the next board downstream on the same chain.
+          const used = data.usedChainOut ?? false;
+          return <Socket key="chain-out" id="rj45:1" type="source" side={Position.Bottom}
+            label="CHAIN" unused={!used}
+            left={`${(slots.length + 0.5) * 92 / total + 4}%`} />;
+        })()}
       </>;
     })()}
     {supply && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} type="target" />}

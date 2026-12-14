@@ -89,9 +89,9 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const quickReceiverProductId = quickReceiverPicked ? receiverPickId(quickControllerId) : undefined;
   const quickSenders = quickReceiverPicked ? longRangeSenders(project, libraries) : [];
   const quickChosenSender = quickReceiverProductId
-    ? quickSenders.find((sender) => sender.instance.id === quickReceiverSenderId) ?? defaultSenderForReceiver(quickSenders, quickReceiverProductId)
+    ? quickSenders.find((sender) => sender.instance.id === quickReceiverSenderId) ?? defaultSenderForReceiver(quickSenders, quickReceiverProductId, libraries)
     : undefined;
-  const quickSenderFull = quickChosenSender ? senderBoardCapacityFull(quickChosenSender) : false;
+  const quickSenderFull = quickChosenSender ? senderBoardCapacityFull(quickChosenSender, libraries) : false;
 
   const addFromLibraryPicker = () => {
     if (quickReceiverPicked && quickReceiverProductId) {
@@ -232,8 +232,8 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                 {quickReceiverPicked && quickSenders.length > 1 && (
                   <select aria-label="Sender for new receiver" className={`${inputClass} w-36`} value={quickChosenSender?.instance.id ?? ''} onChange={(event) => setQuickReceiverSenderId(event.target.value)}>
                     {quickSenders.map((sender) => (
-                      <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender)}>
-                        {sender.instance.label}{senderSupportsReceiver(sender.product, quickReceiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender) ? ' (full)' : ''}
+                      <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender, libraries)}>
+                        {sender.instance.label}{senderSupportsReceiver(sender.product, quickReceiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender, libraries) ? ' (full)' : ''}
                       </option>
                     ))}
                   </select>

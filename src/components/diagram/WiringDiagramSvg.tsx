@@ -3,7 +3,7 @@ import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { validUpstreamId } from '../../engine/runChains';
 import { controllerPortCount } from '../../engine/dataPlan';
-import { controllerOutputs, receiverCapacity } from '../../engine/receivers';
+import { chainPortCount, controllerOutputs, isChainSender, receiverCapacity } from '../../engine/receivers';
 import { receiverPowerSpec } from '../../engine/receiverPower';
 import { metersToFeet } from '../../engine/units';
 import type { Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
@@ -1655,15 +1655,32 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const senderCx = controllerX.get(card.controllerId) ?? centerX;
         const controller = controllers.find((candidate) => candidate.id === card.controllerId);
         const product = controller ? libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId) : undefined;
-        const maxSenders = product?.longRange?.maxReceivers ?? 1;
+        const maxSenders = product?.longRange ? chainPortCount(product) : 1;
         const senderIndex = card.senderPort !== undefined ? card.senderPort - 1 : 0;
         const senderPinX = maxSenders <= 1 ? senderCx : senderCx - (CTRL_W - 76) / 2 + ((CTRL_W - 76) * senderIndex) / (maxSenders - 1);
+        const chainedSender = Boolean(product && isChainSender(product));
+        const chainSiblings = chainedSender && controller && card.senderPort !== undefined
+          ? (controller.receivers ?? []).filter((candidate) => candidate.senderPort === card.senderPort)
+          : [];
+        const chainIndex = chainSiblings.findIndex((candidate) => candidate.id === card.receiverId);
+        const upstreamCard = chainIndex > 0 ? receiverCards.find((candidate) => candidate.receiverId === chainSiblings[chainIndex - 1].id) : undefined;
+        const upstreamX = upstreamCard ? receiverX.get(upstreamCard.receiverId) : undefined;
+        const fromUpstream = upstreamX !== undefined;
         return (
           <g key={`${card.receiverId}-receiver`} data-receiver-card={card.receiverId}>
             {pins.size > 0 && (
               <g data-rj45-link={`${card.controllerId}:${card.senderPort}`}>
-                <path d={pathFrom([[senderPinX, CTRL_Y], [senderPinX, CTRL_Y - 23], [cx, CTRL_Y - 23], [cx, REC_Y + REC_H]])} fill="none" stroke="#4385dc" strokeWidth="2.4" strokeLinejoin="round" />
-                {centeredPill(cx, CTRL_Y - 15, `RJ45 ${card.senderPort} · Cat`, '#4385dc', 7.5)}
+                {fromUpstream ? (
+                  <>
+                    <path d={pathFrom([[upstreamX, REC_Y + REC_H], [upstreamX, CTRL_Y - 31], [cx, CTRL_Y - 31], [cx, REC_Y + REC_H]])} fill="none" stroke="#4385dc" strokeWidth="2.4" strokeLinejoin="round" />
+                    {centeredPill((upstreamX + cx) / 2, CTRL_Y - 23, `chain`, '#4385dc', 7.5)}
+                  </>
+                ) : (
+                  <>
+                    <path d={pathFrom([[senderPinX, CTRL_Y], [senderPinX, CTRL_Y - 23], [cx, CTRL_Y - 23], [cx, REC_Y + REC_H]])} fill="none" stroke="#4385dc" strokeWidth="2.4" strokeLinejoin="round" />
+                    {centeredPill(cx, CTRL_Y - 15, chainedSender ? `Chain ${card.senderPort} · Cat` : `RJ45 ${card.senderPort} · Cat`, '#4385dc', 7.5)}
+                  </>
+                )}
               </g>
             )}
             <rect x={left} y={REC_Y} width={REC_W} height={REC_H} rx="9" fill={colors.panel} stroke="none" />
@@ -1735,7 +1752,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
               <text x={left + 14} y={CTRL_Y + 50} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{portsUsed > 0 ? `${portsUsed} / ${controllerPortCount(product, controller) || '?'} ports used` : 'No runs assigned'}</text>
             )}
             <text x={left + 14} y={CTRL_Y + 86} fill={colors.muted} fontFamily="monospace" fontSize="9.5">IP: {controller.ipAddress || 'not set'}</text>
-            <text x={left + 14} y={CTRL_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">{product?.longRange ? 'RJ45 OUT' : 'DATA OUT'}</text>
+            <text x={left + 14} y={CTRL_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">{product?.longRange ? (isChainSender(product) && (product.longRange.localOutputs ?? 0) > 0 ? 'DATA OUT' : 'RJ45 OUT') : 'DATA OUT'}</text>
             {controllerFeeds.filter((feed) => !feed.receiverId).map((feed) => (
               <g key={`${feed.key}-port`}>
                 {terminalBadge(feed.startX, CTRL_Y, `P${feed.port}`, feed.dataColor, 26, 15)}

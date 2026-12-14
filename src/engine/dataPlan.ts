@@ -1,6 +1,6 @@
 import type { ArtNetIndexing, ControllerProduct, Libraries, Project, ProjectController, ProtocolType, Run } from '../types/models';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
-import { controllerMaxPixelsPerPort, controllerOutputs } from './receivers';
+import { chainOfLogicalPort, controllerMaxPixelsPerPort, controllerOutputs } from './receivers';
 import { chainMembers, validUpstreamId } from './runChains';
 import { preferredControllerId } from './autoController';
 
@@ -154,10 +154,21 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
   const totals = new Map<string, number>();
   const ledById = new Map(libraries.leds.map((led) => [led.id, led]));
 
+  // Chain pixel totals: every string on a Falcon-style receiver chain shares the pixel
+  // budget of the single controller port feeding it, so allocation must fit the whole
+  // chain — not just the individual output.
+  const chainPixels = new Map<string, number>();
+  const chainKey = (state: PortState) => {
+    const chain = chainOfLogicalPort(state.product, state.port);
+    return chain === undefined ? undefined : `${state.controller.id}:${chain}`;
+  };
+
   const addToPort = (run: Run, load: RunLoad, state: PortState, manual: boolean): RunAssignment => {
     state.pixels += load.pixels;
     state.runIds.push(run.id);
     totals.set(state.controller.id, (totals.get(state.controller.id) ?? 0) + load.pixels);
+    const key = chainKey(state);
+    if (key) chainPixels.set(key, (chainPixels.get(key) ?? 0) + load.pixels);
     const baseLed = ledById.get(run.ledProductId);
     const led = baseLed ? resolveEffectiveLedProduct(run, baseLed) : undefined;
     if (led) {
@@ -191,9 +202,12 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
 
   const fits = (unit: AllocationUnit, port: PortState) => {
     const controllerTotal = totals.get(port.controller.id) ?? 0;
+    const key = chainKey(port);
+    const chainFits = key === undefined || (chainPixels.get(key) ?? 0) + unit.pixels <= controllerMaxPixelsPerPort(port.product, port.controller);
     return !(requiresClock(unit) && port.dataOnly)
       && port.pixels + unit.pixels <= port.maxPixelsPerPort
-      && controllerTotal + unit.pixels <= port.product.maxPixelsTotal;
+      && controllerTotal + unit.pixels <= port.product.maxPixelsTotal
+      && chainFits;
   };
 
   const firstFit = (unit: AllocationUnit, controllerIds: string[]): PortState | undefined => {

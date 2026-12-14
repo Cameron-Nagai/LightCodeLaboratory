@@ -18,6 +18,90 @@ function productOf(controller: ProjectController, libraries: Libraries): Control
   return libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
 }
 
+/**
+ * Strings carried per chain slot on Falcon-style differential chains: every smart
+ * receiver exposes exactly 4 string outputs per slot it occupies (SRx1 4/1, SRx2 8/2,
+ * SRx4 16/4), so a full 6-slot chain carries at most 24 strings.
+ */
+export const STRINGS_PER_CHAIN_SLOT = 4;
+
+/** True for Falcon-style senders whose receivers daisy-chain on shared ports. */
+export function isChainSender(product: ControllerProduct | undefined): boolean {
+  return Boolean(product?.longRange?.chainSlotsPerPort && product.longRange.chainSlotsPerPort > 1);
+}
+
+/** Number of RJ45 ports that can host receiver chains (or single receivers for point-to-point senders). */
+export function chainPortCount(product: ControllerProduct): number {
+  if (!product.longRange) return 0;
+  return product.longRange.chainPorts ?? product.longRange.maxReceivers;
+}
+
+/** Chain slots available on each port; 1 for point-to-point senders. */
+export function chainSlotCapacity(product: ControllerProduct): number {
+  return product.longRange?.chainSlotsPerPort ?? 1;
+}
+
+/** Chain slots a receiver board consumes on its chain; 1 for point-to-point boards. */
+export function receiverChainSlots(receiver: ReceiverProduct | undefined): number {
+  return receiver?.chainSlots ?? 1;
+}
+
+/** Direct fused local outputs preceding the chain address space on hybrid controllers. */
+export function localOutputCount(product: ControllerProduct): number {
+  return product.longRange?.localOutputs ?? 0;
+}
+
+/**
+ * Receiver boards physically on the given sender port, in daisy-chain order.
+ * Array order within the controller's receivers array defines the chain order —
+ * reordering boards in the array re-cables the chain.
+ */
+export function chainBoardsOn(ctrl: ProjectController, port: number): ProjectReceiver[] {
+  return (ctrl.receivers ?? []).filter((board) => board.senderPort === port);
+}
+
+/** Chain slots consumed on a port. Point-to-point senders treat any board as a full port. */
+export function chainSlotsUsed(ctrl: ProjectController, port: number, libraries: Libraries, excludeReceiverId?: string): number {
+  return chainBoardsOn(ctrl, port).reduce((sum, board) => (
+    board.id === excludeReceiverId ? sum : sum + receiverChainSlots(libraries.receivers.find((candidate) => candidate.id === board.receiverProductId))
+  ), 0);
+}
+
+/**
+ * First sender port whose free chain slots fit the receiver board, filling earlier chains
+ * first. For point-to-point senders (1 slot per port, 1-slot boards) this is exactly the
+ * first empty RJ45 port, so it generalizes firstFreeSenderPort for every sender type.
+ */
+export function firstChainPortWithCapacity(
+  ctrl: ProjectController,
+  product: ControllerProduct,
+  receiverProduct: ReceiverProduct | undefined,
+  libraries: Libraries,
+  excludeReceiverId?: string,
+): number | undefined {
+  const needed = receiverChainSlots(receiverProduct);
+  for (let port = 1; port <= chainPortCount(product); port += 1) {
+    if (chainSlotCapacity(product) - chainSlotsUsed(ctrl, port, libraries, excludeReceiverId) >= needed) return port;
+  }
+  return undefined;
+}
+
+/** True when the given board fits on a specific port (chain slot capacity, excluding itself when moving). */
+export function boardFitsOnPort(ctrl: ProjectController, product: ControllerProduct, port: number, receiverProduct: ReceiverProduct | undefined, libraries: Libraries, excludeReceiverId?: string): boolean {
+  if (port < 1 || port > chainPortCount(product) || !Number.isInteger(port)) return false;
+  return chainSlotCapacity(product) - chainSlotsUsed(ctrl, port, libraries, excludeReceiverId) >= receiverChainSlots(receiverProduct);
+}
+
+/** True when any chain on the sender can fit the receiver board. */
+export function senderHasCapacityFor(ctrl: ProjectController, product: ControllerProduct, receiverProduct: ReceiverProduct | undefined, libraries: Libraries): boolean {
+  return firstChainPortWithCapacity(ctrl, product, receiverProduct, libraries) !== undefined;
+}
+
+/** Total chain slots the sender offers across all its ports. */
+export function senderTotalSlots(product: ControllerProduct): number {
+  return chainPortCount(product) * chainSlotCapacity(product);
+}
+
 /** Output count; expanded mode doubles physical outputs. */
 export function controllerPortCount(product: ControllerProduct | undefined, instance?: ProjectController): number {
   if (!product) return 0;
@@ -56,12 +140,34 @@ export function usesT8LimitedPinout(product: ControllerProduct, ctrl: ProjectCon
  * limited pinout, which exposes 2 data-only outputs.
  */
 export function receiverCapacity(product: ControllerProduct, ctrl: ProjectController, receiver: ReceiverProduct): { outputs: number; maxPixelsPerOutput: number } {
+  // Chain senders expose every string on the board; the per-chain pixel budget is
+  // enforced at chain level since all boards on the chain share one controller port.
+  if (isChainSender(product)) {
+    return { outputs: receiver.outputs, maxPixelsPerOutput: Math.min(receiver.maxPixelsPerOutput, controllerMaxPixelsPerPort(product, ctrl)) };
+  }
   const width = senderWidth(product, ctrl);
   const outputs = usesT8LimitedPinout(product, ctrl, receiver.id) ? 2 : product.longRange?.differentialPairsPerPort ? width : Math.min(width, receiver.outputs);
   return {
     outputs,
     maxPixelsPerOutput: Math.min(receiver.maxPixelsPerOutput, controllerMaxPixelsPerPort(product, ctrl)),
   };
+}
+
+/**
+ * Logical port stride reserved per chain on chain-capable senders: chain slots ×
+ * strings-per-slot. Slot-addressed, so adding boards to free slots earlier in a chain
+ * never renumbers boards later in the chain as long as physical order is unchanged.
+ */
+export function chainPortStride(product: ControllerProduct): number {
+  return chainSlotCapacity(product) * STRINGS_PER_CHAIN_SLOT;
+}
+
+/** Chain number a logical output port belongs to on a chain-capable sender; undefined for local direct ports and non-chain controllers. */
+export function chainOfLogicalPort(product: ControllerProduct, port: number): number | undefined {
+  if (!isChainSender(product)) return undefined;
+  const locals = localOutputCount(product);
+  if (port <= locals) return undefined;
+  return Math.floor((port - locals - 1) / chainPortStride(product)) + 1;
 }
 
 /**
@@ -119,8 +225,47 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
   }
 
   const width = senderWidth(product, ctrl);
-  if (width < 1) return [];
+  if (!isChainSender(product) && width < 1) return [];
   const compatible = new Set(compatibleReceivers(product, ctrl, libraries).map((receiver) => receiver.id));
+
+  if (isChainSender(product)) {
+    // Hybrid controllers expose their direct fused local ports first, then chained
+    // receiver strings slot-addressed inside each chain's logical stride.
+    const outputs: ControllerOutput[] = [];
+    const locals = localOutputCount(product);
+    const maxPixelsPerPort = controllerMaxPixelsPerPort(product, ctrl);
+    for (let port = 1; port <= locals; port += 1) {
+      outputs.push({ port, label: `Port ${port} (local)`, maxPixelsPerPort, output: port });
+    }
+    const stride = chainPortStride(product);
+    for (let chain = 1; chain <= chainPortCount(product); chain += 1) {
+      const chainBase = locals + (chain - 1) * stride;
+      let offset = 0;
+      for (const board of chainBoardsOn(ctrl, chain)) {
+        if (!compatible.has(board.receiverProductId)) continue;
+        const receiverProduct = libraries.receivers.find((candidate) => candidate.id === board.receiverProductId);
+        if (!receiverProduct) continue;
+        const capacity = receiverCapacity(product, ctrl, receiverProduct);
+        for (let output = 1; output <= capacity.outputs; output += 1) {
+          const port = chainBase + offset + output;
+          outputs.push({
+            port,
+            label: `${board.label} · Chain ${chain} · Out ${output}`,
+            maxPixelsPerPort: capacity.maxPixelsPerOutput,
+            receiver: board,
+            output,
+            dataOnly: true,
+          });
+        }
+        // Slot addressing: the next board starts at the next free switch position, so the
+        // logical stride advances by slots consumed — not by however many strings the
+        // board happens to populate (they coincide for all current Falcon boards, but a
+        // partially populated board must still consume its full slots).
+        offset += receiverChainSlots(receiverProduct) * STRINGS_PER_CHAIN_SLOT;
+      }
+    }
+    return outputs.sort((a, b) => a.port - b.port);
+  }
 
   const outputs: ControllerOutput[] = [];
   const claimedPorts = new Set<number>();

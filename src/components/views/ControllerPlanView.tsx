@@ -38,7 +38,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
   const receiverProductId = receiverPicked ? receiverPickId(selectedLibraryId) : undefined;
   const senders = receiverPicked ? longRangeSenders(project, libraries) : [];
   const chosenSender = receiverProductId
-    ? senders.find((sender) => sender.instance.id === receiverSenderId) ?? defaultSenderForReceiver(senders, receiverProductId)
+    ? senders.find((sender) => sender.instance.id === receiverSenderId) ?? defaultSenderForReceiver(senders, receiverProductId, libraries)
     : undefined;
   const senderFull = chosenSender ? senderBoardCapacityFull(chosenSender) : false;
 
@@ -74,8 +74,8 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
           <label className="text-xs font-medium text-slate-500">Sender
             <select aria-label="Sender for new receiver" className={`${inputClass} mt-1 block w-52`} value={chosenSender?.instance.id ?? ''} onChange={(event) => setReceiverSenderId(event.target.value)}>
               {senders.map((sender) => (
-                <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender)}>
-                  {sender.instance.label}{senderSupportsReceiver(sender.product, receiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender) ? ' (full)' : ''}
+                <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender, libraries)}>
+                  {sender.instance.label}{senderSupportsReceiver(sender.product, receiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender, libraries) ? ' (full)' : ''}
                 </option>
               ))}
             </select>

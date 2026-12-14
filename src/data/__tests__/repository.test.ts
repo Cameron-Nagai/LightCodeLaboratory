@@ -280,6 +280,40 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
     expect(t8.longRange?.expandedReceiverProductIds).toEqual(['rcvr-advatek-pixlite-r4d-s', 'rcvr-advatek-pixlite-r2f-s']);
   });
 
+  it('migration v10 seeds Falcon chain hardware and upgrades the F16v5 in place', () => {
+    const existing = createSeedLibraries();
+    // simulate a v9 library: no chain-capable hardware at all — the F16v5 was a plain
+    // direct controller with user edits, and none of the other Falcon products existed.
+    existing.controllers = existing.controllers
+      .filter((controller) => !['ctrl-falcon-f16v4', 'ctrl-falcon-f48v5', 'ctrl-falcon-f48v4-ns'].includes(controller.id))
+      .map((controller) => {
+        if (controller.id !== 'ctrl-falcon-f16v5') return controller;
+        const { longRange, ...rest } = controller;
+        return { ...rest, price: 260, notes: 'My F16 notes' };
+      });
+    existing.receivers = existing.receivers.filter((receiver) => !receiver.id.startsWith('rcvr-falcon-'));
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '9',
+    });
+    const migrated = new LocalStorageRepository().loadLibraries();
+
+    // chain receivers and controllers merged in
+    for (const id of ['rcvr-falcon-srx1-v5', 'rcvr-falcon-srx2', 'rcvr-falcon-srx4']) {
+      expect(migrated.receivers.some((receiver) => receiver.id === id)).toBe(true);
+    }
+    for (const id of ['ctrl-falcon-f16v4', 'ctrl-falcon-f48v5', 'ctrl-falcon-f48v4-ns']) {
+      expect(migrated.controllers.some((controller) => controller.id === id)).toBe(true);
+    }
+    // the pre-existing F16v5 gains its chain-capable long-range spec while user edits survive
+    const f16v5 = migrated.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v5')!;
+    expect(f16v5.longRange?.chainPorts).toBe(4);
+    expect(f16v5.longRange?.chainSlotsPerPort).toBe(6);
+    expect(f16v5.longRange?.localOutputs).toBe(16);
+    expect(f16v5.price).toBe(260);
+    expect(f16v5.notes).toBe('My F16 notes');
+  });
+
   it('withMk2Receiver backfills only the standard receiver and only when the sender exists', () => {
     const seeds = createSeedLibraries();
     // no-op when nothing is missing

@@ -86,6 +86,9 @@ export const controllerProductSchema = z.object({
     receiverProductIds: z.array(z.string()),
     expandedReceiverProductIds: z.array(z.string()).optional(),
     differentialPairsPerPort: z.union([z.literal(2), z.literal(4)]).optional(),
+    chainSlotsPerPort: z.number().int().positive().optional(),
+    chainPorts: z.number().int().positive().optional(),
+    localOutputs: z.number().int().nonnegative().optional(),
   }).optional(),
   supportsExpandedMode: z.boolean().optional(),
 });
@@ -94,6 +97,7 @@ export const receiverProductSchema = z.object({
   ...libraryItemBase,
   outputs: z.number().int().positive(),
   maxPixelsPerOutput: z.number().int().positive(),
+  chainSlots: z.number().int().positive().optional(),
   price: z.number().nonnegative(),
 });
 

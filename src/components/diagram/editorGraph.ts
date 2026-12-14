@@ -1,7 +1,7 @@
 import type { Connection, Edge, Node } from '@xyflow/react';
 import type { ProjectPlan } from '../../engine';
 import { controllerPortCount } from '../../engine/dataPlan';
-import { compatibleReceivers, controllerOutputs } from '../../engine/receivers';
+import { chainBoardsOn, chainPortCount, chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerOutputs, isChainSender, localOutputCount } from '../../engine/receivers';
 import { receiverPowerSpec } from '../../engine/receiverPower';
 import { autoPsuGroupLabel, autoPsuScope, parsePreferredGroupKey } from '../../engine/autoPsu';
 import { resolveEffectiveLedProduct } from '../../engine/load';
@@ -53,9 +53,19 @@ export type HardwareNode = Node<{
   usedPowerOutputs?: number[];
   /** True for long-range sender controllers whose outputs are RJ45 transmitter ports. */
   isSender?: boolean;
+  /** True for Falcon-style chain senders; local output sockets render as data outputs before the chain RJ45 sockets. */
+  chainSender?: boolean;
+  /** Direct local output count preceding the chain sockets on hybrid controllers. */
+  localOutputCount?: number;
+  /** True when the receiver card exposes a chain pass-through output socket. */
+  chainOut?: boolean;
+  /** True when the chain pass-through output already feeds a downstream board. */
+  usedChainOut?: boolean;
   compatibleReceiverIds?: string[];
   /** Number of receiver boards owned by a sender (for cross-sender capacity checks). */
   receiverCount?: number;
+  /** True when at least one chain on the sender has free slots for another board. */
+  hasChainCapacity?: boolean;
   receiverProductId?: string;
   /** Controller exposes its GND socket as a signal-ground bond source. */
   signalGroundEnabled?: boolean;
@@ -377,22 +387,33 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const product = libraries.controllers.find(item => item.id === c.controllerLibraryId);
     const usage = dataPlan.portUsage.filter(p => p.controllerId === c.id && p.runIds.length);
     const sender = Boolean(product?.longRange);
+    const chainedSender = Boolean(product && isChainSender(product));
+    const chainPorts = product ? chainPortCount(product) : 0;
+    const localOutputs = product ? localOutputCount(product) : 0;
     const id = add(1, {
       kind: 'controller', key: c.id, label: c.label, model: { model: product?.name ?? 'Missing controller' },
       signalGroundEnabled: c.signalGround !== undefined || undefined,
-      outputCount: sender ? product?.longRange?.maxReceivers : controllerPortCount(product, c),
+      outputCount: sender ? (chainedSender ? localOutputs + chainPorts : product?.longRange?.maxReceivers) : controllerPortCount(product, c),
       supportedVoltages: product?.outputVoltages,
       isSender: sender || undefined,
+      chainSender: chainedSender || undefined,
+      localOutputCount: chainedSender ? localOutputs : undefined,
       receiverCount: sender ? (c.receivers ?? []).length : undefined,
+      hasChainCapacity: chainedSender && product ? Array.from({ length: chainPorts }, (_, index) => index + 1)
+        .some(port => chainSlotCapacity(product) - chainSlotsUsed(c, port, libraries) >= 1) : undefined,
       compatibleReceiverIds: sender && product ? compatibleReceivers(product, c, libraries).map(receiver => receiver.id) : undefined,
       detail: { protocol: c.protocol, capacity: sender
-        ? `${(c.receivers ?? []).filter(board => board.senderPort !== undefined).length}/${product?.longRange?.maxReceivers ?? '?'} RJ45${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}`
+        ? chainedSender
+          ? `${new Set((c.receivers ?? []).filter(board => board.senderPort !== undefined).map(board => board.senderPort)).size}/${chainPorts} chains${localOutputs ? ` · ${localOutputs} local` : ''}`
+          : `${(c.receivers ?? []).filter(board => board.senderPort !== undefined).length}/${product?.longRange?.maxReceivers ?? '?'} RJ45${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}`
         : `${usage.length}/${controllerPortCount(product, c) || '?'} ports${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}` },
       error: !product || usage.some(p => p.overloaded) || (sender && !(c.receivers ?? []).some(board => board.senderPort !== undefined)),
     });
     if (sender && product?.longRange) {
       const outputs = outputsByController.get(c.id) ?? [];
-      const boards = [...(c.receivers ?? [])].sort((a, b) => (a.senderPort ?? 0) - (b.senderPort ?? 0));
+      const boards = chainedSender
+        ? [...(c.receivers ?? [])].sort((a, b) => (a.senderPort ?? 0) - (b.senderPort ?? 0))
+        : [...(c.receivers ?? [])].sort((a, b) => (a.senderPort ?? 0) - (b.senderPort ?? 0));
       for (const board of boards) {
         const receiverProduct = libraries.receivers.find(item => item.id === board.receiverProductId);
         const boardOutputs = outputs.filter(output => output.receiver?.id === board.id);
@@ -405,7 +426,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
           receiverPorts: boardOutputs.map(output => output.port),
           receiverProductId: board.receiverProductId,
           receiverPowerCount: powerSpec?.outputs,
-          detail: { ports: board.senderPort ? `RJ45 ${board.senderPort}` : 'Disconnected', capacity: boardOutputs.length ? `${boardOutputs.length} out · ${boardOutputs[0].maxPixelsPerPort} px` : 'No active outputs' },
+          chainOut: chainedSender || undefined,
+          detail: { ports: board.senderPort ? chainedSender ? `Chain ${board.senderPort}` : `RJ45 ${board.senderPort}` : 'Disconnected', capacity: boardOutputs.length ? `${boardOutputs.length} out · ${boardOutputs[0].maxPixelsPerPort} px` : 'No active outputs' },
           error: !boardOutputs.length || (() => {
             const dc = power.receiverPlans.find((receiverPlan) => receiverPlan.receiver.id === board.id);
             return Boolean(dc && (
@@ -421,7 +443,24 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
           })(),
         });
         receiverNodes.set(board.id, receiverNodeId);
-        if (boardOutputs.length) link(id, receiverNodeId, 'rj45', board.senderPort);
+        if (boardOutputs.length) {
+          if (chainedSender && board.senderPort) {
+            // Daisy-chain topology: the first board on a chain cables to the sender's
+            // chain port (socketed after the local outputs); later boards cable from the
+            // previous board's chain pass-through, in array (physical chain) order.
+            const chain = chainBoardsOn(c, board.senderPort);
+            const position = chain.findIndex(candidate => candidate.id === board.id);
+            if (position > 0) {
+              const upstream = receiverNodes.get(chain[position - 1].id);
+              if (upstream) link(upstream, receiverNodeId, 'rj45', 1);
+              else link(id, receiverNodeId, 'rj45', localOutputs + board.senderPort);
+            } else {
+              link(id, receiverNodeId, 'rj45', localOutputs + board.senderPort);
+            }
+          } else {
+            link(id, receiverNodeId, 'rj45', board.senderPort);
+          }
+        }
         if (powerSpec) {
           for (const run of fedRuns) {
             const pin = run.receiverPowerOutput ?? 1;
@@ -467,6 +506,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const outputRole = data.kind === 'mains' ? 'ac' : data.kind === 'controller' || data.kind === 'receiver' ? 'data' : 'power';
     data.usedOutputs = outputs.get(data.kind === 'run' || data.kind === 'receiver' ? `${node.id}:${outputRole}` : node.id) ?? [];
     if (data.kind === 'receiver') data.usedPowerOutputs = outputs.get(`${node.id}:power`) ?? [];
+    if (data.kind === 'receiver') data.usedChainOut = (outputs.get(`${node.id}:rj45`) ?? []).length > 0;
     if (data.kind === 'psu') data.outputCount = Math.max(data.outputCount ?? data.usedOutputs.length + 1, ...data.usedOutputs);
     if (data.kind === 'mains') {
       data.acOutputTargets = Object.fromEntries(acOutputTargets.get(node.id) ?? []);
@@ -602,11 +642,23 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   }
   if (from.kind === 'controller' && to.kind === 'receiver' && kind === 'rj45') {
     if (!from.isSender || !to.senderId) return;
-    if (from.usedOutputs?.includes(pin)) return;
+    // Hybrid chain senders socket local outputs before the chain ports — subtract the
+    // offset so the dragged socket maps back to its chain number.
+    const chainPort = from.chainSender ? pin - (from.localOutputCount ?? 0) : pin;
+    if (from.chainSender && chainPort < 1) return;
+    if (!from.chainSender && from.usedOutputs?.includes(pin)) return;
     if (!to.receiverProductId || !from.compatibleReceiverIds?.includes(to.receiverProductId)) return;
     // Moving to a different sender requires a free board slot on it.
-    if (to.senderId !== from.key && (from.receiverCount ?? 0) >= (from.outputCount ?? 0)) return;
-    return (store: AppState) => store.updateReceiver(id, to.senderId!, to.key, { senderPort: pin }, from.key);
+    if (to.senderId !== from.key && !from.chainSender && (from.receiverCount ?? 0) >= (from.outputCount ?? 0)) return;
+    if (to.senderId !== from.key && from.chainSender && !from.hasChainCapacity) return;
+    return (store: AppState) => store.updateReceiver(id, to.senderId!, to.key, { senderPort: chainPort }, from.key);
+  }
+  // Daisy-chain extension: dragging one receiver's chain pass-through onto another board's
+  // RJ45 input cables it downstream on the same chain — the board joins the chain right
+  // after the upstream board in physical order.
+  if (from.kind === 'receiver' && to.kind === 'receiver' && kind === 'rj45') {
+    if (from.key === to.key) return;
+    return (store: AppState) => store.cableReceiverAfter(id, from.key, to.key);
   }
   if (kind === 'power' && from.kind === 'group' && ['run', 'controller', 'distro'].includes(to.kind)) {
     if (!from.voltage) return;

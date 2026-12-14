@@ -2,7 +2,7 @@ import type { Libraries, Project, ValidationIssue, Voltage } from '../types/mode
 import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
-import { compatibleReceivers, controllerOutputs, usesT8LimitedPinout } from './receivers';
+import { chainPortCount, chainPortStride, chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, usesT8LimitedPinout } from './receivers';
 import { receiverPowerSpec } from './receiverPower';
 import { canLink } from './runChains';
 import { metersToFeet } from './units';
@@ -204,15 +204,46 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
           issues.push(issue('warning', 'receiver-limited-pinout', `Receiver "${board.label}" (R1F-S) on "${instance.label}" uses the limited pinout: 2 data-only outputs, no clock.`, 'Two data-only runs only. Use the expanded pinout with sender Expanded Mode OFF.', { controllerId: instance.id }));
         }
         if (board.senderPort !== undefined) {
-          if (!Number.isInteger(board.senderPort) || board.senderPort < 1 || board.senderPort > product.longRange.maxReceivers) {
-            issues.push(issue('error', 'receiver-port-out-of-range', `Receiver "${board.label}" is connected to RJ45 ${board.senderPort}, outside the 1–${product.longRange.maxReceivers} range of "${instance.label}".`, 'Move the board to a valid RJ45 output.', { controllerId: instance.id, port: board.senderPort }));
-          } else if (claimedPorts.has(board.senderPort)) {
+          const portLimit = chainPortCount(product);
+          if (!Number.isInteger(board.senderPort) || board.senderPort < 1 || board.senderPort > portLimit) {
+            issues.push(issue('error', 'receiver-port-out-of-range', `Receiver "${board.label}" is connected to RJ45 ${board.senderPort}, outside the 1–${portLimit} range of "${instance.label}".`, 'Move the board to a valid RJ45 output.', { controllerId: instance.id, port: board.senderPort }));
+          } else if (!isChainSender(product) && claimedPorts.has(board.senderPort)) {
             issues.push(issue('error', 'receiver-duplicate-port', `Receivers "${claimedPorts.get(board.senderPort)}" and "${board.label}" are both connected to RJ45 ${board.senderPort} on "${instance.label}".`, 'Move one of the boards to a free RJ45 output.', { controllerId: instance.id, port: board.senderPort }));
           } else {
             claimedPorts.set(board.senderPort, board.label);
           }
         } else {
           issues.push(issue('warning', 'receiver-disconnected', `Receiver "${board.label}" on "${instance.label}" is not connected to an RJ45 output.`, 'Connect the board to an RJ45 output or delete it.', { controllerId: instance.id }));
+        }
+      }
+      if (isChainSender(product)) {
+        // Chain slot capacity: the slots consumed by all boards on a chain must fit the
+        // generation limit (v4/v5: 6). Boards in an overfull chain physically cannot all
+        // be addressed, no matter how the chain is cabled.
+        for (let chain = 1; chain <= chainPortCount(product); chain += 1) {
+          const chainBoards = boards.filter((board) => board.senderPort === chain);
+          if (chainBoards.length === 0) continue;
+          const slotsUsed = chainSlotsUsed(instance, chain, libraries);
+          const capacity = chainSlotCapacity(product);
+          if (slotsUsed > capacity) {
+            const names = chainBoards.map((board) => board.label).join(', ');
+            issues.push(issue('error', 'receiver-chain-overloaded', `Chain ${chain} on "${instance.label}" uses ${slotsUsed} of ${capacity} receiver slots (${names}).`, 'Split boards across more chains or use receivers that consume fewer slots (an SRx1 takes 1 slot, an SRx2 takes 2, an SRx4 takes 4).', { controllerId: instance.id, port: chain }));
+          }
+        }
+        // Chain pixel budget: every string on a chain shares the pixel allotment of the
+        // controller port it plugs into — the summed pixels of all runs anywhere on the
+        // chain must fit that budget no matter how they are distributed across outputs.
+        const stride = chainPortStride(product);
+        const locals = product.longRange.localOutputs ?? 0;
+        const budget = controllerMaxPixelsPerPort(product, instance);
+        for (let chain = 1; chain <= chainPortCount(product); chain += 1) {
+          const chainBase = locals + (chain - 1) * stride;
+          const chainPixels = plan.dataPlan.portUsage
+            .filter((port) => port.controllerId === instance.id && port.port > chainBase && port.port <= chainBase + stride)
+            .reduce((sum, port) => sum + port.pixelCount, 0);
+          if (chainPixels > budget) {
+            issues.push(issue('error', 'receiver-chain-pixel-overload', `Chain ${chain} on "${instance.label}" carries ${chainPixels} pixels across its receivers, above the ${budget}-pixel budget of the controller port feeding it.`, 'Move runs to another chain or controller port — everything on a chain shares one port\'s pixel allotment.', { controllerId: instance.id, port: chain }));
+          }
         }
       }
     }

@@ -33,21 +33,35 @@ export function senderSupportsReceiver(product: ControllerProduct, receiverProdu
 }
 
 /** Default sender for a new board: the first sender with free capacity that supports the model in either mode, else the first available sender. */
-export function defaultSenderForReceiver(senders: SenderCandidate[], receiverProductId: string): SenderCandidate | undefined {
-  const available = senders.filter((sender) => !senderBoardCapacityFull(sender));
+export function defaultSenderForReceiver(senders: SenderCandidate[], receiverProductId: string, libraries?: Libraries): SenderCandidate | undefined {
+  const available = senders.filter((sender) => !senderBoardCapacityFull(sender, libraries));
   const pool = available.length > 0 ? available : senders;
   return pool.find((sender) => senderSupportsReceiver(sender.product, receiverProductId)) ?? pool[0];
 }
 
-/** True when the sender already carries the maximum number of receiver boards. */
-export function senderBoardCapacityFull(sender: SenderCandidate): boolean {
-  return (sender.instance.receivers ?? []).length >= (sender.product.longRange?.maxReceivers ?? 0);
+/**
+ * True when no chain on the sender can fit even a one-slot receiver board. Point-to-point
+ * senders are full at maxReceivers boards; chain senders are full when every chain is out
+ * of free slots. Board-size-specific checks belong to firstChainPortWithCapacity — this is
+ * the coarse "can it host anything more" test used for dropdown availability.
+ */
+export function senderBoardCapacityFull(sender: SenderCandidate, libraries?: Libraries): boolean {
+  const slots = sender.product.longRange?.chainSlotsPerPort ?? 1;
+  if (slots <= 1) return (sender.instance.receivers ?? []).length >= (sender.product.longRange?.maxReceivers ?? 0);
+  const ports = sender.product.longRange?.chainPorts ?? sender.product.longRange?.maxReceivers ?? 0;
+  for (let port = 1; port <= ports; port += 1) {
+    const used = (sender.instance.receivers ?? [])
+      .filter((board) => board.senderPort === port)
+      .reduce((sum, board) => sum + (libraries?.receivers.find((candidate) => candidate.id === board.receiverProductId)?.chainSlots ?? 1), 0);
+    if (used < slots) return false;
+  }
+  return true;
 }
 
 /** Long-range senders — excluding the given controller — with a free receiver-board slot. */
 export function conversionHosts(project: Project, libraries: Libraries, excludeControllerId: string): SenderCandidate[] {
   return longRangeSenders(project, libraries).filter((sender) => (
-    sender.instance.id !== excludeControllerId && !senderBoardCapacityFull(sender)
+    sender.instance.id !== excludeControllerId && !senderBoardCapacityFull(sender, libraries)
   ));
 }
 

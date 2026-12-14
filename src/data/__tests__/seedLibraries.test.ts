@@ -96,6 +96,10 @@ describe('seed libraries', () => {
     expect(transmitters.map((ctrl) => ctrl.id).sort()).toEqual([
       'ctrl-advatek-pixlite-t16x-s-mk3',
       'ctrl-advatek-pixlite-t8-s-mk3',
+      'ctrl-falcon-f16v4',
+      'ctrl-falcon-f16v5',
+      'ctrl-falcon-f48v4-ns',
+      'ctrl-falcon-f48v5',
       'ctrl-sheet-advatek-pixlite-16-long-range-mk2',
       'ctrl-sheet-experience-lights-genius-long-range-pixel-controller',
     ]);

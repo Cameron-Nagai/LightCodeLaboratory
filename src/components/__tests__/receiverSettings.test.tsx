@@ -142,3 +142,78 @@ describe('ReceiverSettings model options', () => {
     expect(html).toContain('(incompatible)');
   });
 });
+
+describe('ReceiverSettings for Falcon chain senders', () => {
+  const F16V5 = 'ctrl-falcon-f16v5';
+  const SRX1 = 'rcvr-falcon-srx1-v5';
+  const SRX2 = 'rcvr-falcon-srx2';
+  const SRX4 = 'rcvr-falcon-srx4';
+
+  it('groups boards by chain with slot usage headers', () => {
+    const html = render(sender(F16V5, {
+      receivers: [
+        { id: 'b1', label: 'Alpha', receiverProductId: SRX2, senderPort: 1 },
+        { id: 'b2', label: 'Beta', receiverProductId: SRX1, senderPort: 1 },
+        { id: 'b3', label: 'Gamma', receiverProductId: SRX4, senderPort: 2 },
+      ],
+    }));
+    expect(html).toContain('Chain 1');
+    expect(html).toContain('Chain 2');
+    expect(html).toContain('3/6 slots');
+    expect(html).toContain('4/6 slots');
+    expect(html).toContain('shares one port&#x27;s pixels');
+  });
+
+  it('labels the port picker as chains with per-chain slot annotations', () => {
+    const html = render(sender(F16V5, {
+      receivers: [{ id: 'b1', label: 'Alpha', receiverProductId: SRX2, senderPort: 1 }],
+    }));
+    expect(html).toContain('Chain (RJ45)');
+    expect(html).toMatch(/Chain 1 \(0\/6 slots\)/);
+    expect(html).toMatch(/Chain 2 \(0\/6 slots\)/);
+  });
+
+  it('disables chains that cannot fit the board being edited', () => {
+    const html = render(sender(F16V5, {
+      receivers: [
+        { id: 'b1', label: 'Alpha', receiverProductId: SRX4, senderPort: 1 },
+        { id: 'b2', label: 'Beta', receiverProductId: SRX4, senderPort: 2 },
+      ],
+    }));
+    expect(html).toMatch(/Chain 2 \(4\/6 slots — needs 4\)/);
+    expect(html).toMatch(/<option[^>]*disabled[^>]*>Chain 2/);
+    // Alpha excludes its own slots, so its chain-1 option renders enabled and selected.
+    expect(html).toContain('<option value="1" selected="">Chain 1 (0/6 slots)</option>');
+  });
+
+  it('shows reorder buttons only when a chain holds multiple boards', () => {
+    const html = render(sender(F16V5, {
+      receivers: [
+        { id: 'b1', label: 'Alpha', receiverProductId: SRX1, senderPort: 1 },
+        { id: 'b2', label: 'Beta', receiverProductId: SRX1, senderPort: 1 },
+        { id: 'b3', label: 'Gamma', receiverProductId: SRX1, senderPort: 2 },
+      ],
+    }));
+    expect(html).toContain('Move Alpha earlier in chain');
+    expect(html).toContain('Move Beta later in chain');
+    expect(html).not.toContain('Move Gamma earlier in chain');
+  });
+
+  it('annotates chain boards with slot cost, data-only operation, and the shared budget note', () => {
+    const html = render(sender(F16V5, {
+      receivers: [{ id: 'b1', label: 'Alpha', receiverProductId: SRX2, senderPort: 1 }],
+    }));
+    expect(html).toContain('2 chain slots');
+    expect(html).toContain('data-only');
+    expect(html).toContain('Shares the chain pixel budget');
+    expect(html).toContain('terminate the last receiver only');
+  });
+
+  it('summarises chains in the header instead of point-to-point RJ45 occupancy', () => {
+    const html = render(sender(F16V5, {
+      receivers: [{ id: 'b1', label: 'Alpha', receiverProductId: SRX1, senderPort: 1 }],
+    }));
+    expect(html).toContain('4 chains × 6 slots');
+    expect(html).not.toContain('RJ45 connected');
+  });
+});

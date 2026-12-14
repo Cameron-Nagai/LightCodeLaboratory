@@ -1,5 +1,5 @@
-import { Plus, Trash2 } from 'lucide-react';
-import { compatibleReceivers, receiverCapacity, receiverIdsForMode, usesT8LimitedPinout } from '../../engine/receivers';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import { chainPortCount, chainSlotCapacity, chainSlotsUsed, compatibleReceivers, isChainSender, receiverCapacity, receiverChainSlots, receiverIdsForMode, usesT8LimitedPinout } from '../../engine/receivers';
 import { receiverPowerSpec } from '../../engine/receiverPower';
 import { useAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, ProjectController, ProjectReceiver } from '../../types/models';
@@ -22,12 +22,16 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
   const updateReceiver = useAppStore((state) => state.updateReceiver);
   const updateProjectController = useAppStore((state) => state.updateProjectController);
   const deleteProjectReceiver = useAppStore((state) => state.deleteProjectReceiver);
+  const reorderChainReceiver = useAppStore((state) => state.reorderChainReceiver);
   const updateRun = useAppStore((state) => state.updateRun);
   const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
   if (!product?.longRange) return null;
 
   const longRange = product.longRange;
-  const max = longRange.maxReceivers;
+  const chained = isChainSender(product);
+  const chainPorts = chainPortCount(product);
+  const slotCapacity = chainSlotCapacity(product);
+  const max = chained ? chainPorts : longRange.maxReceivers;
   const boards = controller.receivers ?? [];
   const compatible = compatibleReceivers(product, controller, libraries);
   const connected = boards.filter((board) => board.senderPort !== undefined).length;
@@ -87,7 +91,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
     const wrongMode = inUnion && !validNow;
     const requiredExpanded = wrongMode ? !expanded : undefined;
     const limitedPinout = validNow && usesT8LimitedPinout(product, controller, board.receiverProductId);
-    const dataOnly = validNow && (limitedPinout || expanded);
+    const dataOnly = validNow && (limitedPinout || expanded || chained);
 
     const onModelChange = (nextId: string) => {
       if (compatible.some((receiver) => receiver.id === nextId)) {
@@ -104,6 +108,12 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
       <div key={board.id} className="rounded border border-slate-200 p-2 dark:border-slate-700" data-testid={`receiver-${board.id}`}>
         <div className="flex items-center gap-2">
           <input aria-label={`Name for ${board.label}`} className={`${inputClass} min-w-0 flex-1`} value={board.label} onChange={(event) => updateReceiver(project.id, controller.id, board.id, { label: event.target.value })} />
+          {chained && board.senderPort !== undefined && boards.filter((candidate) => candidate.senderPort === board.senderPort).length > 1 && (
+            <span className="flex shrink-0 items-center gap-0.5" title="Chain order is the physical daisy-chain order">
+              <button type="button" aria-label={`Move ${board.label} earlier in chain`} className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800" onClick={() => reorderChainReceiver(project.id, controller.id, board.id, -1)}><ArrowUp size={12} /></button>
+              <button type="button" aria-label={`Move ${board.label} later in chain`} className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800" onClick={() => reorderChainReceiver(project.id, controller.id, board.id, 1)}><ArrowDown size={12} /></button>
+            </span>
+          )}
           <button type="button" aria-label={`Delete receiver ${board.label}`} className="shrink-0 rounded p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950" onClick={() => {
             if (window.confirm(`Delete receiver "${board.label}"? Runs on its outputs will be disconnected.`)) deleteProjectReceiver(project.id, controller.id, board.id);
           }}><Trash2 size={13} /></button>
@@ -116,12 +126,16 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
               {unionProducts.map((receiver) => <option key={receiver.id} value={receiver.id}>{shortName(receiver.name)}{modelAnnotation(receiver.id)}</option>)}
             </select>
           </label>
-          <label className="text-[10px] font-medium text-slate-500">RJ45 output
+          <label className="text-[10px] font-medium text-slate-500">{chained ? 'Chain (RJ45)' : 'RJ45 output'}
             <select aria-label={`RJ45 output for ${board.label}`} className={`${inputClass} mt-0.5`} value={board.senderPort?.toString() ?? ''} onChange={(event) => updateReceiver(project.id, controller.id, board.id, { senderPort: event.target.value === '' ? undefined : Number(event.target.value) })}>
               <option value="">Disconnected</option>
-              {Array.from({ length: max }, (_, index) => index + 1).map((port) => (
-                <option key={port} value={port} disabled={occupied.has(port)}>RJ45 {port}{occupied.has(port) ? ' (in use)' : ''}</option>
-              ))}
+              {Array.from({ length: max }, (_, index) => index + 1).map((port) => {
+                if (!chained) return <option key={port} value={port} disabled={occupied.has(port)}>RJ45 {port}{occupied.has(port) ? ' (in use)' : ''}</option>;
+                const used = chainSlotsUsed(controller, port, libraries, board.id);
+                const needed = receiverChainSlots(receiverProduct);
+                const fits = slotCapacity - used >= needed;
+                return <option key={port} value={port} disabled={!fits}>Chain {port} ({used}/{slotCapacity} slots{fits ? '' : ` — needs ${needed}`})</option>;
+              })}
             </select>
           </label>
           {senderOptions.length > 1 && (
@@ -132,7 +146,9 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
                 {senderOptions.map((sender) => {
                   if (sender.id === controller.id) return <option key={sender.id} value={sender.id}>{sender.label}</option>;
                   const senderCompatible = compatibleReceivers(sender.product, sender.instance, libraries).some((receiver) => receiver.id === board.receiverProductId);
-                  const full = sender.boardCount >= (sender.product.longRange?.maxReceivers ?? 0);
+                  const full = isChainSender(sender.product)
+                    ? !(function () { for (let port = 1; port <= chainPortCount(sender.product); port += 1) { if (chainSlotCapacity(sender.product) - chainSlotsUsed(sender.instance, port, libraries) >= receiverChainSlots(receiverProduct)) return false; } return true; })()
+                    : sender.boardCount >= (sender.product.longRange?.maxReceivers ?? 0);
                   const blocked = !senderCompatible || full;
                   return (
                     <option key={sender.id} value={sender.id} disabled={blocked}>
@@ -146,7 +162,13 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
         </div>
         <div className="mt-1 text-[10px] tabular-nums text-slate-500">
           {!receiverProduct ? 'Missing receiver product' : validNow && capacity ? `${capacity.outputs} output${capacity.outputs === 1 ? '' : 's'} · up to ${capacity.maxPixelsPerOutput} px/output${dataOnly ? ' · data-only' : ''}` : 'No active outputs'}
+          {chained && receiverProduct ? ` · ${receiverChainSlots(receiverProduct)} chain slot${receiverChainSlots(receiverProduct) === 1 ? '' : 's'}` : ''}
         </div>
+        {chained && validNow && (
+          <div className="mt-0.5 text-[10px] tabular-nums text-slate-500">
+            Shares the chain pixel budget — all boards on the chain split one controller port's pixels. 3-wire (data-only) pixels; terminate the last receiver only.
+          </div>
+        )}
         {longRange.differentialPairsPerPort && (
           <div className="mt-0.5 text-[10px] tabular-nums text-slate-500">
             {longRange.differentialPairsPerPort} differential pairs · {longRange.differentialPairsPerPort * 2}/8 pins active per RJ45
@@ -265,7 +287,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
     <section aria-label={`Receivers for ${controller.label}`} className="rounded-md border border-sky-200 bg-sky-50/50 p-2.5 dark:border-sky-900 dark:bg-sky-950/20">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Long-range receivers</span>
-        <span className="text-[10px] tabular-nums text-slate-500">{connected}/{max} RJ45 connected</span>
+        <span className="text-[10px] tabular-nums text-slate-500">{chained ? `${boards.length} board${boards.length === 1 ? '' : 's'} · ${chainPorts} chains × ${slotCapacity} slots` : `${connected}/${max} RJ45 connected`}</span>
       </div>
       {boards.length === 0 && (
         <div className="mt-1.5 rounded border border-dashed border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
@@ -273,10 +295,31 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
         </div>
       )}
       <div className="mt-1.5 space-y-1.5">
-        {boards.map(renderBoard)}
+        {chained ? (
+          <>
+            {Array.from({ length: chainPorts }, (_, index) => index + 1)
+              .filter((port) => boards.some((board) => board.senderPort === port))
+              .map((port) => {
+                const chainBoards = boards.filter((board) => board.senderPort === port);
+                const slots = chainSlotsUsed(controller, port, libraries);
+                return (
+                  <div key={port} className="rounded border border-slate-300/60 p-1.5 dark:border-slate-600">
+                    <div className="flex items-center justify-between px-0.5 pb-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                      <span>Chain {port}</span>
+                      <span className={`tabular-nums ${slots > slotCapacity ? 'text-red-500' : ''}`}>{slots}/{slotCapacity} slots · shares one port's pixels</span>
+                    </div>
+                    <div className="space-y-1.5">{chainBoards.map(renderBoard)}</div>
+                  </div>
+                );
+              })}
+            {boards.some((board) => board.senderPort === undefined) && (
+              <div className="space-y-1.5">{boards.filter((board) => board.senderPort === undefined).map(renderBoard)}</div>
+            )}
+          </>
+        ) : boards.map(renderBoard)}
       </div>
       {modeSwapNotice && <p className="mt-1.5 text-[10px] text-slate-500 dark:text-slate-400">{modeSwapNotice}</p>}
-      <button type="button" className="mt-1.5 inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800" disabled={boards.length >= max || compatible.length === 0} onClick={() => addReceiver(project.id, controller.id)}>
+      <button type="button" className="mt-1.5 inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800" disabled={(chained ? !Array.from({ length: chainPorts }, (_, index) => index + 1).some((port) => chainSlotCapacity(product) - chainSlotsUsed(controller, port, libraries) >= 1) : boards.length >= max) || compatible.length === 0} onClick={() => addReceiver(project.id, controller.id)}>
         <Plus size={12} />Add receiver
       </button>
     </section>

@@ -23,7 +23,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 9;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 10;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -209,6 +209,26 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
       })(),
     };
     migrated = withMk2Receiver(migrated);
+  }
+  if (fromVersion < 10) {
+    // Falcon differential SmartReceiver support: seed the SRx receiver boards and the
+    // F16v4/F48 controllers, and upgrade the existing F16V5 seed entry with its
+    // chain-capable long-range spec (4 SmartReceiver ports, 6 slots per chain, 16 local
+    // outputs). Only missing items are merged, so deliberate deletions stay deleted;
+    // the F16V5 long-range patch only applies when the field is absent, preserving any
+    // user edits.
+    const falconReceiverSeeds = SEED_RECEIVERS.filter((seed) => ['rcvr-falcon-srx1-v5', 'rcvr-falcon-srx2', 'rcvr-falcon-srx4'].includes(seed.id));
+    const falconControllerSeeds = SEED_CONTROLLERS.filter((seed) => ['ctrl-falcon-f16v4', 'ctrl-falcon-f48v5', 'ctrl-falcon-f48v4-ns'].includes(seed.id));
+    const f16v5Seed = SEED_CONTROLLERS.find((seed) => seed.id === 'ctrl-falcon-f16v5');
+    migrated = {
+      ...migrated,
+      controllers: mergeMissingSeedItems(migrated.controllers, falconControllerSeeds).map((controller) => (
+        controller.id === 'ctrl-falcon-f16v5' && !controller.longRange && f16v5Seed?.longRange
+          ? { ...controller, longRange: f16v5Seed.longRange }
+          : controller
+      )),
+      receivers: mergeMissingSeedItems(migrated.receivers ?? [], falconReceiverSeeds),
+    };
   }
   return migrated;
 }
