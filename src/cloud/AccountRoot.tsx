@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { CloudOff, Copy, History, RefreshCw, Save, UserRound } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Cloud, CloudOff, CloudUpload, Copy, History, RefreshCw, Save, UserRound, X } from 'lucide-react';
 import { SignInButton, SignUpButton, useAuth, useClerk, useUser } from '@clerk/react';
 import App from '../App';
 import { createSeedLibraries } from '../data/seedLibraries';
@@ -14,11 +14,65 @@ function LoadingScreen({ children }: { children: React.ReactNode }) {
   return <main className="flex min-h-screen items-center justify-center bg-white p-6 text-sm text-slate-600 dark:bg-slate-950 dark:text-slate-300">{children}</main>;
 }
 
+function GuestSavePrompt({ close }: { close: () => void }) {
+  const clerk = useClerk();
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="w-[min(30rem,calc(100vw-1.5rem))] rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+      onClose={close}
+    >
+      <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <Save size={18} className="text-sky-600 dark:text-sky-400" />
+        <h2 className="mr-auto font-semibold">Save your work</h2>
+        <button type="button" className={buttonClass} onClick={close} aria-label="Close"><X size={14} />Close</button>
+      </div>
+      <div className="grid gap-3 p-4 text-sm text-slate-600 dark:text-slate-300">
+        <p>Your projects are already <strong>auto-saved in this browser</strong>, so you can close this tab and pick up where you left off on this device.</p>
+        <ul className="list-disc space-y-1 pl-5 text-xs text-slate-500 dark:text-slate-400">
+          <li>Local saves exist only in this browser, on this device.</li>
+          <li>They are lost if browser or site data is cleared.</li>
+          <li>There are no cloud backups or version history without an account.</li>
+        </ul>
+        <p>Create a free account to save your projects to the cloud: access them from any device, with automatic backups and version history. Your existing local projects can be copied into your account after you sign in.</p>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-sky-500"
+            onClick={() => { close(); clerk.openSignUp(); }}
+          >
+            Create free account
+          </button>
+          <button type="button" className={buttonClass} onClick={() => { close(); clerk.openSignIn(); }}>Sign in</button>
+          <button type="button" className={`${buttonClass} ml-auto`} onClick={close}>Continue without an account</button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 function SignedOutControls() {
+  const [savePromptOpen, setSavePromptOpen] = useState(false);
   return <>
+    <button
+      type="button"
+      className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-sky-500"
+      title="Your work is auto-saved in this browser. Create a free account to save it to the cloud."
+      onClick={() => setSavePromptOpen(true)}
+    >
+      <Save size={16} />Save
+    </button>
     <span className="hidden max-w-52 text-[11px] text-slate-500 xl:inline dark:text-slate-400">Projects are currently stored only on this device.</span>
     <SignInButton mode="modal"><button type="button" className={buttonClass}>Sign in</button></SignInButton>
     <SignUpButton mode="modal"><button type="button" className={buttonClass}>Create account</button></SignUpButton>
+    {savePromptOpen && <GuestSavePrompt close={() => setSavePromptOpen(false)} />}
   </>;
 }
 
@@ -62,6 +116,27 @@ function statusText(state: WorkspaceSyncState): string {
   return 'Saved';
 }
 
+function SyncStatusPill({ state }: { state: WorkspaceSyncState }) {
+  const saved = state.phase === 'saved' && !state.dirty;
+  const tone = state.phase === 'error' || state.phase === 'conflict'
+    ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200'
+    : state.phase === 'saving'
+      ? 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200'
+      : saved
+        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'
+        : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200';
+  const text = saved ? 'Changes auto-saved' : statusText(state);
+  return (
+    <span aria-live="polite" className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-bold uppercase tracking-wide ${tone}`}>
+      {state.phase === 'saving' ? <RefreshCw size={15} className="animate-spin" />
+        : state.phase === 'error' || state.phase === 'conflict' ? <CloudOff size={15} />
+          : saved ? <Cloud size={15} />
+            : <CloudUpload size={15} />}
+      {text}
+    </span>
+  );
+}
+
 function ReadyWorkspace({ store, revision, userId, sessionId }: { store: AppStore; revision: number; userId: string; sessionId: string }) {
   const auth = useAuth();
   const clerk = useClerk();
@@ -95,13 +170,10 @@ function ReadyWorkspace({ store, revision, userId, sessionId }: { store: AppStor
   const email = user?.primaryEmailAddress?.emailAddress;
 
   const controls = <>
-    {syncState.error ? (
+    <SyncStatusPill state={syncState} />
+    {syncState.error && (
       <span role="alert" className="max-w-80 break-words text-[11px] text-red-600 dark:text-red-400">
         {syncState.error}
-      </span>
-    ) : (
-      <span className="max-w-40 truncate text-[11px] text-slate-500 dark:text-slate-400" title={statusText(syncState)}>
-        {statusText(syncState)}
       </span>
     )}
     <button type="button" className={buttonClass} disabled={!sync || saving || syncState.phase === 'saved' || syncState.conflict} onClick={() => sync?.saveNow()}>
