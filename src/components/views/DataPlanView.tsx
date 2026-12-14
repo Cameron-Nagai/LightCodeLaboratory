@@ -5,6 +5,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { validUpstreamId } from '../../engine/runChains';
 import { feetToMeters, metersToFeet } from '../../engine/units';
+import { AutoControllerPortModeSelect } from '../controllers/AutoControllerPortModeSelect';
 
 const inputClass = 'rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -75,9 +76,12 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
         <label htmlFor="data-line-max" className="text-xs font-medium text-slate-500">Max data ({unitLabel})
           <input id="data-line-max" type="number" min="0" step="0.1" className={`${inputClass} mt-1 w-24`} value={dataLengthInput(project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768)} onChange={(event) => updateAssumptions({ dataLineMaxLengthMeters: dataLengthFromInput(event.target.value) })} />
         </label>
-        <button type="button" disabled={project.assumptions.autoControllerEnabled === false} title={project.assumptions.autoControllerEnabled === false ? 'Automatic controller assignment is off — enable it in Project Setup → Controllers' : 'Clears manual controller and port choices on eligible runs so automatic assignment re-routes them. Disconnected runs and data-chain children are left untouched.'} className="ml-auto inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => bulkUpdateRuns(project.id, project.runs.filter((run) => !run.dataDisconnected && !validUpstreamId(project.runs, run, 'dataFromRunId')).map((run) => run.id), { controllerInstanceId: undefined, controllerPort: undefined })}>
-          <Wand2 size={15} />Auto-Assign Ports
-        </button>
+        <div className="ml-auto flex min-w-0 flex-wrap items-end gap-3">
+          <AutoControllerPortModeSelect project={project} onChange={(mode) => updateAssumptions({ autoControllerPortMode: mode })} />
+          <button type="button" disabled={project.assumptions.autoControllerEnabled === false} title={project.assumptions.autoControllerEnabled === false ? 'Automatic controller assignment is off — enable it in Project Setup → Controllers' : 'Clears manual controller and port choices on eligible runs so automatic assignment re-routes them. Disconnected runs and data-chain children are left untouched.'} className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => bulkUpdateRuns(project.id, project.runs.filter((run) => !run.dataDisconnected && !validUpstreamId(project.runs, run, 'dataFromRunId')).map((run) => run.id), { controllerInstanceId: undefined, controllerPort: undefined })}>
+            <Wand2 size={15} />Auto-Assign Ports
+          </button>
+        </div>
       </section>
 
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">

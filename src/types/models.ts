@@ -41,6 +41,7 @@ export type ChipType =
 export type ColorOrder = 'RGB' | 'GRB' | 'BRG' | 'BGR' | 'RGBW' | 'GRBW' | 'WRGB' | 'BGRW';
 export type FeedPosition = 'start' | 'end' | 'center' | 'both';
 export type ArtNetIndexing = 'zero_based' | 'one_based';
+export type AutoControllerPortMode = 'daisyChain' | 'onePerOutput';
 export type WattageMode = 'product_default' | 'preset' | 'custom';
 export type InjectionMode = 'auto_voltage_drop' | 'common_rule' | 'custom_interval';
 export type MeanWellSeries = 'LRS' | 'HLG' | 'ELG' | 'RSP' | 'SE' | 'Custom';
@@ -78,6 +79,8 @@ export interface CalculationAssumptions {
   autoControllerEnabled?: boolean;
   /** Automatic controller assignment scope: unconstrained auto vs project-wide vs per-run preferred model. Undefined = auto. */
   autoControllerScope?: 'auto' | 'global' | 'perRun';
+  /** How automatically chosen data ports are allocated. Undefined = daisy chain when possible. */
+  autoControllerPortMode?: AutoControllerPortMode;
   /** Project-wide preferred controller library product id used in global scope. */
   preferredControllerId?: string;
   preferredPsuSeries?: MeanWellSeries | 'any';

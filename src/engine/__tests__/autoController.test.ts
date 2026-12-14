@@ -69,6 +69,47 @@ describe('automatic controller assignment', () => {
     const plan = planOf(p);
     expect(plan.assignments.every((a) => a.assigned && !a.manual)).toBe(true);
     expect(plan.assignments.map((a) => a.controllerId)).toEqual(['c1', 'c1']);
+    expect(plan.assignments.map((a) => a.port)).toEqual([1, 1]);
+  });
+
+  it('reserves dedicated outputs for auto-port runs without splitting explicit chains or moving pins', () => {
+    const p = project(
+      [
+        run('auto', 100),
+        run('root', 100, { controllerInstanceId: 'c1' }),
+        run('child', 50, { dataFromRunId: 'root' }),
+        run('pin1', 100, { controllerInstanceId: 'c1', controllerPort: 1 }),
+        run('pin2', 100, { controllerInstanceId: 'c1', controllerPort: 1 }),
+        run('another', 100),
+        run('overflow', 100),
+      ],
+      [controller('c1', DIG_QUAD)],
+      { autoControllerPortMode: 'onePerOutput' },
+    );
+    const plan = planOf(p);
+    expect(plan.portUsage.map(({ port, runIds }) => [port, runIds])).toEqual([
+      [1, ['pin1', 'pin2']],
+      [2, ['root', 'child']],
+      [3, ['auto']],
+      [4, ['another']],
+    ]);
+    expect(plan.unassignedRunIds).toEqual(['overflow']);
+    expect(plan.assignments.find(({ runId }) => runId === 'overflow')?.reason).toContain('No unused compatible output');
+  });
+
+  it('uses spare outputs on other controllers only when the model preference permits them', () => {
+    const p = project(
+      [
+        ...Array.from({ length: 5 }, (_, i) => run(`preferred-${i + 1}`, 100, { preferredControllerId: DIG_QUAD })),
+        run('unconstrained', 100),
+      ],
+      [controller('quad', DIG_QUAD), controller('pix', PIXLITE4)],
+      { autoControllerScope: 'perRun', autoControllerPortMode: 'onePerOutput' },
+    );
+    const plan = planOf(p);
+    expect(plan.portUsage.filter(({ controllerId }) => controllerId === 'quad').map(({ port }) => port)).toEqual([1, 2, 3, 4]);
+    expect(plan.unassignedRunIds).toEqual(['preferred-5']);
+    expect(plan.assignments.find(({ runId }) => runId === 'unconstrained')).toMatchObject({ controllerId: 'pix', port: 1, assigned: true });
   });
 
   it('project-wide scope constrains automatic assignment to the preferred model', () => {

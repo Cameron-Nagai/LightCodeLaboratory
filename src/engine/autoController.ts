@@ -1,4 +1,4 @@
-import type { Project, Run } from '../types/models';
+import type { AutoControllerPortMode, Project, Run } from '../types/models';
 
 /**
  * Resolves the effective preferred controller library product id constraining
@@ -19,4 +19,8 @@ export function autoControllerEnabled(project: Project): boolean {
 
 export function autoControllerScope(project: Project): 'auto' | 'global' | 'perRun' {
   return project.assumptions.autoControllerScope ?? 'auto';
+}
+
+export function autoControllerPortMode(project: Project): AutoControllerPortMode {
+  return project.assumptions.autoControllerPortMode ?? 'daisyChain';
 }

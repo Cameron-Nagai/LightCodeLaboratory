@@ -5,7 +5,7 @@ import { createSeedLibraries } from '../../data/seedLibraries';
 import { calculateProjectPlan } from '../../engine';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { createAppStore } from '../../store/useAppStore';
-import { calculationAssumptionsSchema, runSchema } from '../../types/schemas';
+import { calculationAssumptionsSchema, projectSchema, runSchema } from '../../types/schemas';
 import type { Libraries, Project, Run } from '../../types/models';
 import type { StorageRepository, UiPrefs } from '../../data/repository';
 import { AutoControllerPreferences, RunControllerPreference } from '../controllers/AutoControllerPreferences';
@@ -86,6 +86,14 @@ describe('AutoControllerPreferences panel', () => {
     expect(html).toContain('Project-wide');
     expect(html).toContain('Per LED run');
     expect(html).toContain('first compatible controller');
+  });
+
+  it('offers both output modes and reflects the saved selection', () => {
+    const defaults = renderPanel(fixtureProject());
+    expect(defaults).toContain('<option value="daisyChain" selected="">Daisy chain strips when possible</option>');
+    expect(defaults).toContain('<option value="onePerOutput">Assign each strip to its own output</option>');
+    const separate = renderPanel(fixtureProject({ autoControllerPortMode: 'onePerOutput' }));
+    expect(separate).toContain('<option value="onePerOutput" selected="">Assign each strip to its own output</option>');
   });
 
   it('off state replaces scope controls with manual guidance', () => {
@@ -217,5 +225,12 @@ describe('schema round-trip', () => {
     expect(legacy.autoControllerEnabled).toBeUndefined();
     expect(legacy.autoControllerScope).toBeUndefined();
     expect(legacy.preferredControllerId).toBeUndefined();
+  });
+
+  it('keeps the separate-output policy after reloading project JSON', () => {
+    const project = fixtureProject({ autoControllerPortMode: 'onePerOutput' }, [{}, {}]);
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(project)));
+    expect(saved.assumptions.autoControllerPortMode).toBe('onePerOutput');
+    expect(calculateProjectPlan(saved, libraries).dataPlan.assignments.map(({ port }) => port)).toEqual([1, 2]);
   });
 });

@@ -2,7 +2,7 @@ import type { ArtNetIndexing, ControllerProduct, Libraries, Project, ProjectCont
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
 import { controllerMaxPixelsPerPort, controllerOutputs } from './receivers';
 import { chainMembers, validUpstreamId } from './runChains';
-import { preferredControllerId } from './autoController';
+import { autoControllerPortMode, preferredControllerId } from './autoController';
 
 export interface ArtNetAddress {
   displayUniverse: number;
@@ -188,6 +188,8 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
   const DATA_ONLY_SPI_REASON = 'Clocked SPI pixels require a data + clock output, not a data-only receiver';
   const AUTO_OFF_REASON = 'Automatic controller assignment is off. Select a controller and port.';
   const autoEnabled = project.assumptions.autoControllerEnabled !== false;
+  const onePerOutput = autoControllerPortMode(project) === 'onePerOutput';
+  const NO_UNUSED_OUTPUT_REASON = 'No unused compatible output with enough pixel capacity';
 
   const fits = (unit: AllocationUnit, port: PortState) => {
     const controllerTotal = totals.get(port.controller.id) ?? 0;
@@ -198,7 +200,7 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
 
   const firstFit = (unit: AllocationUnit, controllerIds: string[]): PortState | undefined => {
     for (const controllerId of controllerIds) {
-      const port = (states.get(controllerId) ?? []).find((candidate) => fits(unit, candidate));
+      const port = (states.get(controllerId) ?? []).find((candidate) => (!onePerOutput || candidate.runIds.length === 0) && fits(unit, candidate));
       if (port) return port;
     }
     return undefined;
@@ -269,7 +271,9 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
       if (port) {
         recordAssign(unit, port, true);
       } else {
-        record(unit, true, 'Selected controller has no port with sufficient capacity — choose another controller or port');
+        record(unit, true, onePerOutput
+          ? `${NO_UNUSED_OUTPUT_REASON} on the selected controller — choose another controller or port`
+          : 'Selected controller has no port with sufficient capacity — choose another controller or port');
       }
       return;
     }
@@ -292,14 +296,18 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
       if (port) {
         recordAssign(unit, port, false);
       } else {
-        record(unit, false, `All ${preferredProduct.name} ports are full or incompatible — add another ${preferredProduct.name} or free capacity`);
+        record(unit, false, onePerOutput
+          ? `${NO_UNUSED_OUTPUT_REASON} on any ${preferredProduct.name} — add another or allow daisy chaining`
+          : `All ${preferredProduct.name} ports are full or incompatible — add another ${preferredProduct.name} or free capacity`);
       }
       return;
     }
 
     const port = firstFit(unit, controllerOrder);
     if (port) recordAssign(unit, port, false);
-    else record(unit, false, 'No controller port with sufficient pixel capacity — add a controller or free capacity');
+    else record(unit, false, onePerOutput
+      ? `${NO_UNUSED_OUTPUT_REASON} — add controller capacity or allow daisy chaining`
+      : 'No controller port with sufficient pixel capacity — add a controller or free capacity');
   };
 
   for (const unit of buckets.exactPin) processUnit(unit);

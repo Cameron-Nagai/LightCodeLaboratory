@@ -4,6 +4,7 @@ import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Libraries, Project, Run } from '../../types/models';
 import { validUpstreamId } from '../../engine/runChains';
 import { ControllerOptions } from './ControllerOptions';
+import { AutoControllerPortModeSelect } from './AutoControllerPortModeSelect';
 
 const inputClass = 'mt-1 block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -74,6 +75,10 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
           {scopeButton('global', 'Project-wide')}
           {scopeButton('perRun', 'Per LED run')}
         </div>
+        <div className="mt-2 max-w-xs">
+          <AutoControllerPortModeSelect project={project} onChange={(mode) => update({ autoControllerPortMode: mode })} />
+        </div>
+        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Separate-output mode leaves runs unassigned if no unused compatible output fits. Manual ports and explicit data chains are kept.</p>
         {scope === 'auto' && (
           <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatic uses the first compatible controller in the project with free capacity. Exact manual ports are always reserved first.</p>
         )}
