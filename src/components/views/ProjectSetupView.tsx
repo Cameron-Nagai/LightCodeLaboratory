@@ -77,9 +77,11 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
     // Run-editor quick-add always needs a controller; a receiver pick falls back to the first controller.
     if (!libraryId || isReceiverPick(libraryId)) libraryId = libraries.controllers[0]?.id || '';
     if (!libraryId) return;
-    const instanceId = addProjectController(project.id, { controllerLibraryId: libraryId });
     const product = libraries.controllers.find((controller) => controller.id === libraryId);
-    if (product) updateProjectController(project.id, instanceId, { label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net' });
+    addProjectController(project.id, {
+      controllerLibraryId: libraryId,
+      ...(product ? { label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net' } : {}),
+    });
   };
 
   // Receiver boards can be picked in the same dropdown; they are added to a long-range sender.

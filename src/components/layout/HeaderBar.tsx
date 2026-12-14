@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Download, FileDown, FileJson, Library, Moon, Plus, Ruler, Sun, Trash2 } from 'lucide-react';
+import { Download, FileDown, FileJson, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
 import { calculateProjectPlan } from '../../engine';
 import { generateBomCsv, generatePatchTableCsv, downloadTextFile } from '../../export/csvExport';
 import { generatePlainTextPatchList, generateWledJsonConfig } from '../../export/configExport';
@@ -24,6 +24,10 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
   const importProjectJson = useAppStore((state) => state.importProjectJson);
   const setTheme = useAppStore((state) => state.setTheme);
   const setUnitSystem = useAppStore((state) => state.setUnitSystem);
+  const canUndo = useAppStore((state) => state.canUndo);
+  const canRedo = useAppStore((state) => state.canRedo);
+  const undo = useAppStore((state) => state.undo);
+  const redo = useAppStore((state) => state.redo);
   const fileInput = useRef<HTMLInputElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const [exportOpen, setExportOpen] = useState(false);
@@ -117,6 +121,10 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
       <button type="button" className={buttonClass} disabled={!activeProject} onClick={() => {
         if (activeProject && window.confirm(`Delete project "${activeProject.name}"?`)) deleteProject(activeProject.id);
       }}><Trash2 size={14} />Delete</button>
+      <div role="group" aria-label="Edit history" className="flex shrink-0 items-center gap-1">
+        <button type="button" className={buttonClass} disabled={!canUndo} onClick={undo} aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" title="Undo (Ctrl/Cmd+Z)"><Undo2 size={14} /></button>
+        <button type="button" className={buttonClass} disabled={!canRedo} onClick={redo} aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" title="Redo (Ctrl/Cmd+Shift+Z)"><Redo2 size={14} /></button>
+      </div>
 
       <div className="mx-1 h-6 w-px bg-slate-200 dark:bg-slate-700" />
       <button type="button" className={buttonClass} onClick={onOpenLibrary}><Library size={14} />Library</button>

@@ -261,6 +261,7 @@ function AccountWorkspace({ userId, sessionId }: { userId: string; sessionId: st
 
 export function AccountRoot() {
   const auth = useAuth();
+  useEffect(() => { if (auth.isLoaded && auth.isSignedIn) guestStore.getState().clearHistory(); }, [auth.isLoaded, auth.isSignedIn]);
   if (!auth.isLoaded) return <LoadingScreen>Loading account…</LoadingScreen>;
   if (!auth.isSignedIn) return <App accountControls={<SignedOutControls />} />;
   if (!auth.userId || !auth.sessionId) return <LoadingScreen>Loading account…</LoadingScreen>;

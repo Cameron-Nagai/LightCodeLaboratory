@@ -49,9 +49,11 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
       addReceiver(project.id, chosenSender.instance.id, { receiverProductId });
       return;
     }
-    const instanceId = addProjectController(project.id, { controllerLibraryId: selectedLibraryId });
     const product = libraries.controllers.find((controller) => controller.id === selectedLibraryId);
-    if (product) updateProjectController(project.id, instanceId, { label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net' });
+    addProjectController(project.id, {
+      controllerLibraryId: selectedLibraryId,
+      ...(product ? { label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net' } : {}),
+    });
   };
 
   return (

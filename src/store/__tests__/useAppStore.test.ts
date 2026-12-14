@@ -525,4 +525,165 @@ describe('useAppStore', () => {
     expect(project().distros[0]).toMatchObject({ psuInstanceId: undefined, psuOutput: undefined });
   });
 
+  it('undoes and redoes cross-tab workspace edits while preserving navigation context', () => {
+    const repository = new MemoryRepository();
+    const store = createAppStore(repository);
+    const projectId = store.getState().createProject({ name: 'History' });
+    const runId = store.getState().addRun(projectId, { name: 'Roofline' });
+    store.getState().addCustomBomLine(projectId, { item: 'Lift', quantity: 1 });
+    store.getState().setActiveTab('power');
+    store.getState().setActiveTab('bom');
+    store.getState().setSelectedRunId(runId);
+
+    expect(store.getState().undo()).toBe(true);
+    let state = store.getState();
+    expect(state.projects[0].customBomLines).toHaveLength(0);
+    expect(state.activeTab).toBe('bom');
+    expect(state.selectedRunId).toBe(runId);
+    expect(repository.projects[0].customBomLines).toHaveLength(0);
+
+    expect(store.getState().undo()).toBe(true);
+    state = store.getState();
+    expect(state.projects[0].runs).toHaveLength(0);
+    expect(state.selectedRunId).toBeUndefined();
+
+    expect(store.getState().redo()).toBe(true);
+    expect(store.getState().redo()).toBe(true);
+    state = store.getState();
+    expect(state.projects[0].runs[0].id).toBe(runId);
+    expect(state.projects[0].customBomLines[0].item).toBe('Lift');
+    expect(repository.projects).toEqual(state.projects);
+    expect(repository.libraries).toEqual(state.libraries);
+    expect(repository.prefs).toMatchObject({ theme: state.theme, unitSystem: state.unitSystem, activeProjectId: state.activeProjectId });
+
+    const reloaded = createAppStore(repository);
+    expect(reloaded.getState().projects).toEqual(state.projects);
+    expect(reloaded.getState().canUndo).toBe(false);
+    expect(reloaded.getState().canRedo).toBe(false);
+  });
+
+  it('keeps redo after semantic no-ops and navigation but clears it after a new edit', () => {
+    const store = createAppStore(new MemoryRepository());
+    const projectId = store.getState().createProject({ name: 'Branch' });
+    store.getState().addCustomBomLine(projectId, { item: 'Lift' });
+    const originalName = store.getState().projects[0].name;
+
+    expect(store.getState().undo()).toBe(true);
+    expect(store.getState().canRedo).toBe(true);
+    store.getState().updateProject(projectId, { name: originalName });
+    store.getState().setActiveTab('power');
+    expect(store.getState().canRedo).toBe(true);
+
+    expect(store.getState().redo()).toBe(true);
+    expect(store.getState().undo()).toBe(true);
+    store.getState().updateProject(projectId, { name: 'New branch' });
+    expect(store.getState().canRedo).toBe(false);
+    expect(store.getState().undo()).toBe(true);
+    while (store.getState().undo()) {
+      // Drain the remaining bounded session history.
+    }
+    expect(store.getState().undo()).toBe(false);
+  });
+
+  it('restores a deleted project as active and restores workspaces through undo', () => {
+    const repository = new MemoryRepository();
+    const store = createAppStore(repository);
+    const projectId = store.getState().createProject({ name: 'Only project' });
+    store.getState().deleteProject(projectId);
+    expect(store.getState().projects).toHaveLength(0);
+    expect(store.getState().undo()).toBe(true);
+    expect(store.getState().projects[0].id).toBe(projectId);
+    expect(store.getState().activeProjectId).toBe(projectId);
+
+    const current = {
+      projects: store.getState().projects,
+      libraries: store.getState().libraries,
+      theme: store.getState().theme,
+      unitSystem: store.getState().unitSystem,
+      activeProjectId: store.getState().activeProjectId,
+    } as const;
+    const replacementProject = { ...structuredClone(store.getState().projects[0]), id: 'replacement', name: 'Replacement' };
+    const replacementLibraries = structuredClone(store.getState().libraries);
+    replacementLibraries.leds = replacementLibraries.leds.slice(1);
+    store.getState().restoreWorkspace({
+      projects: [replacementProject],
+      libraries: replacementLibraries,
+      theme: 'light',
+      unitSystem: 'metric',
+      activeProjectId: 'missing-project',
+    });
+    expect(store.getState().projects[0].id).toBe('replacement');
+    expect(store.getState().activeProjectId).toBe('replacement');
+    expect(store.getState().theme).toBe('light');
+    expect(store.getState().unitSystem).toBe('metric');
+    expect(store.getState().activeTab).toBe('setup');
+
+    expect(store.getState().undo()).toBe(true);
+    expect(store.getState().projects).toEqual(current.projects);
+    expect(store.getState().libraries).toEqual(current.libraries);
+    expect(store.getState().theme).toBe(current.theme);
+    expect(store.getState().unitSystem).toBe(current.unitSystem);
+    expect(store.getState().activeProjectId).toBe(projectId);
+
+    const persistedProjects = structuredClone(repository.projects);
+    const persistedLibraries = structuredClone(repository.libraries);
+    const persistedPrefs = { ...repository.prefs };
+    store.getState().clearHistory();
+    expect(store.getState().canUndo).toBe(false);
+    expect(store.getState().canRedo).toBe(false);
+    expect(repository.projects).toEqual(persistedProjects);
+    expect(repository.libraries).toEqual(persistedLibraries);
+    expect(repository.prefs).toEqual(persistedPrefs);
+  });
+
+  it('folds measured drop geometry into the original edit and protects later manual positions', () => {
+    const store = createAppStore(new MemoryRepository());
+    const projectId = store.getState().createProject({ name: 'Drops' });
+    store.getState().clearHistory();
+    const estimated = { x: 100, y: 80 };
+    const measured = { x: 120, y: 96 };
+    let runId = '';
+    store.getState().batchEdits(() => {
+      runId = store.getState().addRun(projectId, { name: 'Dropped run' });
+      const positionKey = `run:${runId}`;
+      store.getState().updateProject(projectId, { diagramPositions: { [positionKey]: estimated } });
+    });
+    const positionKey = `run:${runId}`;
+    store.getState().updateProject(projectId, { name: 'Later edit' });
+
+    expect(store.getState().undo()).toBe(true);
+    store.getState().settleDiagramDrop(projectId, { [positionKey]: { expected: estimated, position: measured } });
+    expect(store.getState().projects[0].diagramPositions?.[positionKey]).toBe(measured);
+    expect(store.getState().canRedo).toBe(true);
+    expect(store.getState().redo()).toBe(true);
+    expect(store.getState().projects[0].name).toBe('Later edit');
+    expect(store.getState().projects[0].diagramPositions?.[positionKey]).toBe(measured);
+
+    expect(store.getState().undo()).toBe(true);
+    expect(store.getState().undo()).toBe(true);
+    expect(store.getState().projects[0].runs.some((run) => run.id === runId)).toBe(false);
+    expect(store.getState().projects[0].diagramPositions?.[positionKey]).toBeUndefined();
+    expect(store.getState().redo()).toBe(true);
+    expect(store.getState().projects[0].runs[0].id).toBe(runId);
+    expect(store.getState().projects[0].diagramPositions?.[positionKey]).toBe(measured);
+
+    const manual = { x: measured.x + 30, y: measured.y + 10 };
+    store.getState().updateProject(projectId, { diagramPositions: { [positionKey]: manual } });
+    store.getState().settleDiagramDrop(projectId, { [positionKey]: { expected: estimated, position: { x: 1, y: 1 } } });
+    expect(store.getState().projects[0].diagramPositions?.[positionKey]).toBe(manual);
+  });
+
+  it('bounds session history to one hundred workspace edits', () => {
+    const store = createAppStore(new MemoryRepository());
+    const projectId = store.getState().createProject({ name: 'Bounded' });
+    store.getState().clearHistory();
+    for (let index = 0; index < 101; index += 1) {
+      store.getState().updateProject(projectId, { name: `Edit ${index}` });
+    }
+    let undos = 0;
+    while (store.getState().undo()) undos += 1;
+    expect(undos).toBe(100);
+    expect(store.getState().canUndo).toBe(false);
+    expect(store.getState().projects[0].name).toBe('Edit 0');
+  });
 });

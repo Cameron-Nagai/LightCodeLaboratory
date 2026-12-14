@@ -52,21 +52,6 @@ export function workspaceRestoreBlocked(syncState: WorkspaceSyncState, currentFi
   return undefined;
 }
 
-function workspaceForStore(workspace: Workspace) {
-  const activeProjectId = workspace.activeProjectId && workspace.projects.some((project) => project.id === workspace.activeProjectId)
-    ? workspace.activeProjectId
-    : workspace.projects[0]?.id;
-  return {
-    projects: workspace.projects,
-    libraries: workspace.libraries,
-    activeProjectId,
-    unitSystem: workspace.unitSystem,
-    theme: workspace.theme,
-    activeTab: 'setup' as const,
-    selectedRunId: undefined,
-  };
-}
-
 export function WorkspaceBackups({ store, sync, syncState, userId, sessionId, getToken, close }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -189,7 +174,7 @@ export function WorkspaceBackups({ store, sync, syncState, userId, sessionId, ge
       setError('The workspace changed before the restore was confirmed. Reload the preview and try again.');
       return;
     }
-    store.setState(workspaceForStore(preview.workspace));
+    store.getState().restoreWorkspace(preview.workspace);
     sync.saveNow();
     setMessage('Workspace restored locally. Saving through the normal revision-checked sync has started.');
     setError(undefined);

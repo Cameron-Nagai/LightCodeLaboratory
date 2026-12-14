@@ -200,4 +200,33 @@ describe('workspace sync', () => {
     await expect(fetchWorkspaceHistoryRevision('user-a', 2, token, async () => jsonResponse({ revision: 2, workspace: null }))).rejects.toThrow('Workspace snapshot could not be loaded');
   });
 
+  it('autosaves undo and redo as normal forward revisions without serializing history', async () => {
+    const store = accountStore();
+    const bodies: { revision: number; workspace: { projects: { name: string }[] } }[] = [];
+    const fetcher = vi.fn((_input: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { revision: number; workspace: { projects: { name: string }[] } };
+      bodies.push(body);
+      return Promise.resolve(jsonResponse({ revision: body.revision + 1 }));
+    });
+    const sync = createWorkspaceSync({ store, userId: 'user-a', getToken: token, initialRevision: 3, fetcher, debounceMs: 1 });
+    try {
+      const original = store.getState().projects[0].name;
+      store.getState().updateProject('project-1', { name: 'Updated through history' });
+      await vi.waitFor(() => expect(bodies).toHaveLength(1));
+      store.getState().undo();
+      await vi.waitFor(() => expect(bodies).toHaveLength(2));
+      store.getState().redo();
+      await vi.waitFor(() => expect(bodies).toHaveLength(3));
+      await vi.waitFor(() => expect(sync.getState().phase).toBe('saved'));
+      expect(bodies.map((body) => body.revision)).toEqual([3, 4, 5]);
+      expect(bodies.map((body) => body.workspace.projects[0].name)).toEqual(['Updated through history', original, 'Updated through history']);
+      for (const body of bodies) {
+        expect(body.workspace).not.toHaveProperty('canUndo');
+        expect(body.workspace).not.toHaveProperty('canRedo');
+        expect(body.workspace).not.toHaveProperty('history');
+      }
+    } finally {
+      sync.destroy();
+    }
+  });
 });

@@ -68,7 +68,7 @@ export function AutoSupplyGroup({ project, group, libraries }: { project: Projec
     ...group.poweredControllerIds.map((controllerId) => project.controllers.find((controller) => controller.id === controllerId)?.label ?? controllerId),
     ...group.fedDistroIds.map((distroId) => project.distros.find((distro) => distro.id === distroId)?.label ?? distroId),
   ];
-  const setPreferred = (preferredPsuId?: string) => {
+  const setPreferred = (preferredPsuId?: string) => store.getState().batchEdits(() => {
     if (roots.length > 0) {
       // Run-bearing groups: preference lives on the runs themselves (including existing
       // model-specific preferred groups) — never write a stale voltage-group override,
@@ -86,7 +86,7 @@ export function AutoSupplyGroup({ project, group, libraries }: { project: Projec
     if (preferredPsuId) models[group.groupId] = preferredPsuId;
     else delete models[group.groupId];
     store.getState().updateProject(project.id, { autoSupplyModels: Object.keys(models).length ? models : undefined });
-  };
+  });
   return <article className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
     <div className="flex items-start justify-between gap-2">
       <div className="min-w-0">

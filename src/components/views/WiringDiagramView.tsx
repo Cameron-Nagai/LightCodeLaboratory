@@ -20,6 +20,7 @@ import {
   type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
 import { addDiagramHardware } from '../diagram/addHardware';
+import type { DiagramDropCorrections } from '../../store/workspaceHistory';
 import '@xyflow/react/dist/style.css';
 import '../diagram/editor.css';
 
@@ -195,7 +196,7 @@ function Editor(props: DiagramProps) {
   const canvas = useRef<HTMLDivElement>(null);
   const draggingNode = useRef(false);
   const [frontId, setFrontId] = useState<string>();
-  const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number }>());
+  const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number; estimated: XYPosition }>());
   const dropSources = useRef<DropSources>({});
   const [dropNotice, setDropNotice] = useState(false);
   const dropNoticeTimer = useRef<number>();
@@ -275,7 +276,7 @@ function Editor(props: DiagramProps) {
 
       const pendingIds = [...pendingDrops.current.keys()];
       const newestId = pendingIds[pendingIds.length - 1];
-      const corrections: Record<string, XYPosition> = {};
+      const corrections: DiagramDropCorrections = {};
       const settled = new Map<string, XYPosition>();
       let reveal: Rect | undefined;
       let relocated = false;
@@ -294,18 +295,12 @@ function Editor(props: DiagramProps) {
           y: Math.round((pending.center.y - dimensions.height / 2) / pending.step) * pending.step,
         };
         relocated ||= position.x !== ideal.x || position.y !== ideal.y;
-        if (Math.abs(position.x - node.position.x) > 0.5 || Math.abs(position.y - node.position.y) > 0.5) corrections[pendingId] = position;
+        if (Math.abs(position.x - node.position.x) > 0.5 || Math.abs(position.y - node.position.y) > 0.5) corrections[pendingId] = { expected: pending.estimated, position };
         if (pendingId === newestId) reveal = { x: position.x, y: position.y, width: dimensions.width, height: dimensions.height };
         pendingDrops.current.delete(pendingId);
       }
 
-      if (Object.keys(corrections).length) {
-        const app = workspaceStore.getState();
-        const currentProject = app.projects.find(candidate => candidate.id === project.id);
-        app.updateProject(project.id, {
-          diagramPositions: { ...(currentProject?.diagramPositions ?? {}), ...corrections },
-        });
-      }
+      if (Object.keys(corrections).length) workspaceStore.getState().settleDiagramDrop(project.id, corrections);
       if (reveal) {
         const next = revealDrop(reveal, { width: pane.clientWidth, height: pane.clientHeight }, flow.getViewport());
         const current = flow.getViewport();
@@ -316,7 +311,7 @@ function Editor(props: DiagramProps) {
     return () => cancelAnimationFrame(frame);
   }, [flow, sizes, nodePresence, project.id]);
 
-  function add(kind: AddKind, point?: XYPosition) {
+  const add = (kind: AddKind, point?: XYPosition) => store.batchEdits(() => {
     setCableId(undefined);
     const key = addDiagramHardware(store, props, kind, point ? dropSources.current : undefined);
     const addedId = nodeId(kind, key);
@@ -335,11 +330,11 @@ function Editor(props: DiagramProps) {
       height: sizes[node.id]?.height ?? fallbackCardHeight(node.data.kind),
     }));
     const position = placeDrop(center, dimensions, occupied, gridStep);
-    pendingDrops.current.set(addedId, { center, step: gridStep });
+    pendingDrops.current.set(addedId, { center, step: gridStep, estimated: position });
     setFrontId(addedId);
     savePositions({ [addedId]: position });
     if (active) select(addedId);
-  }
+  });
   const available: Partial<Record<Kind, number>> = {
     run: libraries.leds.length, psu: libraries.powerSupplies.length, distro: libraries.distros.length, controller: libraries.controllers.length, mains: 1,
   };

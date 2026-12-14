@@ -30,6 +30,7 @@ import { librariesSchema, projectBackupSchema, projectSchema } from '../types/sc
 import { createExampleProject } from '../data/exampleProject';
 import { localStorageRepository, normalizeImportedLibraries, type StorageRepository } from '../data/repository';
 import { createSeedLibraries } from '../data/seedLibraries';
+import { correctDroppedPositions, editSnapshot, sameWorkspaceValue, workspaceEdited, type DiagramDropCorrections, type WorkspaceEdit } from './workspaceHistory';
 
 export type AppTab = 'setup' | 'data' | 'power' | 'controllers' | 'bom' | 'diagram';
 export type Theme = 'dark' | 'light';
@@ -106,6 +107,15 @@ export interface AppState {
   setUnitSystem: (unitSystem: UnitSystem) => void;
   setActiveTab: (tab: AppTab) => void;
   setSelectedRunId: (runId?: string) => void;
+
+  canUndo: boolean;
+  canRedo: boolean;
+  undo: () => boolean;
+  redo: () => boolean;
+  clearHistory: () => void;
+  batchEdits: <T>(edit: () => T) => T;
+  settleDiagramDrop: (projectId: string, corrections: DiagramDropCorrections) => void;
+  restoreWorkspace: (workspace: WorkspaceEdit) => void;
 }
 
 function id(): string {
@@ -117,7 +127,14 @@ function timestamp(): string {
 }
 
 function replaceProject(projects: Project[], projectId: string, update: (project: Project) => Project): Project[] {
-  return projects.map((project) => project.id === projectId ? { ...update(project), updatedAt: timestamp() } : project);
+  const index = projects.findIndex((project) => project.id === projectId);
+  if (index === -1) return projects;
+  const project = projects[index];
+  const updated = update(project);
+  if (sameWorkspaceValue(project, updated)) return projects;
+  const next = projects.slice();
+  next[index] = { ...updated, updatedAt: timestamp() };
+  return next;
 }
 
 function upsertById<T extends { id: string }>(items: T[], item: T): T[] {
@@ -444,15 +461,64 @@ function initialState(repository: StorageRepository) {
 
 export function createAppStore(repository: StorageRepository = localStorageRepository) {
   return create<AppState>()((set, get) => {
+    const past: WorkspaceEdit[] = [];
+    const future: WorkspaceEdit[] = [];
+    let batching = false;
+    const availability = () => ({ canUndo: past.length > 0, canRedo: future.length > 0 });
+    const record = (before: WorkspaceEdit) => {
+      past.push(editSnapshot(before));
+      if (past.length > 100) past.shift();
+      future.length = 0;
+      return availability();
+    };
     const persist = () => {
+      if (batching) return;
       const state = get();
       repository.saveProjects(state.projects);
       repository.saveLibraries(state.libraries);
       repository.saveUiPrefs({ theme: state.theme, unitSystem: state.unitSystem, activeProjectId: state.activeProjectId });
     };
     const mutate = (updater: (state: AppState) => Partial<AppState>) => {
-      set(updater);
+      const before = get();
+      const patch = updater(before);
+      if (!batching && workspaceEdited(before, { ...editSnapshot(before), ...patch })) {
+        set({ ...patch, ...record(before) });
+      } else {
+        set(patch);
+      }
       persist();
+    };
+    const batchEdits = <T>(edit: () => T): T => {
+      if (batching) return edit();
+      const before = get();
+      batching = true;
+      try {
+        return edit();
+      } finally {
+        batching = false;
+        const after = get();
+        if (workspaceEdited(before, after)) set(record(before));
+        if (before !== after) persist();
+      }
+    };
+    const moveHistory = (from: WorkspaceEdit[], to: WorkspaceEdit[]): boolean => {
+      if (batching) return false;
+      const snapshot = from.pop();
+      if (!snapshot) return false;
+      const current = get();
+      to.push(editSnapshot(current));
+      const activeProject = snapshot.projects.find((project) => project.id === current.activeProjectId)
+        ?? snapshot.projects.find((project) => project.id === snapshot.activeProjectId)
+        ?? snapshot.projects[0];
+      set({
+        ...snapshot,
+        ...availability(),
+        activeProjectId: activeProject?.id,
+        selectedRunId: activeProject?.id === current.activeProjectId && activeProject?.runs.some((run) => run.id === current.selectedRunId)
+          ? current.selectedRunId : undefined,
+      });
+      persist();
+      return true;
     };
     const mutateProject = (projectId: string, update: (project: Project) => Project) => {
       mutate((state) => ({ projects: replaceProject(state.projects, projectId, update) }));
@@ -460,6 +526,34 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
 
     return {
       ...initialState(repository),
+      ...availability(),
+      undo: () => moveHistory(past, future),
+      redo: () => moveHistory(future, past),
+      clearHistory: () => {
+        if (!past.length && !future.length) return;
+        past.length = future.length = 0;
+        set(availability());
+      },
+      batchEdits,
+      settleDiagramDrop: (projectId, corrections) => {
+        const current = get().projects;
+        const projects = correctDroppedPositions(current, projectId, corrections);
+        if (projects === current) return;
+        // Geometry measured after render belongs to the original drop, not a second user edit.
+        for (const stack of [past, future]) {
+          for (let i = 0; i < stack.length; i++) {
+            stack[i] = { ...stack[i], projects: correctDroppedPositions(stack[i].projects, projectId, corrections) };
+          }
+        }
+        set({ projects });
+        persist();
+      },
+      restoreWorkspace: (workspace) => mutate(() => ({
+        ...workspace,
+        activeProjectId: workspace.projects.find((project) => project.id === workspace.activeProjectId)?.id ?? workspace.projects[0]?.id,
+        activeTab: 'setup',
+        selectedRunId: undefined,
+      })),
 
       createProject: (partial = {}) => {
         const project = createBlankProject(partial);
@@ -498,7 +592,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           const state = get();
           const previous = state.projects.find((candidate) => candidate.id === project.id);
           const warnings: string[] = [];
-          if (previous && JSON.stringify(projectSchema.parse(previous)) !== JSON.stringify(project)) {
+          if (previous && !sameWorkspaceValue(projectSchema.parse(previous), project)) {
             warnings.push(`Replace the local project "${previous.name}" with the imported version?`);
           }
           let libraries = state.libraries;
@@ -508,7 +602,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             const local = localParsed.success ? localParsed.data : state.libraries;
             const seedParsed = librariesSchema.safeParse(createSeedLibraries());
             const pristine = !state.projects.length && localParsed.success && seedParsed.success
-              && JSON.stringify(local) === JSON.stringify(seedParsed.data);
+              && sameWorkspaceValue(local, seedParsed.data);
             if (pristine) {
               libraries = backup.libraries;
             } else {
@@ -517,7 +611,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
                 const byId = new Map(current.map((item) => [item.id, item]));
                 for (const item of incoming) {
                   const old = byId.get(item.id);
-                  if (old && JSON.stringify(old) !== JSON.stringify(item)) conflicts += 1;
+                  if (old && !sameWorkspaceValue(old, item)) conflicts += 1;
                   byId.set(item.id, item);
                 }
                 return [...byId.values()];

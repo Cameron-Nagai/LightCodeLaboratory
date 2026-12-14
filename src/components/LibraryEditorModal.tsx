@@ -153,6 +153,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
   const upsertReceiver = useAppStore((state) => state.upsertReceiver);
   const deleteReceiver = useAppStore((state) => state.deleteReceiver);
   const resetLibrariesToDefaults = useAppStore((state) => state.resetLibrariesToDefaults);
+  const batchEdits = useAppStore((state) => state.batchEdits);
 
   const [category, setCategory] = useState<LibraryCategory>('leds');
   const [selectedId, setSelectedId] = useState<string>();
@@ -212,10 +213,12 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
         return setError(`${issue.path.join(' ').replace(/([A-Z])/g, ' $1')}: ${issue.message}`);
       }
       const model = result.data;
-      if ('wattage' in model) upsertPowerSupply(model);
-      else if ('outputCount' in model) upsertDistro(model);
-      else upsertController(model);
-      createModel.onApply(model, label.trim() || name);
+      batchEdits(() => {
+        if ('wattage' in model) upsertPowerSupply(model);
+        else if ('outputCount' in model) upsertDistro(model);
+        else upsertController(model);
+        createModel.onApply(model, label.trim() || name);
+      });
       onClose();
       return;
     }

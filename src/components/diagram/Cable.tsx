@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react';
 import { Trash2, X } from 'lucide-react';
 import { WIRE_SPECS } from '../../engine/constants';
@@ -67,6 +67,12 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   const run = cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
   const imperial = unitSystem === 'imperial';
   const display = (meters: number) => Number((imperial ? metersToFeet(meters) : meters).toFixed(3));
+  const lengthInput = useRef<HTMLInputElement>(null);
+  const displayedLength = cable.explicitMeters === undefined ? '' : String(display(cable.explicitMeters));
+  useEffect(() => {
+    const input = lengthInput.current;
+    if (input && document.activeElement !== input) input.value = displayedLength;
+  }, [displayedLength]);
   function setLength(value: string) {
     const meters = value === '' ? undefined : imperial ? feetToMeters(Number(value)) : Number(value);
     if (meters !== undefined && (!Number.isFinite(meters) || meters < 0)) return;
@@ -87,7 +93,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     }
   }
   const remove = () => {
-    disconnectCable(store, project, target, cable);
+    store.batchEdits(() => disconnectCable(store, project, target, cable));
     close();
   };
   useEffect(() => {
@@ -151,10 +157,11 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     {!negative && <label className="flex flex-col gap-1 font-medium">
       Cable length ({imperial ? 'ft' : 'm'})
       <input type="number" step="any" min="0" className="w-32 rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
-        defaultValue={cable.explicitMeters === undefined ? '' : display(cable.explicitMeters)}
+        ref={lengthInput}
+        defaultValue={displayedLength}
         placeholder={cable.inheritedMeters === undefined ? 'Not set' : `Feed: ${display(cable.inheritedMeters)}`}
         onChange={event => setLength(event.target.value)}
-        onBlur={event => { event.target.value = cable.explicitMeters === undefined ? '' : String(display(cable.explicitMeters)); }} />
+        onBlur={event => { event.target.value = displayedLength; }} />
     </label>}
     {!negative && cable.kind !== 'rj45' && <select aria-label="Cable gauge" className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
       value={(run ? run.feedWireGaugeAwg : cable.gauge) ?? ''} onChange={event => setGauge(event.target.value)}>
