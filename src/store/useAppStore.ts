@@ -189,6 +189,20 @@ function defaultRun(projectId: string, libraries: Libraries, partial: Partial<Ru
   };
 }
 
+function nextDuplicateRunName(sourceName: string, runs: Run[]): string {
+  const name = sourceName.trim() || 'Run';
+  const digits = name.match(/\d+$/)?.[0];
+  const prefix = digits ? name.slice(0, -digits.length) : `${name} `;
+  const usedNames = new Set(runs.map((run) => run.name.trim()));
+  let number = BigInt(digits ?? '1');
+  let candidate: string;
+  do {
+    number += 1n;
+    candidate = `${prefix}${number.toString().padStart(digits?.length ?? 0, '0')}`;
+  } while (usedNames.has(candidate));
+  return candidate;
+}
+
 function patchRun(run: Run, updates: Partial<Run>): Run {
   const next = { ...run, ...updates, id: run.id, projectId: run.projectId };
   if (updates.psuInstanceId || updates.distroInstanceId || updates.powerDisconnected) {
@@ -692,7 +706,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           runs: [...project.runs, {
             ...source,
             id: copyId,
-            name: `${source.name} Copy`,
+            name: nextDuplicateRunName(source.name, project.runs),
             distroOutput: undefined,
             psuOutput: undefined,
             powerFromRunId: undefined,
