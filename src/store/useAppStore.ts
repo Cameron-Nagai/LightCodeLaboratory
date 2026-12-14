@@ -3,7 +3,8 @@ import { create, useStore } from 'zustand';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { resolveEffectiveLedProduct } from '../engine/load';
 import { receiverPowerSpec } from '../engine/receiverPower';
-import { compatibleReceivers, controllerOutputs, senderWidth } from '../engine/receivers';
+import { boardFitsOnPort, chainPortCount, compatibleReceivers, controllerOutputs, firstChainPortWithCapacity, isChainSender, localOutputCount, senderHasCapacityFor, senderPortNumbers, senderWidth } from '../engine/receivers';
+import { FALCON_F16V4_ID, falconF16v4Layout } from '../engine/falconF16v4';
 import { conversionHostFor } from '../components/controllers/receiverPick';
 import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
 import { sanitizeRunLinks } from '../engine/runChains';
@@ -28,7 +29,7 @@ import type {
 } from '../types/models';
 import { librariesSchema, projectBackupSchema, projectSchema } from '../types/schemas';
 import { createExampleProject } from '../data/exampleProject';
-import { localStorageRepository, normalizeImportedLibraries, type StorageRepository } from '../data/repository';
+import { localStorageRepository, normalizeImportedLibraries, withFalconSeedHardware, type StorageRepository } from '../data/repository';
 import { createSeedLibraries } from '../data/seedLibraries';
 import { correctDroppedPositions, editSnapshot, sameWorkspaceValue, workspaceEdited, type DiagramDropCorrections, type WorkspaceEdit } from './workspaceHistory';
 
@@ -73,6 +74,8 @@ export interface AppState {
   addReceiver: (projectId: string, controllerId: string, options?: { receiverProductId?: string }) => string | undefined;
   convertControllerToReceiver: (projectId: string, controllerId: string, receiverProductId: string) => string | undefined;
   updateReceiver: (projectId: string, controllerId: string, receiverId: string, updates: Partial<ProjectReceiver>, targetControllerId?: string) => void;
+  reorderChainReceiver: (projectId: string, controllerId: string, receiverId: string, delta: -1 | 1) => void;
+  cableReceiverAfter: (projectId: string, upstreamReceiverId: string, receiverId: string) => void;
   deleteReceiver: (productId: string) => void;
   deleteProjectReceiver: (projectId: string, controllerId: string, receiverId: string) => void;
 
@@ -330,15 +333,6 @@ function longRangeProductOf(controller: ProjectController, libraries: Libraries)
   return product?.longRange ? product : undefined;
 }
 
-function firstFreeSenderPort(controller: ProjectController, product: ControllerProduct, excludeReceiverId?: string): number | undefined {
-  const max = product.longRange?.maxReceivers ?? 0;
-  const used = new Set((controller.receivers ?? []).filter((board) => board.id !== excludeReceiverId && board.senderPort !== undefined).map((board) => board.senderPort));
-  for (let port = 1; port <= max; port += 1) {
-    if (!used.has(port)) return port;
-  }
-  return undefined;
-}
-
 /** Neutral board label; model-independent so mode swaps never leave stale model names. */
 function receiverLabel(index: number): string {
   return `Receiver ${index}`;
@@ -358,11 +352,14 @@ function nextReceiverLabel(boards: ProjectReceiver[]): string {
  * positions those ports map to; otherwise a single board on RJ45 1 is created.
  */
 function createInitialReceivers(controller: ProjectController, product: ControllerProduct, libraries: Libraries, project?: Project): ProjectReceiver[] {
+  if (!product.longRange || localOutputCount(product, controller) > 0) return [];
   const receiverProduct = compatibleReceivers(product, controller, libraries)[0];
-  if (!receiverProduct || !product.longRange) return [];
+  if (!receiverProduct) return [];
   const width = Math.max(1, senderWidth(product, controller));
   const needed = new Set<number>();
-  if (project) {
+  // Chain senders have no fixed output-per-port stride, so manual ports cannot be mapped
+  // back to a chain position — a single starter board on chain 1 is always enough.
+  if (project && !isChainSender(product)) {
     for (const run of project.runs) {
       if (run.controllerInstanceId !== controller.id || run.controllerPort === undefined) continue;
       const senderPort = Math.ceil(run.controllerPort / width);
@@ -443,7 +440,32 @@ function reconcileReceiverRunPorts(before: Project, next: Project, libraries: Li
     const base = powerPatch ?? run;
     if (!run.controllerInstanceId || run.controllerPort === undefined || run.dataFromRunId) return base;
     const beforeEntry = outputsBefore.get(run.controllerInstanceId)?.find((output) => output.port === run.controllerPort);
-    if (!beforeEntry?.receiver) return base;
+    const beforeController = before.controllers.find((candidate) => candidate.id === run.controllerInstanceId);
+    const afterController = next.controllers.find((candidate) => candidate.id === run.controllerInstanceId);
+    const beforeProduct = beforeController ? libraries.controllers.find((product) => product.id === beforeController.controllerLibraryId) : undefined;
+    const afterProduct = afterController ? libraries.controllers.find((product) => product.id === afterController.controllerLibraryId) : undefined;
+    if (!beforeEntry) {
+      // F16v4 Board Configuration changes re-purpose logical port numbers: a previously
+      // invalid manual port can suddenly collide with a real output (e.g. chain address 17
+      // becoming a live local expansion port). Never silently rebind those runs.
+      const beforeLayout = falconF16v4Layout(beforeProduct, beforeController);
+      const afterLayout = falconF16v4Layout(afterProduct, afterController);
+      if (beforeLayout && afterLayout && beforeLayout.mode !== afterLayout.mode
+        && outputsAfter.get(run.controllerInstanceId)?.some((output) => output.port === run.controllerPort)) {
+        changed = true;
+        return { ...base, controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true };
+      }
+      return base;
+    }
+    if (!beforeEntry.receiver) {
+      // Local outputs only disappear on an F16v4 layout change in this release; every other
+      // model keeps the legacy behavior of leaving manual assignments for validation.
+      if (!falconF16v4Layout(beforeProduct, beforeController) || !falconF16v4Layout(afterProduct, afterController)) return base;
+      const afterEntry = outputsAfter.get(run.controllerInstanceId)?.find((output) => output.port === run.controllerPort && !output.receiver);
+      if (afterEntry) return base;
+      changed = true;
+      return { ...base, controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true };
+    }
     const receiverId = beforeEntry.receiver.id;
     const ownerId = ownerAfter.get(receiverId);
     const afterEntry = ownerId ? outputsAfter.get(ownerId)?.find((output) => output.receiver?.id === receiverId && output.output === beforeEntry.output) : undefined;
@@ -564,6 +586,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       },
       restoreWorkspace: (workspace) => mutate(() => ({
         ...workspace,
+        libraries: withFalconSeedHardware(workspace.libraries),
         activeProjectId: workspace.projects.find((project) => project.id === workspace.activeProjectId)?.id ?? workspace.projects[0]?.id,
         activeTab: 'setup',
         selectedRunId: undefined,
@@ -799,7 +822,11 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             if (controller.id !== controllerId) return controller;
             let next = controllerPowerPatch(controller, updates);
             const modelChanged = updates.controllerLibraryId !== undefined && updates.controllerLibraryId !== controller.controllerLibraryId;
+            const nextProduct = libraries.controllers.find((product) => product.id === next.controllerLibraryId);
             if (modelChanged) {
+              // A stale F16v4 Board Configuration must never carry across model changes —
+              // not even away and back, since modes are controller firmware state.
+              if (nextProduct?.id !== FALCON_F16V4_ID && next.f16v4BoardMode !== undefined) next = { ...next, f16v4BoardMode: undefined };
               const product = longRangeProductOf(next, libraries);
               if (product) {
                 if (next.receivers === undefined) {
@@ -812,7 +839,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             }
             // The UI unchecks expanded mode by passing undefined, so compare effective values.
             const modeChanged = Boolean(next.expandedMode) !== Boolean(controller.expandedMode);
-            if (modeChanged || modelChanged) {
+            const f16ModeChanged = falconF16v4Layout(nextProduct, next)?.mode !== falconF16v4Layout(nextProduct, controller)?.mode;
+            if (modeChanged || modelChanged || f16ModeChanged) {
               const product = longRangeProductOf(next, libraries);
               if (product?.longRange && next.receivers?.length) {
                 const compatible = compatibleReceivers(product, next, libraries);
@@ -821,12 +849,15 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
                   receivers: next.receivers.map((board) => {
                     let patched = board;
                     // Swap receiver models that are incompatible in the new mode/model
-                    // to the first compatible model (e.g. T8-S R2F-S <-> R4D-S).
-                    if (!compatible.some((receiver) => receiver.id === patched.receiverProductId) && compatible.length > 0) {
+                    // to the first compatible model (e.g. T8-S R2F-S <-> R4D-S). An F16
+                    // layout-only change never substitutes models: its receiver matrix
+                    // is constant across board configurations.
+                    if ((modeChanged || modelChanged) && !compatible.some((receiver) => receiver.id === patched.receiverProductId) && compatible.length > 0) {
                       patched = { ...patched, receiverProductId: compatible[0].id };
                     }
-                    // Never leave boards connected outside the new sender's RJ45 range.
-                    if (patched.senderPort !== undefined && patched.senderPort > product.longRange!.maxReceivers) {
+                    // Never leave boards connected to sockets inactive in the new configuration.
+                    // Board id, DC feed and chain order are retained for reconnection.
+                    if (patched.senderPort !== undefined && !senderPortNumbers(product, next).includes(patched.senderPort)) {
                       patched = { ...patched, senderPort: undefined };
                     }
                     return patched;
@@ -873,7 +904,6 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const controller = project?.controllers.find((candidate) => candidate.id === controllerId);
         const product = controller ? longRangeProductOf(controller, state.libraries) : undefined;
         if (!project || !controller || !product?.longRange) return undefined;
-        if ((controller.receivers ?? []).length >= product.longRange.maxReceivers) return undefined;
         // An explicitly requested model is honored even when incompatible in the sender's
         // current mode — receiver settings surface the wrong-mode warning and mode-switch
         // flow. A requested model missing from the library is never silently substituted.
@@ -884,6 +914,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           receiverProduct = compatibleReceivers(product, controller, state.libraries)[0];
         }
         if (!receiverProduct) return undefined;
+        // Chain-aware capacity: point-to-point senders need a completely free RJ45 port,
+        // chain senders need a chain with enough free slots for the board.
+        if (!senderHasCapacityFor(controller, product, receiverProduct, state.libraries)) return undefined;
         const receiverId = id();
         mutateProject(projectId, (current) => ({
           ...current,
@@ -896,7 +929,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
                 id: receiverId,
                 label: nextReceiverLabel(boards),
                 receiverProductId: receiverProduct.id,
-                senderPort: firstFreeSenderPort(candidate, product),
+                senderPort: firstChainPortWithCapacity(candidate, product, receiverProduct, state.libraries),
               }],
             };
           }),
@@ -932,7 +965,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
                     id: receiverId,
                     label: nextReceiverLabel(boards),
                     receiverProductId,
-                    senderPort: firstFreeSenderPort(candidate, host.product),
+                    senderPort: firstChainPortWithCapacity(candidate, host.product, receiverProduct, state.libraries),
                     // The receiver inherits the removed controller's DC power feed —
                     // receiver boards need local power and this is almost always the
                     // supply the user already wired for the hardware at this spot.
@@ -967,24 +1000,37 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           if (!target || !targetProduct?.longRange) return project;
 
           const crossOwner = targetId !== controllerId;
-          // Reject cross-owner moves onto a sender already at board capacity.
-          if (crossOwner && (target.receivers ?? []).length >= targetProduct.longRange.maxReceivers) return project;
+          const movedProduct = libraries.receivers.find((candidate) => candidate.id === (updates.receiverProductId ?? board.receiverProductId));
+          // Reject cross-owner moves onto a sender without chain capacity for the board.
+          if (crossOwner && !senderHasCapacityFor(target, targetProduct, movedProduct, libraries)) return project;
           const nextBoard: ProjectReceiver = { ...board, ...updates, id: board.id };
           // Enforce a compatible target: the board model must be compatible with the owning sender.
           if (!compatibleReceivers(targetProduct, target, libraries).some((receiver) => receiver.id === nextBoard.receiverProductId)) {
             if (crossOwner) return project;
             if (updates.receiverProductId) nextBoard.receiverProductId = board.receiverProductId;
           }
-          // Moves through the sender dropdown carry no explicit RJ45 port: pick the first free one.
+          const nextProduct = libraries.receivers.find((candidate) => candidate.id === nextBoard.receiverProductId);
+          // Moves through the sender dropdown carry no explicit RJ45 port: pick the first one with capacity.
           if (crossOwner && !('senderPort' in updates)) {
-            nextBoard.senderPort = firstFreeSenderPort(target, targetProduct);
+            nextBoard.senderPort = firstChainPortWithCapacity(target, targetProduct, nextProduct, libraries);
           }
-          // Enforce capacity and uniqueness of the RJ45 assignment.
+          const f16Target = falconF16v4Layout(targetProduct, target) !== undefined;
+          // Enforce the RJ45/chain assignment. Point-to-point senders require unique ports;
+          // chain senders allow sharing within the chain slot capacity.
           if (nextBoard.senderPort !== undefined) {
-            const max = targetProduct.longRange.maxReceivers;
-            const occupied = (target.receivers ?? []).some((candidate) => candidate.id !== receiverId && candidate.senderPort === nextBoard.senderPort);
-            if (!Number.isInteger(nextBoard.senderPort) || nextBoard.senderPort < 1 || nextBoard.senderPort > max || occupied) {
-              nextBoard.senderPort = crossOwner ? firstFreeSenderPort(target, targetProduct, receiverId) : board.senderPort;
+            const valid = isChainSender(targetProduct)
+              ? boardFitsOnPort(target, targetProduct, nextBoard.senderPort, nextProduct, libraries, receiverId)
+              : (() => {
+                  const max = chainPortCount(targetProduct);
+                  const occupied = (target.receivers ?? []).some((candidate) => candidate.id !== receiverId && candidate.senderPort === nextBoard.senderPort);
+                  return Number.isInteger(nextBoard.senderPort) && nextBoard.senderPort >= 1 && nextBoard.senderPort <= max && !occupied;
+                })();
+            if (!valid) {
+              // F16v4: never silently re-cable onto a jack the user did not choose or apply a
+              // model change the chain cannot host. Power-only edits on an existing invalid
+              // imported board carry neither field and still fall through to the fallback.
+              if (f16Target && (updates.senderPort !== undefined || updates.receiverProductId !== undefined)) return project;
+              nextBoard.senderPort = crossOwner ? firstChainPortWithCapacity(target, targetProduct, nextProduct, libraries, receiverId) : board.senderPort;
             }
           }
 
@@ -1002,6 +1048,60 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           });
           const nextProject = { ...project, controllers };
           return reconcileReceiverRunPorts(project, nextProject, libraries);
+        });
+      },
+
+      cableReceiverAfter: (projectId, upstreamReceiverId, receiverId) => {
+        mutateProject(projectId, (project) => {
+          const libraries = get().libraries;
+          const ownerOf = (boardId: string) => project.controllers.find((candidate) => (candidate.receivers ?? []).some((board) => board.id === boardId));
+          const upstreamOwner = ownerOf(upstreamReceiverId);
+          const upstream = (upstreamOwner?.receivers ?? []).find((board) => board.id === upstreamReceiverId);
+          const boardOwner = ownerOf(receiverId);
+          const board = (boardOwner?.receivers ?? []).find((candidate) => candidate.id === receiverId);
+          if (!upstreamOwner || !upstream || !boardOwner || !board || upstream.senderPort === undefined) return project;
+          if (upstreamOwner.id !== boardOwner.id) return project;
+          const product = longRangeProductOf(upstreamOwner, libraries);
+          if (!product || !isChainSender(product)) return project;
+          const receiverProduct = libraries.receivers.find((candidate) => candidate.id === board.receiverProductId);
+          // The chain must have room for the board beyond the upstream position — physically
+          // slots are positional across the whole chain, so check total chain capacity.
+          if (!boardFitsOnPort(upstreamOwner, product, upstream.senderPort, receiverProduct, libraries, receiverId)) return project;
+          const boards = (upstreamOwner.receivers ?? []).filter((candidate) => candidate.id !== receiverId);
+          const upstreamIndex = boards.findIndex((candidate) => candidate.id === upstreamReceiverId);
+          const nextBoard = { ...board, senderPort: upstream.senderPort };
+          boards.splice(upstreamIndex + 1, 0, nextBoard);
+          const nextProject = {
+            ...project,
+            controllers: project.controllers.map((candidate) => candidate.id === upstreamOwner.id ? { ...candidate, receivers: boards } : candidate),
+          };
+          return reconcileReceiverRunPorts(project, nextProject, libraries);
+        });
+      },
+
+      reorderChainReceiver: (projectId, controllerId, receiverId, delta) => {
+        // Chain order is the physical daisy-chain order — swapping positions in the
+        // receivers array re-cables the chain and re-addresses downstream strings.
+        // Runs follow their physical receiver output: slot addressing renumbers logical
+        // ports, so the run-port reconciliation remaps affected assignments.
+        mutateProject(projectId, (project) => {
+          const nextProject = {
+            ...project,
+            controllers: project.controllers.map((candidate) => {
+              if (candidate.id !== controllerId) return candidate;
+              const boards = [...(candidate.receivers ?? [])];
+              const index = boards.findIndex((board) => board.id === receiverId);
+              if (index < 0) return candidate;
+              const port = boards[index].senderPort;
+              const samePort = boards.map((board, boardIndex) => ({ board, boardIndex })).filter((entry) => entry.board.senderPort === port);
+              const position = samePort.findIndex((entry) => entry.board.id === receiverId);
+              const swapEntry = samePort[position + delta];
+              if (!swapEntry) return candidate;
+              [boards[index], boards[swapEntry.boardIndex]] = [boards[swapEntry.boardIndex], boards[index]];
+              return { ...candidate, receivers: boards };
+            }),
+          };
+          return reconcileReceiverRunPorts(project, nextProject, get().libraries);
         });
       },
 

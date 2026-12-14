@@ -3,7 +3,8 @@ import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
 import { manualInjectionPixel } from './powerPlan';
-import { compatibleReceivers, controllerOutputs, usesT8LimitedPinout } from './receivers';
+import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, senderPortNumbers, usesT8LimitedPinout } from './receivers';
+import { falconF16v4Layout } from './falconF16v4';
 import { receiverPowerSpec } from './receiverPower';
 import { canLink } from './runChains';
 import { metersToFeet } from './units';
@@ -223,15 +224,56 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
           issues.push(issue('warning', 'receiver-limited-pinout', `Receiver "${board.label}" (R1F-S) on "${instance.label}" uses the limited pinout: 2 data-only outputs, no clock.`, 'Two data-only runs only. Use the expanded pinout with sender Expanded Mode OFF.', { controllerId: instance.id }));
         }
         if (board.senderPort !== undefined) {
-          if (!Number.isInteger(board.senderPort) || board.senderPort < 1 || board.senderPort > product.longRange.maxReceivers) {
-            issues.push(issue('error', 'receiver-port-out-of-range', `Receiver "${board.label}" is connected to RJ45 ${board.senderPort}, outside the 1–${product.longRange.maxReceivers} range of "${instance.label}".`, 'Move the board to a valid RJ45 output.', { controllerId: instance.id, port: board.senderPort }));
-          } else if (claimedPorts.has(board.senderPort)) {
+          const senderPorts = senderPortNumbers(product, instance);
+          const f16 = falconF16v4Layout(product, instance);
+          if (!Number.isInteger(board.senderPort) || !senderPorts.includes(board.senderPort)) {
+            const message = f16
+              ? `Receiver "${board.label}" is connected to RJ45 ${board.senderPort}, which is not active in the selected Board Configuration of "${instance.label}".`
+              : `Receiver "${board.label}" is connected to RJ45 ${board.senderPort}, outside the 1–${senderPorts.length} range of "${instance.label}".`;
+            issues.push(issue('error', 'receiver-port-out-of-range', message, 'Move the board to a valid RJ45 output.', { controllerId: instance.id, port: board.senderPort }));
+          } else if (!isChainSender(product) && claimedPorts.has(board.senderPort)) {
             issues.push(issue('error', 'receiver-duplicate-port', `Receivers "${claimedPorts.get(board.senderPort)}" and "${board.label}" are both connected to RJ45 ${board.senderPort} on "${instance.label}".`, 'Move one of the boards to a free RJ45 output.', { controllerId: instance.id, port: board.senderPort }));
           } else {
             claimedPorts.set(board.senderPort, board.label);
           }
         } else {
           issues.push(issue('warning', 'receiver-disconnected', `Receiver "${board.label}" on "${instance.label}" is not connected to an RJ45 output.`, 'Connect the board to an RJ45 output or delete it.', { controllerId: instance.id }));
+        }
+      }
+      if (isChainSender(product)) {
+        // Chain slot capacity: the slots consumed by all boards on a chain must fit the
+        // generation limit (v4/v5: 6). Boards in an overfull chain physically cannot all
+        // be addressed, no matter how the chain is cabled.
+        for (const chain of senderPortNumbers(product, instance)) {
+          const chainBoards = boards.filter((board) => board.senderPort === chain);
+          if (chainBoards.length === 0) continue;
+          const slotsUsed = chainSlotsUsed(instance, chain, libraries);
+          const capacity = chainSlotCapacity(product);
+          if (slotsUsed > capacity) {
+            const names = chainBoards.map((board) => board.label).join(', ');
+            issues.push(issue('error', 'receiver-chain-overloaded', `Chain ${chain} on "${instance.label}" uses ${slotsUsed} of ${capacity} receiver slots (${names}).`, 'Split boards across more chains or use receivers that consume fewer slots (an SRx1 takes 1 slot, an SRx2 takes 2, an SRx4 takes 4).', { controllerId: instance.id, port: chain }));
+          }
+        }
+        // Shared pixel budget: generic chain senders share one budget per RJ45 chain;
+        // the F16v4 shares one budget per numbered firmware port across that jack's A–F
+        // receivers (manual 4.2.9.1.18) — independent lanes on the same jack do not share.
+        const outputs = controllerOutputs(instance, libraries);
+        const budgetByOutput = new Map(outputs.map((output) => [output.port, output.sharedPixelBudgetPort]));
+        const totalsByBudget = new Map<number, number>();
+        for (const usage of plan.dataPlan.portUsage) {
+          if (usage.controllerId !== instance.id) continue;
+          const key = budgetByOutput.get(usage.port);
+          if (key !== undefined) totalsByBudget.set(key, (totalsByBudget.get(key) ?? 0) + usage.pixelCount);
+        }
+        const budget = controllerMaxPixelsPerPort(product, instance);
+        const f16 = falconF16v4Layout(product, instance);
+        for (const [key, pixels] of totalsByBudget) {
+          if (pixels <= budget) continue;
+          if (f16) {
+            issues.push(issue('error', 'receiver-chain-pixel-overload', `Differential pixel port ${key} on "${instance.label}" carries ${pixels} pixels across its SmartReceivers, above its ${budget}-pixel budget.`, 'Move runs to a different numbered pixel port; the A–F outputs for this port share its budget.', { controllerId: instance.id, port: key }));
+          } else {
+            issues.push(issue('error', 'receiver-chain-pixel-overload', `Chain ${key} on "${instance.label}" carries ${pixels} pixels across its receivers, above the ${budget}-pixel budget of the controller port feeding it.`, 'Move runs to another chain or controller port — everything on a chain shares one port\'s pixel allotment.', { controllerId: instance.id, port: key }));
+          }
         }
       }
     }

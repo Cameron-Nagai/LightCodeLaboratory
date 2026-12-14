@@ -4,6 +4,7 @@ import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { controllerMaxPixelsPerPort, controllerPortCount } from '../../engine/dataPlan';
 import { controllerOutputs } from '../../engine/receivers';
+import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import type { ArtNetIndexing, Libraries, Project, ProtocolType } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
@@ -38,9 +39,9 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
   const receiverProductId = receiverPicked ? receiverPickId(selectedLibraryId) : undefined;
   const senders = receiverPicked ? longRangeSenders(project, libraries) : [];
   const chosenSender = receiverProductId
-    ? senders.find((sender) => sender.instance.id === receiverSenderId) ?? defaultSenderForReceiver(senders, receiverProductId)
+    ? senders.find((sender) => sender.instance.id === receiverSenderId) ?? defaultSenderForReceiver(senders, receiverProductId, libraries)
     : undefined;
-  const senderFull = chosenSender ? senderBoardCapacityFull(chosenSender) : false;
+  const senderFull = chosenSender ? senderBoardCapacityFull(chosenSender, libraries, receiverProductId ?? undefined) : false;
 
   const addController = () => {
     if (!selectedLibraryId) return;
@@ -65,7 +66,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
           </select>
         </label>
         {receiverPicked && senders.length === 0 && (
-          <p className="max-w-xs pb-2 text-xs font-medium text-amber-700 dark:text-amber-300">Receiver boards require a long-range sender — add a PixLite T8-S, T16X-S, or Mk2 controller first.</p>
+          <p className="max-w-xs pb-2 text-xs font-medium text-amber-700 dark:text-amber-300">Receiver boards require a compatible long-range sender with an active, available receiver jack.</p>
         )}
         {receiverPicked && senders.length === 1 && chosenSender && (
           <span className="pb-2 text-xs text-slate-500 dark:text-slate-400">→ {chosenSender.instance.label}{senderFull ? ' (full)' : ''}</span>
@@ -74,8 +75,8 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
           <label className="text-xs font-medium text-slate-500">Sender
             <select aria-label="Sender for new receiver" className={`${inputClass} mt-1 block w-52`} value={chosenSender?.instance.id ?? ''} onChange={(event) => setReceiverSenderId(event.target.value)}>
               {senders.map((sender) => (
-                <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender)}>
-                  {sender.instance.label}{senderSupportsReceiver(sender.product, receiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender) ? ' (full)' : ''}
+                <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender, libraries, receiverProductId ?? undefined)}>
+                  {sender.instance.label}{senderSupportsReceiver(sender.product, receiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender, libraries, receiverProductId ?? undefined) ? ' (full)' : ''}
                 </option>
               ))}
             </select>
@@ -245,6 +246,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
               </div>
 
               <ReceiverSettings project={project} libraries={libraries} controller={instance} />
+              <FalconF16v4Settings project={project} libraries={libraries} controller={instance} />
 
               <div className="mt-4">
                 <div className="flex justify-between text-xs tabular-nums"><span>Total pixel usage</span><strong className={overloaded ? 'text-red-500' : ''}>{usedPixels} / {maxPixels || '—'} px · {universes} universes</strong></div>
@@ -261,7 +263,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                   const names = usage?.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ') || 'No assigned runs';
                   return (
                     <div key={portNumber} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>Port {portNumber}</strong>{output.receiver && <span className="min-w-0 truncate text-[10px] text-slate-500" title={output.label}>{output.label}</span>}<span className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${usage?.lowFpsWarning ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{usage ? `${usage.maxFps.toFixed(1)} FPS` : 'idle'}</span></div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>Port {output.hardwareAddress?.pixelPort ?? portNumber}</strong>{output.receiver && <span className="min-w-0 truncate text-[10px] text-slate-500" title={output.label}>{output.label}</span>}<span className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${usage?.lowFpsWarning ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{usage ? `${usage.maxFps.toFixed(1)} FPS` : 'idle'}</span></div>
                       <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div className={`h-full ${usage?.overloaded ? 'bg-red-500' : 'bg-sky-500'}`} style={{ width: `${percent}%` }} /></div>
                       <div className="mt-1 flex justify-between gap-2 text-xs tabular-nums text-slate-500"><span className={usage?.overloaded ? 'font-semibold text-red-500' : ''}>{pixels} / {maxPerPort} px</span><span className="min-w-0 truncate text-right">{names}</span></div>
                     </div>

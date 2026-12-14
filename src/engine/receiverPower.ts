@@ -31,6 +31,16 @@ export function receiverPowerSpec(id: string): ReceiverPowerSpec | undefined {
       return { outputs: 2, maxAmpsPerOutput: 7.5, maxAmps: 15, voltages: [5, 12, 24] };
     case 'rcvr-advatek-pixlite-r1f-s':
       return { outputs: 1, maxAmpsPerOutput: 10, maxAmps: 10, voltages: [5, 12, 24, 48] };
+    // Falcon smart receivers power every string output (1 power output per data output).
+    // Per-output continuous ratings are unconfirmed — 5 A is a conservative estimate;
+    // the 30 A board total is the documented input-lug maximum draw.
+    case 'rcvr-falcon-srx1-v5':
+      return { outputs: 4, maxAmpsPerOutput: 5, maxAmps: 30, voltages: [5, 12] };
+    case 'rcvr-falcon-srx2':
+      return { outputs: 8, maxAmpsPerOutput: 5, maxAmps: 30, voltages: [5, 12] };
+    case 'rcvr-falcon-srx4':
+      // SRx4 input configuration is unconfirmed; treat as one 30 A feed until documented.
+      return { outputs: 16, maxAmpsPerOutput: 5, maxAmps: 30, voltages: [5, 12] };
     default:
       return undefined;
   }

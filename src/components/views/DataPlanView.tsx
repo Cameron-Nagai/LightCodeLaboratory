@@ -147,7 +147,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
                 <tr key={patch.runId} className={`cursor-pointer ${selectedRunId === patch.runId ? 'bg-sky-50 dark:bg-sky-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'}`} onClick={() => setSelectedRunId(patch.runId)}>
                   <td className="px-3 py-2 font-medium">{patch.runName}</td>
                   <td className="px-3 py-2">{patch.controllerLabel ?? controllerLabels.get(patch.controllerId ?? '') ?? '—'}</td>
-                  <td className="px-3 py-2">{patch.port ?? '—'}{patch.receiverLabel && <div className="text-[10px] text-slate-500">{patch.receiverLabel} · RJ45 {patch.senderPort} · Out {patch.receiverOutput}</div>}</td>
+                  <td className="px-3 py-2">{patch.hardwareAddress?.pixelPort ?? patch.port ?? '—'}{patch.receiverLabel && <div className="text-[10px] text-slate-500">{patch.receiverLabel} · {patch.hardwareAddress?.senderJack ?? `RJ45 ${patch.senderPort}`} · Out {patch.receiverOutput}</div>}</td>
                   <td className="px-3 py-2 font-mono text-xs">U{patch.startUniverse} Ch {patch.startChannel} → U{patch.endUniverse} Ch {patch.endChannel}</td>
                   <td className="px-3 py-2">{patch.pixelStart}–{patch.pixelEnd}</td>
                   <td className="px-3 py-2">{patch.channels}</td>
@@ -176,7 +176,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
           return (
             <article key={`${port.controllerId}-${port.port}`} className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold">{controllerLabels.get(port.controllerId) ?? port.controllerId} — Port {port.port}</h3>
+                <h3 className="font-semibold">{controllerLabels.get(port.controllerId) ?? port.controllerId} — Port {port.hardwareAddress?.pixelPort ?? port.port}</h3>
                 <span className={`rounded-full px-2 py-1 text-xs font-semibold tabular-nums ${port.lowFpsWarning ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{port.maxFps.toFixed(1)} FPS{port.lowFpsWarning ? ` < ${project.assumptions.minFpsWarning}` : ''}</span>
               </div>
               <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">

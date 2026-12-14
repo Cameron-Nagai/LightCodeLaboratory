@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
+import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cpu, Plus, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
@@ -89,9 +90,9 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const quickReceiverProductId = quickReceiverPicked ? receiverPickId(quickControllerId) : undefined;
   const quickSenders = quickReceiverPicked ? longRangeSenders(project, libraries) : [];
   const quickChosenSender = quickReceiverProductId
-    ? quickSenders.find((sender) => sender.instance.id === quickReceiverSenderId) ?? defaultSenderForReceiver(quickSenders, quickReceiverProductId)
+    ? quickSenders.find((sender) => sender.instance.id === quickReceiverSenderId) ?? defaultSenderForReceiver(quickSenders, quickReceiverProductId, libraries)
     : undefined;
-  const quickSenderFull = quickChosenSender ? senderBoardCapacityFull(quickChosenSender) : false;
+  const quickSenderFull = quickChosenSender ? senderBoardCapacityFull(quickChosenSender, libraries, quickReceiverProductId ?? undefined) : false;
 
   const addFromLibraryPicker = () => {
     if (quickReceiverPicked && quickReceiverProductId) {
@@ -232,8 +233,8 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                 {quickReceiverPicked && quickSenders.length > 1 && (
                   <select aria-label="Sender for new receiver" className={`${inputClass} w-36`} value={quickChosenSender?.instance.id ?? ''} onChange={(event) => setQuickReceiverSenderId(event.target.value)}>
                     {quickSenders.map((sender) => (
-                      <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender)}>
-                        {sender.instance.label}{senderSupportsReceiver(sender.product, quickReceiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender) ? ' (full)' : ''}
+                      <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender, libraries, quickReceiverProductId ?? undefined)}>
+                        {sender.instance.label}{senderSupportsReceiver(sender.product, quickReceiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender, libraries, quickReceiverProductId ?? undefined) ? ' (full)' : ''}
                       </option>
                     ))}
                   </select>
@@ -241,7 +242,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                 <button type="button" disabled={quickReceiverPicked && (!quickChosenSender || quickSenderFull)} title={quickSenderFull ? `${quickChosenSender?.instance.label} already has the maximum number of receiver boards` : undefined} className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50" onClick={addFromLibraryPicker}><Plus size={13} />{quickReceiverPicked ? 'Add Receiver' : 'Add'}</button>
               </div>
               {quickReceiverPicked && quickSenders.length === 0 && (
-                <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">Receiver boards require a long-range sender — add a PixLite T8-S, T16X-S, or Mk2 controller first.</p>
+                <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">Receiver boards require a compatible long-range sender with an active, available receiver jack.</p>
               )}
               {quickReceiverPicked && quickSenders.length === 1 && quickChosenSender && (
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Receiver will be added to {quickChosenSender.instance.label}{quickSenderFull ? ' (full — free a board slot first)' : ''}.</p>
@@ -310,6 +311,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                               <ControllerPowerSourceSelect project={project} controller={controller} libraries={libraries} className={`${inputClass} mt-1`} />
                             </label>
                             <ReceiverSettings project={project} libraries={libraries} controller={controller} />
+                            <FalconF16v4Settings project={project} libraries={libraries} controller={controller} />
                           </div>
                         )}
                       </article>

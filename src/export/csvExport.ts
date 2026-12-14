@@ -61,9 +61,9 @@ export function generatePatchTableCsv(_project: Project, plan: ProjectPlan): str
     rows.push([
       patch.runName,
       patch.controllerLabel ?? 'Unassigned',
-      patch.port ?? '',
+      patch.hardwareAddress?.pixelPort ?? patch.port ?? '',
       patch.receiverLabel ?? '',
-      patch.senderPort ?? '',
+      patch.hardwareAddress?.senderJack ?? patch.senderPort ?? '',
       patch.receiverOutput ?? '',
       patch.protocol ?? '',
       patch.ipAddress ?? '',

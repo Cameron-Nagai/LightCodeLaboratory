@@ -1,5 +1,7 @@
 import type { ProjectPlan } from '../engine';
 import { controllerPortCount } from '../engine/dataPlan';
+import { controllerOutputs } from '../engine/receivers';
+import { falconF16v4Layout } from '../engine/falconF16v4';
 import type { Libraries, Project } from '../types/models';
 
 const DISCLAIMER = 'Estimates for planning only. Verify against manufacturer datasheets and local electrical code before installation.';
@@ -28,7 +30,13 @@ export function generateWledJsonConfig(project: Project, plan: ProjectPlan, libr
   for (const controller of project.controllers) {
     const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
     const portCount = (product ? controllerPortCount(product, controller) : 0) || Math.max(0, ...plan.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).map((patch) => patch.port ?? 0));
-    for (let port = 1; port <= portCount; port += 1) {
+    // F16v4 chain outputs are sparsely numbered logical ports; iterate the actual output
+    // list so active receiver ports beyond the dense local range are not dropped.
+    const f16 = product ? falconF16v4Layout(product, controller) : undefined;
+    const ports = f16
+      ? controllerOutputs(controller, libraries).map(({ port }) => port)
+      : Array.from({ length: portCount }, (_, index) => index + 1);
+    for (const port of ports) {
       const patches = portMap.get(`${controller.id}:${port}`) ?? [];
       const firstRun = patches.length > 0 ? project.runs.find((run) => run.id === patches[0].runId) : undefined;
       const led = firstRun ? libraries.leds.find((candidate) => candidate.id === firstRun.ledProductId) : undefined;
@@ -97,7 +105,7 @@ export function generatePlainTextPatchList(project: Project, plan: ProjectPlan):
       const ports = [...new Set(patches.map((patch) => patch.port ?? 0))].sort((a, b) => a - b);
       for (const port of ports) {
         const usage = plan.dataPlan.portUsage.find((candidate) => candidate.controllerId === controller.id && candidate.port === port);
-        lines.push(`  PORT ${port}${usage ? ` — ${usage.pixelCount}/${usage.maxPixelsPerPort}px · ${usage.maxFps.toFixed(1)} FPS` : ''}`);
+        lines.push(`  PORT ${usage?.hardwareAddress ? `${usage.hardwareAddress.pixelPort} (${usage.hardwareAddress.senderJack})` : port}${usage ? ` — ${usage.pixelCount}/${usage.maxPixelsPerPort}px · ${usage.maxFps.toFixed(1)} FPS` : ''}`);
         lines.push(`    ${pad('Run', 28)} ${pad('Universe/Ch', 18)} ${pad('Pixels', 12)} ${pad('Art-Net', 14)} Channels`);
         lines.push(`    ${'-'.repeat(72)}`);
         for (const patch of patches.filter((candidate) => candidate.port === port)) {

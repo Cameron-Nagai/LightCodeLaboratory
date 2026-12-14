@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalStorageRepository, memoryRepository, withMk2Receiver } from '../repository';
 import { createExampleProject } from '../exampleProject';
 import { createSeedLibraries } from '../seedLibraries';
+import { librariesSchema } from '../../types/schemas';
 
 function installLocalStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -280,6 +281,41 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
     expect(t8.longRange?.expandedReceiverProductIds).toEqual(['rcvr-advatek-pixlite-r4d-s', 'rcvr-advatek-pixlite-r2f-s']);
   });
 
+  it('migration v10 seeds Falcon chain hardware and upgrades the F16v5 in place', () => {
+    const existing = createSeedLibraries();
+    // simulate a v9 library: no chain-capable hardware at all — the F16v5 was a plain
+    // direct controller with user edits, and none of the other Falcon products existed.
+    existing.controllers = existing.controllers
+      .filter((controller) => !['ctrl-falcon-f16v4', 'ctrl-falcon-f48v5', 'ctrl-falcon-f48v4-ns'].includes(controller.id))
+      .map((controller) => {
+        if (controller.id !== 'ctrl-falcon-f16v5') return controller;
+        const { longRange, ...rest } = controller;
+        return { ...rest, price: 260, notes: 'My F16 notes' };
+      });
+    existing.receivers = existing.receivers.filter((receiver) => !receiver.id.startsWith('rcvr-falcon-'));
+    existing.falconSeedsAdded = undefined;
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '9',
+    });
+    const migrated = new LocalStorageRepository().loadLibraries();
+
+    // chain receivers and controllers merged in
+    for (const id of ['rcvr-falcon-srx1-v5', 'rcvr-falcon-srx2', 'rcvr-falcon-srx4']) {
+      expect(migrated.receivers.some((receiver) => receiver.id === id)).toBe(true);
+    }
+    for (const id of ['ctrl-falcon-f16v4', 'ctrl-falcon-f48v5', 'ctrl-falcon-f48v4-ns']) {
+      expect(migrated.controllers.some((controller) => controller.id === id)).toBe(true);
+    }
+    // the pre-existing F16v5 gains its chain-capable long-range spec while user edits survive
+    const f16v5 = migrated.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v5')!;
+    expect(f16v5.longRange?.chainPorts).toBe(4);
+    expect(f16v5.longRange?.chainSlotsPerPort).toBe(6);
+    expect(f16v5.longRange?.localOutputs).toBe(16);
+    expect(f16v5.price).toBe(260);
+    expect(f16v5.notes).toBe('My F16 notes');
+  });
+
   it('withMk2Receiver backfills only the standard receiver and only when the sender exists', () => {
     const seeds = createSeedLibraries();
     // no-op when nothing is missing
@@ -296,4 +332,62 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
     const cloud = memoryRepository({ libraries: missing });
     expect(cloud.loadLibraries().receivers.some((r) => r.id === 'rcvr-advatek-pixlite-mk2-long-range-receiver')).toBe(true);
   });
+
+describe('withFalconSeedHardware via memoryRepository', () => {
+  function preFalconSnapshot() {
+    const seeds = createSeedLibraries();
+    const parsed = librariesSchema.parse({
+      ...seeds,
+      falconSeedsAdded: undefined,
+      controllers: seeds.controllers
+        .filter((controller) => !['ctrl-falcon-f16v4', 'ctrl-falcon-f48v5', 'ctrl-falcon-f48v4-ns'].includes(controller.id))
+        .map((controller) => controller.id !== 'ctrl-falcon-f16v5' ? controller : { ...controller, longRange: undefined, price: 260, notes: 'My F16 notes' }),
+      receivers: seeds.receivers.filter((receiver) => !receiver.id.startsWith('rcvr-falcon-') && receiver.id !== 'rcvr-advatek-pixlite-r2f-s'),
+    });
+    return parsed;
+  }
+
+  it('seeds Falcon hardware once, keeps custom edits, and never resurrects deletions', () => {
+    const snapshot = preFalconSnapshot();
+    const loaded = memoryRepository({ libraries: snapshot }).loadLibraries();
+    // Falcon controllers and receivers become available with the audited totals
+    const f16v4 = loaded.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')!;
+    expect(f16v4).toBeDefined();
+    expect(f16v4.maxPixelsTotal).toBe(32768);
+    expect(loaded.receivers.some((receiver) => receiver.id === 'rcvr-falcon-srx1-v5')).toBe(true);
+    // customized F16v5 keeps user price/notes but gains the chain-capable spec
+    const f16v5 = loaded.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v5')!;
+    expect(f16v5.price).toBe(260);
+    expect(f16v5.notes).toBe('My F16 notes');
+    expect(f16v5.longRange?.chainPorts).toBe(4);
+    // unrelated missing seeds are not restored by the Falcon-only helper
+    expect(loaded.receivers.some((receiver) => receiver.id === 'rcvr-advatek-pixlite-r2f-s')).toBe(false);
+    // marker round-trips through the schema
+    expect(librariesSchema.parse(JSON.parse(JSON.stringify(loaded))).falconSeedsAdded).toBe(true);
+    // deliberate deletion is preserved: the marker stops reseeding
+    const deleted = { ...loaded, controllers: loaded.controllers.filter((controller) => controller.id !== 'ctrl-falcon-f16v4') };
+    const reloaded = memoryRepository({ libraries: deleted }).loadLibraries();
+    expect(reloaded.controllers.some((controller) => controller.id === 'ctrl-falcon-f16v4')).toBe(false);
+  });
+
+  it('refreshes exact legacy stock F16v4 notes but never custom text', () => {
+    const seeds = createSeedLibraries();
+    const legacyNotes = '16 local outputs plus 2 SmartReceiver chain ports, up to 6 chain slots each sharing the port pixel budget; reaches 16/32/48 outputs with expansion boards; superseded by the F16V5; price unknown — confirm before ordering; verify against datasheet';
+    const legacy = {
+      ...seeds,
+      controllers: seeds.controllers.map((controller) => controller.id !== 'ctrl-falcon-f16v4' ? controller : { ...controller, notes: legacyNotes, maxPixelsTotal: 16384 }),
+    };
+    const loaded = memoryRepository({ libraries: legacy }).loadLibraries();
+    const refreshed = loaded.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')!;
+    expect(refreshed.notes).not.toBe(legacyNotes);
+    expect(refreshed.maxPixelsTotal).toBe(32768);
+    // byte-identical notes on a user-customized copy stay untouched
+    const customCopy = {
+      ...seeds,
+      controllers: seeds.controllers.map((controller) => controller.id !== 'ctrl-falcon-f16v4' ? controller : { ...controller, notes: legacyNotes, isCustom: true }),
+    };
+    const customLoaded = memoryRepository({ libraries: customCopy }).loadLibraries();
+    expect(customLoaded.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')!.notes).toBe(legacyNotes);
+  });
+});
 });

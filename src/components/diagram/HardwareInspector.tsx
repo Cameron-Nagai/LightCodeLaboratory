@@ -8,6 +8,7 @@ import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourc
 import { ControllerOptions } from '../controllers/ControllerOptions';
 import { confirmAndConvertControllerToReceiver, conversionHosts, isReceiverPick, receiverPickId } from '../controllers/receiverPick';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
+import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
 import { bondTargetKinds } from './dcReturns';
@@ -184,6 +185,7 @@ export function HardwareInspector(props: Props) {
           );
         })()}
         <ReceiverSettings project={project} libraries={libraries} controller={ctrl} />
+        <FalconF16v4Settings project={project} libraries={libraries} controller={ctrl} />
       </>}
       {receiverOwner && <ReceiverSettings project={project} libraries={libraries} controller={receiverOwner} receiverId={key} />}
       {group && <>

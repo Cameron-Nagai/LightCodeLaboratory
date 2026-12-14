@@ -1,6 +1,7 @@
 import type { AccessoryProduct, Libraries, Project } from '../types/models';
 import { metersToFeet } from './units';
 import type { ControllerPlan } from './controllerPlan';
+import { F16V4_EXPANSION_PARTS, falconF16v4Layout } from './falconF16v4';
 import type { DistroPlan, PsuGroupPlan, PsuInstancePlan, RunPowerPlan } from './powerPlan';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
 
@@ -131,6 +132,19 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
       const expanded = controller.supportsExpandedMode && project.controllers.some((instance) => instance.controllerLibraryId === id && instance.expandedMode);
       lines.push(line(`controller:${id}`, 'controller', controller.name, `${expanded ? controller.ports * 2 : controller.ports} ports${expanded ? ' (expanded mode)' : ''}`, quantity, 'each', controller.price, controller.supplierLink, controller.notes, id));
     }
+  }
+
+  // Falcon F16v4 physical expansion boards implied by each instance's Board Configuration.
+  const expansionCounts = new Map<keyof typeof F16V4_EXPANSION_PARTS, number>();
+  for (const instance of project.controllers) {
+    const product = libraries.controllers.find((candidate) => candidate.id === instance.controllerLibraryId);
+    for (const kind of falconF16v4Layout(product, instance)?.expansions ?? []) {
+      expansionCounts.set(kind, (expansionCounts.get(kind) ?? 0) + 1);
+    }
+  }
+  for (const [kind, quantity] of expansionCounts) {
+    const part = F16V4_EXPANSION_PARTS[kind];
+    lines.push(line(`controller:${part.id}`, 'controller', part.name, part.spec, quantity, 'each', part.price, part.supplierLink, part.notes, part.id));
   }
 
   const receiverCounts = new Map<string, number>();

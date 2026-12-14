@@ -1,5 +1,5 @@
 import type { Libraries, Project, ReceiverProduct } from '../types/models';
-import { compatibleReceivers, controllerOutputs } from './receivers';
+import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerOutputs, isChainSender, senderPortNumbers, senderTotalSlots } from './receivers';
 import type { DataPlan } from './dataPlan';
 import type { RunLoad } from './load';
 
@@ -127,12 +127,20 @@ export function calculateControllerPlan(project: Project, libraries: Libraries, 
       if (!receiverById.has(board.receiverProductId)) invalidReasons.push(`Receiver "${board.label}" references a missing product`);
       else if (!compatibleIds.has(board.receiverProductId)) invalidReasons.push(`Receiver "${board.label}" is incompatible in the current mode`);
       if (board.senderPort !== undefined) {
-        if (!Number.isInteger(board.senderPort) || board.senderPort < 1 || board.senderPort > product.longRange.maxReceivers) {
-          invalidReasons.push(`Receiver "${board.label}" is connected outside the RJ45 range`);
-        } else if (claimedPorts.has(board.senderPort)) {
+        if (!Number.isInteger(board.senderPort) || !senderPortNumbers(product, instance).includes(board.senderPort)) {
+          invalidReasons.push(`Receiver "${board.label}" is connected outside the active RJ45 outputs`);
+        } else if (!isChainSender(product) && claimedPorts.has(board.senderPort)) {
           invalidReasons.push(`Multiple receivers share RJ45 ${board.senderPort}`);
         } else {
           claimedPorts.add(board.senderPort);
+        }
+      }
+    }
+    if (isChainSender(product)) {
+      for (const chain of senderPortNumbers(product, instance)) {
+        if (chainSlotsUsed(instance, chain, libraries) > chainSlotCapacity(product)) {
+          invalidReasons.push(`Chain ${chain} uses more receiver slots than physically fit`);
+          break;
         }
       }
     }
@@ -142,7 +150,7 @@ export function calculateControllerPlan(project: Project, libraries: Libraries, 
       selections,
       totalCost: selections.reduce((sum, selection) => sum + selection.cost, 0),
       receiversUsed: boardsUsed,
-      maxReceivers: product.longRange.maxReceivers,
+      maxReceivers: senderTotalSlots(product, instance),
       portsCovered,
       uncoveredPorts,
       valid,

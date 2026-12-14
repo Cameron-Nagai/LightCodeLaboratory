@@ -1,6 +1,6 @@
 import type { ArtNetIndexing, ControllerProduct, Libraries, Project, ProjectController, ProtocolType, Run } from '../types/models';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
-import { controllerMaxPixelsPerPort, controllerOutputs } from './receivers';
+import { controllerMaxPixelsPerPort, controllerOutputs, type ControllerOutput } from './receivers';
 import { chainMembers, validUpstreamId } from './runChains';
 import { autoControllerPortMode, preferredControllerId } from './autoController';
 
@@ -45,6 +45,7 @@ export interface PatchEntry {
   senderPort?: number;
   /** Local output number on the receiver board. */
   receiverOutput?: number;
+  hardwareAddress?: ControllerOutput['hardwareAddress'];
 }
 
 export interface PortUsage {
@@ -58,6 +59,7 @@ export interface PortUsage {
   maxFps: number;
   lowFpsWarning: boolean;
   runIds: string[];
+  hardwareAddress?: ControllerOutput['hardwareAddress'];
 }
 
 export interface DataPlan {
@@ -110,6 +112,7 @@ interface PortState {
   port: number;
   maxPixelsPerPort: number;
   dataOnly?: boolean;
+  sharedPixelBudgetPort?: number;
   pixels: number;
   runIds: string[];
   channelsPerPixelMax: number;
@@ -141,6 +144,7 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
         port: output.port,
         maxPixelsPerPort: output.maxPixelsPerPort,
         dataOnly: output.dataOnly,
+        sharedPixelBudgetPort: output.sharedPixelBudgetPort,
         pixels: 0,
         runIds: [],
         channelsPerPixelMax: 3,
@@ -154,10 +158,20 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
   const totals = new Map<string, number>();
   const ledById = new Map(libraries.leds.map((led) => [led.id, led]));
 
+  // Shared pixel-budget totals: Falcon chain outputs share the budget of their group —
+  // the whole RJ45 chain on generic senders, the individual numbered firmware port on the
+  // F16v4 (whose A–F receivers share each numbered port, not the whole chain).
+  const chainPixels = new Map<string, number>();
+  const chainKey = (state: PortState) => (
+    state.sharedPixelBudgetPort === undefined ? undefined : `${state.controller.id}:${state.sharedPixelBudgetPort}`
+  );
+
   const addToPort = (run: Run, load: RunLoad, state: PortState, manual: boolean): RunAssignment => {
     state.pixels += load.pixels;
     state.runIds.push(run.id);
     totals.set(state.controller.id, (totals.get(state.controller.id) ?? 0) + load.pixels);
+    const key = chainKey(state);
+    if (key) chainPixels.set(key, (chainPixels.get(key) ?? 0) + load.pixels);
     const baseLed = ledById.get(run.ledProductId);
     const led = baseLed ? resolveEffectiveLedProduct(run, baseLed) : undefined;
     if (led) {
@@ -193,9 +207,12 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
 
   const fits = (unit: AllocationUnit, port: PortState) => {
     const controllerTotal = totals.get(port.controller.id) ?? 0;
+    const key = chainKey(port);
+    const chainFits = key === undefined || (chainPixels.get(key) ?? 0) + unit.pixels <= controllerMaxPixelsPerPort(port.product, port.controller);
     return !(requiresClock(unit) && port.dataOnly)
       && port.pixels + unit.pixels <= port.maxPixelsPerPort
-      && controllerTotal + unit.pixels <= port.product.maxPixelsTotal;
+      && controllerTotal + unit.pixels <= port.product.maxPixelsTotal
+      && chainFits;
   };
 
   const firstFit = (unit: AllocationUnit, controllerIds: string[]): PortState | undefined => {
@@ -390,6 +407,7 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
     const controller = controllerById.get(first.controllerId ?? '');
     const product = controller ? products.get(controller.controllerLibraryId) : undefined;
     if (!controller || !product) continue;
+    const portOutput = outputFor(controller.id, first.port ?? 0);
 
     let controllerOffset = controllerOffsets.get(controller.id) ?? 0;
     let portChannelOffset = 0;
@@ -430,16 +448,16 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
           break;
       }
 
-      const output = outputFor(controller.id, assignment.port ?? 0);
       patchTable.push({
         runId: run.id,
         runName: run.name,
         controllerId: controller.id,
         controllerLabel: controller.label,
         port: assignment.port,
-        receiverLabel: output?.receiver?.label,
-        senderPort: output?.receiver?.senderPort,
-        receiverOutput: output?.receiver ? output.output : undefined,
+        receiverLabel: portOutput?.receiver?.label,
+        senderPort: portOutput?.receiver?.senderPort,
+        receiverOutput: portOutput?.receiver ? portOutput.output : undefined,
+        hardwareAddress: portOutput?.hardwareAddress,
         startUniverse,
         startChannel: (absoluteStart % cpu) + 1,
         endUniverse,
@@ -464,7 +482,7 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
     const channels = portChannelOffset;
     const fps = calculatePortFps(portPixels, maxChannelsPerPixel, spi ? 'spi' : 'single_wire', minDataRate);
     const universesUsed = channels === 0 ? 0 : Math.ceil(channels / project.assumptions.channelsPerUniverse);
-    const usageMax = outputFor(controller.id, first.port ?? 0)?.maxPixelsPerPort ?? controllerMaxPixelsPerPort(product, controller);
+    const usageMax = portOutput?.maxPixelsPerPort ?? controllerMaxPixelsPerPort(product, controller);
     portUsage.push({
       controllerId: controller.id,
       port: first.port ?? 0,
@@ -476,6 +494,7 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
       maxFps: fps,
       lowFpsWarning: fps < project.assumptions.minFpsWarning,
       runIds: portAssignments.map((assignment) => assignment.runId),
+      hardwareAddress: portOutput?.hardwareAddress,
     });
     controllerOffset += universesUsed;
     controllerOffsets.set(controller.id, controllerOffset);

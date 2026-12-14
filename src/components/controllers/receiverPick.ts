@@ -1,5 +1,5 @@
 import type { ControllerProduct, Libraries, Project, ProjectController } from '../../types/models';
-import { receiverIdsForMode } from '../../engine/receivers';
+import { chainPortCount, senderHasCapacityFor, senderPortNumbers, receiverIdsForMode } from '../../engine/receivers';
 
 /**
  * Receiver boards can be picked in the controller library dropdowns using values
@@ -21,7 +21,7 @@ export interface SenderCandidate {
 export function longRangeSenders(project: Project, libraries: Libraries): SenderCandidate[] {
   return project.controllers.flatMap((instance) => {
     const product = libraries.controllers.find((candidate) => candidate.id === instance.controllerLibraryId);
-    return product?.longRange ? [{ instance, product }] : [];
+    return product?.longRange && chainPortCount(product, instance) > 0 ? [{ instance, product }] : [];
   });
 }
 
@@ -33,21 +33,39 @@ export function senderSupportsReceiver(product: ControllerProduct, receiverProdu
 }
 
 /** Default sender for a new board: the first sender with free capacity that supports the model in either mode, else the first available sender. */
-export function defaultSenderForReceiver(senders: SenderCandidate[], receiverProductId: string): SenderCandidate | undefined {
-  const available = senders.filter((sender) => !senderBoardCapacityFull(sender));
+export function defaultSenderForReceiver(senders: SenderCandidate[], receiverProductId: string, libraries?: Libraries): SenderCandidate | undefined {
+  const available = senders.filter((sender) => !senderBoardCapacityFull(sender, libraries, receiverProductId));
   const pool = available.length > 0 ? available : senders;
   return pool.find((sender) => senderSupportsReceiver(sender.product, receiverProductId)) ?? pool[0];
 }
 
-/** True when the sender already carries the maximum number of receiver boards. */
-export function senderBoardCapacityFull(sender: SenderCandidate): boolean {
-  return (sender.instance.receivers ?? []).length >= (sender.product.longRange?.maxReceivers ?? 0);
+/**
+ * True when no chain on the sender can fit even a one-slot receiver board. Point-to-point
+ * senders are full at maxReceivers boards; chain senders are full when every chain is out
+ * of free slots. Board-size-specific checks belong to firstChainPortWithCapacity — this is
+ * the coarse "can it host anything more" test used for dropdown availability.
+ */
+export function senderBoardCapacityFull(sender: SenderCandidate, libraries?: Libraries, receiverProductId?: string): boolean {
+  // Chain-capable senders with library context: exact board-size-aware capacity, including
+  // sparse active jack layouts (F16v4 Board Configuration).
+  const slots = sender.product.longRange?.chainSlotsPerPort ?? 1;
+  if (slots > 1 && libraries) {
+    return !senderHasCapacityFor(sender.instance, sender.product, libraries.receivers.find((receiver) => receiver.id === receiverProductId), libraries);
+  }
+  if (slots <= 1) return (sender.instance.receivers ?? []).length >= (sender.product.longRange?.maxReceivers ?? 0);
+  for (const port of senderPortNumbers(sender.product, sender.instance)) {
+    const used = (sender.instance.receivers ?? [])
+      .filter((board) => board.senderPort === port)
+      .reduce((sum, board) => sum + (libraries?.receivers.find((candidate) => candidate.id === board.receiverProductId)?.chainSlots ?? 1), 0);
+    if (used < slots) return false;
+  }
+  return true;
 }
 
 /** Long-range senders — excluding the given controller — with a free receiver-board slot. */
 export function conversionHosts(project: Project, libraries: Libraries, excludeControllerId: string): SenderCandidate[] {
   return longRangeSenders(project, libraries).filter((sender) => (
-    sender.instance.id !== excludeControllerId && !senderBoardCapacityFull(sender)
+    sender.instance.id !== excludeControllerId && !senderBoardCapacityFull(sender, libraries)
   ));
 }
 
@@ -63,7 +81,7 @@ export function conversionHostFor(
   excludeControllerId: string,
   receiverProductId: string,
 ): SenderCandidate | undefined {
-  const hosts = conversionHosts(project, libraries, excludeControllerId);
+  const hosts = conversionHosts(project, libraries, excludeControllerId).filter((sender) => !senderBoardCapacityFull(sender, libraries, receiverProductId));
   return hosts.find((sender) => senderSupportsReceiver(sender.product, receiverProductId)) ?? hosts[0];
 }
 

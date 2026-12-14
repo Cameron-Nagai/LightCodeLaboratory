@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Libraries, Project, UnitSystem } from '../types/models';
 import { librariesSchema, projectSchema } from '../types/schemas';
 import { createSeedLibraries, SEED_ACCESSORIES, SEED_CONTROLLERS, SEED_DISTROS, SEED_LED_PRODUCTS, SEED_POWER_SUPPLIES, SEED_RECEIVERS } from './seedLibraries';
+import { FALCON_F16V4_ID } from '../engine/falconF16v4';
 
 export interface UiPrefs {
   theme: 'dark' | 'light';
@@ -23,7 +24,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 9;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 10;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -65,6 +66,48 @@ function mergeMissingSeedItems<T extends { id: string }>(current: T[], seeds: T[
   const ids = new Set(current.map((item) => item.id));
   const missing = seeds.filter((seed) => !ids.has(seed.id)).map((seed) => ({ ...seed }));
   return missing.length > 0 ? [...current, ...missing] : current;
+}
+
+const FALCON_NEW_CONTROLLER_IDS: readonly string[] = [FALCON_F16V4_ID, 'ctrl-falcon-f48v5', 'ctrl-falcon-f48v4-ns'];
+const FALCON_NEW_RECEIVER_IDS: readonly string[] = ['rcvr-falcon-srx1-v5', 'rcvr-falcon-srx2', 'rcvr-falcon-srx4'];
+const LEGACY_F16V4_NOTES = new Set([
+  '16 local outputs plus 2 SmartReceiver chain ports, up to 6 chain slots each sharing the port pixel budget; reaches 16/32/48 outputs with expansion boards; superseded by the F16V5; price unknown — confirm before ordering; verify against datasheet',
+  '16 local fused pixel outputs (local powered DATA/CLK outputs; SmartReceiver outputs are clockless) plus 2 SmartReceiver chain ports; total budget 32768 pixels including receivers. Planning uses 5A/output, 30A per 8-output bank, 60A board total. Optional physical expansion boards may be fitted but are not implied by any software switch and are not modeled here; two independent supply banks are represented as one shared upstream voltage with per-bank current validation. Superseded by the F16V5; price unknown — confirm before ordering.',
+]);
+
+/**
+ * Idempotently seeds the Falcon SmartReceiver hardware (controllers and receivers) and
+ * upgrades a legacy F16V5 entry with its chain-capable long-range spec. The marker makes
+ * re-runs safe for signed-in/cloud-restored libraries and preserves deliberate deletions;
+ * exact stock F16v4 notes (and the mistaken 16384 total) are refreshed in place, never
+ * user-edited text.
+ */
+export function withFalconSeedHardware(libraries: Libraries): Libraries {
+  if (!libraries.falconSeedsAdded) {
+    const controllers = SEED_CONTROLLERS.filter(seed => FALCON_NEW_CONTROLLER_IDS.includes(seed.id));
+    const receivers = SEED_RECEIVERS.filter(seed => FALCON_NEW_RECEIVER_IDS.includes(seed.id));
+    const f16v5 = SEED_CONTROLLERS.find(seed => seed.id === 'ctrl-falcon-f16v5');
+    libraries = {
+      ...libraries,
+      falconSeedsAdded: true,
+      controllers: mergeMissingSeedItems(libraries.controllers, controllers).map(controller =>
+        !controller.isCustom && controller.id === f16v5?.id && !controller.longRange && f16v5.longRange
+          ? { ...controller, longRange: f16v5.longRange }
+          : controller),
+      receivers: mergeMissingSeedItems(libraries.receivers ?? [], receivers),
+    };
+  }
+  const old = libraries.controllers.find(controller => controller.id === FALCON_F16V4_ID);
+  const seed = SEED_CONTROLLERS.find(controller => controller.id === FALCON_F16V4_ID);
+  if (!old || !seed || old.isCustom || !old.notes || !LEGACY_F16V4_NOTES.has(old.notes)) return libraries;
+  return {
+    ...libraries,
+    controllers: libraries.controllers.map(controller => controller !== old ? controller : {
+      ...controller,
+      notes: seed.notes,
+      maxPixelsTotal: controller.maxPixelsTotal === 16384 ? seed.maxPixelsTotal : controller.maxPixelsTotal,
+    }),
+  };
 }
 
 /**
@@ -210,6 +253,9 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
     };
     migrated = withMk2Receiver(migrated);
   }
+  if (fromVersion < 10) {
+    migrated = withFalconSeedHardware(migrated);
+  }
   return migrated;
 }
 
@@ -259,6 +305,7 @@ function patchOutdatedNotes<T extends { id: string; notes?: string }>(item: T, s
 
 /** Normalizes libraries imported from older backups: merges missing seed receivers and patches built-in long-range capability fields. */
 export function normalizeImportedLibraries(libraries: Libraries): Libraries {
+  libraries = withFalconSeedHardware(libraries);
   return {
     ...libraries,
     controllers: patchLongRangeCapabilities(libraries.controllers).map((controller) => patchOutdatedNotes(controller, SEED_CONTROLLERS)),
@@ -270,7 +317,7 @@ export function memoryRepository(snapshot?: { projects?: Project[]; libraries?: 
   return {
     loadProjects: () => snapshot?.projects ?? [],
     saveProjects: () => undefined,
-    loadLibraries: () => withMk2Receiver(snapshot?.libraries ?? createSeedLibraries()),
+    loadLibraries: () => withFalconSeedHardware(withMk2Receiver(snapshot?.libraries ?? createSeedLibraries())),
     saveLibraries: () => undefined,
     loadUiPrefs: () => snapshot?.prefs ?? { theme: 'dark', unitSystem: 'imperial' },
     saveUiPrefs: () => undefined,
@@ -291,11 +338,14 @@ export class LocalStorageRepository implements StorageRepository {
     const parsed = librariesSchema.safeParse(readJson(LIBRARIES_KEY));
     const libraries = parsed.success ? parsed.data as Libraries : createSeedLibraries();
     const migrationVersion = readLibraryMigrationVersion();
-    const migrated = migrateLibraries(libraries, migrationVersion);
+    const fromDisk = migrateLibraries(libraries, migrationVersion);
+    // Libraries already migrated past v10 once received the Falcon seeds: a missing marker
+    // there means the user may have deliberately deleted them — mark without re-seeding.
+    const migrated = withFalconSeedHardware(migrationVersion >= 10 && !fromDisk.falconSeedsAdded ? { ...fromDisk, falconSeedsAdded: true } : fromDisk);
     if (migrationVersion < CURRENT_LIBRARY_MIGRATION_VERSION) {
       writeJson(LIBRARY_MIGRATION_VERSION_KEY, CURRENT_LIBRARY_MIGRATION_VERSION);
-      if (migrated !== libraries) writeJson(LIBRARIES_KEY, migrated);
     }
+    if (migrated !== libraries) writeJson(LIBRARIES_KEY, migrated);
     return migrated;
   }
 

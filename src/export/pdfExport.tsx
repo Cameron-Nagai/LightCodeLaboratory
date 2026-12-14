@@ -153,17 +153,20 @@ function validationSummary(doc: jsPDF, plan: ProjectPlan, y: number): number {
 }
 
 function patchRows(plan: ProjectPlan): string[][] {
-  return plan.dataPlan.patchTable.map((patch) => [
-    patch.runName,
-    patch.controllerLabel ?? 'Unassigned',
-    patch.receiverLabel ? `${patch.port ?? '—'} (${patch.receiverLabel} RJ45 ${patch.senderPort} Out ${patch.receiverOutput})` : patch.port?.toString() ?? '—',
-    `U${patch.startUniverse} Ch${patch.startChannel} → U${patch.endUniverse} Ch${patch.endChannel}`,
-    `${patch.pixelStart}–${patch.pixelEnd}`,
-    String(patch.channels),
-    patch.protocol ?? '',
-    patch.ipAddress ?? '',
-    `${patch.artNet.net}/${patch.artNet.subnet}/${patch.artNet.universe}`,
-  ]);
+  return plan.dataPlan.patchTable.map((patch) => {
+    const port = patch.hardwareAddress?.pixelPort ?? patch.port?.toString() ?? '—';
+    return [
+      patch.runName,
+      patch.controllerLabel ?? 'Unassigned',
+      patch.receiverLabel ? `${port} (${patch.receiverLabel} ${patch.hardwareAddress?.senderJack ?? `RJ45 ${patch.senderPort}`} Out ${patch.receiverOutput})` : port,
+      `U${patch.startUniverse} Ch${patch.startChannel} → U${patch.endUniverse} Ch${patch.endChannel}`,
+      `${patch.pixelStart}–${patch.pixelEnd}`,
+      String(patch.channels),
+      patch.protocol ?? '',
+      patch.ipAddress ?? '',
+      `${patch.artNet.net}/${patch.artNet.subnet}/${patch.artNet.universe}`,
+    ];
+  });
 }
 
 function addPatchTable(doc: jsPDF, plan: ProjectPlan, startY: number, headingText = 'Data Plan & Patch Table'): number {
@@ -470,7 +473,7 @@ function addInstallerPatchMap(doc: jsPDF, project: Project, plan: ProjectPlan, s
         controller.label,
         controller.ipAddress || 'not set',
         controller.protocol,
-        `P${patch.port ?? '—'}`,
+        `P${patch.hardwareAddress?.pixelPort ?? patch.port ?? '—'}`,
         patch.runName,
         `U${patch.startUniverse} Ch${patch.startChannel} → U${patch.endUniverse} Ch${patch.endChannel}`,
         `${patch.artNet.net}/${patch.artNet.subnet}/${patch.artNet.universe}`,
