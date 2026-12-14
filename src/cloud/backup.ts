@@ -46,6 +46,16 @@ function assertNoMissingKeys(raw: unknown, parsed: unknown, path: string): void 
   }
 }
 
+/** Drops the removed affiliateTag field from legacy backups before strict validation. */
+function stripLegacyFields(workspace: unknown): void {
+  if (typeof workspace !== 'object' || workspace === null || !Array.isArray((workspace as { projects?: unknown }).projects)) return;
+  for (const project of (workspace as { projects: unknown[] }).projects) {
+    if (typeof project === 'object' && project !== null && 'affiliateTag' in project) {
+      delete (project as Record<string, unknown>).affiliateTag;
+    }
+  }
+}
+
 function assertNoIdentityFields(workspace: unknown): void {
   if (typeof workspace !== 'object' || workspace === null || !Array.isArray((workspace as { projects?: unknown }).projects)) return;
   for (const project of (workspace as { projects: unknown[] }).projects) {
@@ -62,6 +72,7 @@ function portableWorkspace(workspace: Workspace): Workspace {
       const copy: Project = { ...project };
       delete copy.userId;
       delete copy.orgId;
+      delete (copy as unknown as Record<string, unknown>).affiliateTag;
       return copy;
     }),
   };
@@ -118,6 +129,7 @@ export function parseWorkspaceBackup(text: string): Workspace {
     throw new WorkspaceBackupError('Workspace backup is not valid JSON');
   }
   if (typeof raw !== 'object' || raw === null || !('workspace' in raw)) throw new WorkspaceBackupError('Workspace backup is malformed');
+  stripLegacyFields((raw as { workspace: unknown }).workspace);
   assertNoIdentityFields((raw as { workspace: unknown }).workspace);
   let parsed: z.infer<typeof workspaceBackupSchema>;
   try {

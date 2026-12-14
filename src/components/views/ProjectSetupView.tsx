@@ -12,6 +12,7 @@ import { buildNewRunInput } from '../runs/runDefaults';
 import { RunCard } from '../runs/RunCard';
 import { ControllerOptions } from '../controllers/ControllerOptions';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
+import { confirmAndConvertControllerToReceiver, conversionHosts, defaultSenderForReceiver, isReceiverPick, longRangeSenders, receiverPickId, senderBoardCapacityFull, senderSupportsReceiver } from '../controllers/receiverPick';
 import { MainsSettings } from '../MainsSettings';
 import { ProjectPowerSupplies } from '../ProjectPowerSupplies';
 import { MODIFIED_EPSILON, THRESHOLD_FIELDS, thresholdDisplayValue, warningThresholdDefaults, type WarningThresholdKey } from '../layout/thresholdFields';
@@ -40,6 +41,8 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const addRun = useAppStore((state) => state.addRun);
   const addProjectController = useAppStore((state) => state.addProjectController);
   const updateProjectController = useAppStore((state) => state.updateProjectController);
+  const addReceiver = useAppStore((state) => state.addReceiver);
+  const convertControllerToReceiver = useAppStore((state) => state.convertControllerToReceiver);
   const deleteProjectController = useAppStore((state) => state.deleteProjectController);
   const selectedRunId = useAppStore((state) => state.selectedRunId);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
@@ -48,6 +51,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [quickControllerId, setQuickControllerId] = useState(libraries.controllers[0]?.id ?? '');
+  const [quickReceiverSenderId, setQuickReceiverSenderId] = useState('');
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
   const [expandedControllers, setExpandedControllers] = useState<Record<string, boolean>>({});
   const [thresholdsOpen, setThresholdsOpen] = useState(true);
@@ -70,10 +74,30 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   }), [plan.runLoads]);
 
   const quickAddController = (libraryId = quickControllerId || libraries.controllers[0]?.id || '') => {
+    // Run-editor quick-add always needs a controller; a receiver pick falls back to the first controller.
+    if (!libraryId || isReceiverPick(libraryId)) libraryId = libraries.controllers[0]?.id || '';
     if (!libraryId) return;
     const instanceId = addProjectController(project.id, { controllerLibraryId: libraryId });
     const product = libraries.controllers.find((controller) => controller.id === libraryId);
     if (product) updateProjectController(project.id, instanceId, { label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net' });
+  };
+
+  // Receiver boards can be picked in the same dropdown; they are added to a long-range sender.
+  const quickReceiverPicked = isReceiverPick(quickControllerId);
+  const quickReceiverProductId = quickReceiverPicked ? receiverPickId(quickControllerId) : undefined;
+  const quickSenders = quickReceiverPicked ? longRangeSenders(project, libraries) : [];
+  const quickChosenSender = quickReceiverProductId
+    ? quickSenders.find((sender) => sender.instance.id === quickReceiverSenderId) ?? defaultSenderForReceiver(quickSenders, quickReceiverProductId)
+    : undefined;
+  const quickSenderFull = quickChosenSender ? senderBoardCapacityFull(quickChosenSender) : false;
+
+  const addFromLibraryPicker = () => {
+    if (quickReceiverPicked && quickReceiverProductId) {
+      if (!quickChosenSender || quickSenderFull) return;
+      addReceiver(project.id, quickChosenSender.instance.id, { receiverProductId: quickReceiverProductId });
+      return;
+    }
+    quickAddController(quickControllerId);
   };
 
   const allRunsExpanded = project.runs.length > 0 && project.runs.every((run) => expandedRuns[run.id]);
@@ -198,13 +222,28 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
               </div>
             </header>
             <div className="space-y-3 p-4">
-              <div className="flex gap-2">
-                <label className="sr-only" htmlFor="quick-controller-library">Controller library</label>
+              <div className="flex flex-wrap gap-2">
+                <label className="sr-only" htmlFor="quick-controller-library">Controller or receiver library</label>
                 <select id="quick-controller-library" className={`${inputClass} min-w-0 flex-1`} value={quickControllerId} onChange={(event) => setQuickControllerId(event.target.value)}>
-                  <ControllerOptions controllers={libraries.controllers} />
+                  <ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} />
                 </select>
-                <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500" onClick={() => quickAddController()}><Plus size={13} />Add</button>
+                {quickReceiverPicked && quickSenders.length > 1 && (
+                  <select aria-label="Sender for new receiver" className={`${inputClass} w-36`} value={quickChosenSender?.instance.id ?? ''} onChange={(event) => setQuickReceiverSenderId(event.target.value)}>
+                    {quickSenders.map((sender) => (
+                      <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender)}>
+                        {sender.instance.label}{senderSupportsReceiver(sender.product, quickReceiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender) ? ' (full)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button type="button" disabled={quickReceiverPicked && (!quickChosenSender || quickSenderFull)} title={quickSenderFull ? `${quickChosenSender?.instance.label} already has the maximum number of receiver boards` : undefined} className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50" onClick={addFromLibraryPicker}><Plus size={13} />{quickReceiverPicked ? 'Add Receiver' : 'Add'}</button>
               </div>
+              {quickReceiverPicked && quickSenders.length === 0 && (
+                <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">Receiver boards require a long-range sender — add a PixLite T8-S, T16X-S, or Mk2 controller first.</p>
+              )}
+              {quickReceiverPicked && quickSenders.length === 1 && quickChosenSender && (
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Receiver will be added to {quickChosenSender.instance.label}{quickSenderFull ? ' (full — free a board slot first)' : ''}.</p>
+              )}
               <AutoControllerPreferences project={project} libraries={libraries} plan={plan} />
               {project.controllers.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">No controllers yet. Add one above.</div>
@@ -242,12 +281,16 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                             <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1`} value={controller.label} onChange={(event) => updateProjectController(project.id, controller.id, { label: event.target.value })} /></label>
                             <label className="text-xs font-medium text-slate-500">Library model
                               <select className={`${inputClass} mt-1`} value={controller.controllerLibraryId} onChange={(event) => {
+                                if (isReceiverPick(event.target.value)) {
+                                  confirmAndConvertControllerToReceiver({ project, libraries, controller, receiverProductId: receiverPickId(event.target.value), convertControllerToReceiver });
+                                  return;
+                                }
                                 const next = libraries.controllers.find((candidate) => candidate.id === event.target.value);
                                 updateProjectController(project.id, controller.id, {
                                   controllerLibraryId: event.target.value,
                                   expandedMode: next?.supportsExpandedMode ? controller.expandedMode : undefined,
                                 });
-                              }}>{libraries.controllers.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}</select>
+                              }}><ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} receiversUnavailableNote={conversionHosts(project, libraries, controller.id).length === 0 ? 'needs a free long-range sender' : undefined} /></select>
                             </label>
                             <div className="grid grid-cols-2 gap-2">
                               <label className="text-xs font-medium text-slate-500">Protocol

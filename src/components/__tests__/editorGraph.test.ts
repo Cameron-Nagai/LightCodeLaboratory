@@ -7,6 +7,7 @@ import { createAppStore } from '../../store/useAppStore';
 import type { Project } from '../../types/models';
 import { projectSchema } from '../../types/schemas';
 import { connectionAction, disconnectCable, droppedRunSettings, editorGraph, nodeId, recordDrop } from '../diagram/editorGraph';
+import { addDiagramHardware } from '../diagram/addHardware';
 import { distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from '../../engine/__tests__/helpers';
 
 const libraries = createSeedLibraries();
@@ -934,4 +935,136 @@ describe('Multiple AC mains wiring', () => {
     expect(current().runs.find((run) => run.id === 'run-b')?.preferredPsuId).toBeUndefined();
   });
 
+});
+
+describe('Auto-connect off diagram additions', () => {
+  const propsOf = (store: ReturnType<typeof createAppStore>, id: string) => {
+    const project = store.getState().projects.find(p => p.id === id)!;
+    return { project, plan: calculateProjectPlan(project, libraries), libraries, unitSystem: 'metric' as const };
+  };
+
+  it('clicking add with auto-connect off wires nothing for any kind and preserves existing edges', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    expect(current().autoConnectDroppedRuns).not.toBe(true);
+    const baseline = graph(current()).edges.map(e => e.id).sort();
+    const runId = addDiagramHardware(store.getState(), propsOf(store, id), 'run');
+    const psuId = addDiagramHardware(store.getState(), propsOf(store, id), 'psu');
+    const distroId = addDiagramHardware(store.getState(), propsOf(store, id), 'distro');
+    const ctrlId = addDiagramHardware(store.getState(), propsOf(store, id), 'controller');
+    const mainsId = addDiagramHardware(store.getState(), propsOf(store, id), 'mains');
+    const { nodes, edges } = graph(current());
+    const added = [nodeId('run', runId), nodeId('psu', psuId), nodeId('distro', distroId), nodeId('controller', ctrlId), nodeId('mains', mainsId)];
+    for (const addedNode of added) {
+      expect(nodes.some(n => n.id === addedNode), `${addedNode} should exist`).toBe(true);
+      const connected = edges.filter(e => e.source === addedNode || e.target === addedNode);
+      expect(connected.map(e => e.id), `${addedNode} must have no edges`).toHaveLength(0);
+    }
+    // Every pre-existing edge is untouched.
+    for (const edgeId of baseline) expect(edges.some(e => e.id === edgeId), `preserved ${edgeId}`).toBe(true);
+    // Existing mains feeds did not rebalance onto the new main.
+    expect(edges.filter(e => e.data.kind === 'ac' && e.source === nodeId('mains', mainsId))).toHaveLength(0);
+    // The added hardware really is flagged disconnected, not just unrouted.
+    expect(current().runs.find(r => r.id === runId)).toMatchObject({ powerDisconnected: true, dataDisconnected: true });
+    expect(current().controllers.find(c => c.id === ctrlId)).toMatchObject({ powerDisconnected: true });
+    expect(current().disconnectedMains).toContain(`instance:${psuId}`);
+  });
+
+  it('dragging a run with auto-connect off still ignores drop sources', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    const psuId = current().psus[0].id;
+    const ctrlId = current().controllers[0].id;
+    const runId = addDiagramHardware(store.getState(), propsOf(store, id), 'run', { power: { kind: 'psu', id: psuId }, data: { kind: 'controller', id: ctrlId } });
+    const addedNode = nodeId('run', runId);
+    const { nodes, edges } = graph(current());
+    expect(nodes.some(n => n.id === addedNode)).toBe(true);
+    expect(edges.filter(e => e.source === addedNode || e.target === addedNode)).toHaveLength(0);
+  });
+
+  it('manual power and data connections still work on disconnected additions', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    const runId = addDiagramHardware(store.getState(), propsOf(store, id), 'run');
+    const { nodes } = graph(current());
+    const target = nodeId('run', runId);
+    // The auto-supply group matches the new run's default 5V product; grab a free pin on each source.
+    const group = nodes.find(n => n.data.kind === 'group' && n.data.voltage === 5) ?? nodes.find(n => n.data.kind === 'group')!;
+    expect(group).toBeDefined();
+    const controller = nodes.find(n => n.data.kind === 'controller')!;
+    const freePowerPin = Array.from({ length: 50 }, (_, i) => i + 1).find(pin => !group.data.usedOutputs?.includes(pin))!;
+    const power = connectionAction(current(), nodes, { source: group.id, target, sourceHandle: `power:${freePowerPin}`, targetHandle: 'power' });
+    expect(power).toBeDefined();
+    power!(store.getState());
+    const freeDataPort = Array.from({ length: 50 }, (_, i) => i + 1).find(pin => !controller.data.usedOutputs?.includes(pin))!;
+    const data = connectionAction(current(), nodes, { source: controller.id, target, sourceHandle: `data:${freeDataPort}`, targetHandle: 'data' });
+    expect(data).toBeDefined();
+    data!(store.getState());
+    const after = graph(current());
+    expect(after.edges.some(e => e.target === target && e.data.kind === 'power')).toBe(true);
+    expect(after.edges.some(e => e.target === target && e.data.kind === 'data')).toBe(true);
+    // Paired negative follows the manual power connection automatically.
+    expect(after.edges.some(e => e.target === target && e.data.kind === 'negative')).toBe(true);
+  });
+
+  it('disconnected additions still have no edges after a persistence round-trip', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const runId = addDiagramHardware(store.getState(), propsOf(store, id), 'run');
+    const psuId = addDiagramHardware(store.getState(), propsOf(store, id), 'psu');
+    const ctrlId = addDiagramHardware(store.getState(), propsOf(store, id), 'controller');
+    // Reload: parse the exported JSON exactly as a fresh session would.
+    const saved = projectSchema.parse(JSON.parse(store.getState().exportProjectJson(id)!));
+    const reloaded = editorGraph({ project: saved, plan: calculateProjectPlan(saved, libraries), libraries, unitSystem: 'metric' });
+    for (const addedNode of [nodeId('run', runId), nodeId('psu', psuId), nodeId('controller', ctrlId)]) {
+      expect(reloaded.edges.filter(e => e.source === addedNode || e.target === addedNode), `${addedNode} after reload`).toHaveLength(0);
+    }
+  });
+
+  it('switching a manual controller to long range keeps its deliberate empty receiver list', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    const ctrlId = addDiagramHardware(store.getState(), propsOf(store, id), 'controller');
+    expect(current().controllers.find(c => c.id === ctrlId)?.receivers).toEqual([]);
+    const longRange = libraries.controllers.find(c => c.longRange)!;
+    expect(longRange).toBeDefined();
+    const edgeCountBefore = graph(current()).edges.length;
+    store.getState().updateProjectController(id, ctrlId, { controllerLibraryId: longRange.id });
+    const ctrl = current().controllers.find(c => c.id === ctrlId)!;
+    expect(ctrl.receivers).toEqual([]);
+    const ctrlNode = nodeId('controller', ctrlId);
+    const after = graph(current());
+    expect(after.edges.filter(e => e.source === ctrlNode || e.target === ctrlNode)).toHaveLength(0);
+    expect(after.edges.length).toBe(edgeCountBefore);
+  });
+
+  it('auto-connect on keeps automatic wiring for clicks and drops', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    store.getState().updateProject(id, { autoConnectDroppedRuns: true });
+    // Drop source must be voltage-compatible with the default 5V run product; add a 5V instance.
+    const fiveVolt = libraries.powerSupplies.find(p => p.voltage === 5)!;
+    expect(fiveVolt).toBeDefined();
+    const psuId = store.getState().addProjectPsu(id, { psuProductId: fiveVolt.id, label: 'Five Volt' });
+    const ctrlId = current().controllers[0].id;
+    const draggedId = addDiagramHardware(store.getState(), propsOf(store, id), 'run', { power: { kind: 'psu', id: psuId }, data: { kind: 'controller', id: ctrlId } });
+    const dragged = nodeId('run', draggedId);
+    const afterDrop = graph(current());
+    expect(afterDrop.edges.some(e => e.target === dragged && e.data.kind === 'power')).toBe(true);
+    expect(afterDrop.edges.some(e => e.target === dragged && e.data.kind === 'data')).toBe(true);
+    // Clicked run with no sources uses automatic assignment.
+    const clickedId = addDiagramHardware(store.getState(), propsOf(store, id), 'run');
+    const clicked = nodeId('run', clickedId);
+    const afterClick = graph(current());
+    expect(afterClick.edges.some(e => e.target === clicked && e.data.kind === 'power')).toBe(true);
+    // New mains are not pinned when automatic: feeds may rebalance, and new psu/controllers wire up.
+    const newPsuId = addDiagramHardware(store.getState(), propsOf(store, id), 'psu');
+    expect(current().disconnectedMains ?? []).not.toContain(`instance:${newPsuId}`);
+    expect(graph(current()).edges.some(e => e.target === nodeId('psu', newPsuId) && e.data.kind === 'ac')).toBe(true);
+  });
 });

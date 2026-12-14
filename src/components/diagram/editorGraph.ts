@@ -145,7 +145,40 @@ export function droppedRunSettings(project: Project, libraries: Libraries, sourc
   };
   return { ...powerSettings(), ...dataSettings() };
 }
-export const cardWidth = (data: HardwareNode['data']) => Math.max(244, 24 + ((data.outputCount ?? 0) + (data.receiverPowerCount ?? 0)) * 18, 56 * (1 + (data.inputCount ?? 0)));
+export interface ReceiverSocketSlot {
+  role: 'data' | 'power';
+  n: number;
+}
+
+/**
+ * Bottom-row socket order for receiver cards: each physical power connector is
+ * interleaved with the data outputs it feeds — PWR n then its DATA outputs — matching
+ * the contiguous connector blocks documented for each board. Examples: R4D-S pairs
+ * PWR1/DATA1…PWR4/DATA4; expanded R2F-S groups PWR1 DATA1+2, PWR2 DATA3+4.
+ */
+export function receiverSocketSlots(outputs: number, powerCount: number): ReceiverSocketSlot[] {
+  const slots: ReceiverSocketSlot[] = [];
+  if (powerCount > 0) {
+    const stride = Math.max(1, Math.round(outputs / powerCount));
+    for (let power = 1; power <= powerCount; power += 1) {
+      slots.push({ role: 'power', n: power });
+      const first = (power - 1) * stride + 1;
+      const last = power === powerCount ? outputs : Math.min(power * stride, outputs);
+      for (let output = first; output <= last; output += 1) slots.push({ role: 'data', n: output });
+    }
+  } else {
+    for (let output = 1; output <= outputs; output += 1) slots.push({ role: 'data', n: output });
+  }
+  return slots;
+}
+
+export const cardWidth = (data: HardwareNode['data']) => {
+  const sockets = (data.outputCount ?? 0) + (data.receiverPowerCount ?? 0);
+  // Receiver bottom rows carry spelled-out DATA n / PWR n labels (~38px each); other
+  // cards use compact index numbers.
+  const perSocket = data.kind === 'receiver' ? 40 : 18;
+  return Math.max(244, 24 + sockets * perSocket, 56 * (1 + (data.inputCount ?? 0)));
+};
 
 export function editorGraph({ project, plan, libraries, unitSystem }: DiagramProps) {
   const { powerPlan: power, dataPlan } = plan;

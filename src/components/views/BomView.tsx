@@ -39,13 +39,6 @@ function money(value: number, project: Project): string {
   return formatCurrency(value, project.currency);
 }
 
-function supplierPreview(link: string | undefined, affiliateTag: string | undefined): string {
-  if (!link) return '';
-  if (!affiliateTag) return link;
-  const separator = link.includes('?') ? '&' : '?';
-  return `${link}${separator}${affiliateTag}`;
-}
-
 export function BomView({ project, plan }: BomViewProps) {
   const updateProject = useAppStore((state) => state.updateProject);
   const setBomOverride = useAppStore((state) => state.setBomOverride);
@@ -92,7 +85,35 @@ export function BomView({ project, plan }: BomViewProps) {
   }
 
   return (
-    <div className="grid min-h-full gap-4 p-4 text-slate-900 xl:grid-cols-[1fr_340px] dark:text-slate-100">
+    <div className="grid min-h-full gap-4 p-4 text-slate-900 dark:text-slate-100">
+      <div className="grid h-fit gap-4">
+        <section className="rounded-lg border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-3 text-sm">
+            <h2 className="mr-2 self-center font-semibold">Commercial Settings</h2>
+            <label className="grid gap-1 text-xs font-medium text-slate-500">Labor hours<input aria-label="Labor hours" type="number" min="0" step="0.25" className={`${inputClass} w-24`} value={project.laborHours} onChange={(event) => updateProject(project.id, { laborHours: Number(event.target.value) })} /></label>
+            <label className="grid gap-1 text-xs font-medium text-slate-500">Rate ({project.currency}/hr)<input aria-label="Labor rate" type="number" min="0" step="0.01" className={`${inputClass} w-24`} value={project.laborRate} onChange={(event) => updateProject(project.id, { laborRate: Number(event.target.value) })} /></label>
+            <label className="grid gap-1 text-xs font-medium text-slate-500">Markup %<input aria-label="Markup percent" type="number" min="0" step="0.1" className={`${inputClass} w-20`} value={project.markupPercent} onChange={(event) => updateProject(project.id, { markupPercent: Number(event.target.value) })} /></label>
+            <label className="grid gap-1 text-xs font-medium text-slate-500">Tax %<input aria-label="Tax percent" type="number" min="0" step="0.01" className={`${inputClass} w-20`} value={project.taxPercent} onChange={(event) => updateProject(project.id, { taxPercent: Number(event.target.value) })} /></label>
+            <label className="grid gap-1 text-xs font-medium text-slate-500">Deposit %<input aria-label="Deposit percent" type="number" min="0" max="100" step="1" className={`${inputClass} w-20`} value={project.depositPercent ?? 0} onChange={(event) => updateProject(project.id, { depositPercent: Math.min(100, Math.max(0, Number(event.target.value))) })} /></label>
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm tabular-nums">
+            <h2 className="mr-2 font-semibold">Cost & Quote Summary</h2>
+            <dl className="flex flex-1 flex-wrap items-center gap-x-6 gap-y-2">
+            <div><dt className="text-xs text-slate-500">Parts Subtotal</dt><dd className="font-semibold">{money(summary.partsSubtotal, project)}</dd></div>
+            <div><dt className="text-xs text-slate-500">Markup ({project.markupPercent}%)</dt><dd className="font-semibold">{money(summary.markupAmount, project)}</dd></div>
+            <div><dt className="text-xs text-slate-500">Labor ({project.laborHours} hrs × {money(project.laborRate, project)})</dt><dd className="font-semibold">{money(summary.laborCost, project)}</dd></div>
+            <div><dt className="text-xs text-slate-500">Taxable Subtotal</dt><dd className="font-semibold">{money(summary.taxableSubtotal, project)}</dd></div>
+            <div><dt className="text-xs text-slate-500">Tax ({project.taxPercent}%)</dt><dd className="font-semibold">{money(summary.taxAmount, project)}</dd></div>
+            <div className="border-l border-slate-200 pl-6 dark:border-slate-700"><dt className="text-xs text-slate-500">Grand Total</dt><dd className="text-lg font-bold">{money(summary.grandTotal, project)}</dd></div>
+            {(project.depositPercent ?? 0) > 0 && <div className="rounded bg-sky-50 px-2.5 py-1 text-sky-800 dark:bg-sky-950 dark:text-sky-200"><dt className="text-xs">Deposit Due ({project.depositPercent}%)</dt><dd className="font-bold">{money(summary.depositAmount, project)}</dd></div>}
+            </dl>
+          </div>
+        </section>
+      </div>
+
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div><h2 className="font-semibold">Bill of Materials</h2><p className="text-xs text-slate-500">{plan.bom.lines.length} lines · hidden lines remain visible but excluded from totals</p></div>
@@ -150,7 +171,7 @@ export function BomView({ project, plan }: BomViewProps) {
                     <td className="px-3 py-2 tabular-nums"><input aria-label={`Quantity for ${line.item}`} type="number" min="0" step="any" className={`${inputClass} w-20`} value={byFoot ? Number(line.quantity.toFixed(3)) : line.quantity} onChange={(event) => updateLine({ [byFoot ? 'quantityFeet' : 'quantity']: Number(event.target.value) })} /> <span className="text-xs text-slate-500">{line.unit}</span></td>
                     <td className="px-3 py-2 tabular-nums"><input aria-label={`Unit price for ${line.item}`} type="number" min="0" step={byFoot ? 'any' : '0.01'} className={`${inputClass} w-24`} value={byFoot ? Number(line.unitPrice.toFixed(5)) : line.unitPrice} onChange={(event) => updateLine({ [byFoot ? 'pricePerFoot' : 'unitPrice']: Number(event.target.value) })} /></td>
                     <td className="px-3 py-2 font-semibold tabular-nums">{money(line.extendedPrice, project)}</td>
-                    <td className="px-3 py-2"><div className="flex items-center gap-1"><input aria-label={`Supplier link for ${line.item}`} className={`${inputClass} w-48 font-mono`} value={line.supplierLink ?? ''} onChange={(event) => updateLine({ supplierLink: event.target.value })} />{line.supplierLink && <a className="rounded p-1 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950" href={supplierPreview(line.supplierLink, project.affiliateTag)} target="_blank" rel="noreferrer" title={supplierPreview(line.supplierLink, project.affiliateTag)}><ExternalLink size={14} /></a>}</div>{project.affiliateTag && line.supplierLink && <div className="mt-1 max-w-56 truncate font-mono text-[10px] text-slate-500">{supplierPreview(line.supplierLink, project.affiliateTag)}</div>}</td>
+                    <td className="px-3 py-2"><div className="flex items-center gap-1"><input aria-label={`Supplier link for ${line.item}`} className={`${inputClass} w-48 font-mono`} value={line.supplierLink ?? ''} onChange={(event) => updateLine({ supplierLink: event.target.value })} />{line.supplierLink && <a className="rounded p-1 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950" href={line.supplierLink} target="_blank" rel="noreferrer" title={line.supplierLink}><ExternalLink size={14} /></a>}</div></td>
                     <td className="px-3 py-2"><input aria-label={`Notes for ${line.item}`} className={`${inputClass} w-48`} value={line.notes ?? ''} onChange={(event) => updateLine({ notes: event.target.value })} /></td>
                     <td className="px-3 py-2"><div className="flex gap-1">
                       <button type="button" aria-label={line.hidden ? `Show ${line.item}` : `Hide ${line.item}`} className="rounded p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => isCustom ? setOverridePart(line.id, overrideInfo?.override, { hidden: !line.hidden }) : updateLine({ hidden: !line.hidden })}>{line.hidden ? <EyeOff size={14} /> : <Eye size={14} />}</button>
@@ -164,37 +185,6 @@ export function BomView({ project, plan }: BomViewProps) {
           </table>
         </div>
       </section>
-
-      <aside className="h-fit space-y-4">
-        <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="font-semibold">Commercial Settings</h2>
-          <div className="mt-3 grid gap-3 text-sm">
-            <div className="grid grid-cols-2 gap-2">
-              <label className="text-xs font-medium text-slate-500">Labor hours<input aria-label="Labor hours" type="number" min="0" step="0.25" className={`${inputClass} mt-1 w-full`} value={project.laborHours} onChange={(event) => updateProject(project.id, { laborHours: Number(event.target.value) })} /></label>
-              <label className="text-xs font-medium text-slate-500">Rate ({project.currency}/hr)<input aria-label="Labor rate" type="number" min="0" step="0.01" className={`${inputClass} mt-1 w-full`} value={project.laborRate} onChange={(event) => updateProject(project.id, { laborRate: Number(event.target.value) })} /></label>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <label className="text-xs font-medium text-slate-500">Markup %<input aria-label="Markup percent" type="number" min="0" step="0.1" className={`${inputClass} mt-1 w-full`} value={project.markupPercent} onChange={(event) => updateProject(project.id, { markupPercent: Number(event.target.value) })} /></label>
-              <label className="text-xs font-medium text-slate-500">Tax %<input aria-label="Tax percent" type="number" min="0" step="0.01" className={`${inputClass} mt-1 w-full`} value={project.taxPercent} onChange={(event) => updateProject(project.id, { taxPercent: Number(event.target.value) })} /></label>
-              <label className="text-xs font-medium text-slate-500">Deposit %<input aria-label="Deposit percent" type="number" min="0" max="100" step="1" className={`${inputClass} mt-1 w-full`} value={project.depositPercent ?? 0} onChange={(event) => updateProject(project.id, { depositPercent: Math.min(100, Math.max(0, Number(event.target.value))) })} /></label>
-            </div>
-            <label className="text-xs font-medium text-slate-500">Affiliate tag<input aria-label="Affiliate tag" className={`${inputClass} mt-1 w-full font-mono`} value={project.affiliateTag ?? ''} placeholder="ref=mytag" onChange={(event) => updateProject(project.id, { affiliateTag: event.target.value || undefined })} /></label>
-          </div>
-        </section>
-
-        <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="font-semibold">Cost & Quote Summary</h2>
-          <dl className="mt-3 space-y-2 text-sm tabular-nums">
-            <div className="flex justify-between"><dt className="text-slate-500">Parts Subtotal</dt><dd>{money(summary.partsSubtotal, project)}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Markup ({project.markupPercent}%)</dt><dd>{money(summary.markupAmount, project)}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Labor ({project.laborHours} hrs × {money(project.laborRate, project)})</dt><dd>{money(summary.laborCost, project)}</dd></div>
-            <div className="flex justify-between border-t border-slate-200 pt-2 dark:border-slate-800"><dt className="text-slate-500">Taxable Subtotal</dt><dd>{money(summary.taxableSubtotal, project)}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Tax ({project.taxPercent}%)</dt><dd>{money(summary.taxAmount, project)}</dd></div>
-            <div className="flex justify-between border-t border-slate-200 pt-3 text-lg font-bold dark:border-slate-800"><dt>Grand Total</dt><dd>{money(summary.grandTotal, project)}</dd></div>
-            {(project.depositPercent ?? 0) > 0 && <div className="flex justify-between rounded bg-sky-50 p-2 font-semibold text-sky-800 dark:bg-sky-950 dark:text-sky-200"><dt>Deposit Due ({project.depositPercent}%)</dt><dd>{money(summary.depositAmount, project)}</dd></div>}
-          </dl>
-        </section>
-      </aside>
     </div>
   );
 }

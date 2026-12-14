@@ -10,6 +10,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ControllerOptions } from '../controllers/ControllerOptions';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
+import { confirmAndConvertControllerToReceiver, conversionHosts, defaultSenderForReceiver, isReceiverPick, longRangeSenders, receiverPickId, senderBoardCapacityFull, senderSupportsReceiver } from '../controllers/receiverPick';
 
 const inputClass = 'rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -25,12 +26,29 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
   const deleteProjectController = useAppStore((state) => state.deleteProjectController);
   const updateRun = useAppStore((state) => state.updateRun);
   const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
+  const addReceiver = useAppStore((state) => state.addReceiver);
+  const convertControllerToReceiver = useAppStore((state) => state.convertControllerToReceiver);
   const [selectedLibraryId, setSelectedLibraryId] = useState(libraries.controllers[0]?.id ?? '');
+  const [receiverSenderId, setReceiverSenderId] = useState('');
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
   const toggleController = (id: string) => setCollapsedIds((current) => ({ ...current, [id]: !current[id] }));
 
+  // Receiver boards can be picked in the same dropdown; they are added to a long-range sender.
+  const receiverPicked = isReceiverPick(selectedLibraryId);
+  const receiverProductId = receiverPicked ? receiverPickId(selectedLibraryId) : undefined;
+  const senders = receiverPicked ? longRangeSenders(project, libraries) : [];
+  const chosenSender = receiverProductId
+    ? senders.find((sender) => sender.instance.id === receiverSenderId) ?? defaultSenderForReceiver(senders, receiverProductId)
+    : undefined;
+  const senderFull = chosenSender ? senderBoardCapacityFull(chosenSender) : false;
+
   const addController = () => {
     if (!selectedLibraryId) return;
+    if (receiverPicked && receiverProductId) {
+      if (!chosenSender || senderFull) return;
+      addReceiver(project.id, chosenSender.instance.id, { receiverProductId });
+      return;
+    }
     const instanceId = addProjectController(project.id, { controllerLibraryId: selectedLibraryId });
     const product = libraries.controllers.find((controller) => controller.id === selectedLibraryId);
     if (product) updateProjectController(project.id, instanceId, { label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net' });
@@ -39,12 +57,29 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
       <section className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <label className="text-xs font-medium text-slate-500">Library controller
-          <select aria-label="Library controller" className={`${inputClass} mt-1 block w-72`} value={selectedLibraryId} onChange={(event) => setSelectedLibraryId(event.target.value)}>
-            <ControllerOptions controllers={libraries.controllers} showPrice />
+        <label className="text-xs font-medium text-slate-500">Library controller or receiver
+          <select aria-label="Library controller or receiver" className={`${inputClass} mt-1 block w-72`} value={selectedLibraryId} onChange={(event) => setSelectedLibraryId(event.target.value)}>
+            <ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} showPrice />
           </select>
         </label>
-        <button type="button" className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500" onClick={addController}><Plus size={15} />Add Controller</button>
+        {receiverPicked && senders.length === 0 && (
+          <p className="max-w-xs pb-2 text-xs font-medium text-amber-700 dark:text-amber-300">Receiver boards require a long-range sender — add a PixLite T8-S, T16X-S, or Mk2 controller first.</p>
+        )}
+        {receiverPicked && senders.length === 1 && chosenSender && (
+          <span className="pb-2 text-xs text-slate-500 dark:text-slate-400">→ {chosenSender.instance.label}{senderFull ? ' (full)' : ''}</span>
+        )}
+        {receiverPicked && senders.length > 1 && (
+          <label className="text-xs font-medium text-slate-500">Sender
+            <select aria-label="Sender for new receiver" className={`${inputClass} mt-1 block w-52`} value={chosenSender?.instance.id ?? ''} onChange={(event) => setReceiverSenderId(event.target.value)}>
+              {senders.map((sender) => (
+                <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender)}>
+                  {sender.instance.label}{senderSupportsReceiver(sender.product, receiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender) ? ' (full)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <button type="button" disabled={receiverPicked && (!chosenSender || senderFull)} title={senderFull ? `${chosenSender?.instance.label} already has the maximum number of receiver boards` : undefined} className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50" onClick={addController}><Plus size={15} />{receiverPicked ? 'Add Receiver' : 'Add Controller'}</button>
       </section>
 
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
@@ -184,7 +219,13 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
               <div className="mt-3 flex items-start justify-between gap-3">
                 <div className="grid flex-1 gap-3 sm:grid-cols-2">
                   <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1 w-full`} value={instance.label} onChange={(event) => updateProjectController(project.id, instance.id, { label: event.target.value })} /></label>
-                  <label className="text-xs font-medium text-slate-500">Library model<select className={`${inputClass} mt-1 w-full`} value={instance.controllerLibraryId} onChange={(event) => updateProjectController(project.id, instance.id, { controllerLibraryId: event.target.value })}><ControllerOptions controllers={libraries.controllers} /></select></label>
+                  <label className="text-xs font-medium text-slate-500">Library model<select className={`${inputClass} mt-1 w-full`} value={instance.controllerLibraryId} onChange={(event) => {
+                    if (isReceiverPick(event.target.value)) {
+                      confirmAndConvertControllerToReceiver({ project, libraries, controller: instance, receiverProductId: receiverPickId(event.target.value), convertControllerToReceiver });
+                      return;
+                    }
+                    updateProjectController(project.id, instance.id, { controllerLibraryId: event.target.value });
+                  }}><ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} receiversUnavailableNote={conversionHosts(project, libraries, instance.id).length === 0 ? 'needs a free long-range sender' : undefined} /></select></label>
                   <label className="text-xs font-medium text-slate-500">Protocol<select className={`${inputClass} mt-1 w-full`} value={instance.protocol} onChange={(event) => updateProjectController(project.id, instance.id, { protocol: event.target.value as ProtocolType })}>{(product?.protocolsSupported ?? []).map((protocol) => <option key={protocol}>{protocol}</option>)}</select></label>
                   <label className="text-xs font-medium text-slate-500">IP address<input className={`${inputClass} mt-1 w-full font-mono`} value={instance.ipAddress} onChange={(event) => updateProjectController(project.id, instance.id, { ipAddress: event.target.value })} /></label>
                   <label className="text-xs font-medium text-slate-500">Start universe<input type="number" min="0" className={`${inputClass} mt-1 w-full`} value={instance.startUniverse} onChange={(event) => updateProjectController(project.id, instance.id, { startUniverse: Math.max(0, Math.round(Number(event.target.value))) })} /></label>

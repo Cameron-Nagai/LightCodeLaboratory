@@ -55,7 +55,7 @@
   pointer-events: none;
 }
 .hardware-card.hardware-run { padding-top: 30px; }
-.hardware-run .socket-label {
+.hardware-card .socket-label {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -63,8 +63,11 @@
   font: 700 10px/1 monospace;
   pointer-events: none;
 }
-.hardware-run .react-flow__handle-top .socket-label { top: 16px; }
-.hardware-run .react-flow__handle-bottom .socket-label { bottom: 16px; }
+.hardware-card .react-flow__handle-top .socket-label { top: 16px; }
+.hardware-card .react-flow__handle-bottom .socket-label { bottom: 16px; }
+/* Receiver cards carry labeled top inputs (PWR IN / RJ45 IN), so they reserve
+   the same label space inside the top edge as run cards. */
+.hardware-card.hardware-receiver { padding-top: 30px; }
 .wiring-canvas .react-flow__edge, .cable-badge { cursor: pointer; }
 .cable-badge { pointer-events: all; }
 .cable-badge rect { fill: #f8fafc; }

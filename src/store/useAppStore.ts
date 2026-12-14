@@ -4,8 +4,10 @@ import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { resolveEffectiveLedProduct } from '../engine/load';
 import { receiverPowerSpec } from '../engine/receiverPower';
 import { compatibleReceivers, controllerOutputs, senderWidth } from '../engine/receivers';
+import { conversionHostFor } from '../components/controllers/receiverPick';
 import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
 import { sanitizeRunLinks } from '../engine/runChains';
+import { setMainSource } from '../engine/mains';
 import type {
   AccessoryProduct,
   BomLineOverride,
@@ -63,11 +65,12 @@ export interface AppState {
   reorderRuns: (projectId: string, fromIndex: number, toIndex: number) => void;
   bulkUpdateRuns: (projectId: string, runIds: string[], updates: Partial<Run>) => void;
 
-  addProjectController: (projectId: string, controller?: Partial<ProjectController>) => string;
+  addProjectController: (projectId: string, controller?: Partial<ProjectController>, keepUnassignedRunIds?: string[]) => string;
   updateProjectController: (projectId: string, controllerId: string, updates: Partial<ProjectController>) => void;
   deleteProjectController: (projectId: string, controllerId: string) => void;
 
-  addReceiver: (projectId: string, controllerId: string) => string | undefined;
+  addReceiver: (projectId: string, controllerId: string, options?: { receiverProductId?: string }) => string | undefined;
+  convertControllerToReceiver: (projectId: string, controllerId: string, receiverProductId: string) => string | undefined;
   updateReceiver: (projectId: string, controllerId: string, receiverId: string, updates: Partial<ProjectReceiver>, targetControllerId?: string) => void;
   deleteReceiver: (productId: string) => void;
   deleteProjectReceiver: (projectId: string, controllerId: string, receiverId: string) => void;
@@ -76,7 +79,7 @@ export interface AppState {
   updateProjectDistro: (projectId: string, distroId: string, updates: Partial<ProjectDistro>) => void;
   deleteProjectDistro: (projectId: string, distroId: string) => void;
 
-  addProjectPsu: (projectId: string, psu?: Partial<ProjectPsu>) => string;
+  addProjectPsu: (projectId: string, psu?: Partial<ProjectPsu>, disconnectMains?: boolean) => string;
   updateProjectPsu: (projectId: string, psuId: string, updates: Partial<ProjectPsu>) => void;
   deleteProjectPsu: (projectId: string, psuId: string) => void;
 
@@ -653,7 +656,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         });
       },
 
-      addProjectController: (projectId, controller = {}) => {
+      addProjectController: (projectId, controller = {}, keepUnassignedRunIds) => {
         const controllerId = id();
         mutateProject(projectId, (project) => {
           const instance: ProjectController = {
@@ -670,7 +673,13 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             const receivers = createInitialReceivers(instance, product, get().libraries);
             if (receivers.length > 0) instance.receivers = receivers;
           }
-          return { ...project, controllers: [...project.controllers, instance] };
+          // Manual diagram additions must not claim orphan automatic data roots; explicitly assigned runs are untouched.
+          const runs = keepUnassignedRunIds?.length
+            ? project.runs.map((run) => keepUnassignedRunIds.includes(run.id) && !run.controllerInstanceId && !run.dataFromRunId && !run.dataDisconnected
+              ? { ...run, dataDisconnected: true }
+              : run)
+            : project.runs;
+          return { ...project, runs, controllers: [...project.controllers, instance] };
         });
         return controllerId;
       },
@@ -750,14 +759,22 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         });
       },
 
-      addReceiver: (projectId, controllerId) => {
+      addReceiver: (projectId, controllerId, options) => {
         const state = get();
         const project = state.projects.find((candidate) => candidate.id === projectId);
         const controller = project?.controllers.find((candidate) => candidate.id === controllerId);
         const product = controller ? longRangeProductOf(controller, state.libraries) : undefined;
         if (!project || !controller || !product?.longRange) return undefined;
         if ((controller.receivers ?? []).length >= product.longRange.maxReceivers) return undefined;
-        const receiverProduct = compatibleReceivers(product, controller, state.libraries)[0];
+        // An explicitly requested model is honored even when incompatible in the sender's
+        // current mode — receiver settings surface the wrong-mode warning and mode-switch
+        // flow. A requested model missing from the library is never silently substituted.
+        let receiverProduct: ReceiverProduct | undefined;
+        if (options?.receiverProductId) {
+          receiverProduct = state.libraries.receivers.find((receiver) => receiver.id === options.receiverProductId);
+        } else {
+          receiverProduct = compatibleReceivers(product, controller, state.libraries)[0];
+        }
         if (!receiverProduct) return undefined;
         const receiverId = id();
         mutateProject(projectId, (current) => ({
@@ -776,6 +793,57 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             };
           }),
         }));
+        return receiverId;
+      },
+
+      convertControllerToReceiver: (projectId, controllerId, receiverProductId) => {
+        const state = get();
+        const project = state.projects.find((candidate) => candidate.id === projectId);
+        const controller = project?.controllers.find((candidate) => candidate.id === controllerId);
+        const receiverProduct = state.libraries.receivers.find((candidate) => candidate.id === receiverProductId);
+        if (!project || !controller || !receiverProduct) return undefined;
+        // The host must be a different long-range sender with a free board slot —
+        // the converted controller ceases to exist, so it can never host the board
+        // on itself. Senders supporting the model in either mode are preferred.
+        const host = conversionHostFor(project, state.libraries, controllerId, receiverProductId);
+        if (!host) return undefined;
+        const receiverId = id();
+        mutateProject(projectId, (current) => {
+          const nestedBoardIds = new Set((current.controllers.find((candidate) => candidate.id === controllerId)?.receivers ?? []).map((receiver) => receiver.id));
+          return {
+            ...current,
+            ...withoutAutoSupplyPins(current, [`controller:${controllerId}`]),
+            controllers: current.controllers
+              .filter((candidate) => candidate.id !== controllerId)
+              .map((candidate) => {
+                if (candidate.id !== host.instance.id) return candidate;
+                const boards = candidate.receivers ?? [];
+                return {
+                  ...candidate,
+                  receivers: [...boards, {
+                    id: receiverId,
+                    label: nextReceiverLabel(boards),
+                    receiverProductId,
+                    senderPort: firstFreeSenderPort(candidate, host.product),
+                    // The receiver inherits the removed controller's DC power feed —
+                    // receiver boards need local power and this is almost always the
+                    // supply the user already wired for the hardware at this spot.
+                    powerPsuInstanceId: controller.powerPsuInstanceId,
+                    powerDistroInstanceId: controller.powerDistroInstanceId,
+                    psuOutput: controller.psuOutput,
+                    distroOutput: controller.distroOutput,
+                  }],
+                };
+              }),
+            distros: current.distros.map((distro) => distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro),
+            runs: current.runs.map((run) => {
+              let next = run;
+              if (next.controllerInstanceId === controllerId) next = { ...next, controllerInstanceId: undefined, controllerPort: undefined };
+              if (next.powerReceiverId && nestedBoardIds.has(next.powerReceiverId)) next = { ...next, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true };
+              return next;
+            }),
+          };
+        });
         return receiverId;
       },
 
@@ -850,7 +918,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         });
       },
 
-      addProjectPsu: (projectId, psu = {}) => {
+      addProjectPsu: (projectId, psu = {}, disconnectMains = false) => {
         const psuId = id();
         mutateProject(projectId, (project) => ({
           ...project,
@@ -860,6 +928,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             label: `PSU ${project.psus.length + 1}`,
             ...psu,
           }],
+          ...(disconnectMains ? setMainSource(project, `instance:${psuId}`, 'off') : {}),
         }));
         return psuId;
       },

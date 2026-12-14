@@ -6,7 +6,7 @@ import { createAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, Run } from '../../types/models';
 import type { StorageRepository, UiPrefs } from '../../data/repository';
 import { projectSchema } from '../../types/schemas';
-import { connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
+import { connectionAction, disconnectCable, editorGraph, receiverSocketSlots } from '../diagram/editorGraph';
 
 const libraries = createSeedLibraries();
 const T8 = 'ctrl-advatek-pixlite-t8-s-mk3';
@@ -223,5 +223,43 @@ describe('receiver power in the wiring graph', () => {
     const input = edges.find((edge) => edge.target === 'receiver:board-1' && edge.data.kind === 'power');
     expect(input).toBeDefined();
     expect(input!.source).toBe('distro:distro-1');
+  });
+});
+
+describe('receiverSocketSlots pairing order', () => {
+  const names = (slots: ReturnType<typeof receiverSocketSlots>) => slots.map((slot) => `${slot.role === 'power' ? 'PWR' : 'DATA'} ${slot.n}`);
+
+  it('pairs one power connector per data output for R4D-S (4 data / 4 power)', () => {
+    expect(names(receiverSocketSlots(4, 4))).toEqual([
+      'PWR 1', 'DATA 1', 'PWR 2', 'DATA 2', 'PWR 3', 'DATA 3', 'PWR 4', 'DATA 4',
+    ]);
+  });
+
+  it('groups expanded R2F-S/Mk2 outputs across two shared power connectors (4 data / 2 power)', () => {
+    expect(names(receiverSocketSlots(4, 2))).toEqual([
+      'PWR 1', 'DATA 1', 'DATA 2', 'PWR 2', 'DATA 3', 'DATA 4',
+    ]);
+  });
+
+  it('pairs normal-mode R2F-S/Mk2 outputs (2 data / 2 power)', () => {
+    expect(names(receiverSocketSlots(2, 2))).toEqual(['PWR 1', 'DATA 1', 'PWR 2', 'DATA 2']);
+  });
+
+  it('shares the single R1F-S connector across both limited-pinout data outputs (2 data / 1 power)', () => {
+    expect(names(receiverSocketSlots(2, 1))).toEqual(['PWR 1', 'DATA 1', 'DATA 2']);
+  });
+
+  it('covers every data output exactly once even when the division is uneven', () => {
+    const slots = receiverSocketSlots(3, 2);
+    expect(slots.filter((slot) => slot.role === 'data').map((slot) => slot.n)).toEqual([1, 2, 3]);
+    expect(slots.filter((slot) => slot.role === 'power').map((slot) => slot.n)).toEqual([1, 2]);
+  });
+
+  it('keeps power connectors available on boards with no active data outputs (wrong mode / disconnected)', () => {
+    expect(names(receiverSocketSlots(0, 2))).toEqual(['PWR 1', 'PWR 2']);
+  });
+
+  it('falls back to data-only ordering for receivers without a power spec', () => {
+    expect(names(receiverSocketSlots(2, 0))).toEqual(['DATA 1', 'DATA 2']);
   });
 });

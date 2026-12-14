@@ -282,6 +282,42 @@ describe('long-range receivers in the store', () => {
     expect(controllerOf(store, projectId, controllerId)?.receivers).toHaveLength(8);
   });
 
+  it('addReceiver with an explicit model uses it even when incompatible in the current mode', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    // T8 normal mode officially pairs with R2F-S; an explicitly picked R4D-S must not be substituted.
+    const receiverId = store.getState().addReceiver(projectId, controllerId, { receiverProductId: R4D });
+    expect(receiverId).toBeTruthy();
+    const boards = controllerOf(store, projectId, controllerId)?.receivers;
+    const added = boards?.find((board) => board.id === receiverId);
+    expect(added?.receiverProductId).toBe(R4D);
+    expect(added?.senderPort).toBe(2);
+  });
+
+  it('addReceiver with an explicit compatible model picks the first free RJ45 port', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const receiverId = store.getState().addReceiver(projectId, controllerId, { receiverProductId: R2F });
+    const added = controllerOf(store, projectId, controllerId)?.receivers?.find((board) => board.id === receiverId);
+    expect(added?.receiverProductId).toBe(R2F);
+    expect(added?.senderPort).toBe(2);
+  });
+
+  it('addReceiver never silently substitutes a missing requested product', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    expect(store.getState().addReceiver(projectId, controllerId, { receiverProductId: 'rcvr-does-not-exist' })).toBeUndefined();
+    expect(controllerOf(store, projectId, controllerId)?.receivers).toHaveLength(1);
+  });
+
+  it('addReceiver respects capacity even with an explicit model', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    for (let i = 0; i < 7; i += 1) store.getState().addReceiver(projectId, controllerId);
+    expect(controllerOf(store, projectId, controllerId)?.receivers).toHaveLength(8);
+    expect(store.getState().addReceiver(projectId, controllerId, { receiverProductId: R2F })).toBeUndefined();
+  });
+
   it('deleting the sender removes its nested receiver boards', () => {
     const { store, projectId } = setup();
     const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
@@ -315,5 +351,113 @@ describe('long-range receivers in the store', () => {
     const imported = fresh.getState().projects[0];
     expect(imported?.controllers[0]?.receivers).toHaveLength(1);
     expect(imported?.controllers[0]?.receivers?.[0].receiverProductId).toBe(R2F);
+  });
+});
+
+describe('convertControllerToReceiver', () => {
+  const DIGQUAD = 'ctrl-quinled-dig-quad';
+
+  it('converts a direct controller into a receiver board on the host sender', () => {
+    const { store, projectId } = setup();
+    store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const digQuadId = store.getState().addProjectController(projectId, { controllerLibraryId: DIGQUAD });
+
+    const receiverId = store.getState().convertControllerToReceiver(projectId, digQuadId, R4D);
+    expect(receiverId).toBeTruthy();
+
+    const project = store.getState().projects.find((p) => p.id === projectId)!;
+    expect(project.controllers.some((c) => c.id === digQuadId)).toBe(false);
+    const host = project.controllers.find((c) => c.controllerLibraryId === T8)!;
+    const board = (host.receivers ?? []).find((r) => r.id === receiverId)!;
+    expect(board.receiverProductId).toBe(R4D);
+    // auto-created first board sits on RJ45 port 1, so the converted board takes port 2
+    expect(board.senderPort).toBe(2);
+  });
+
+  it('inherits the converted controller DC power feed on the receiver board', () => {
+    const { store, projectId } = setup();
+    store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const psuId = store.getState().addProjectPsu(projectId);
+    const digQuadId = store.getState().addProjectController(projectId, { controllerLibraryId: DIGQUAD });
+    store.getState().updateProjectController(projectId, digQuadId, { powerPsuInstanceId: psuId, psuOutput: 1 });
+
+    const receiverId = store.getState().convertControllerToReceiver(projectId, digQuadId, R2F)!;
+    const project = store.getState().projects.find((p) => p.id === projectId)!;
+    const board = project.controllers.flatMap((c) => c.receivers ?? []).find((r) => r.id === receiverId)!;
+    expect(board.powerPsuInstanceId).toBe(psuId);
+    expect(board.psuOutput).toBe(1);
+  });
+
+  it('disconnects runs wired to the converted controller', () => {
+    const { store, projectId } = setup();
+    store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const digQuadId = store.getState().addProjectController(projectId, { controllerLibraryId: DIGQUAD });
+    const runId = store.getState().addRun(projectId);
+    store.getState().updateRun(projectId, runId, { controllerInstanceId: digQuadId, controllerPort: 1 });
+
+    store.getState().convertControllerToReceiver(projectId, digQuadId, R2F);
+    const run = store.getState().projects.find((p) => p.id === projectId)!.runs.find((r) => r.id === runId)!;
+    expect(run.controllerInstanceId).toBeUndefined();
+    expect(run.controllerPort).toBeUndefined();
+  });
+
+  it('removes nested boards when converting a sender and disconnects receiver-fed runs', () => {
+    const { store, projectId } = setup();
+    const t16Id = store.getState().addProjectController(projectId, { controllerLibraryId: T16X });
+    const t8Id = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const nestedId = controllerOf(store, projectId, t8Id)!.receivers![0].id;
+    const runId = store.getState().addRun(projectId);
+    store.getState().updateRun(projectId, runId, { powerReceiverId: nestedId, receiverPowerOutput: 1 });
+
+    const receiverId = store.getState().convertControllerToReceiver(projectId, t8Id, R1F);
+    expect(receiverId).toBeTruthy();
+    const project = store.getState().projects.find((p) => p.id === projectId)!;
+    expect(project.controllers.some((c) => c.id === t8Id)).toBe(false);
+    // the converted board lands on the remaining T16X host; nested boards are gone
+    const host = project.controllers.find((c) => c.id === t16Id)!;
+    expect((host.receivers ?? []).some((r) => r.id === receiverId)).toBe(true);
+    expect(project.controllers.flatMap((c) => c.receivers ?? []).some((r) => r.id === nestedId)).toBe(false);
+    const run = project.runs.find((r) => r.id === runId)!;
+    expect(run.powerReceiverId).toBeUndefined();
+    expect(run.powerDisconnected).toBe(true);
+  });
+
+  it('refuses conversion when the project has no long-range sender', () => {
+    const { store, projectId } = setup();
+    const digQuadId = store.getState().addProjectController(projectId, { controllerLibraryId: DIGQUAD });
+    const before = JSON.stringify(store.getState().projects.find((p) => p.id === projectId));
+    expect(store.getState().convertControllerToReceiver(projectId, digQuadId, R2F)).toBeUndefined();
+    expect(JSON.stringify(store.getState().projects.find((p) => p.id === projectId))).toBe(before);
+  });
+
+  it('refuses conversion when the only sender is the controller being converted', () => {
+    const { store, projectId } = setup();
+    const t8Id = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    expect(store.getState().convertControllerToReceiver(projectId, t8Id, R2F)).toBeUndefined();
+    expect(controllerOf(store, projectId, t8Id)).toBeTruthy();
+  });
+
+  it('prefers a host that supports the receiver model', () => {
+    const { store, projectId } = setup();
+    // T16X added first, but it never supports the R4D-S — the board must land on the T8
+    store.getState().addProjectController(projectId, { controllerLibraryId: T16X });
+    store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const digQuadId = store.getState().addProjectController(projectId, { controllerLibraryId: DIGQUAD });
+
+    const receiverId = store.getState().convertControllerToReceiver(projectId, digQuadId, R4D)!;
+    const project = store.getState().projects.find((p) => p.id === projectId)!;
+    const host = project.controllers.find((c) => (c.receivers ?? []).some((r) => r.id === receiverId))!;
+    expect(host.controllerLibraryId).toBe(T8);
+  });
+
+  it('refuses conversion when every host sender is at board capacity', () => {
+    const { store, projectId } = setup();
+    const t8Id = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    for (let index = 0; index < 7; index += 1) store.getState().addReceiver(projectId, t8Id);
+    expect(controllerOf(store, projectId, t8Id)!.receivers).toHaveLength(8);
+    const digQuadId = store.getState().addProjectController(projectId, { controllerLibraryId: DIGQUAD });
+
+    expect(store.getState().convertControllerToReceiver(projectId, digQuadId, R2F)).toBeUndefined();
+    expect(controllerOf(store, projectId, digQuadId)).toBeTruthy();
   });
 });

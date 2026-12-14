@@ -75,6 +75,20 @@ describe('workspace backup format', () => {
     expect(parsed.projects[0].orgId).toBeUndefined();
   });
 
+  it('strips the removed affiliate tag from legacy exports and backup files', () => {
+    const workspace = multiProjectWorkspace();
+    workspace.projects[0] = { ...workspace.projects[0], affiliateTag: 'ref=legacy' } as typeof workspace.projects[0];
+    const exported = serializeWorkspaceBackup(workspace, '2026-01-02T03:04:05.000Z');
+    expect(exported).not.toContain('affiliateTag');
+    const parsed = parseWorkspaceBackup(exported);
+    expect('affiliateTag' in parsed.projects[0]).toBe(false);
+
+    const legacyFile = JSON.parse(serializeWorkspaceBackup(multiProjectWorkspace(), '2026-01-02T03:04:05.000Z')) as { workspace: { projects: Record<string, unknown>[] } };
+    legacyFile.workspace.projects[0].affiliateTag = 'ref=legacy';
+    const restored = parseWorkspaceBackup(JSON.stringify(legacyFile));
+    expect('affiliateTag' in restored.projects[0]).toBe(false);
+  });
+
   it('rejects corrupted and malformed files without returning partial state', () => {
     expect(() => parseWorkspaceBackup('not json')).toThrow('not valid JSON');
     expect(() => parseWorkspaceBackup('{"format":"lightcode-workspace"}')).toThrow('malformed');

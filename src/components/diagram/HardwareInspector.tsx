@@ -6,6 +6,7 @@ import { LibraryEditorModal } from '../LibraryEditorModal';
 import { RunInlineEditor } from '../runs/RunInlineEditor';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ControllerOptions } from '../controllers/ControllerOptions';
+import { confirmAndConvertControllerToReceiver, conversionHosts, isReceiverPick, receiverPickId } from '../controllers/receiverPick';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
@@ -136,11 +137,15 @@ export function HardwareInspector(props: Props) {
         <Field name="Label"><input value={ctrl.label} onChange={e => updateCtrl({ label: e.target.value })} /></Field>
         <Field name="Controller model"><select value={ctrl.controllerLibraryId} onChange={e => {
           if (e.target.value === 'new-model') return setCreating(true);
+          if (isReceiverPick(e.target.value)) {
+            confirmAndConvertControllerToReceiver({ project, libraries, controller: ctrl, receiverProductId: receiverPickId(e.target.value), convertControllerToReceiver: store.convertControllerToReceiver });
+            return;
+          }
           const product = libraries.controllers.find(p => p.id === e.target.value);
           if (product) updateCtrl({ controllerLibraryId: product.id, protocol: product.protocolsSupported.includes(ctrl.protocol) ? ctrl.protocol : product.protocolsSupported[0] ?? 'Art-Net' });
         }}>
           <option value="new-model">+ Add custom controller...</option>
-          <ControllerOptions controllers={libraries.controllers} />
+          <ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} receiversUnavailableNote={conversionHosts(project, libraries, ctrl.id).length === 0 ? 'needs a free long-range sender' : undefined} />
         </select></Field>
         <Field name="Power source"><ControllerPowerSourceSelect project={project} controller={ctrl} libraries={libraries} /></Field>
         <details className="rounded border border-slate-200 px-2 py-1.5 dark:border-slate-800">

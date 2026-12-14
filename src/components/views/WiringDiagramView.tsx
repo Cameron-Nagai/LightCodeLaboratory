@@ -15,11 +15,11 @@ import { DiagramDownloads } from '../diagram/DiagramDownloads';
 import { DiagramDetails } from '../diagram/DiagramDetails';
 import { SchematicPreview } from '../diagram/SchematicPreview';
 import { placeDrop, revealDrop } from '../diagram/dropPlacement';
-import { appendAcMain } from '../../engine/mains';
 import {
-  cardWidth, connectionAction, droppedRunSettings, editorGraph, nodeId, recordDrop, titles, wireColors,
+  cardWidth, connectionAction, editorGraph, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
   type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
+import { addDiagramHardware } from '../diagram/addHardware';
 import '@xyflow/react/dist/style.css';
 import '../diagram/editor.css';
 
@@ -112,7 +112,8 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const outputs = data.outputCount ?? 0;
   const inputs = Math.max(1, data.inputCount ?? 0);
   const horizontal = kind === 'mains' && !data.verticalAc;
-  return <div style={{ width: cardWidth(data), paddingBottom: outputs && !horizontal ? 30 : 12 }} className={`hardware-card hardware-${kind} ${selected ? 'is-selected' : ''}`}>
+  const bottomSockets = outputs + (kind === 'receiver' ? data.receiverPowerCount ?? 0 : 0);
+  return <div style={{ width: cardWidth(data), paddingBottom: bottomSockets && !horizontal ? 30 : 12 }} className={`hardware-card hardware-${kind} ${selected ? 'is-selected' : ''}`}>
     <header className="flex items-center gap-2">
       <Icon size={16} strokeWidth={2.25} />
       <span className="mr-auto text-[10px] font-bold uppercase tracking-[.14em]">{titles[kind]}</span>
@@ -130,21 +131,19 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
         fixed={kind === 'dedicated' || (kind !== 'group' && role !== 'data' && used)} />;
     })}
     {kind === 'receiver' && (() => {
-      // Receiver boards expose two independent output rows along the bottom edge:
-      // data outputs D1…Dn followed by physical power outputs P1…Pn.
+      // Receiver bottom row interleaves each physical power connector with the data
+      // outputs it feeds — PWR n then its DATA outputs — matching the contiguous
+      // connector blocks documented for each board (e.g. R2F-S expanded: PWR 1 feeds
+      // DATA 1+2, PWR 2 feeds DATA 3+4).
       const powerCount = data.receiverPowerCount ?? 0;
-      const total = outputs + powerCount || 1;
-      const slots = (index: number) => `${(index + 0.5) * 92 / total + 4}%`;
+      const slots = receiverSocketSlots(outputs, powerCount);
+      const total = slots.length || 1;
       return <>
-        {Array.from({ length: outputs }, (_, i) => {
-          const used = data.usedOutputs?.includes(i + 1);
-          return <Socket key={`d${i}`} id={`data:${i + 1}`} type="source" side={Position.Bottom}
-            label={`D${i + 1}`} unused={!used} left={slots(i)} />;
-        })}
-        {Array.from({ length: powerCount }, (_, i) => {
-          const used = data.usedPowerOutputs?.includes(i + 1);
-          return <Socket key={`p${i}`} id={`power:${i + 1}`} type="source" side={Position.Bottom}
-            label={`P${i + 1}`} unused={!used} left={slots(outputs + i)} />;
+        {slots.map((slot, index) => {
+          const used = slot.role === 'data' ? data.usedOutputs?.includes(slot.n) : data.usedPowerOutputs?.includes(slot.n);
+          return <Socket key={`${slot.role}${slot.n}`} id={`${slot.role}:${slot.n}`} type="source" side={Position.Bottom}
+            label={`${slot.role === 'data' ? 'DATA' : 'PWR'} ${slot.n}`} unused={!used}
+            left={`${(index + 0.5) * 92 / total + 4}%`} />;
         })}
       </>;
     })()}
@@ -319,25 +318,7 @@ function Editor(props: DiagramProps) {
 
   function add(kind: AddKind, point?: XYPosition) {
     setCableId(undefined);
-    const id = project.id;
-    let key: string;
-    if (kind === 'mains') {
-      const added = appendAcMain(project);
-      store.updateProject(id, added.patch);
-      key = added.id;
-    } else if (kind === 'run') {
-      key = store.addRun(id, {
-        name: `Run ${project.runs.length + 1}`,
-        ...(point ? droppedRunSettings(project, libraries, dropSources.current) : {}),
-      });
-    } else if (kind === 'psu') key = store.addProjectPsu(id);
-    else if (kind === 'distro') key = store.addProjectDistro(id);
-    else {
-      key = store.addProjectController(id, {
-        label: `Controller ${project.controllers.length + 1}`,
-        protocol: libraries.controllers[0]?.protocolsSupported[0] ?? 'Art-Net',
-      });
-    }
+    const key = addDiagramHardware(store, props, kind, point ? dropSources.current : undefined);
     const addedId = nodeId(kind, key);
     if (point) dropSources.current = recordDrop(dropSources.current, kind, key);
     if (!point) {
@@ -376,7 +357,7 @@ function Editor(props: DiagramProps) {
       {!preview && <>
         <span className="mx-1 hidden h-5 border-l border-slate-300 md:block dark:border-slate-700" />
         {addKinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
-        <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" title="When dragging a new LED run onto the canvas, use the most recently dropped PSU or controller, or chain power and data from the previous dropped run when possible; the first run uses automatic assignment">
+        <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" title="Off: click or drag to add disconnected hardware. On: use automatic wiring, including chaining dragged runs when possible.">
           <input type="checkbox" role="switch" className="peer sr-only" checked={project.autoConnectDroppedRuns === true}
             onChange={event => store.updateProject(project.id, { autoConnectDroppedRuns: event.target.checked })} />
           <span aria-hidden="true" className="relative h-4 w-7 rounded-full bg-slate-400 transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-3 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-sky-600 peer-checked:after:translate-x-3 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400" />

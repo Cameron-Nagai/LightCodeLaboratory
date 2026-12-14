@@ -285,7 +285,6 @@ export const projectSchema = z.object({
   laborRate: z.number().nonnegative(),
   taxPercent: z.number().nonnegative(),
   depositPercent: z.number().nonnegative().optional(),
-  affiliateTag: z.string().optional(),
   assumptions: calculationAssumptionsSchema,
   dcGroundTopology: dcGroundTopologySchema.optional(),
   bomIncludedCategories: z.array(accessoryProductSchema.shape.category).optional(),

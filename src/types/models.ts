@@ -371,7 +371,6 @@ export interface Project {
   laborRate: number;
   taxPercent: number;
   depositPercent?: number;
-  affiliateTag?: string;
   assumptions: CalculationAssumptions;
   dcGroundTopology?: DcGroundTopology;
   diagramPositions?: Record<string, { x: number; y: number }>;
