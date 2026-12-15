@@ -227,8 +227,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
             </header>
             <div className="space-y-3 p-4">
               <div className="flex flex-wrap gap-2">
-                <label className="sr-only" htmlFor="quick-controller-library">Controller or receiver library</label>
-                <select id="quick-controller-library" className={`${inputClass} min-w-0 flex-1`} value={quickControllerId} onChange={(event) => setQuickControllerId(event.target.value)}>
+                <select id="quick-controller-library" aria-label="Controller or receiver library" className={`${inputClass} min-w-0 flex-1`} value={quickControllerId} onChange={(event) => setQuickControllerId(event.target.value)}>
                   <ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} />
                 </select>
                 {quickReceiverPicked && quickSenders.length > 1 && (
