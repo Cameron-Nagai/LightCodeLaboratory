@@ -25,9 +25,12 @@ export function addDiagramHardware(store: AppState, { project, libraries, plan }
     store.updateProject(id, added.patch);
     return added.id;
   }
+  const preferred = project.assumptions.preferredControllerId
+    ? libraries.controllers.find((controller) => controller.id === project.assumptions.preferredControllerId)
+    : undefined;
   return store.addProjectController(id, {
-    label: `Controller ${project.controllers.length + 1}`,
-    protocol: libraries.controllers[0]?.protocolsSupported[0] ?? 'Art-Net',
+    ...(preferred ? { controllerLibraryId: preferred.id, label: preferred.name } : { label: `Controller ${project.controllers.length + 1}` }),
+    protocol: (preferred ?? libraries.controllers[0])?.protocolsSupported[0] ?? 'Art-Net',
     ...(!automatic ? { powerDisconnected: true, receivers: [] } : {}),
   }, automatic ? undefined : plan.dataPlan.unassignedRunIds);
 }

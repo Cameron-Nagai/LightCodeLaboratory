@@ -103,6 +103,17 @@ describe('AutoControllerPreferences panel', () => {
     expect(html).not.toContain('Preferred controller');
   });
 
+  it('shows the preferred controller dropdown in the default automatic scope', () => {
+    // Discoverability: users must not need to switch scopes to find the preference that
+    // drives automatic instance creation.
+    const html = renderPanel(fixtureProject());
+    expect(html).toContain('Preferred controller');
+    expect(html).toContain('Any compatible controller');
+    const withPreference = renderPanel(fixtureProject({ preferredControllerId: PIXLITE4 }));
+    expect(withPreference).toContain('instances are added automatically as capacity is needed');
+    expect(withPreference).toContain('+ Add Advatek PixLite 4 Rugged');
+  });
+
   it('project-wide scope renders the preferred controller dropdown grouped by brand', () => {
     const html = renderPanel(fixtureProject({ autoControllerScope: 'global', preferredControllerId: PIXLITE4 }));
     expect(html).toContain('Preferred controller');

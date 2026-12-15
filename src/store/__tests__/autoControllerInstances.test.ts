@@ -128,6 +128,22 @@ describe('automatic controller instance creation', () => {
     expect(project().controllers).toHaveLength(2);
   });
 
+  it('populates in the default automatic scope once a project-wide preference is set', () => {
+    // Automatic scope never guesses hardware — but with a preferred controller chosen the
+    // creation fallback is unambiguous, so capacity appears without any scope switching.
+    const { store, id, project, plan, add } = setup({ assumptions: { ...autoAssumptions, autoControllerScope: 'auto' as const, preferredControllerId: undefined } });
+    add();
+    expect(project().controllers).toHaveLength(0);
+    store.getState().updateProject(id, { assumptions: { ...project().assumptions, preferredControllerId: ctrl.id } });
+    expect(project().controllers).toHaveLength(1);
+    expect(project().controllers[0].controllerLibraryId).toBe(ctrl.id);
+    expect(plan().dataPlan.unassignedRunIds).toHaveLength(0);
+    // Assignment still uses any compatible existing capacity first — automatic scope is not restrictive.
+    store.getState().updateProject(id, { assumptions: { ...project().assumptions, autoControllerScope: 'auto' } });
+    add();
+    expect(project().controllers).toHaveLength(1);
+  });
+
   it('populates existing unassigned runs when the setting is enabled afterwards', () => {
     const { store, id, project, plan, add } = setup({ assumptions: { ...autoAssumptions, preferredControllerId: undefined, autoControllerScope: 'auto' as const } });
     add();

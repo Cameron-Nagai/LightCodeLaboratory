@@ -48,7 +48,7 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
   // Preferred models not represented by any project controller instance: offer a one-click add.
   const eligibleRoots = project.runs.filter((run) => eligibleAutoRoot(project, run));
   const activePreferredIds = new Set<string>();
-  if (scope === 'global' && globalId) activePreferredIds.add(globalId);
+  if (globalId) activePreferredIds.add(globalId);
   if (scope === 'perRun') for (const run of eligibleRoots) if (run.preferredControllerId) activePreferredIds.add(run.preferredControllerId);
   const missingInstances = [...activePreferredIds]
     .map((id) => libraries.controllers.find((controller) => controller.id === id))
@@ -79,25 +79,28 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
           <AutoControllerPortModeSelect project={project} onChange={(mode) => update({ autoControllerPortMode: mode })} />
         </div>
         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Separate-output mode leaves runs unassigned if no unused compatible output fits. Manual ports and explicit data chains are kept.</p>
+        <div className="mt-2 max-w-md">
+          <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred controller
+            <select aria-label="Preferred controller" className={inputClass} value={globalId ?? ''} onChange={(event) => update({ preferredControllerId: event.target.value || undefined })}>
+              <option value="">Any compatible controller</option>
+              {missingGlobal && <option value={globalId}>Missing product — choose replacement</option>}
+              <ControllerOptions controllers={libraries.controllers} />
+            </select>
+          </label>
+          {missingGlobal && <p className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">The preferred controller is missing from the library. Choose another model to assign these runs.</p>}
+          {globalProduct && (
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400"><strong>{globalProduct.name}</strong> instances are added automatically as capacity is needed — no manual adding required.</p>
+          )}
+        </div>
         {scope === 'auto' && (
-          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatic uses the first compatible controller in the project with free capacity. Exact manual ports are always reserved first. New instances are never guessed in this mode — choose project-wide or per-run to auto-add a preferred model.</p>
+          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatic uses the first compatible controller in the project with free capacity. Exact manual ports are always reserved first.{globalProduct ? ' New instances of the preferred model are created when capacity runs out — switch to project-wide to restrict assignment to that model only.' : ' New instances are never guessed in this mode — set a preferred controller above to have them added automatically, or switch to per-run mode for per-strip preferences.'}</p>
         )}
         {scope === 'global' && (
-          <div className="mt-2">
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred controller
-              <select aria-label="Preferred controller" className={inputClass} value={globalId ?? ''} onChange={(event) => update({ preferredControllerId: event.target.value || undefined })}>
-                <option value="">Any compatible controller</option>
-                {missingGlobal && <option value={globalId}>Missing product — choose replacement</option>}
-                <ControllerOptions controllers={libraries.controllers} />
-              </select>
-            </label>
-            {missingGlobal && <p className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">The preferred controller is missing from the library. Choose another model to assign these runs.</p>}
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Automatically assigned runs use this model only — there is no silent fallback to other models. Controller instances are added automatically as capacity is needed. Per-run overrides are kept but inactive while project-wide.</p>
-          </div>
+          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatically assigned runs use the preferred model only — there is no silent fallback to other models. Per-run overrides are kept but inactive while project-wide.</p>
         )}
         {scope === 'perRun' && (
           <div className="mt-2 space-y-2">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">Each eligible run can prefer a controller model. This is a model preference, not a wiring assignment — the engine still picks the instance and port, adding instances automatically as capacity is needed. Runs with manual wiring, chained children, and disconnected runs are not listed.</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Each eligible run can prefer a controller model. This is a model preference, not a wiring assignment — the engine still picks the instance and port, adding instances automatically as capacity is needed. Runs without their own preference fall back to the project-wide preferred controller above. Runs with manual wiring, chained children, and disconnected runs are not listed.</p>
             {eligibleRoots.length === 0 && <p className="text-[11px] text-slate-500 dark:text-slate-400">No automatically assigned runs.</p>}
             {eligibleRoots.map((run) => {
               const patch = plan?.dataPlan.patchTable.find((entry) => entry.runId === run.id);
@@ -196,7 +199,7 @@ export function RunControllerPreference({ id, project, libraries, run, chained, 
   if (scope === 'auto') {
     return (
       <p id={id} className="mt-1 rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-        Automatic scope: first compatible controller with free capacity. Switch to per-run mode in Project Setup → Controllers to prefer a model{run.preferredControllerId ? ' (your saved preference is kept)' : ''}.
+        Automatic scope: first compatible controller with free capacity. A project-wide preferred controller can be set in Project Setup → Controllers — new instances of it are added automatically{run.preferredControllerId ? ' (your saved per-run preference is kept)' : ''}.
       </p>
     );
   }
