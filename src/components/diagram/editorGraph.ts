@@ -1,12 +1,13 @@
+import { defaultAutoDistro } from '../../engine/autoDistro';
 import type { Connection, Edge, Node } from '@xyflow/react';
 import type { ProjectPlan } from '../../engine';
 import { controllerPortCount } from '../../engine/dataPlan';
 import { chainBoardsOn, chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerOutputs, isChainSender, localOutputCount, senderPortNumbers } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout, falconF16v4LocalPorts } from '../../engine/falconF16v4';
 import { receiverPowerSpec } from '../../engine/receiverPower';
-import { autoPsuGroupLabel, autoPsuScope, parsePreferredGroupKey } from '../../engine/autoPsu';
+import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey } from '../../engine/autoPsu';
 import { resolveEffectiveLedProduct } from '../../engine/load';
-import { setMainSource } from '../../engine/mains';
+import { setMainSource, type MainsFeed } from '../../engine/mains';
 import type { InjectionPointKey } from '../../engine/powerPlan';
 import { metersToFeet } from '../../engine/units';
 import type { AppState } from '../../store/useAppStore';
@@ -77,6 +78,8 @@ export type HardwareNode = Node<{
   signalGroundEnabled?: boolean;
   /** Per-target-handle negative return keys for power feeds ending at this node. */
   returnKeys?: Record<string, string>;
+  autoSplitFrom?: string;
+  splitSupply?: boolean;
 }, 'hardware'>;
 
 export const wireColors = { ac: '#8998b2', power: '#dc2626', data: '#0da99d', negative: '#3d7be0', rj45: '#4385dc' };
@@ -146,7 +149,7 @@ export function droppedRunSettings(project: Project, libraries: Libraries, sourc
     : sources.data?.kind === 'run' && project.runs.some((run) => run.id === sources.data?.id) ? sources.data : fallback;
 
   const powerSettings = (): Partial<Run> => {
-    if (!powerSource) return {};
+    if (defaultAutoDistro(project) || !powerSource) return {};
     if (powerSource.kind === 'psu') {
       const psu = project.psus.find((candidate) => candidate.id === powerSource.id);
       const product = libraries.powerSupplies.find((candidate) => candidate.id === psu?.psuProductId);
@@ -337,10 +340,14 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   }
   for (const group of power.psuGroups) {
     const id = add(0, {
-      kind: 'group', key: group.groupId, mainsKey: group.groupId, label: autoPsuGroupLabel(group.groupId, libraries), model: { model: `${group.count} × ${group.powerSupply?.modelNumber ?? 'Unresolved'}` },
-      detail: { watts: `${group.groupWatts.toFixed(1)} W`, capacity: `${group.runIds.length} runs · ${group.poweredControllerIds.length} controllers · ${group.fedDistroIds.length} boards` }, error: group.overloaded || !group.powerSupply,
+      kind: 'group', key: group.groupId, mainsKey: group.powerSupply ? group.groupId : undefined, label: autoPsuModuleLabel(group, libraries),
+      model: { model: group.powerSupply?.modelNumber ?? 'Unresolved', voltage: group.voltage && `${group.voltage} V` },
+      detail: { watts: `${group.groupWatts.toFixed(1)} / ${group.powerSupply?.wattage ?? '?'} W`, capacity: `${group.runIds.length} runs · ${group.poweredControllerIds.length} controllers · ${group.fedDistroIds.length} boards` },
+      error: group.overloaded || !group.powerSupply,
       voltage: group.voltage,
+      splitSupply: Boolean(group.module),
     });
+    if (!group.powerSupply) continue;
     ac(id, group.groupId);
     const allocator = createPinAllocator();
     const savedPins = project.autoSupplyPins?.[group.groupId];
@@ -360,14 +367,17 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     });
   }
   for (const d of power.distroPlans) {
-    const autoFeed = power.psuGroups.find((group) => group.fedDistroIds.includes(d.distro.id));
+    const autoFeed = d.autoPsu;
     const id = add(1, {
       kind: 'distro', key: d.distro.id, label: d.distro.label, model: { model: d.product?.name ?? 'Missing board' },
       outputCount: Math.max(d.product?.outputCount ?? 0, d.outputCountRequired),
       voltage: d.voltage,
       supportedVoltages: d.mixedVoltage ? [] : d.product?.supportedVoltages,
       detail: { amps: `${d.totalAmps.toFixed(1)} A`, capacity: `${d.outputCountRequired}/${d.product?.outputCount ?? '?'} outputs` },
-      error: d.inputOverloaded || d.outputOverloaded || d.outputCountExceeded || (!d.powerSupply && !autoFeed?.powerSupply && d.runIds.length > 0),
+      autoSplitFrom: d.autoSplitFrom,
+      error: d.inputOverloaded || d.outputOverloaded || d.outputCountExceeded || d.psuOverloaded || d.mixedVoltage || d.unsupportedVoltage || d.psuVoltageMismatch
+        || plan.validationIssues.some((issue) => issue.distroId === d.distro.id && issue.code === 'multiple-distro-power-sources')
+        || (!d.powerSupply && !autoFeed?.powerSupply && d.outputCountRequired > 0),
     });
     if (d.distro.psuProductId && !d.distro.psuInstanceId) {
       const supply = add(0, {
@@ -611,7 +621,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   return { nodes, edges };
 }
 
-export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection) {
+export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection, mainsFeeds?: readonly MainsFeed[]) {
   const from = nodes.find(n => n.id === connection.source)?.data;
   const to = nodes.find(n => n.id === connection.target)?.data;
   const [kind, output] = connection.sourceHandle?.split(':') ?? [];
@@ -636,6 +646,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     return (store: AppState) => store.updateProject(id, { dcReturns: { ...project.dcReturns, [key]: sourceNode } });
   }
   if (kind !== connection.targetHandle) return;
+  if (kind === 'power' && (from.autoSplitFrom || to.autoSplitFrom || from.splitSupply)) return;
   if (from.kind === 'run' && to.kind === 'run' && (kind === 'power' || kind === 'data')) {
     const key = kind === 'power' ? 'powerFromRunId' : 'dataFromRunId';
     if (!canLink(project.runs, from.key, to.key, key) || (kind === 'power' && from.voltage !== to.voltage)) return;
@@ -659,7 +670,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     const targetId = nodeId(to.kind, to.key);
     const occupiedBy = from.acOutputTargets?.[pin];
     if (occupiedBy && occupiedBy !== targetId) return;
-    return (store: AppState) => store.updateProject(id, setMainSource(project, to.mainsKey!, from.key));
+    return (store: AppState) => store.updateProject(id, setMainSource(project, to.mainsKey!, from.key, mainsFeeds));
   }
   if (from.kind === 'controller' && to.kind === 'run' && kind === 'data') {
     // Transmitter-only senders have no direct pixel outputs; hybrid chain senders permit
@@ -780,7 +791,12 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if (to.kind === 'distro' && psuInstanceId) return (store: AppState) => store.updateProjectDistro(id, to.key, { psuInstanceId, psuOutput, psuProductId: undefined });
 }
 
-export function disconnectCable(store: AppState, project: Project, target: HardwareNode['data'], cable: Cable) {
+export function canDisconnectCable(target: HardwareNode['data'], cable: Cable): boolean {
+  return !(target.autoSplitFrom && cable.kind === 'power');
+}
+
+export function disconnectCable(store: AppState, project: Project, target: HardwareNode['data'], cable: Cable, mainsFeeds?: readonly MainsFeed[]) {
+  if (!canDisconnectCable(target, cable)) return;
   const { key } = target;
   const id = project.id;
   // Explicitly deleting a positive feed clears its custom negative returns so a reconnected feed pairs cleanly.
@@ -807,7 +823,7 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
     return;
   }
   if (cable.kind === 'ac' && target.mainsKey) {
-    store.updateProject(id, setMainSource(project, target.mainsKey, 'off'));
+    store.updateProject(id, setMainSource(project, target.mainsKey, 'off', mainsFeeds));
   } else if (cable.kind === 'rj45') {
     if (target.kind === 'receiver' && target.senderId) {
       store.updateReceiver(id, target.senderId, key, { senderPort: undefined });

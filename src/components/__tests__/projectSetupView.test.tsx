@@ -235,7 +235,7 @@ describe('ProjectPowerSupplies section', () => {
     expect(markup).toContain('Automatic (best fit)');
     expect(markup).toContain('Garage LRS-350-12');
     expect(markup).toContain('Automatic sizing');
-    expect(markup).toContain('Automatic groups (computed)');
+    expect(markup).toContain('Automatic supplies (planned)');
     expect(markup).toContain('LRS-350-12');
     // Per-run override list is hidden in global scope.
     expect(markup).not.toContain('Per-run preferred models');
@@ -348,7 +348,7 @@ describe('ProjectPowerSupplies section', () => {
     // No per-run exact override list in series scope.
     expect(markup).not.toContain('Per-run preferred models');
     // Automatic group lines distinguish rated watts per unit from demanded load.
-    expect(markup).toMatch(/\d+ × [^<]+ \(\d+ W each\) · load/);
+    expect(markup).toMatch(/[^<]+ \(\d+ W\) · load \d+\.\d W/);
 
     // Run editor shows the read-only series summary instead of a select.
     const editor = renderToStaticMarkup(

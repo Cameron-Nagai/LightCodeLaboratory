@@ -2,7 +2,8 @@ import type { CalculationAssumptions, DcGroundTopology, DistroProduct, LedProduc
 import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
-import { structuralUpstreamId, validDownstreamRun, validUpstreamId } from './runChains';
+import { chainRoot, structuralUpstreamId, validDownstreamRun, validUpstreamId } from './runChains';
+import { allocateAutoPsuCircuits, POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
 import { autoPsuScope, parsePreferredGroupKey, preferredGroupKey, selectedPsuSeries } from './autoPsu';
 import type { ReceiverPowerPlan } from './receiverPower';
 
@@ -58,6 +59,8 @@ export interface RunPowerPlan {
 
 export interface PsuGroupPlan {
   groupId: string;
+  /** Logical group and ordinal when sizing produced multiple physical supplies. */
+  module?: { groupId: string; index: number; total: number };
   voltage?: Voltage;
   runIds: string[];
   poweredControllerIds: string[];
@@ -86,6 +89,10 @@ export interface DistroOutputAssignment {
 
 export interface DistroPlan {
   distro: ProjectDistro;
+  /** Original project board when this is a calculated additional board. */
+  autoSplitFrom?: string;
+  /** Physical automatic supply feeding this board. */
+  autoPsu?: PsuGroupPlan;
   product?: DistroProduct;
   powerSupply?: PowerSupplyProduct;
   voltage?: Voltage;
@@ -644,24 +651,27 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
   });
 }
 
-/**
- * Sizes Mean Well-style supplies by manual psuGroupId or voltage. Candidate count is
- * ceil(groupWatts / (ratedWatts·maxLoadFactor)); the lowest total-cost candidate wins,
- * with lower wattage/count breaking ties. Mixed-voltage manual groups are reported,
- * not silently combined.
- */
-export function sizePowerSupplies(
+export interface AutomaticPowerAllocation {
+  psuGroups: PsuGroupPlan[];
+  distroSplits: { distro: ProjectDistro; fromDistroId: string; runIds: string[] }[];
+}
+
+/** Sizes independent DC circuits within each voltage/model preference group. */
+export function planAutomaticPower(
   runPowerPlans: RunPowerPlan[],
   libraries: Libraries,
   assumptions: CalculationAssumptions,
   runs: Run[] = [],
   excludedRunIds: ReadonlySet<string> = new Set(),
-  context?: { project: Project; distroPlans: DistroPlan[]; dataPlan: DataPlan },
-): PsuGroupPlan[] {
+  context?: { project: Project; distroPlans: DistroPlan[]; dataPlan: DataPlan; rootByRun?: ReadonlyMap<string, string> },
+): AutomaticPowerAllocation {
+  const result: AutomaticPowerAllocation = { psuGroups: [], distroSplits: [] };
   // Automatic sizing fully off: no groups, no automatic BOM/mains/diagram supply nodes.
   // Manual instances, distro feeds, and all stored preferences are untouched.
-  if (assumptions.autoPsuEnabled === false) return [];
+  if (assumptions.autoPsuEnabled === false) return result;
+  const powerByRun = new Map(runPowerPlans.map((plan) => [plan.runId, plan]));
   const runById = new Map(runs.map((run) => [run.id, run]));
+  const rootOf = (runId: string) => context?.rootByRun?.get(runId) ?? chainRoot(runs, runId, 'powerFromRunId')?.id ?? runId;
   const scope = assumptions.autoPsuScope ?? (context ? autoPsuScope(context.project) : 'perRun');
   interface GroupBucket {
     plans: RunPowerPlan[];
@@ -684,7 +694,8 @@ export function sizePowerSupplies(
     const voltages = new Set<Voltage>();
     for (const plan of bucket.plans) voltages.add(plan.voltage);
     for (const distro of bucket.distros) {
-      if (distro.voltage !== undefined) voltages.add(distro.voltage);
+      const voltage = distro.distro.autoSupply?.voltage ?? distro.voltage;
+      if (voltage !== undefined) voltages.add(voltage);
     }
     if (voltages.size === 1) return [...voltages][0];
     if (voltages.size > 1) return undefined;
@@ -752,7 +763,11 @@ export function sizePowerSupplies(
     for (const distro of context.project.distros) {
       if (!distro.autoSupply || distro.psuInstanceId || distro.psuProductId) continue;
       const plan = context.distroPlans.find((candidate) => candidate.distro.id === distro.id);
-      if (plan) bucketFor(bindingKey(distro.autoSupply), distro.autoSupply.voltage).distros.push(plan);
+      const voltage = distro.autoSupply.voltage;
+      // Leave an incompatible board unfed without blocking other loads in the group.
+      if (!plan?.product || plan.mixedVoltage || (plan.voltage !== undefined && plan.voltage !== voltage)
+        || !plan.product.supportedVoltages.includes(voltage)) continue;
+      bucketFor(bindingKey(distro.autoSupply), voltage).distros.push(plan);
     }
 
     for (const controller of context.project.controllers) {
@@ -782,12 +797,21 @@ export function sizePowerSupplies(
     }
   }
 
-  return [...groups.entries()].map(([key, bucket]) => {
+  const supplyIds = new Set(groups.keys());
+  const distroIds = new Set((context?.project.distros ?? []).map((distro) => distro.id));
+  const claimId = (ids: Set<string>, base: string) => {
+    let id = base;
+    while (ids.has(id)) id += ':';
+    ids.add(id);
+    return id;
+  };
+  for (const [key, bucket] of groups) {
     const plans = bucket.plans;
     const voltages = new Set<Voltage>();
     for (const plan of plans) voltages.add(plan.voltage);
     for (const distro of bucket.distros) {
-      if (distro.voltage !== undefined) voltages.add(distro.voltage);
+      const distroVoltage = distro.distro.autoSupply?.voltage ?? distro.voltage;
+      if (distroVoltage !== undefined) voltages.add(distroVoltage);
     }
     const mixedVoltage = voltages.size > 1;
     const voltage = mixedVoltage ? undefined : [...voltages][0] ?? bucket.requestedVoltage ?? (key.startsWith('voltage:') ? Number(key.slice(8)) as Voltage : undefined);
@@ -827,32 +851,29 @@ export function sizePowerSupplies(
     }
     const candidates = voltage !== undefined && !conflictReason ? matchingSupplies(voltage, preferredPsuId) : [];
 
-    let best: { psu: PowerSupplyProduct; count: number; cost: number } | undefined;
+    let best: { psu: PowerSupplyProduct; allocation: ReturnType<typeof allocateAutoPsuCircuits>; cost: number; limitWatts: number } | undefined;
     for (const psu of candidates) {
-      const minimumCount = bucket.controllers.length > 0 || bucket.distros.length > 0 ? 1 : 0;
-      const count = Math.max(minimumCount, Math.ceil(groupWatts / (psu.wattage * assumptions.psuMaxLoadFactor)));
-      if (count <= 0) continue;
-      const cost = count * psu.price;
-      if (!best || cost < best.cost || (cost === best.cost && (psu.wattage < best.psu.wattage || count < best.count))) {
-        best = { psu, count, cost };
+      const limitWatts = psu.wattage * Math.min(1, assumptions.psuMaxLoadFactor);
+      if (!(limitWatts > 0) || !Number.isFinite(limitWatts)) continue;
+      const allocation = allocateAutoPsuCircuits({
+        limitWatts,
+        directRuns: plans,
+        distros: bucket.distros,
+        controllers: bucket.controllers.map((controller) => ({ id: controller.id, watts: 0 })),
+        powerByRun, runById, rootOf,
+        pins: context?.project.autoSupplyPins?.[key],
+      });
+      const cost = allocation.circuits.length * psu.price + allocation.extraBoardCost;
+      if (!best || allocation.excessWatts < best.allocation.excessWatts
+        || (allocation.excessWatts === best.allocation.excessWatts && (cost < best.cost
+          || (cost === best.cost && (allocation.circuits.length < best.allocation.circuits.length
+            || (allocation.circuits.length === best.allocation.circuits.length && psu.wattage < best.psu.wattage)))))) {
+        best = { psu, allocation, cost, limitWatts };
       }
     }
 
-    const rated = best ? best.psu.wattage * best.count : 0;
-    const loadPercent = rated > 0 ? (groupWatts / rated) * 100 : 0;
-    return {
-      groupId: key,
-      voltage,
-      runIds: plans.map((plan) => plan.runId),
-      poweredControllerIds: bucket.controllers.map((controller) => controller.id),
-      fedDistroIds: bucket.distros.map((distro) => distro.distro.id),
-      groupWatts,
-      mixedVoltage,
-      powerSupply: best?.psu,
-      count: best?.count ?? 0,
-      loadPercent,
-      overloaded: best ? loadPercent > assumptions.psuMaxLoadFactor * 100 : true,
-      reason: conflictReason ?? (mixedVoltage ? 'Manual PSU group contains mixed voltages' : preferredProblem ?? (best ? undefined : (() => {
+    if (!best) {
+      const noMatch = (() => {
         if (scope === 'series' && voltage !== undefined) {
           const series = selectedPsuSeries(assumptions);
           if (series !== 'any') {
@@ -861,9 +882,65 @@ export function sizePowerSupplies(
           }
         }
         return 'No matching power supply in library';
-      })())),
-    };
-  });
+      })();
+      result.psuGroups.push({
+        groupId: key,
+        voltage,
+        runIds: plans.map((plan) => plan.runId),
+        poweredControllerIds: bucket.controllers.map((controller) => controller.id),
+        fedDistroIds: bucket.distros.map((distro) => distro.distro.id),
+        groupWatts,
+        mixedVoltage,
+        count: 0,
+        loadPercent: 0,
+        overloaded: true,
+        reason: conflictReason ?? (mixedVoltage ? 'Manual PSU group contains mixed voltages' : preferredProblem ?? noMatch),
+      });
+      continue;
+    }
+
+    const { psu, allocation, limitWatts } = best;
+    for (const [i, circuit] of allocation.circuits.entries()) {
+      const groupId = i === 0 ? key : claimId(supplyIds, `auto-unit:${encodeURIComponent(key)}:${i + 1}`);
+      const fedDistroIds: string[] = [];
+      for (const { board } of circuit.loads) {
+        if (!board) continue;
+        if (board.index === 1) {
+          fedDistroIds.push(board.distro.id);
+          continue;
+        }
+        const id = claimId(distroIds, `auto-split:${encodeURIComponent(board.distro.id)}:${board.index}`);
+        result.distroSplits.push({
+          distro: { id, distroLibraryId: board.distro.distroLibraryId, label: `${board.distro.label} (Auto split ${board.index})`, autoSupply: board.distro.autoSupply },
+          fromDistroId: board.distro.id,
+          runIds: board.runIds,
+        });
+        fedDistroIds.push(id);
+      }
+      const circuitRunIds = new Set(circuit.loads.flatMap((load) => load.runIds ?? []));
+      const overloaded = circuit.watts > limitWatts + POWER_CAPACITY_EPSILON;
+      result.psuGroups.push({
+        groupId,
+        voltage,
+        mixedVoltage,
+        fedDistroIds,
+        overloaded,
+        ...(allocation.circuits.length > 1 ? { module: { groupId: key, index: i + 1, total: allocation.circuits.length } } : {}),
+        groupWatts: circuit.watts,
+        powerSupply: psu,
+        count: 1,
+        loadPercent: circuit.watts / psu.wattage * 100,
+        runIds: plans.filter((plan) => circuitRunIds.has(plan.runId)).map((plan) => plan.runId),
+        poweredControllerIds: circuit.loads.flatMap((load) => load.controllerId ? [load.controllerId] : []),
+        reason: overloaded ? `This circuit needs ${circuit.watts.toFixed(1)} W; one ${psu.modelNumber} can supply ${limitWatts.toFixed(1)} W at the configured limit.` : undefined,
+      });
+    }
+  }
+  return result;
+}
+
+export function sizePowerSupplies(...args: Parameters<typeof planAutomaticPower>): PsuGroupPlan[] {
+  return planAutomaticPower(...args).psuGroups;
 }
 
 export interface CommonGroundGroup {

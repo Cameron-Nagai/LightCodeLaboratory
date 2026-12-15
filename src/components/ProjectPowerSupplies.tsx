@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2, Zap } from 'lucide-react';
 import type { ProjectPlan } from '../engine';
-import { autoPsuGroupLabel, autoPsuScope } from '../engine/autoPsu';
+import { autoPsuModuleLabel, autoPsuScope } from '../engine/autoPsu';
 import { useAppStore } from '../store/useAppStore';
 import type { Libraries, Project } from '../types/models';
 import { MainsSourceSelect } from './MainsSettings';
@@ -140,13 +140,13 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
 
           {autoOn && plan.powerPlan.psuGroups.length > 0 && (
             <div className="mt-3">
-              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Automatic groups (computed)</h4>
+              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Automatic supplies (planned)</h4>
               <ul className="mt-1 grid gap-1">
                 {plan.powerPlan.psuGroups.map((group) => (
                   <li key={group.groupId} className="flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums">
-                    <span className="font-medium">{autoPsuGroupLabel(group.groupId, libraries)}</span>
+                    <span className="font-medium">{autoPsuModuleLabel(group, libraries)}</span>
                     <span className="text-slate-500">
-                      {group.powerSupply ? `${group.count} × ${group.powerSupply.modelNumber} (${group.powerSupply.wattage} W each) · load ${group.groupWatts.toFixed(1)} W · ${group.loadPercent.toFixed(0)}%` : `unresolved · load ${group.groupWatts.toFixed(1)} W`}
+                      {group.powerSupply ? `${group.powerSupply.modelNumber} (${group.powerSupply.wattage} W) · load ${group.groupWatts.toFixed(1)} W · ${group.loadPercent.toFixed(0)}%` : `unresolved · load ${group.groupWatts.toFixed(1)} W`}
                     </span>
                     {group.reason && <span className="text-red-500">{group.reason}</span>}
                   </li>

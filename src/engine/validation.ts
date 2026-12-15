@@ -3,6 +3,7 @@ import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
 import { manualInjectionPixel } from './powerPlan';
+import { configuredMainSource } from './mains';
 import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, senderPortNumbers, usesT8LimitedPinout } from './receivers';
 import { falconF16v4Layout } from './falconF16v4';
 import { receiverPowerSpec } from './receiverPower';
@@ -33,14 +34,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   const dataWarnMeters = project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576;
   const dataMaxMeters = project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768;
   const DATA_LENGTH_EPS = 1e-4;
-  const mainsInputs = [
-    ...project.psus.map(p => ({ key: `instance:${p.id}`, label: p.label })),
-    ...project.distros.filter(d => d.psuProductId && !d.psuInstanceId).map(d => ({ key: `distro:${d.id}`, label: `${d.label} supply` })),
-    ...plan.powerPlan.psuGroups.map(g => ({ key: g.groupId, label: g.groupId })),
-  ];
-  for (const input of mainsInputs) {
-    if (project.disconnectedMains?.includes(input.key)) {
-      issues.push(issue('error', 'disconnected-mains', `${input.label} has no mains cable.`, 'Reconnect AC mains in the wiring editor.'));
+  for (const feed of plan.powerPlan.mains.feeds) {
+    if (configuredMainSource(project, feed) === 'off') {
+      issues.push(issue('error', 'disconnected-mains', `${feed.label} has no mains cable.`, 'Reconnect AC mains in the wiring editor.'));
     }
   }
 
@@ -382,13 +378,20 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (!group.powerSupply) {
       issues.push(issue('error', 'missing-power-supply', `No power supply was selected for ${group.groupId}${group.reason ? `: ${group.reason}` : ''}`, 'Add a matching supply to the library or relax PSU preferences.'));
     } else if (group.overloaded) {
-      issues.push(issue('error', 'power-supply-overload', `${group.powerSupply.name} group is at ${group.loadPercent.toFixed(1)}% of rated capacity.`, 'Add another supply or choose a higher-wattage model to stay below the configured continuous-load factor.', { psuId: group.powerSupply.id }));
+      issues.push(issue('error', 'power-supply-overload', `${group.powerSupply.name} supply is at ${group.loadPercent.toFixed(1)}% of rated capacity.`, 'Choose a higher-wattage model or move electrically independent loads to a separate supply. Do not parallel PSU outputs.', { psuId: group.powerSupply.id }));
     }
   }
 
   for (const distroPlan of plan.powerPlan.distroPlans) {
     const { distro } = distroPlan;
     const label = distro.label || distroPlan.product?.name || distro.id;
+    const feedingGroups = plan.powerPlan.psuGroups.filter((group) => group.fedDistroIds.includes(distro.id));
+    const feedingGroup = feedingGroups[0];
+    const configuredSources = Number(Boolean(distro.psuInstanceId)) + Number(Boolean(distro.psuProductId)) + Number(Boolean(distro.autoSupply));
+    const plannedSources = Number(Boolean(distro.psuInstanceId || distro.psuProductId)) + feedingGroups.reduce((sum, group) => sum + group.count, 0);
+    if (configuredSources > 1 || plannedSources > 1) {
+      issues.push(issue('error', 'multiple-distro-power-sources', `Power distro "${label}" has conflicting PSU sources. Never parallel PSU outputs into one distro.`, 'Keep exactly one source for this board. For more capacity, use an independent PSU and distro for the separate loads.', { distroId: distro.id }));
+    }
     if (!distroPlan.product) {
       issues.push(issue('error', 'missing-distro-product', `Power distro "${label}" references missing library product ${distro.distroLibraryId}.`, 'Select a valid distro product or add the missing product to the library.', { distroId: distro.id }));
       continue;
@@ -396,25 +399,25 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (distro.controllerInstanceId && !project.controllers.some((controller) => controller.id === distro.controllerInstanceId)) {
       issues.push(issue('error', 'missing-distro-controller', `Power distro "${label}" references a missing controller instance.`, 'Choose an existing controller or clear the controller association.', { distroId: distro.id, controllerId: distro.controllerInstanceId }));
     }
-    const feedingGroup = plan.powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(distro.id));
     const receiverLoadCount = distroPlan.outputAssignments.filter((assignment) => assignment.receiverId).length;
-    if ((distroPlan.runIds.length > 0 || receiverLoadCount > 0) && !distro.psuProductId && !distro.psuInstanceId && !feedingGroup?.powerSupply) {
+    if (distroPlan.outputAssignments.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !feedingGroup?.powerSupply) {
       const loadDescription = [
         distroPlan.runIds.length > 0 ? `${distroPlan.runIds.length} run(s)` : '',
         receiverLoadCount > 0 ? `${receiverLoadCount} receiver board(s)` : '',
+        distroPlan.poweredControllerIds.length > 0 ? `${distroPlan.poweredControllerIds.length} controller(s)` : '',
       ].filter(Boolean).join(' and ');
       issues.push(issue('error', 'missing-distro-psu', `Power distro "${label}" feeds ${loadDescription} but has no power supply assigned.`, 'Assign exactly one appropriately sized PSU to this distribution board.', { distroId: distro.id }));
     }
-    if (feedingGroup) {
-      if (feedingGroup.voltage !== undefined && distroPlan.voltage !== undefined && distroPlan.voltage !== feedingGroup.voltage) {
-        issues.push(issue('error', 'distro-auto-supply-voltage-mismatch', `Power distro "${label}" is fed by a ${feedingGroup.voltage}V automatic supply but carries a ${distroPlan.voltage}V load.`, 'Move the distro or its runs to a matching-voltage supply.', { distroId: distro.id }));
-      }
-      if (feedingGroup.voltage !== undefined && !distroPlan.product.supportedVoltages.includes(feedingGroup.voltage)) {
-        issues.push(issue('error', 'unsupported-distro-input-voltage', `Power distro "${label}" does not support its ${feedingGroup.voltage}V automatic supply input.`, 'Choose a distro rated for the supply voltage or connect a matching supply.', { distroId: distro.id }));
-      }
-      if (distro.autoSupply && distro.autoSupply.voltage !== feedingGroup.voltage) {
-        issues.push(issue('error', 'distro-auto-binding-voltage-mismatch', `Power distro "${label}" is bound to a ${distro.autoSupply.voltage}V automatic supply group that is now ${feedingGroup.voltage === undefined ? 'mixed or unresolved' : `${feedingGroup.voltage}V`}.`, 'Reconnect the distro to a compatible automatic supply group.', { distroId: distro.id }));
-      }
+    const autoVoltage = project.assumptions.autoPsuEnabled !== false && !distro.psuInstanceId && !distro.psuProductId
+      ? feedingGroup?.voltage ?? distro.autoSupply?.voltage : undefined;
+    if (autoVoltage !== undefined && distroPlan.voltage !== undefined && distroPlan.voltage !== autoVoltage) {
+      issues.push(issue('error', 'distro-auto-supply-voltage-mismatch', `Power distro "${label}" requests ${autoVoltage}V automatic power but carries a ${distroPlan.voltage}V load.`, 'Move the distro or its runs to a matching-voltage supply.', { distroId: distro.id }));
+    }
+    if (autoVoltage !== undefined && !distroPlan.product.supportedVoltages.includes(autoVoltage)) {
+      issues.push(issue('error', 'unsupported-distro-input-voltage', `Power distro "${label}" does not support its requested ${autoVoltage}V automatic supply input.`, 'Choose a distro rated for the supply voltage or connect a matching supply.', { distroId: distro.id }));
+    }
+    if (feedingGroup && distro.autoSupply && distro.autoSupply.voltage !== feedingGroup.voltage) {
+      issues.push(issue('error', 'distro-auto-binding-voltage-mismatch', `Power distro "${label}" is bound to a ${distro.autoSupply.voltage}V automatic supply group that is now ${feedingGroup.voltage === undefined ? 'mixed or unresolved' : `${feedingGroup.voltage}V`}.`, 'Reconnect the distro to a compatible automatic supply group.', { distroId: distro.id }));
     }
     if (distro.psuInstanceId && !projectPsuIds.has(distro.psuInstanceId)) {
       issues.push(issue('error', 'missing-distro-psu-instance', `Power distro "${label}" references missing power supply instance ${distro.psuInstanceId}.`, 'Select an existing power supply instance for this distro.', { distroId: distro.id, psuId: distro.psuInstanceId }));
@@ -442,6 +445,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
     if (distroPlan.powerSupply && distroPlan.psuOverloaded) {
       issues.push(issue('error', 'distro-psu-overload', `${distroPlan.powerSupply.name} feeding distro "${label}" is at ${distroPlan.psuLoadPercent.toFixed(1)}% of rated capacity.`, 'Use a higher-wattage PSU or move load to another PSU/distro pair.', { distroId: distro.id, psuId: distroPlan.powerSupply.id }));
+    }
+    if (feedingGroup?.powerSupply && distroPlan.psuOverloaded) {
+      issues.push(issue('error', 'distro-single-psu-overload', `Power distro "${label}" needs ${distroPlan.totalWatts.toFixed(1)} W and cannot fit on one ${feedingGroup.powerSupply.modelNumber} at the configured load limit. Never parallel PSUs into this board.`, 'Choose a higher-wattage matching PSU or move electrically independent loads to a separate PSU and distro. Pinned feeds and power chains stay together.', { distroId: distro.id, psuId: feedingGroup.powerSupply.id }));
     }
   }
 

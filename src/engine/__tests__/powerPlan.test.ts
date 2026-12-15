@@ -178,10 +178,10 @@ describe('sizePowerSupplies', () => {
   });
 
   it('uses multiple supplies when one cannot stay below the continuous-load factor', () => {
-    const groups = sizePowerSupplies([powerStub('run-a', 5, 170)], libraries, DEFAULT_ASSUMPTIONS);
-    expect(groups[0].powerSupply?.id).toBe('psu-100');
-    expect(groups[0].count).toBe(3);
-    expect(groups[0].loadPercent).toBeCloseTo(56.667, 2);
+    const groups = sizePowerSupplies([powerStub('run-a', 5, 70), powerStub('run-b', 5, 60), powerStub('run-c', 5, 40)], libraries, DEFAULT_ASSUMPTIONS);
+    expect(groups).toHaveLength(3);
+    expect(groups.every((group) => group.powerSupply?.id === 'psu-100' && group.count === 1 && !group.overloaded)).toBe(true);
+    expect(groups.map((group) => group.runIds)).toEqual([['run-a'], ['run-b'], ['run-c']]);
   });
 
   it('detects mixed voltages in a manual PSU group', () => {
@@ -703,9 +703,13 @@ describe('auto PSU scope grouping', () => {
   });
 
   it('model quantity scales with load within a preferred group', () => {
-    const runs = [testRun({ id: 'run-a', preferredPsuId: 'psu-100' })];
-    const groups = sizeWith([powerStub('run-a', 5, 170)], runs);
-    expect(groups[0]).toMatchObject({ powerSupply: expect.objectContaining({ id: 'psu-100' }), count: 3 });
+    const runs = [
+      testRun({ id: 'run-a', preferredPsuId: 'psu-100' }),
+      testRun({ id: 'run-b', preferredPsuId: 'psu-100' }),
+      testRun({ id: 'run-c', preferredPsuId: 'psu-100' }),
+    ];
+    const groups = sizeWith([powerStub('run-a', 5, 70), powerStub('run-b', 5, 60), powerStub('run-c', 5, 40)], runs);
+    expect(groups.map(({ powerSupply, count }) => [powerSupply?.id, count])).toEqual([['psu-100', 1], ['psu-100', 1], ['psu-100', 1]]);
   });
 });
 
@@ -814,9 +818,9 @@ describe('by-series scope', () => {
   });
 
   it('scales quantity with the continuous load limit inside the series', () => {
-    const groups = sizePowerSupplies([powerStub('run-a', 5, 170)], libraries, seriesAssumptions(), [testRun({ id: 'run-a' })]);
-    // hlg-5 is 100 W; at the 80% limit 170 W needs 3 units.
-    expect(groups[0]).toMatchObject({ powerSupply: expect.objectContaining({ id: 'hlg-5' }), count: 3 });
+    const runs = [testRun({ id: 'run-a' }), testRun({ id: 'run-b' }), testRun({ id: 'run-c' })];
+    const groups = sizePowerSupplies([powerStub('run-a', 5, 70), powerStub('run-b', 5, 60), powerStub('run-c', 5, 40)], libraries, seriesAssumptions(), runs);
+    expect(groups.map(({ powerSupply, count }) => [powerSupply?.id, count])).toEqual([['hlg-5', 1], ['hlg-5', 1], ['hlg-5', 1]]);
     const light = sizePowerSupplies([powerStub('run-a', 5, 50)], libraries, seriesAssumptions(), [testRun({ id: 'run-a' })]);
     expect(light[0].count).toBe(1);
   });

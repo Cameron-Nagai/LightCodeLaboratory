@@ -1,4 +1,5 @@
 import type { CalculationAssumptions, Libraries, MeanWellSeries, Project } from '../types/models';
+import type { PsuGroupPlan } from './powerPlan';
 
 /**
  * Effective automatic-PSU grouping scope. New projects default to project-wide (global);
@@ -39,4 +40,10 @@ export function autoPsuGroupLabel(groupId: string, libraries: Libraries): string
   if (groupId.startsWith('voltage:')) return `${groupId.slice(8)} V`;
   if (groupId.startsWith('manual:')) return `Group ${groupId.slice(7)}`;
   return groupId;
+}
+
+/** Display identity of one physical automatic supply, including its module ordinal when split. */
+export function autoPsuModuleLabel({ groupId, module }: Pick<PsuGroupPlan, 'groupId' | 'module'>, libraries: Libraries): string {
+  const label = autoPsuGroupLabel(module?.groupId ?? groupId, libraries);
+  return module ? `PSU ${module.index} of ${module.total} - ${label}` : label;
 }

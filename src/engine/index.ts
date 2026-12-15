@@ -4,9 +4,10 @@ import { calculateControllerPlan, type ControllerPlan } from './controllerPlan';
 import { calculateDataPlan, type DataPlan } from './dataPlan';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './load';
 import { calculateMainsPlan, type MainsPlan } from './mains';
-import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, sizePowerSupplies, type CommonGroundPlan, type DistroPlan, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
+import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, planAutomaticPower, type CommonGroundPlan, type DistroPlan, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
 import { calculateReceiverPowerPlans, type ReceiverPowerPlan } from './receiverPower';
 import { validUpstreamId } from './runChains';
+import { POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
 import { validateProjectPlan } from './validation';
 
 export interface PowerPlan {
@@ -81,6 +82,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const loadByRun = new Map(runLoads.map((load) => [load.runId, load]));
   const baseRunPowerPlans = validPairs.map(({ run, led }) => calculateRunPowerPlan(run, led, loadByRun.get(run.id) ?? calculateRunLoad(run, led), project.assumptions));
   const voltageByRun = new Map(runLoads.map((load) => [load.runId, load.voltage]));
+  const rootByRun = new Map(project.runs.map((run) => [run.id, powerChainRootId(project, run.id, voltageByRun)]));
   const powerProject = withInheritedPowerChains(project, voltageByRun);
   const distroIds = new Set(project.distros.map((distro) => distro.id));
   const psuInstanceIds = new Set(project.psus.map((psu) => psu.id));
@@ -97,8 +99,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     injectionFeedRunIds,
   );
   const receiverPlans = calculateReceiverPowerPlans(powerProject, libraries, runPowerPlans);
-  const distroPlans = calculateDistroPlans(runPowerPlans, powerProject, libraries, receiverPlans);
-  const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, powerProject, libraries, receiverPlans);
+  const baseDistroPlans = calculateDistroPlans(runPowerPlans, powerProject, libraries, receiverPlans);
   const instancePoweredRunIds = new Set(powerProject.runs.flatMap((run) => {
     if (run.distroInstanceId && distroIds.has(run.distroInstanceId)) return [run.id];
     if (run.psuInstanceId && psuInstanceIds.has(run.psuInstanceId)) return [run.id];
@@ -107,7 +108,33 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     if (run.powerReceiverId) return [run.id];
     return [];
   }));
-  const psuGroups = sizePowerSupplies(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, { project: powerProject, distroPlans, dataPlan });
+  const { psuGroups, distroSplits } = planAutomaticPower(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, {
+    project: powerProject, distroPlans: baseDistroPlans, dataPlan, rootByRun,
+  });
+  const splitById = new Map(distroSplits.map((split) => [split.distro.id, split]));
+  const splitDistroByRun = new Map(distroSplits.flatMap((split) => split.runIds.map((runId) => [runId, split.distro.id] as const)));
+  const allocatedPowerProject = distroSplits.length === 0 ? powerProject : {
+    ...powerProject,
+    distros: [...powerProject.distros, ...distroSplits.map((split) => split.distro)],
+    runs: powerProject.runs.map((run) => {
+      const distroInstanceId = splitDistroByRun.get(run.id);
+      return distroInstanceId ? { ...run, distroInstanceId, distroOutput: undefined } : run;
+    }),
+  };
+  const partPlans = distroSplits.length === 0 ? baseDistroPlans : calculateDistroPlans(runPowerPlans, allocatedPowerProject, libraries, receiverPlans);
+  const autoPsuByDistro = new Map(psuGroups.flatMap((group) => group.fedDistroIds.map((id) => [id, group] as const)));
+  const distroPlans = partPlans.map((plan) => {
+    const autoPsu = autoPsuByDistro.get(plan.distro.id);
+    const psu = autoPsu?.powerSupply;
+    return {
+      ...plan,
+      autoSplitFrom: splitById.get(plan.distro.id)?.fromDistroId,
+      autoPsu,
+      psuLoadPercent: psu ? plan.totalWatts / psu.wattage * 100 : plan.psuLoadPercent,
+      psuOverloaded: psu ? plan.totalWatts > psu.wattage * Math.min(1, project.assumptions.psuMaxLoadFactor) + POWER_CAPACITY_EPSILON : plan.psuOverloaded,
+    };
+  });
+  const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, allocatedPowerProject, libraries, receiverPlans);
   // Finalize receiver input state against the actual resolved source: a PSU instance must
   // exist, and a distro must itself be fed — directly (product or upstream instance) or by
   // an automatic group. The distro's load voltage is NOT its supply voltage.
@@ -128,7 +155,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   });
   const mains = calculateMainsPlan(project, psuGroups, psuInstancePlans, distroPlans);
   const powerPlan = { runPowerPlans, receiverPlans: finalizedReceiverPlans, psuGroups, distroPlans, psuInstancePlans, mains };
-  const commonGround = calculateCommonGroundPlan(powerProject, powerPlan, dataPlan);
+  const commonGround = calculateCommonGroundPlan(allocatedPowerProject, powerPlan, dataPlan);
   const preValidationPlan = {
     runLoads,
     dataPlan,

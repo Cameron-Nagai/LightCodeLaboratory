@@ -13,7 +13,7 @@ import { AutoControllerPreferences } from '../controllers/AutoControllerPreferen
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
 import { bondTargetKinds } from './dcReturns';
 import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
-import { autoPsuGroupLabel } from '../../engine/autoPsu';
+import { autoPsuGroupLabel, autoPsuModuleLabel } from '../../engine/autoPsu';
 import { MainFields, MainsSourceSelect } from '../MainsSettings';
 
 interface Props extends DiagramProps {
@@ -37,6 +37,8 @@ export function HardwareInspector(props: Props) {
   const run = kind === 'run' && project.runs.find(r => r.id === key);
   const psu = kind === 'psu' && project.psus.find(p => p.id === key);
   const board = (kind === 'distro' || kind === 'dedicated') && project.distros.find(d => d.id === key);
+  const distroPlan = kind === 'distro' ? plan.powerPlan.distroPlans.find((candidate) => candidate.distro.id === key) : undefined;
+  const distroSupplyIssues = distroPlan ? plan.validationIssues.filter((issue) => issue.distroId === key && (issue.code === 'multiple-distro-power-sources' || issue.code === 'distro-single-psu-overload')) : [];
   const ctrl = kind === 'controller' && project.controllers.find(c => c.id === key);
   const receiverOwner = kind === 'receiver' ? project.controllers.find(c => (c.receivers ?? []).some(r => r.id === key)) : undefined;
   const group = kind === 'group' && plan.powerPlan.psuGroups.find(g => g.groupId === key);
@@ -54,6 +56,12 @@ export function HardwareInspector(props: Props) {
         <div className="break-words font-medium">{item.model}</div>
         <div className="mt-1 font-mono text-slate-500 dark:text-slate-300">{item.detail}</div>
       </div>
+      {distroSupplyIssues.map((issue) => <p key={issue.code} className="rounded bg-red-50 p-2 text-xs font-medium text-red-700 dark:bg-red-950 dark:text-red-300">{issue.message} {issue.suggestedFix}</p>)}
+      {distroPlan?.autoSplitFrom && <div className="rounded border border-sky-200 p-2 text-xs dark:border-sky-900">
+        <p className="font-semibold">Automatically planned board</p>
+        <p>This separate board has its own supply. Add project supplies and boards to fix the wiring manually.</p>
+        <p className="mt-1">Runs: {distroPlan.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ')}</p>
+      </div>}
       {item.mainsKey && <Field name="AC mains"><MainsSourceSelect project={project} mains={plan.powerPlan.mains} supplyKey={item.mainsKey} /></Field>}
       {mainsCircuit && <>
         <MainFields project={project} mains={plan.powerPlan.mains} main={mainsCircuit} showAdd />
@@ -116,7 +124,7 @@ export function HardwareInspector(props: Props) {
           if (!value.startsWith('a:')) store.updateProjectDistro(id, key, { psuInstanceId: value.startsWith('p:') ? value.slice(2) : undefined, psuProductId: value.startsWith('m:') ? value.slice(2) : undefined, autoSupply: undefined });
         }}>
           <option value="">Not connected</option>
-          {board.autoSupply && <option value={`a:${board.autoSupply.groupId}`} disabled={autoOff}>{autoOff ? 'Unassigned (automatic PSUs off)' : `Auto supply — ${autoPsuGroupLabel(board.autoSupply.groupId, libraries)} (${board.autoSupply.voltage}V)`}</option>}
+          {board.autoSupply && <option value={`a:${board.autoSupply.groupId}`} disabled={autoOff}>{autoOff ? 'Unassigned (automatic PSUs off)' : `Auto supply — ${distroPlan?.autoPsu ? autoPsuModuleLabel(distroPlan.autoPsu, libraries) : autoPsuGroupLabel(board.autoSupply.groupId, libraries)} (${board.autoSupply.voltage}V)`}</option>}
           <optgroup label="Project supplies">{project.psus.map(p => <option key={p.id} value={`p:${p.id}`}>{p.label}</option>)}</optgroup>
           <optgroup label="Dedicated supply">{libraries.powerSupplies.map(p => <option key={p.id} value={`m:${p.id}`}>{p.modelNumber} · {p.voltage} V</option>)}</optgroup>
         </select></Field>
@@ -189,7 +197,7 @@ export function HardwareInspector(props: Props) {
       </>}
       {receiverOwner && <ReceiverSettings project={project} libraries={libraries} controller={receiverOwner} receiverId={key} />}
       {group && <>
-        <AutoSupplyGroup project={project} libraries={libraries} group={group}/>
+        <AutoSupplyGroup project={project} libraries={libraries} group={group} powerPlan={plan.powerPlan}/>
         <AutoSupplySettings project={project} libraries={libraries}/>
       </>}
       {remove && <button className="mt-1 flex items-center justify-center gap-2 rounded-lg border border-red-300 p-2 text-xs font-medium text-red-500" onClick={() => {

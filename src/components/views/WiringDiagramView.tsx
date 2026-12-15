@@ -408,7 +408,7 @@ function Editor(props: DiagramProps) {
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
           }}>
           {dropNotice && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-sky-300 bg-sky-950/90 px-3 py-1.5 text-xs font-semibold text-sky-100 shadow-lg">Placed nearby to avoid overlap</div>}
-          {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} close={() => setCableId(undefined)} />}
+          {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} mainsFeeds={props.plan.powerPlan.mains.feeds} close={() => setCableId(undefined)} />}
           <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
             fitView fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={0} autoPanOnNodeDrag autoPanSpeed={8}
@@ -440,9 +440,9 @@ function Editor(props: DiagramProps) {
             isValidConnection={connection => !!connectionAction(project, graph.nodes, {
               source: connection.source, target: connection.target,
               sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null,
-            })}
+            }, props.plan.powerPlan.mains.feeds)}
             onConnect={connection => {
-              connectionAction(project, graph.nodes, connection)?.(store);
+              connectionAction(project, graph.nodes, connection, props.plan.powerPlan.mains.feeds)?.(store);
               inspect(connection.target);
             }}
           >

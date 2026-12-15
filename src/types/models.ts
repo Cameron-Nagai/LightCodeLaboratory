@@ -402,6 +402,9 @@ export interface Project {
   cableLengthsMeters?: Record<string, number>;
   hiddenDiagramDetails?: DiagramDetail[];
   autoConnectDroppedRuns?: boolean;
+  autoAssignDistroEnabled?: boolean;
+  /** Saved project board to use for new runs without a fixed DC source. */
+  autoAssignDistroId?: string;
   autoSupplyPins?: Record<string, Record<string, number>>;
   /** Negative return overrides keyed by [target node id, injection pixel]; absent paired, null disconnected, else alternate source node id. Diagram-only. */
   dcReturns?: Record<string, string | null>;

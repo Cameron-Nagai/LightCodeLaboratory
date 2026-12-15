@@ -1,3 +1,4 @@
+import { defaultAutoDistro } from '../../engine/autoDistro';
 import type { Libraries, Project, Run } from '../../types/models';
 
 export function buildNewRunInput(project: Project, libraries: Libraries, lastUsedRunId?: string): Partial<Run> {
@@ -29,5 +30,15 @@ export function buildNewRunInput(project: Project, libraries: Libraries, lastUse
     omittedInjectionPixels: undefined,
     manualInjectionPositionsMeters: undefined,
     injectionModeOverride: template.injectionModeOverride === 'manual' ? undefined : template.injectionModeOverride,
+    ...(defaultAutoDistro(project) ? {
+      distroInstanceId: undefined,
+      psuInstanceId: undefined,
+      psuOutput: undefined,
+      powerFromRunId: undefined,
+      powerReceiverId: undefined,
+      receiverPowerOutput: undefined,
+      psuGroupId: undefined,
+      preferredPsuId: undefined,
+    } : {}),
   };
 }

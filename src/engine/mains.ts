@@ -4,6 +4,7 @@ import { calculateMainsSummary, type MainsSummary } from './powerPlan';
 
 export interface MainsFeed {
   key: string;
+  inheritedMainsKey?: string;
   label: string;
   dcWatts: number;
   mainId?: string;
@@ -30,15 +31,28 @@ export function projectMains(project: Project): AcMain[] {
   }];
 }
 
-/** Sets one diagram supply's AC source to automatic, disconnected, or a named main. */
-export function setMainSource(project: Project, key: string, mode: 'auto' | 'off' | string): Partial<Project> {
-  const disconnectedMains = (project.disconnectedMains ?? []).filter((candidate) => candidate !== key);
+export function configuredMainSource(project: Project, { key, inheritedMainsKey }: Pick<MainsFeed, 'key' | 'inheritedMainsKey'>): string {
+  const saved = (id: string) => project.disconnectedMains?.includes(id) ? 'off' : project.mainsAssignments?.[id];
+  return saved(key) ?? (inheritedMainsKey ? saved(inheritedMainsKey) : undefined) ?? 'auto';
+}
+
+/** Sets a single AC feed, preserving the current policy of any other physical modules. */
+export function setMainSource(project: Project, key: string, mode: string, feeds: readonly MainsFeed[] = []): Partial<Project> {
+  const disconnectedMains = new Set(project.disconnectedMains ?? []);
   const mainsAssignments = { ...(project.mainsAssignments ?? {}) };
-  delete mainsAssignments[key];
-  if (mode === 'off') disconnectedMains.push(key);
-  else if (mode !== 'auto') mainsAssignments[key] = mode;
+  const write = (feedKey: string, value: string, keepAuto: boolean) => {
+    disconnectedMains.delete(feedKey);
+    delete mainsAssignments[feedKey];
+    if (value === 'off') disconnectedMains.add(feedKey);
+    else if (value !== 'auto' || keepAuto) mainsAssignments[feedKey] = value;
+  };
+  for (const feed of feeds) {
+    if (feed.inheritedMainsKey !== key || disconnectedMains.has(feed.key) || mainsAssignments[feed.key] !== undefined) continue;
+    write(feed.key, configuredMainSource(project, feed), true);
+  }
+  write(key, mode, key.startsWith('auto-unit:'));
   return {
-    disconnectedMains: disconnectedMains.length ? disconnectedMains : undefined,
+    disconnectedMains: disconnectedMains.size ? [...disconnectedMains] : undefined,
     mainsAssignments: Object.keys(mainsAssignments).length ? mainsAssignments : undefined,
   };
 }
@@ -47,7 +61,7 @@ export function setMainSource(project: Project, key: string, mode: 'auto' | 'off
 export function editMains(project: Project, mains: AcMain[]): Partial<Project> {
   if (mains.length === 0) return {};
   const liveIds = new Set(mains.map((main) => main.id));
-  const mainsAssignments = Object.fromEntries(Object.entries(project.mainsAssignments ?? {}).filter(([, mainId]) => liveIds.has(mainId)));
+  const mainsAssignments = Object.fromEntries(Object.entries(project.mainsAssignments ?? {}).flatMap(([key, mainId]) => liveIds.has(mainId) ? [[key, mainId]] : key.startsWith('auto-unit:') ? [[key, 'auto']] : []));
   const diagramPositions = Object.fromEntries(Object.entries(project.diagramPositions ?? {}).filter(([key]) => {
     if (!key.startsWith('mains:')) return true;
     return liveIds.has(key.slice(6));
@@ -98,13 +112,18 @@ export function calculateMainsPlan(
       runIds: unique([...instance.directRunIds, ...instance.fedDistroIds.flatMap((id) => distroPlanById.get(id)?.runIds ?? [])]),
       model: instance.product?.modelNumber,
     })),
-    ...psuGroups.map((group) => ({
-      key: group.groupId,
-      label: group.groupId.startsWith('manual:') ? `Manual group ${group.groupId.slice(7)}` : `Automatic ${group.voltage ?? 'mixed-voltage'}V supply`,
-      dcWatts: group.groupWatts,
-      runIds: unique([...group.runIds, ...group.fedDistroIds.flatMap((id) => distroPlanById.get(id)?.runIds ?? [])]),
-      model: group.powerSupply ? `${group.count || 1}× ${group.powerSupply.modelNumber}` : undefined,
-    })),
+    ...psuGroups.filter((group) => group.powerSupply).map((group) => {
+      const base = group.module?.groupId ?? group.groupId;
+      const label = base.startsWith('manual:') ? `Manual group ${base.slice(7)}` : `Automatic ${group.voltage ?? 'mixed-voltage'}V supply`;
+      return {
+        key: group.groupId,
+        inheritedMainsKey: base === group.groupId ? undefined : base,
+        label: group.module ? `${label} ${group.module.index}` : label,
+        dcWatts: group.groupWatts,
+        runIds: unique([...group.runIds, ...group.fedDistroIds.flatMap((id) => distroPlanById.get(id)?.runIds ?? [])]),
+        model: group.powerSupply?.modelNumber,
+      };
+    }),
     ...distroPlans.filter((plan) => plan.distro.psuProductId && !plan.distro.psuInstanceId).map((plan) => ({
       key: `distro:${plan.distro.id}`,
       label: `${plan.distro.label} supply`,
@@ -117,18 +136,16 @@ export function calculateMainsPlan(
   const mains = projectMains(project);
   const liveMainIds = new Set(mains.map((main) => main.id));
   const assigned = new Map<string, MainsFeed[]>(mains.map((main) => [main.id, []]));
-  const disconnected = new Set(project.disconnectedMains ?? []);
   for (const feed of feeds) {
-    if (disconnected.has(feed.key)) continue;
-    const manual = project.mainsAssignments?.[feed.key];
-    if (manual && liveMainIds.has(manual)) {
+    const manual = configuredMainSource(project, feed);
+    if (manual !== 'off' && manual !== 'auto' && liveMainIds.has(manual)) {
       feed.mainId = manual;
       assigned.get(manual)?.push(feed);
     }
   }
 
   const automatic = feeds
-    .filter((feed) => !feed.mainId && !disconnected.has(feed.key))
+    .filter((feed) => !feed.mainId && configuredMainSource(project, feed) !== 'off')
     .sort((a, b) => b.dcWatts - a.dcWatts || a.key.localeCompare(b.key));
   for (const feed of automatic) {
     let bestIndex = -1;

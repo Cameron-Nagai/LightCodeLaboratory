@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from 'react';
-import { autoPsuGroupLabel, autoPsuScope, selectedPsuSeries } from '../../engine/autoPsu';
+import { autoPsuModuleLabel, autoPsuScope, selectedPsuSeries } from '../../engine/autoPsu';
 import { AlertTriangle, ChevronDown, ChevronRight, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
-import type { DistroPlan, ProjectPlan, PsuInstancePlan } from '../../engine';
-import { feetToMeters, formatLength, metersToFeet } from '../../engine/units';
+import type { ProjectPlan, PsuInstancePlan } from '../../engine';
+import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { CalculationAssumptions, DcGroundTopology, InjectionMode, Libraries, MeanWellSeries, Project, UnitSystem } from '../../types/models';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { MainsSettings } from '../MainsSettings';
+import { DistroSection } from '../power/DistroSection';
+import { LoadBar } from '../power/LoadBar';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -147,7 +149,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
 
       <PsuInstanceSection project={project} plan={plan} libraries={libraries} />
 
-      <DistroSection project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} />
+      <DistroSection project={project} powerPlan={plan.powerPlan} libraries={libraries} unitSystem={unitSystem} />
 
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-end gap-3">
@@ -180,7 +182,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
 
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-end gap-3">
-          <h2 className="mr-auto font-semibold">Automatic PSU Grouping — Unassigned Strips</h2>
+          <h2 className="mr-auto font-semibold">Automatic Power Supplies</h2>
           {autoOff && <span className="rounded bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Automatic PSUs off</span>}
           <label className="text-xs font-medium text-slate-500">Preferred series
             <select disabled={autoOff} className={`${inputClass} mt-1 block w-36`} value={autoPsuScope(project) === 'series' ? selectedPsuSeries(project.assumptions) : (project.assumptions.preferredPsuSeries ?? 'any')} onChange={(event) => updateAssumptions(autoPsuScope(project) === 'series' ? { autoPsuSeries: event.target.value as MeanWellSeries | 'any' } : { preferredPsuSeries: event.target.value as MeanWellSeries | 'any' })}>
@@ -196,16 +198,16 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         <div className="mt-4 grid gap-3 lg:grid-cols-2">
           {plan.powerPlan.psuGroups.map((group) => {
             const percent = Math.min(100, group.loadPercent);
-            const psuOverLimit = group.loadPercent > project.assumptions.psuMaxLoadFactor * 100;
+            const psuOverLimit = group.overloaded;
             return (
               <article key={group.groupId} className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
                 <div className="flex flex-wrap justify-between gap-2">
-                  <div><h3 className="font-semibold">{autoPsuGroupLabel(group.groupId, libraries)}</h3><p className={`text-xs ${group.mixedVoltage ? 'font-semibold text-red-500' : 'text-slate-500'}`}>{group.mixedVoltage ? 'Mixed voltages' : `${group.voltage}V DC`}</p></div>
+                  <div><h3 className="font-semibold">{autoPsuModuleLabel(group, libraries)}</h3><p className={`text-xs ${group.mixedVoltage ? 'font-semibold text-red-500' : 'text-slate-500'}`}>{group.mixedVoltage ? 'Mixed voltages' : `${group.voltage}V DC`}</p></div>
                   {group.powerSupply && <div className="text-right text-sm"><strong>{group.powerSupply.modelNumber}</strong><div className="text-xs text-slate-500">{group.powerSupply.wattage}W · {group.powerSupply.ipRating} · eff {pct(group.powerSupply.efficiency)} · ${group.powerSupply.price}</div></div>}
                 </div>
                 <div className="mt-3 grid grid-cols-3 gap-2 text-sm tabular-nums">
                   <div><span className="text-xs text-slate-500">Runs</span><div>{group.runIds.length}</div></div>
-                  <div><span className="text-xs text-slate-500">Group watts</span><div>{group.groupWatts.toFixed(1)} W</div></div>
+                  <div><span className="text-xs text-slate-500">Supply load</span><div>{group.groupWatts.toFixed(1)} W</div></div>
                   <div><span className="text-xs text-slate-500">Quantity</span><div>{group.count || '—'}</div></div>
                 </div>
                 <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div className={`h-full ${psuOverLimit ? 'bg-red-500' : 'bg-emerald-500'}`} style={{ width: `${percent}%` }} /></div>
@@ -213,7 +215,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                 <p className="mt-2 text-xs text-slate-500">Assigned: {[
                   ...group.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId),
                   ...group.poweredControllerIds.map((controllerId) => project.controllers.find((controller) => controller.id === controllerId)?.label ?? controllerId),
-                  ...group.fedDistroIds.map((distroId) => project.distros.find((distro) => distro.id === distroId)?.label ?? distroId),
+                  ...group.fedDistroIds.map((distroId) => plan.powerPlan.distroPlans.find((candidate) => candidate.distro.id === distroId)?.distro.label ?? distroId),
                 ].join(', ') || 'None'}</p>
                 {group.poweredControllerIds.length > 0 && <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-300">Controller draw excluded — verify capacity and input voltage.</p>}
                 {group.reason && <p className="mt-1 text-xs text-red-500">{group.reason}</p>}
@@ -221,14 +223,14 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
             );
           })}
         </div>
-        {plan.powerPlan.psuGroups.length === 0 && <p className="mt-3 text-sm text-slate-500">No automatic PSU groups.</p>}
+        {plan.powerPlan.psuGroups.length === 0 && <p className="mt-3 text-sm text-slate-500">No automatic supplies.</p>}
         {project.runs.filter(run => run.powerDisconnected).map(run => (
           <p key={run.id} className="mt-2 text-sm text-amber-600">
             {run.name}: power disconnected.{' '}
             {!autoOff && <button className="underline" onClick={() => store.getState().updateRun(project.id, run.id, { powerDisconnected: undefined })}>Restore automatic grouping</button>}
           </p>
         ))}
-        {plan.powerPlan.psuGroups.length > 0 && project.runs.some((run) => run.distroInstanceId || run.psuInstanceId) && <p className="mt-3 text-xs text-slate-500">Runs assigned to a power supply or distribution board are excluded from these automatic groups.</p>}
+        {plan.powerPlan.psuGroups.length > 0 && project.runs.some((run) => run.distroInstanceId || run.psuInstanceId) && <p className="mt-3 text-xs text-slate-500">Automatic supplies include loads on auto-fed boards. Manual supplies are calculated separately.</p>}
       </section>
 
       {plan.powerPlan.receiverPlans.length > 0 && (
@@ -300,156 +302,6 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         )}
       </section>
     </div>
-  );
-}
-
-function LoadBar({ percent, limitPercent, label }: { percent: number; limitPercent: number; label: string }) {
-  const overLimit = percent > limitPercent;
-  return (
-    <div>
-      <div className="h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div className={`h-full ${overLimit ? 'bg-red-500' : 'bg-emerald-500'}`} style={{ width: `${Math.min(100, percent)}%` }} /></div>
-      <div className={`mt-1 text-xs tabular-nums ${overLimit ? 'font-semibold text-red-500' : 'text-slate-500'}`}>{label} {percent.toFixed(1)}%{overLimit ? ` — over ${limitPercent.toFixed(0)}% limit` : ''}</div>
-    </div>
-  );
-}
-
-function DistroCard({ project, distroPlan, libraries, unitSystem }: { project: Project; distroPlan: DistroPlan; libraries: Libraries; unitSystem: UnitSystem }) {
-  const autoOff = project.assumptions.autoPsuEnabled === false;
-  const updateProjectDistro = useAppStore((state) => state.updateProjectDistro);
-  const deleteProjectDistro = useAppStore((state) => state.deleteProjectDistro);
-  const updateRun = useAppStore((state) => state.updateRun);
-  const { distro, product } = distroPlan;
-  const psuLimitPercent = project.assumptions.psuMaxLoadFactor * 100;
-  const hasProblem = distroPlan.inputOverloaded || distroPlan.outputCountExceeded || distroPlan.outputOverloaded || distroPlan.psuOverloaded || distroPlan.mixedVoltage || distroPlan.unsupportedVoltage || distroPlan.psuVoltageMismatch || !product;
-  const assignableRuns = project.runs.filter((run) => run.distroInstanceId !== distro.id);
-
-  return (
-    <article className={`rounded-lg border p-4 ${hasProblem ? 'border-red-300 dark:border-red-800' : 'border-slate-200 dark:border-slate-800'}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <input aria-label="Distro label" className={`${inputClass} w-40 font-semibold`} value={distro.label} onChange={(event) => updateProjectDistro(project.id, distro.id, { label: event.target.value })} />
-        <select aria-label="Distro board" className={`${inputClass} w-56`} value={distro.distroLibraryId} onChange={(event) => updateProjectDistro(project.id, distro.id, { distroLibraryId: event.target.value })}>
-          {!libraries.distros.some((candidate) => candidate.id === distro.distroLibraryId) && <option value={distro.distroLibraryId}>Missing product</option>}
-          {libraries.distros.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name} — {candidate.outputCount} outputs · {candidate.continuousAmps}A</option>)}
-        </select>
-        <button type="button" aria-label="Delete distro" className="ml-auto rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/40" onClick={() => deleteProjectDistro(project.id, distro.id)}><Trash2 size={15} /></button>
-      </div>
-      {!product && <p className="mt-2 text-xs font-semibold text-red-500">Library product is missing — pick a distribution board.</p>}
-
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        <label className="text-xs font-medium text-slate-500">Feeding power supply
-          <select className={`${inputClass} mt-1 block`} value={distro.psuInstanceId ? `inst:${distro.psuInstanceId}` : distro.psuProductId ? `prod:${distro.psuProductId}` : distro.autoSupply ? `auto:${distro.autoSupply.groupId}` : ''} onChange={(event) => {
-            const value = event.target.value;
-            if (value.startsWith('inst:')) updateProjectDistro(project.id, distro.id, { psuInstanceId: value.slice(5), psuProductId: undefined, autoSupply: undefined });
-            else if (value.startsWith('prod:')) updateProjectDistro(project.id, distro.id, { psuProductId: value.slice(5), psuInstanceId: undefined, autoSupply: undefined });
-            else if (!value) updateProjectDistro(project.id, distro.id, { psuInstanceId: undefined, psuProductId: undefined, autoSupply: undefined });
-          }}>
-            <option value="">No PSU assigned</option>
-            {distro.autoSupply && <option value={`auto:${distro.autoSupply.groupId}`} disabled={autoOff}>{autoOff ? 'Unassigned (automatic PSUs off)' : `Auto supply — ${autoPsuGroupLabel(distro.autoSupply.groupId, libraries)} (${distro.autoSupply.voltage}V)`}</option>}
-            {distro.psuInstanceId && !project.psus.some((instance) => instance.id === distro.psuInstanceId) && <option value={`inst:${distro.psuInstanceId}`}>Missing supply instance</option>}
-            {!distro.psuInstanceId && distro.psuProductId && !libraries.powerSupplies.some((candidate) => candidate.id === distro.psuProductId) && <option value={`prod:${distro.psuProductId}`}>Missing product</option>}
-            {project.psus.length > 0 && (
-              <optgroup label="Power supplies in this project">
-                {project.psus.map((instance) => {
-                  const instanceProduct = libraries.powerSupplies.find((candidate) => candidate.id === instance.psuProductId);
-                  return <option key={instance.id} value={`inst:${instance.id}`}>{instance.label}{instanceProduct ? ` — ${instanceProduct.modelNumber} ${instanceProduct.voltage}V` : ''}</option>;
-                })}
-              </optgroup>
-            )}
-            <optgroup label="Library products">
-              {libraries.powerSupplies.map((psu) => <option key={psu.id} value={`prod:${psu.id}`}>{psu.name} — {psu.voltage}V {psu.wattage}W</option>)}
-            </optgroup>
-          </select>
-        </label>
-        <label className="text-xs font-medium text-slate-500">Associated controller
-          <select className={`${inputClass} mt-1 block`} value={distro.controllerInstanceId ?? ''} onChange={(event) => updateProjectDistro(project.id, distro.id, { controllerInstanceId: event.target.value || undefined })}>
-            <option value="">None</option>
-            {project.controllers.map((controller) => <option key={controller.id} value={controller.id}>{controller.label}</option>)}
-          </select>
-        </label>
-      </div>
-
-      <div className="mt-3 grid grid-cols-2 gap-2 text-sm tabular-nums sm:grid-cols-4">
-        <div><span className="text-xs text-slate-500">Load</span><div>{distroPlan.totalWatts.toFixed(1)} W · {distroPlan.totalAmps.toFixed(1)} A</div></div>
-        <div><span className="text-xs text-slate-500">Voltage</span><div className={distroPlan.mixedVoltage || distroPlan.unsupportedVoltage || distroPlan.psuVoltageMismatch ? 'font-semibold text-red-500' : ''}>{distroPlan.mixedVoltage ? 'Mixed' : distroPlan.voltage ? `${distroPlan.voltage}V` : '—'}</div></div>
-        <div><span className="text-xs text-slate-500">Outputs used</span><div className={distroPlan.outputCountExceeded ? 'font-semibold text-red-500' : ''}>{distroPlan.outputCountRequired}{product ? ` / ${product.outputCount}` : ''}</div></div>
-        <div><span className="text-xs text-slate-500">Input rating</span><div>{product ? `${distroPlan.inputLimitAmps.toFixed(0)} A` : '—'}</div></div>
-      </div>
-
-      <div className="mt-3 space-y-2">
-        <LoadBar percent={distroPlan.inputLoadPercent} limitPercent={100} label="Board input load" />
-        {distroPlan.powerSupply && <LoadBar percent={distroPlan.psuLoadPercent} limitPercent={psuLimitPercent} label={`${distroPlan.powerSupply.modelNumber} load`} />}
-      </div>
-
-      {distroPlan.outputOverloaded && product && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Heaviest feed is {distroPlan.maxEstimatedOutputAmps.toFixed(1)}A, above the {product.outputMaxAmps}A per-output rating.</p>}
-      {distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !distro.autoSupply && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Runs are assigned but no power supply feeds this board.</p>}
-
-      <div className="mt-3">
-        <span className="text-xs font-medium text-slate-500">Assigned runs</span>
-        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          {distroPlan.runIds.map((runId) => {
-            const run = project.runs.find((candidate) => candidate.id === runId);
-            return (
-              <span key={runId} className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-xs dark:bg-slate-800">
-                {run?.name ?? runId}
-                <button type="button" aria-label={`Unassign ${run?.name ?? runId}`} className="text-slate-400 hover:text-red-500" onClick={() => updateRun(project.id, runId, { distroInstanceId: undefined })}><X size={12} /></button>
-              </span>
-            );
-          })}
-          {assignableRuns.length > 0 && (
-            <select aria-label="Assign run to distro" className={`${inputClass} w-44 py-0.5 text-xs`} value="" onChange={(event) => {
-              if (event.target.value) updateRun(project.id, event.target.value, { distroInstanceId: distro.id, psuInstanceId: undefined });
-            }}>
-              <option value="">Assign run…</option>
-              {assignableRuns.map((run) => {
-                const other = run.distroInstanceId ? project.distros.find((candidate) => candidate.id === run.distroInstanceId) : undefined;
-                const otherPsu = !other && run.psuInstanceId ? project.psus.find((candidate) => candidate.id === run.psuInstanceId) : undefined;
-                const move = other ? ` (move from ${other.label})` : otherPsu ? ` (move from ${otherPsu.label})` : '';
-                return <option key={run.id} value={run.id}>{run.name}{move}</option>;
-              })}
-            </select>
-          )}
-          {distroPlan.runIds.length === 0 && assignableRuns.length === 0 && <span className="text-xs text-slate-500">No runs in project</span>}
-        </div>
-      </div>
-
-      {distroPlan.outputAssignments.length > 0 && product && (
-        <details className="mt-3">
-          <summary className="cursor-pointer text-xs font-medium text-slate-500">Fused output allocation ({distroPlan.outputAssignments.length})</summary>
-          <table className="mt-1 w-full text-xs tabular-nums">
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {distroPlan.outputAssignments.map((output) => {
-                const run = project.runs.find((candidate) => candidate.id === output.runId);
-                const controller = project.controllers.find((candidate) => candidate.id === output.controllerId);
-                const receiverBoard = output.receiverId ? project.controllers.flatMap((candidate) => candidate.receivers ?? []).find((board) => board.id === output.receiverId) : undefined;
-                const overloaded = output.amps > product.outputMaxAmps;
-                return (
-                  <tr key={output.output}>
-                    <td className="py-1 pr-2 font-medium">Out {output.output}</td>
-                    <td className="py-1 pr-2">{output.kind === 'controller' ? `Controller "${controller?.label ?? output.controllerId}" — controller power` : output.kind === 'receiver' ? `Receiver "${receiverBoard?.label ?? output.receiverId}" — board + pixel power` : `${run?.name ?? output.runId} — ${output.kind}${output.positionMeters !== undefined ? ` at ${formatLength(output.positionMeters, unitSystem)} from start` : ''}`}</td>
-                    <td className={`py-1 text-right ${overloaded ? 'font-semibold text-red-500' : ''}`}>{output.amps.toFixed(1)} A</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </details>
-      )}
-    </article>
-  );
-}
-
-function DistroSection({ project, plan, libraries, unitSystem }: { project: Project; plan: ProjectPlan; libraries: Libraries; unitSystem: UnitSystem }) {
-  const addProjectDistro = useAppStore((state) => state.addProjectDistro);
-  return (
-    <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 className="mr-auto font-semibold">Power Distribution Boards</h2>
-        <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500" onClick={() => addProjectDistro(project.id)}><Plus size={14} />Add distro</button>
-      </div>
-      {project.distros.length === 0
-        ? <p className="mt-3 text-sm text-slate-500">No distribution boards yet. Add a distro (for example a QuinLED Dig-Octa Power-5 or Power-7), assign one power supply to feed it, then assign runs so their primary and injection feeds are fused per output.</p>
-        : <div className="mt-4 grid gap-3 lg:grid-cols-2">{plan.powerPlan.distroPlans.map((distroPlan) => <DistroCard key={distroPlan.distro.id} project={project} distroPlan={distroPlan} libraries={libraries} unitSystem={unitSystem} />)}</div>}
-    </section>
   );
 }
 

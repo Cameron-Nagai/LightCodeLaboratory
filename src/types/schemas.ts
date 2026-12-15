@@ -271,6 +271,8 @@ export const projectSchema = z.object({
   cableLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
   hiddenDiagramDetails: z.array(z.enum(diagramDetails)).optional(),
   autoConnectDroppedRuns: z.boolean().optional(),
+  autoAssignDistroEnabled: z.boolean().optional(),
+  autoAssignDistroId: z.string().min(1).optional(),
   autoSupplyPins: z.record(z.string(), z.record(z.string(), z.number().int().positive().max(10000))).optional(),
   autoSupplyModels: z.record(z.string(), z.string()).optional(),
   disconnectedMains: z.array(z.string()).optional(),

@@ -5,7 +5,8 @@ import { WIRE_SPECS } from '../../engine/constants';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
-import { disconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
+import type { MainsFeed } from '../../engine/mains';
+import { canDisconnectCable, disconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
 import { returnKey, returnSourceKinds } from './dcReturns';
 
 export function CablePath(props: EdgeProps<CableEdge>) {
@@ -58,10 +59,11 @@ interface Props {
   source: HardwareNode['data'];
   target: HardwareNode['data'];
   nodes?: HardwareNode[];
+  mainsFeeds?: readonly MainsFeed[];
   close: () => void;
 }
 
-export function CableInspector({ project, unitSystem, edge, source, target, nodes, close }: Props) {
+export function CableInspector({ project, unitSystem, edge, source, target, nodes, mainsFeeds, close }: Props) {
   const store = useWorkspaceStore().getState();
   const cable = edge.data;
   const run = cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
@@ -92,8 +94,10 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
       store.updateProject(project.id, { cableLengthsMeters });
     }
   }
+  const canRemove = canDisconnectCable(target, cable);
   const remove = () => {
-    store.batchEdits(() => disconnectCable(store, project, target, cable));
+    if (!canRemove) return;
+    store.batchEdits(() => disconnectCable(store, project, target, cable, mainsFeeds));
     close();
   };
   useEffect(() => {
@@ -170,9 +174,9 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
       <option value="">{run ? `Auto · ${cable.gauge} AWG` : 'Set AWG'}</option>
       {(run ? WIRE_SPECS.map(w => w.awg) : Array.from({ length: 32 }, (_, i) => i + 1)).map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}
     </select>}
-    <button className="flex items-center gap-1 rounded-md bg-red-50 p-2 font-semibold text-red-600 dark:bg-red-950 dark:text-red-300" onClick={remove}>
+    {canRemove ? <button className="flex items-center gap-1 rounded-md bg-red-50 p-2 font-semibold text-red-600 dark:bg-red-950 dark:text-red-300" onClick={remove}>
       <Trash2 size={14}/>Delete cable
-    </button>
+    </button> : <span className="max-w-48 text-[10px] text-slate-500">This feed is part of the automatic distro split.</span>}
     <button aria-label="Close cable properties" onClick={close}><X size={15}/></button>
   </div>;
 }

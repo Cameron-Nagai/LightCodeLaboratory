@@ -9,6 +9,7 @@ import { conversionHostFor } from '../components/controllers/receiverPick';
 import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
 import { sanitizeRunLinks } from '../engine/runChains';
 import { setMainSource } from '../engine/mains';
+import { defaultAutoDistro, withDefaultDistroForNewRun } from '../engine/autoDistro';
 import type {
   AccessoryProduct,
   BomLineOverride,
@@ -696,10 +697,11 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
 
       addRun: (projectId, run = {}) => {
         const runId = id();
-        mutateProject(projectId, (project) => ({
-          ...project,
-          runs: sanitizeProjectRuns([...project.runs, defaultRun(projectId, get().libraries, { ...run, id: runId })], get().libraries),
-        }));
+        mutateProject(projectId, (project) => {
+          const { libraries } = get();
+          const runs = sanitizeProjectRuns([...project.runs, defaultRun(projectId, libraries, { ...run, id: runId })], libraries);
+          return withDefaultDistroForNewRun(project, runs, runId, libraries);
+        });
         set({ selectedRunId: runId });
         persist();
         return runId;
@@ -724,18 +726,20 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const source = get().projects.find((project) => project.id === projectId)?.runs.find((run) => run.id === runId);
         if (!source) return undefined;
         const copyId = id();
-        mutateProject(projectId, (project) => ({
-          ...project,
-          runs: [...project.runs, {
+        mutateProject(projectId, (project) => {
+          const defaultDistro = defaultAutoDistro(project);
+          const copy = {
             ...source,
+            distroInstanceId: defaultDistro && source.distroInstanceId === defaultDistro.id ? undefined : source.distroInstanceId,
             id: copyId,
             name: nextDuplicateRunName(source.name, project.runs),
             distroOutput: undefined,
             psuOutput: undefined,
             powerFromRunId: undefined,
             dataFromRunId: undefined,
-          }],
-        }));
+          };
+          return withDefaultDistroForNewRun(project, [...project.runs, copy], copyId, get().libraries);
+        });
         set({ selectedRunId: copyId });
         return copyId;
       },
@@ -1151,6 +1155,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       deleteProjectPsu: (projectId, psuId) => {
         mutateProject(projectId, (project) => ({
           ...project,
+          ...(project.distros.some((board) => board.id === project.autoAssignDistroId && board.psuInstanceId === psuId) ? { autoAssignDistroId: undefined } : {}),
           psus: project.psus.filter((psu) => psu.id !== psuId),
           runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined } : run),
           distros: project.distros.map((distro) => distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined, psuOutput: undefined } : distro),
@@ -1185,8 +1190,13 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               next.psuInstanceId = undefined;
               next.psuProductId = undefined;
               next.psuOutput = undefined;
+            } else if (updates.psuInstanceId) {
+              next.psuProductId = undefined;
+              next.autoSupply = undefined;
+            } else if (updates.psuProductId) {
+              next.psuInstanceId = undefined;
+              next.autoSupply = undefined;
             }
-            if (updates.psuInstanceId || updates.psuProductId) next.autoSupply = undefined;
             if (next.psuInstanceId !== distro.psuInstanceId) next.psuOutput = updates.psuOutput;
             if (!next.psuInstanceId) delete next.psuOutput;
             return next;
@@ -1195,7 +1205,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             const before = project.distros.find((distro) => distro.id === distroId);
             if (!before) return {};
             const afterBase = { ...before, ...updates, id: before.id };
-            return distroPowerChanged(before, afterBase) ? withoutAutoSupplyPins(project, [`distro:${distroId}`]) : {};
+            if (!distroPowerChanged(before, afterBase)) return {};
+            const unpluggedDefault = project.autoAssignDistroId === distroId && !afterBase.psuInstanceId && !afterBase.psuProductId && !afterBase.autoSupply;
+            return { ...withoutAutoSupplyPins(project, [`distro:${distroId}`]), ...(unpluggedDefault ? { autoAssignDistroId: undefined } : {}) };
           })(),
         }));
       },
@@ -1204,6 +1216,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         mutateProject(projectId, (project) => ({
           ...project,
           ...withoutAutoSupplyPins(project, [`distro:${distroId}`]),
+          ...(project.autoAssignDistroId === distroId ? { autoAssignDistroId: undefined } : {}),
           distros: project.distros.filter((distro) => distro.id !== distroId),
           runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined } : run),
           controllers: project.controllers.map((controller) => ({

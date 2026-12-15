@@ -6,7 +6,7 @@ import { controllerPortCount } from '../../engine/dataPlan';
 import { chainPortCount, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, receiverCapacity, senderPortNumbers } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout } from '../../engine/falconF16v4';
 import { receiverPowerSpec } from '../../engine/receiverPower';
-import type { InjectionPointKey } from '../../engine/powerPlan';
+import type { InjectionPointKey, PsuGroupPlan } from '../../engine/powerPlan';
 import { metersToFeet } from '../../engine/units';
 import type { Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
 import { returnKey } from './dcReturns';
@@ -92,6 +92,7 @@ interface DistroOutputRoute {
 
 interface PsuCardGroup {
   groupId: string;
+  module?: PsuGroupPlan['module'];
   voltage?: number;
   runIds: string[];
   directRunIds: string[];
@@ -278,8 +279,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   });
   const autoGroups: PsuCardGroup[] = plan.powerPlan.psuGroups.map((group) => ({
     ...group,
-    directRunIds: group.runIds,
-    fedDistroIds: group.fedDistroIds,
+    runIds: [...new Set([...group.runIds, ...group.fedDistroIds.flatMap((id) => distroPlanById.get(id)?.runIds ?? [])])],
+    directRunIds: group.powerSupply ? group.runIds : [],
+    fedDistroIds: group.powerSupply ? group.fedDistroIds : [],
   }));
   const standaloneDistroGroups: PsuCardGroup[] = distroPlans
     .filter((distro) => !distro.distro.psuInstanceId && distro.powerSupply && !instanceFedDistroIds.has(distro.distro.id))
@@ -298,8 +300,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       reason: distro.unsupportedVoltage ? 'Unsupported distro voltage' : undefined,
     }));
   const groups = [...autoGroups, ...instanceGroups, ...standaloneDistroGroups];
-  const autoGroupByController = new Map(plan.powerPlan.psuGroups.flatMap((group) => group.poweredControllerIds.map((id) => [id, group.groupId] as const)));
-  const autoFedDistroIds = new Set(plan.powerPlan.psuGroups.flatMap((group) => group.fedDistroIds));
+  const autoGroupByController = new Map(plan.powerPlan.psuGroups.filter((group) => group.powerSupply).flatMap((group) => group.poweredControllerIds.map((id) => [id, group.groupId] as const)));
+  const autoFedDistroIds = new Set(plan.powerPlan.psuGroups.filter((group) => group.powerSupply).flatMap((group) => group.fedDistroIds));
   const controllers = project.controllers;
   const projectControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
   const validPoweredControllerCount = controllers.filter((controller) => {
@@ -326,7 +328,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const pushRun = (runId: string) => {
     if (runById.has(runId) && !orderedRunIds.includes(runId)) orderedRunIds.push(runId);
   };
-  plan.powerPlan.psuGroups.forEach((group) => group.runIds.forEach(pushRun));
+  autoGroups.forEach((group) => group.runIds.forEach(pushRun));
   plan.powerPlan.psuInstancePlans.forEach((instance) => {
     instance.directRunIds.forEach(pushRun);
     instance.fedDistroIds.forEach((distroId) => distroPlanById.get(distroId)?.runIds.forEach(pushRun));
@@ -624,8 +626,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       const instance = plan.powerPlan.psuInstancePlans.find((candidate) => candidate.psu.id === distroPlan.distro.psuInstanceId);
       if (instance) distroFeedGroupId.set(distroPlan.distro.id, `instance:${instance.psu.id}`);
     } else {
-      const autoGroup = plan.powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(distroPlan.distro.id));
-      if (autoGroup) distroFeedGroupId.set(distroPlan.distro.id, autoGroup.groupId);
+      if (distroPlan.autoPsu?.powerSupply) distroFeedGroupId.set(distroPlan.distro.id, distroPlan.autoPsu.groupId);
       else if (distroPlan.powerSupply) distroFeedGroupId.set(distroPlan.distro.id, `distro:${distroPlan.distro.id}`);
     }
   }
@@ -1053,11 +1054,11 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     const key = node.slice(sep + 1);
     if (kind === 'run') return truncate(runById.get(key)?.name ?? 'run', 14);
     if (kind === 'controller') return truncate(projectControllerById.get(key)?.label ?? 'controller', 14);
-    if (kind === 'distro') return truncate(project.distros.find(d => d.id === key)?.label ?? 'distro', 14);
+    if (kind === 'distro') return truncate(distroPlanById.get(key)?.distro.label ?? 'distro', 14);
     if (kind === 'psu') return truncate(project.psus.find(p => p.id === key)?.label ?? 'PSU', 14);
     if (kind === 'group') {
       const group = plan.powerPlan.psuGroups.find(g => g.groupId === key);
-      return truncate(group ? `Auto · ${group.powerSupply?.modelNumber ?? key}` : 'auto supply', 14);
+      return truncate(group ? `${group.module ? `Auto ${group.module.index}` : 'Auto'} · ${group.powerSupply?.modelNumber ?? key}` : 'auto supply', 14);
     }
     if (kind === 'dedicated') {
       const distro = distroPlanById.get(key);
@@ -1113,13 +1114,17 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
 
       {/* Routing channel A: planar mains AC bundles */}
       <g>
-        {acRoutes.map((route) => (['L', 'N', 'G'] as const).map((wire) => acWire(route, wire)))}
+        {acRoutes.map((route) => (
+          <g key={route.groupId} data-psu-ac-to={route.groupId}>
+            {(['L', 'N', 'G'] as const).map((wire) => acWire(route, wire))}
+          </g>
+        ))}
       </g>
 
       {/* Routing channel B: planar PSU output pairs and distro output clusters */}
       <g>
         {psuOutputRoutes.map((route) => (
-          <g key={`${route.targetKind}-${route.targetId}-psu-output`}>
+          <g key={`${route.targetKind}-${route.targetId}-psu-output`} data-psu-dc-from={route.groupId} data-psu-dc-to={route.targetKind === 'distro' ? route.targetId : undefined}>
             {psuOutputWire(route, true)}
             {psuOutputWire(route, false)}
           </g>
@@ -1190,7 +1195,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const groupOutputRoutes = psuOutputRoutes.filter((route) => route.groupId === group.groupId).sort((a, b) => a.sourcePosX - b.sourcePosX);
         const acRoute = acRoutes.find((route) => route.groupId === group.groupId);
         return (
-          <g key={group.groupId}>
+          <g key={group.groupId} data-psu-card={group.groupId}>
             <rect x={left} y={PSU_Y} width={PSU_W} height={PSU_H} rx="9" fill={colors.panel} stroke="none" />
             <rect x={left + 1} y={PSU_Y + 1} width={PSU_W - 2} height="26" rx="8" fill={danger ? '#fef2f2' : '#f1f5f9'} stroke="none" />
             <rect x={left + 1} y={PSU_Y + 15} width={PSU_W - 2} height="12" fill={danger ? '#fef2f2' : '#f1f5f9'} stroke="none" />
@@ -1199,7 +1204,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <rect x={left + PSU_W - 58} y={PSU_Y + 5} width="44" height="16" rx="8" fill="#ffffff" stroke={colors.panelStroke} strokeWidth="1" />
             <text x={left + PSU_W - 36} y={PSU_Y + 16.5} fill={colors.muted} fontFamily="monospace" fontSize="8.5" fontWeight="700" textAnchor="middle">{group.powerSupply?.ipRating ?? '—'}</text>
             <text x={left + 14} y={PSU_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">AC IN</text>
-            <text x={left + 14} y={PSU_Y + 56} fill={colors.text} fontFamily="sans-serif" fontSize="10.5" fontWeight="600">{group.voltage ?? 'Mixed'}V · {group.powerSupply?.wattage ?? '?'}W · qty {group.count || '—'}</text>
+            <text x={left + 14} y={PSU_Y + 56} fill={colors.text} fontFamily="sans-serif" fontSize="10.5" fontWeight="600">{group.voltage ?? 'Mixed'}V · {group.powerSupply?.wattage ?? '?'}W{group.module ? ` · Auto PSU ${group.module.index} of ${group.module.total}` : ''}</text>
             <text x={left + 14} y={PSU_Y + 74} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{group.groupWatts.toFixed(1)}W load · {group.loadPercent.toFixed(1)}%</text>
             <rect x={left + 14} y={PSU_Y + 83} width="120" height="6" rx="3" fill="#e2e8f0" stroke="none" />
             <rect x={left + 14} y={PSU_Y + 83} width={loadWidth} height="6" rx="3" fill={danger ? colors.danger : colors.ok} stroke="none" />
@@ -1231,8 +1236,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const distroWidth = distroWidthById.get(distroPlan.distro.id) ?? 296;
         const left = x - distroWidth / 2;
         const product = distroPlan.product;
-        const feed = distroPlan.powerSupply ?? plan.powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(distroPlan.distro.id))?.powerSupply;
-        const danger = distroPlan.inputOverloaded || distroPlan.outputOverloaded || distroPlan.outputCountExceeded || distroPlan.mixedVoltage || distroPlan.unsupportedVoltage || distroPlan.psuVoltageMismatch || !feed;
+        const feed = distroPlan.powerSupply ?? distroPlan.autoPsu?.powerSupply;
+        const danger = distroPlan.inputOverloaded || distroPlan.outputOverloaded || distroPlan.outputCountExceeded || distroPlan.mixedVoltage || distroPlan.unsupportedVoltage || distroPlan.psuVoltageMismatch || distroPlan.psuOverloaded || plan.validationIssues.some((issue) => issue.distroId === distroPlan.distro.id && issue.code === 'multiple-distro-power-sources') || !feed;
         const accent = danger ? colors.danger : '#4f46e5';
         const headerFill = danger ? '#fef2f2' : '#eef2ff';
         const title = distroPlan.distro.label || product?.name || 'Power Distro';

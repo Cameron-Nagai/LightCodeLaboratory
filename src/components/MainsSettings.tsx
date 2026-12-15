@@ -1,6 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react';
 import type { MainsPlan } from '../engine';
-import { appendAcMain, editMains, projectMains, setMainSource } from '../engine/mains';
+import { appendAcMain, configuredMainSource, editMains, projectMains, setMainSource } from '../engine/mains';
 import { useAppStore } from '../store/useAppStore';
 import type { AppState } from '../store/useAppStore';
 import type { AcMain, Project } from '../types/models';
@@ -15,16 +15,15 @@ function updateMains(project: Project, next: AcMain[], updateProject: AppState['
 export function MainsSourceSelect({ project, mains, supplyKey }: { project: Project; mains: MainsPlan; supplyKey: string }) {
   const updateProject = useAppStore((state) => state.updateProject);
   const feed = mains.feeds.find((candidate) => candidate.key === supplyKey);
-  const disconnected = project.disconnectedMains?.includes(supplyKey);
-  const manual = project.mainsAssignments?.[supplyKey];
-  const value = disconnected ? 'off' : manual && mains.circuits.some((main) => main.id === manual) ? manual : 'auto';
+  const mode = configuredMainSource(project, feed ?? { key: supplyKey });
+  const value = mode === 'off' || mains.circuits.some((main) => main.id === mode) ? mode : 'auto';
   const resolved = feed?.mainId ? mains.circuits.find((main) => main.id === feed.mainId) : undefined;
   return (
     <select
       aria-label={`AC mains for ${feed?.label ?? supplyKey}`}
       className={inputClass}
       value={value}
-      onChange={(event) => updateProject(project.id, setMainSource(project, supplyKey, event.target.value))}
+      onChange={(event) => updateProject(project.id, setMainSource(project, supplyKey, event.target.value, mains.feeds))}
     >
       <option value="auto">Auto{resolved && value === 'auto' ? ` (${resolved.name})` : ''}</option>
       {mains.circuits.map((main) => <option key={main.id} value={main.id}>{main.name} · {main.voltage}V</option>)}
