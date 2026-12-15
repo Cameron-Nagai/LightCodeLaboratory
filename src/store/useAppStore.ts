@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import { create, useStore } from 'zustand';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
+import { withoutDcGroundBonds } from '../engine/dcGround';
 import { resolveEffectiveLedProduct } from '../engine/load';
 import { receiverPowerSpec } from '../engine/receiverPower';
 import { boardFitsOnPort, chainPortCount, compatibleReceivers, controllerOutputs, firstChainPortWithCapacity, isChainSender, localOutputCount, senderHasCapacityFor, senderPortNumbers, senderWidth } from '../engine/receivers';
@@ -1155,6 +1156,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       deleteProjectPsu: (projectId, psuId) => {
         mutateProject(projectId, (project) => ({
           ...project,
+          ...withoutDcGroundBonds(project, `psu:${psuId}`),
           ...(project.distros.some((board) => board.id === project.autoAssignDistroId && board.psuInstanceId === psuId) ? { autoAssignDistroId: undefined } : {}),
           psus: project.psus.filter((psu) => psu.id !== psuId),
           runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined } : run),
@@ -1215,6 +1217,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       deleteProjectDistro: (projectId, distroId) => {
         mutateProject(projectId, (project) => ({
           ...project,
+          ...withoutDcGroundBonds(project, `distro:${distroId}`, `dedicated:${distroId}`),
           ...withoutAutoSupplyPins(project, [`distro:${distroId}`]),
           ...(project.autoAssignDistroId === distroId ? { autoAssignDistroId: undefined } : {}),
           distros: project.distros.filter((distro) => distro.id !== distroId),

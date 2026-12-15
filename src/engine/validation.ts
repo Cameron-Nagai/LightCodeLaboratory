@@ -473,13 +473,13 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     issues.push(issue('warning', 'breaker-overload', `${main.name} load is ${main.mainsAmps.toFixed(1)}A, above the ${main.breakerLimitAmps.toFixed(1)}A continuous limit of its ${main.breakerRatingAmps}A breaker.`, 'Rebalance supplies across AC mains or reduce load.'));
   }
 
-  if (plan.commonGround.required && plan.commonGround.topology === 'none') {
-    for (const group of plan.commonGround.groups) {
-      issues.push(issue('warning', 'missing-common-dc-ground', `Controller "${group.controllerLabel}" sends data to strips across ${group.psuSourceIds.length} power supplies without a common DC ground.`, 'Select a bridge or spiderweb common DC ground topology in the Power Plan tab.', { controllerId: group.controllerId }));
+  const { unbondedGroups, insufficientDistros, insufficientPsus } = plan.commonGround;
+  if (unbondedGroups.length > 0 && (insufficientDistros || insufficientPsus)) {
+    issues.push(issue('warning', 'incomplete-common-dc-ground', 'The selected common DC ground topology does not have at least 2 target devices to bond.', 'Choose a different grounding topology or connect the negative terminals in the Wiring Diagram.'));
+  } else {
+    for (const group of unbondedGroups) {
+      issues.push(issue('warning', 'missing-common-dc-ground', `Controller "${group.controllerLabel}" sends data to strips across ${group.psuSourceIds.length} power supplies without a common DC ground.`, 'Select a common DC ground topology in the Power Plan or bond the negative terminals in the Wiring Diagram.', { controllerId: group.controllerId }));
     }
-  }
-  if (plan.commonGround.required && (plan.commonGround.insufficientDistros || plan.commonGround.insufficientPsus)) {
-    issues.push(issue('warning', 'incomplete-common-dc-ground', 'The selected common DC ground topology does not have at least 2 target devices to bond.', 'Choose a grounding topology with at least two participating supplies or distribution boards.'));
   }
 
   if (project.controllers.length === 0 && project.runs.length > 0) {

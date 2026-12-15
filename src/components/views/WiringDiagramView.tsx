@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
-  Background, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useUpdateNodeInternals,
+  Background, ConnectionMode, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useUpdateNodeInternals,
   type Dimensions, type NodeProps, type Rect, type XYPosition,
 } from '@xyflow/react';
 import {
@@ -108,7 +108,7 @@ function Socket({ type, side, id, left, fixed, index, unused, label, title }: {
 function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
-  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.controllerLocalPorts, data.controllerChainSockets]);
+  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
@@ -185,7 +185,9 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
         <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" />
       </>}
     </>}
-    {(kind === 'psu' || kind === 'dedicated' || kind === 'group' || kind === 'distro' || kind === 'run' || kind === 'controller') && <>
+    {data.dcGroundNode ? <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−"
+      title="DC negative — connect to another power device's negative terminal" />
+    : (kind === 'psu' || kind === 'dedicated' || kind === 'group' || kind === 'distro' || kind === 'run' || kind === 'controller') && <>
       {(kind !== 'controller' || data.signalGroundEnabled) && <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−" />}
       <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" />
     </>}
@@ -409,7 +411,7 @@ function Editor(props: DiagramProps) {
           }}>
           {dropNotice && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-sky-300 bg-sky-950/90 px-3 py-1.5 text-xs font-semibold text-sky-100 shadow-lg">Placed nearby to avoid overlap</div>}
           {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} mainsFeeds={props.plan.powerPlan.mains.feeds} close={() => setCableId(undefined)} />}
-          <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes}
+          <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
             fitView fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={0} autoPanOnNodeDrag autoPanSpeed={8}
             deleteKeyCode={null} multiSelectionKeyCode={null} selectionKeyCode={null}
@@ -461,6 +463,7 @@ function Editor(props: DiagramProps) {
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.negative }}/>DC −
           <i className="h-2 w-2 rounded-full" style={{ background: injectionColor }}/>Injection
         </span>
+        <span>Drag between blue − terminals to bond supplies or distros.</span>
         <span className="ml-auto hidden text-slate-500 xl:block">Layout saves with project</span>
       </footer>
     </>}

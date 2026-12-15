@@ -155,7 +155,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   });
   const mains = calculateMainsPlan(project, psuGroups, psuInstancePlans, distroPlans);
   const powerPlan = { runPowerPlans, receiverPlans: finalizedReceiverPlans, psuGroups, distroPlans, psuInstancePlans, mains };
-  const commonGround = calculateCommonGroundPlan(allocatedPowerProject, powerPlan, dataPlan);
+  const commonGround = calculateCommonGroundPlan(allocatedPowerProject, powerPlan, dataPlan, libraries);
   const preValidationPlan = {
     runLoads,
     dataPlan,

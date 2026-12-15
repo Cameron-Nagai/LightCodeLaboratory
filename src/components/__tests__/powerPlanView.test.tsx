@@ -92,7 +92,7 @@ describe('PowerPlanView common DC grounding', () => {
     const markup = renderPowerPlan(project);
     expect(markup).toContain('Common DC Grounding');
     expect(markup).toContain('aria-label="Common DC ground topology"');
-    expect(markup).toContain('None (isolated supplies)');
+    expect(markup).toContain('None (no automatic bonds)');
     expect(markup).toContain('Spiderweb Common Ground Bus Bar (from Distros)');
     expect(markup).toContain('share a single supply domain');
   });
@@ -107,6 +107,7 @@ describe('PowerPlanView common DC grounding', () => {
       ...example,
       distros: [],
       psus: [psuA, psuB],
+      controllers: [{ ...controller, powerPsuInstanceId: psuA.id }],
       runs: [
         { ...runA, distroInstanceId: undefined, psuInstanceId: psuA.id, controllerInstanceId: controller.id, controllerPort: 1 },
         { ...runB, distroInstanceId: undefined, psuInstanceId: psuB.id, controllerInstanceId: controller.id, controllerPort: 2 },
@@ -114,5 +115,8 @@ describe('PowerPlanView common DC grounding', () => {
     };
     const markup = renderPowerPlan(project);
     expect(markup).toContain('spans multiple power supplies without a common DC ground');
+    const bonded = renderPowerPlan({ ...project, dcGroundBonds: [[`psu:${psuA.id}`, `psu:${psuB.id}`]] });
+    expect(bonded).toContain('Common DC grounding includes 1 manual bond.');
+    expect(bonded).not.toContain('spans multiple power supplies without a common DC ground');
   });
 });

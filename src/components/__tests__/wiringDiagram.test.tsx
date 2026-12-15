@@ -408,6 +408,8 @@ describe('WiringDiagramSvg controller power and common DC grounding', () => {
     expect(markup).toContain('data-common-ground="bridge_psu"');
     expect(markup).toContain('COMMON - GND');
     expect(markup).toContain('>GND</text>');
+    expect(markup).toContain(`data-dc-ground-from="psu:${project.psus[0].id}"`);
+    expect(markup).toContain('data-dc-ground-to="psu:psu-b-test"');
   });
 
   it('renders busbar_psu with a spiderweb ground bus bar', () => {
@@ -434,6 +436,22 @@ describe('WiringDiagramSvg controller power and common DC grounding', () => {
     expect(markup).toContain('data-common-ground="bridge_distro"');
     expect(markup).toContain('COMMON - GND');
     expect(markup).toContain('>GND</text>');
+    expect(markup).toContain('data-dc-ground-to="distro:distro-b-test"');
+  });
+
+  it('renders a manual PSU to distro bond with topology none and no automatic bridge', () => {
+    const base = createMultiDistroProject('none');
+    const psuA = base.psus[0];
+    const distroB = base.distros[1];
+    const project: Project = { ...base, dcGroundBonds: [[`psu:${psuA.id}`, `distro:${distroB.id}`]] };
+    const markup = renderDiagram(project);
+    expect(markup).toContain('data-common-ground="manual"');
+    expect(markup).toContain(`data-dc-ground-from="distro:${distroB.id}"`);
+    expect(markup).toContain(`data-dc-ground-to="psu:${psuA.id}"`);
+    expect(markup).not.toContain('data-common-ground="none"');
+    expect(markup).not.toContain('data-common-ground="bridge_psu"');
+    expect(markup).not.toContain('data-common-ground="bridge_distro"');
+    expect(markup).toMatch(/data-dc-ground-to="psu:[^"]+"[^>]*><path\b/);
   });
 
   it('suppresses the paired negative and labels alternates with the real device name', () => {

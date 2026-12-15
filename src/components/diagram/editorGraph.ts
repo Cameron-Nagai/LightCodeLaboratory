@@ -9,9 +9,10 @@ import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey } from '../../
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { setMainSource, type MainsFeed } from '../../engine/mains';
 import type { InjectionPointKey } from '../../engine/powerPlan';
+import { dcGroundPair, dcGroundPairId, type DcGroundBond } from '../../engine/dcGround';
 import { metersToFeet } from '../../engine/units';
 import type { AppState } from '../../store/useAppStore';
-import type { DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
+import type { DcGroundNodeId, DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
 import { bondTargetKinds, returnKey, returnSourceKinds } from './dcReturns';
 
@@ -76,6 +77,8 @@ export type HardwareNode = Node<{
   receiverProductId?: string;
   /** Controller exposes its GND socket as a signal-ground bond source. */
   signalGroundEnabled?: boolean;
+  /** Persisted DC-negative terminal id when this power device can be bonded. */
+  dcGroundNode?: DcGroundNodeId;
   /** Per-target-handle negative return keys for power feeds ending at this node. */
   returnKeys?: Record<string, string>;
   autoSplitFrom?: string;
@@ -100,6 +103,7 @@ export type Cable = {
   returnKey?: string;
   pairedSource?: string;
   groundControllerId?: string;
+  dcGroundBond?: DcGroundBond;
   openReturn?: boolean;
 };
 export type CableEdge = Edge<Cable> & { data: Cable };
@@ -538,7 +542,9 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     rows.unshift(rows[0].splice(0, power.mains.circuits.length));
   }
   const nodes = rows.flat();
+  const bondable = new Set<string>(plan.commonGround.dcGroundNodes);
   for (const node of nodes) {
+    if (bondable.has(node.id)) node.data.dcGroundNode = node.id as DcGroundNodeId;
     const data = node.data;
     const outputRole = data.kind === 'mains' ? 'ac' : data.kind === 'controller' || data.kind === 'receiver' ? 'data' : 'power';
     data.usedOutputs = outputs.get(data.kind === 'run' || data.kind === 'receiver' ? `${node.id}:${outputRole}` : node.id) ?? [];
@@ -618,30 +624,56 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     });
   }
   edges.push(...negatives);
+  for (const bond of plan.commonGround.bonds) {
+    const [source, target] = bond.terminals;
+    if (!nodeIds.has(source) || !nodeIds.has(target)) continue;
+    edges.push({
+      id: `dc-ground:${dcGroundPairId(bond.terminals)}`,
+      source, target, type: 'cable', sourceHandle: 'gnd', targetHandle: 'gnd',
+      data: { kind: 'negative', output: 0, dcGroundBond: bond },
+      ariaLabel: bond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond',
+      style: { stroke: wireColors.negative, strokeWidth: 2.6, strokeDasharray: bond.automatic ? '6 3' : undefined },
+      interactionWidth: 16,
+    });
+  }
   return { nodes, edges };
 }
 
 export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection, mainsFeeds?: readonly MainsFeed[]) {
-  const from = nodes.find(n => n.id === connection.source)?.data;
-  const to = nodes.find(n => n.id === connection.target)?.data;
-  const [kind, output] = connection.sourceHandle?.split(':') ?? [];
-  if (!from || !to) return;
+  const fromData = nodes.find(n => n.id === connection.source)?.data;
+  const toData = nodes.find(n => n.id === connection.target)?.data;
+  if (!fromData || !toData || connection.source === connection.target) return;
+  const sourceHandle = connection.sourceHandle ?? '';
+  const targetHandle = connection.targetHandle ?? '';
+  // Loose mode exists for two-way ground sockets, not input-to-input or output-to-output wiring.
+  if (sourceHandle !== 'gnd' && !/^(?:ac|power|data|rj45):\d+$/.test(sourceHandle)) return;
+  if (targetHandle !== 'gnd' && targetHandle !== 'ac' && targetHandle !== 'power'
+    && targetHandle !== 'data' && targetHandle !== 'rj45' && !targetHandle.startsWith('injection:')) return;
+  const reverseSignalBond = sourceHandle === 'gnd' && targetHandle === 'gnd' && toData.kind === 'controller' && Boolean(toData.signalGroundEnabled) && Boolean(fromData.dcGroundNode);
+  const from = reverseSignalBond ? toData : fromData;
+  const to = reverseSignalBond ? fromData : toData;
+  const [kind, output] = sourceHandle.split(':');
   const id = project.id;
-  // Negative returns drag from GND sockets only, never onto mains/receivers or the same device.
+  // Negative returns and independent ground bonds use GND sources; mains is AC only.
   if (kind === 'gnd') {
     if (!bondTargetKinds.includes(from.kind) || !bondTargetKinds.includes(to.kind)) return;
-    if (from.kind === to.kind && from.key === to.key) return;
     const targetNode = nodeId(to.kind, to.key);
     const sourceNode = nodeId(from.kind, from.key);
     if (from.kind === 'controller') {
       // Controller GND is a signal reference bond: must be enabled and only bonds to another GND terminal, never a power feed.
-      if (!from.signalGroundEnabled || connection.targetHandle !== 'gnd') return;
+      if (!from.signalGroundEnabled || targetHandle !== 'gnd') return;
       return (store: AppState) => store.updateProjectController(id, from.key, { signalGround: targetNode });
+    }
+    if (targetHandle === 'gnd' && from.dcGroundNode && to.dcGroundNode) {
+      const pair = dcGroundPair(from.dcGroundNode, to.dcGroundNode);
+      const pairId = dcGroundPairId(pair);
+      if (project.dcGroundBonds?.some(bond => dcGroundPairId(bond) === pairId)) return;
+      return (store: AppState) => store.updateProject(id, { dcGroundBonds: [...(project.dcGroundBonds ?? []), pair] });
     }
     if (!returnSourceKinds.includes(from.kind)) return;
     // Load returns land on the exact power/injection input they feed; unpowered nodes and bogus handles are rejected.
-    if (connection.targetHandle === 'gnd') return;
-    const key = to.returnKeys?.[connection.targetHandle ?? ''];
+    if (targetHandle === 'gnd') return;
+    const key = to.returnKeys?.[targetHandle];
     if (!key) return;
     return (store: AppState) => store.updateProject(id, { dcReturns: { ...project.dcReturns, [key]: sourceNode } });
   }
@@ -792,7 +824,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
 }
 
 export function canDisconnectCable(target: HardwareNode['data'], cable: Cable): boolean {
-  return !(target.autoSplitFrom && cable.kind === 'power');
+  return !cable.dcGroundBond?.automatic && !(target.autoSplitFrom && cable.kind === 'power');
 }
 
 export function disconnectCable(store: AppState, project: Project, target: HardwareNode['data'], cable: Cable, mainsFeeds?: readonly MainsFeed[]) {
@@ -815,7 +847,11 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
     if (changed) store.updateProject(id, { dcReturns });
   };
   if (cable.kind === 'negative') {
-    if (cable.groundControllerId) {
+    if (cable.dcGroundBond) {
+      const pairId = dcGroundPairId(cable.dcGroundBond.terminals);
+      const bonds = project.dcGroundBonds?.filter(pair => dcGroundPairId(pair) !== pairId);
+      store.updateProject(id, { dcGroundBonds: bonds?.length ? bonds : undefined });
+    } else if (cable.groundControllerId) {
       store.updateProjectController(id, cable.groundControllerId, { signalGround: null });
     } else if (cable.returnKey) {
       store.updateProject(id, { dcReturns: { ...project.dcReturns, [cable.returnKey]: null } });

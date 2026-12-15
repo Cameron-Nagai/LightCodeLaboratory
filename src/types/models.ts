@@ -379,6 +379,10 @@ export interface AcMain {
   breakerRatingAmps: 15 | 20;
 }
 
+/** Persisted DC-negative terminals; ids match the diagram hardware ids. */
+export type DcGroundNodeId = `${'psu' | 'group' | 'dedicated' | 'distro'}:${string}`;
+export type DcGroundPair = [DcGroundNodeId, DcGroundNodeId];
+
 export interface Project {
   id: string;
   schemaVersion: number;
@@ -397,6 +401,8 @@ export interface Project {
   depositPercent?: number;
   assumptions: CalculationAssumptions;
   dcGroundTopology?: DcGroundTopology;
+  /** Extra DC-negative bonds between two power devices, separate from their load returns. */
+  dcGroundBonds?: DcGroundPair[];
   diagramPositions?: Record<string, { x: number; y: number }>;
   cableGauges?: Record<string, number>;
   cableLengthsMeters?: Record<string, number>;

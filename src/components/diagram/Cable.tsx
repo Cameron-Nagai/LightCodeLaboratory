@@ -11,6 +11,19 @@ import { returnKey, returnSourceKinds } from './dcReturns';
 
 export function CablePath(props: EdgeProps<CableEdge>) {
   const { sourceX, targetX, sourceY, targetY, targetPosition, label, style, selected, data } = props;
+  if (data.dcGroundBond) {
+    // Nearby spans curve to different depths so overlapping bonds stay distinct;
+    // cross-tier routes detour around the lower card on a trunk left of both ends.
+    const busY = Math.max(sourceY, targetY) + 28;
+    const upper = sourceY < targetY ? [sourceX, sourceY] : [targetX, targetY];
+    const lower = sourceY < targetY ? [targetX, targetY] : [sourceX, sourceY];
+    const trunkX = Math.min(upper[0], lower[0]) - 24;
+    const arcY = Math.max(sourceY, targetY) + 34 + Math.min(56, Math.abs(sourceX - targetX) / 12);
+    const path = Math.abs(sourceY - targetY) < 20
+      ? `M${sourceX},${sourceY} C${sourceX},${arcY} ${targetX},${arcY} ${targetX},${targetY}`
+      : `M${upper[0]},${upper[1]} v14 H${trunkX} V${busY} H${lower[0]} V${lower[1]}`;
+    return <BaseEdge id={props.id} path={path} style={style} interactionWidth={props.interactionWidth} />;
+  }
   const negative = data.kind === 'negative';
   // A short straight tail keeps gauge badges aligned at the destination, away from crossings.
   const top = targetPosition === Position.Top;
@@ -126,7 +139,8 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   const tap = target.injectionTaps?.find((candidate) => candidate.key === cable.injectionKey);
   const injectionLocation = tap ? `${tap.distance} from strip start` : `pixel ${cable.injectionPixel}`;
   const description = negative
-    ? cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : 'Negative return'
+    ? cable.dcGroundBond ? (cable.dcGroundBond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond')
+    : cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : 'Negative return'
     : cable.injectionKey !== undefined ? `Injection at ${injectionLocation}`
     : cable.kind === 'rj45' ? `RJ45 ${cable.output} · Cat cable` : cable.kind === 'data' ? `Data · Port ${cable.output}` : cable.kind === 'ac' ? 'AC mains' : `Power · Output ${cable.output}`;
   const retKey = cable.returnKey ?? (!negative && cable.kind === 'power' ? returnKey(edge.target, cable.injectionKey) : undefined);
@@ -143,7 +157,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   return <div aria-label="Cable properties" role="region" className="absolute inset-x-2 top-2 z-10 mx-auto flex w-fit max-w-[96%] flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-xl dark:border-slate-600 dark:bg-slate-900">
     <div className="min-w-0">
       <div className="font-semibold" style={{ color: cable.kind === 'power' && cable.injectionKey !== undefined ? injectionColor : wireColors[cable.kind] }}>{description}</div>
-      <div className="max-w-72 truncate">{source.label} → {target.label}</div>
+      <div className="max-w-72 truncate">{source.label} {cable.dcGroundBond ? '↔' : '→'} {target.label}</div>
       {run && !negative && <div className="mt-1 text-[10px] text-slate-500">Gauge applies to all feeds on this run.</div>}
       {run && !negative && cable.injectionKey === undefined && target.injectionTaps?.some((tap) => tap.connected) && !run.powerFromRunId &&
         <div className="text-[10px] text-amber-600">Removing the main feed disconnects its injections too.</div>}
@@ -176,7 +190,9 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     </select>}
     {canRemove ? <button className="flex items-center gap-1 rounded-md bg-red-50 p-2 font-semibold text-red-600 dark:bg-red-950 dark:text-red-300" onClick={remove}>
       <Trash2 size={14}/>Delete cable
-    </button> : <span className="max-w-48 text-[10px] text-slate-500">This feed is part of the automatic distro split.</span>}
+    </button> : cable.dcGroundBond?.automatic
+      ? <span className="max-w-48 text-[10px] text-slate-500">Change the common DC grounding topology in Power Plan to remove this bridge.</span>
+      : <span className="max-w-48 text-[10px] text-slate-500">This feed is part of the automatic distro split.</span>}
     <button aria-label="Close cable properties" onClick={close}><X size={15}/></button>
   </div>;
 }

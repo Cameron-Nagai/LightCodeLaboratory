@@ -83,6 +83,11 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
     </tr>
   );
 
+  const ground = plan.commonGround;
+  const manualGroundBonds = ground.bonds.filter(bond => !bond.automatic).length;
+  const busbarParticipants = ground.topology === 'busbar_psu' && !ground.insufficientPsus ? ground.participatingPsuIds.length
+    : ground.topology === 'busbar_distro' && !ground.insufficientDistros ? ground.participatingDistroIds.length : 0;
+
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
       <section className="grid gap-3 lg:grid-cols-3">
@@ -155,11 +160,11 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         <div className="flex flex-wrap items-end gap-3">
           <div className="mr-auto">
             <h2 className="font-semibold">Common DC Grounding</h2>
-            <p className="text-sm text-slate-500">Bond DC negative terminals when controller data crosses multiple supply domains.</p>
+            <p className="text-sm text-slate-500">Bond DC negative terminals when controller data crosses multiple supply domains. For custom wiring, connect the blue negative terminals in the Wiring Diagram.</p>
           </div>
           <label className="text-xs font-medium text-slate-500">Topology
             <select aria-label="Common DC ground topology" className={`${inputClass} mt-1 block w-80`} value={plan.commonGround.topology} onChange={(event) => updateProject(project.id, { dcGroundTopology: event.target.value as DcGroundTopology })}>
-              <option value="none">None (isolated supplies)</option>
+              <option value="none">None (no automatic bonds)</option>
               <option value="bridge_psu">Bridge DC - between PSUs</option>
               <option value="bridge_distro">Bridge DC - between Distros</option>
               <option value="busbar_psu">Spiderweb Common Ground Bus Bar (from PSUs)</option>
@@ -168,12 +173,16 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
           </label>
         </div>
         <div className="mt-3 text-sm">
-          {plan.commonGround.required && plan.commonGround.topology === 'none' ? (
-            <p className="rounded bg-amber-100 px-3 py-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Warning: {plan.commonGround.groups.map((group) => group.controllerLabel).join(', ')} spans multiple power supplies without a common DC ground.</p>
-          ) : plan.commonGround.required && (plan.commonGround.insufficientDistros || plan.commonGround.insufficientPsus) ? (
+          {ground.unbondedGroups.length > 0 && (ground.insufficientDistros || ground.insufficientPsus) ? (
             <p className="rounded bg-amber-100 px-3 py-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Warning: selected grounding topology does not have at least 2 target devices to bond.</p>
-          ) : plan.commonGround.topology !== 'none' && ((plan.commonGround.participatingPsuIds.length >= 2) || (plan.commonGround.participatingDistroIds.length >= 2)) ? (
-            <p className="rounded bg-emerald-100 px-3 py-2 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Common DC negative bonded across {Math.max(plan.commonGround.participatingPsuIds.length, plan.commonGround.participatingDistroIds.length)} devices.</p>
+          ) : ground.unbondedGroups.length > 0 ? (
+            <p className="rounded bg-amber-100 px-3 py-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Warning: {ground.unbondedGroups.map((group) => group.controllerLabel).join(', ')} spans multiple power supplies without a common DC ground.</p>
+          ) : manualGroundBonds > 0 ? (
+            <p className="rounded bg-emerald-100 px-3 py-2 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Common DC grounding includes {manualGroundBonds} manual bond{manualGroundBonds === 1 ? '' : 's'}.</p>
+          ) : ground.bonds.length > 0 || busbarParticipants >= 2 ? (
+            <p className="rounded bg-emerald-100 px-3 py-2 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Common DC negative bonded across {busbarParticipants >= 2 ? busbarParticipants : new Set(ground.bonds.flatMap(bond => bond.terminals)).size} devices.</p>
+          ) : (ground.insufficientDistros || ground.insufficientPsus) ? (
+            <p className="rounded bg-amber-100 px-3 py-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Add at least two eligible devices for the selected grounding topology.</p>
           ) : (
             <p className="rounded bg-slate-100 px-3 py-2 text-slate-600 dark:bg-slate-800 dark:text-slate-300">All current controller data runs share a single supply domain. You may still pre-select a grounding topology.</p>
           )}

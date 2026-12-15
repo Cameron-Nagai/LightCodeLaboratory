@@ -1,4 +1,5 @@
-import type { CalculationAssumptions, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, RunInjectionMode, Voltage, AutoSupplyBinding } from '../types/models';
+import type { CalculationAssumptions, DcGroundNodeId, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, RunInjectionMode, Voltage, AutoSupplyBinding } from '../types/models';
+import { planDcGroundBonds, type DcGroundBond } from './dcGround';
 import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
@@ -958,6 +959,9 @@ export interface CommonGroundPlan {
   participatingDistroIds: string[];
   insufficientDistros: boolean;
   insufficientPsus: boolean;
+  dcGroundNodes: DcGroundNodeId[];
+  bonds: DcGroundBond[];
+  unbondedGroups: CommonGroundGroup[];
 }
 
 interface PowerPlanForGrounding {
@@ -967,7 +971,7 @@ interface PowerPlanForGrounding {
 }
 
 /** Analyzes whether any controller's data outputs span multiple DC supply domains. */
-export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlanForGrounding, dataPlan: DataPlan): CommonGroundPlan {
+export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlanForGrounding, dataPlan: DataPlan, libraries?: Libraries): CommonGroundPlan {
   const distroById = new Map(project.distros.map((distro) => [distro.id, distro]));
   const psuIds = new Set(project.psus.map((psu) => psu.id));
   const projectControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
@@ -977,7 +981,7 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
     if (distro.psuInstanceId && psuIds.has(distro.psuInstanceId)) return { sourceId: `instance:${distro.psuInstanceId}`, distroId: distro.id };
     const autoGroup = powerPlan.psuGroups.find((group) => group.fedDistroIds.includes(distro.id));
     if (autoGroup) return { sourceId: autoGroup.groupId, distroId: distro.id };
-    return { sourceId: `distro:${distro.id}`, distroId: distro.id };
+    return distro.psuProductId ? { sourceId: `distro:${distro.id}`, distroId: distro.id } : { distroId: distro.id };
   };
   const receiverOwnerById = new Map(project.controllers.flatMap((controller) => (controller.receivers ?? []).map((receiver) => [receiver.id, receiver])));
   const resolveRunSource = (runId: string): { sourceId?: string; distroId?: string } => {
@@ -1016,10 +1020,12 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
       }
     }
     const controller = projectControllerById.get(controllerId);
-    if (controller?.powerPsuInstanceId && psuIds.has(controller.powerPsuInstanceId)) {
+    const controllerProduct = controller ? libraries?.controllers.find((product) => product.id === controller.controllerLibraryId) : undefined;
+    const acPowered = Boolean(controllerProduct && 'acInput' in controllerProduct && controllerProduct.acInput);
+    if (!acPowered && controller?.powerPsuInstanceId && psuIds.has(controller.powerPsuInstanceId)) {
       sourceIds.add(`instance:${controller.powerPsuInstanceId}`);
     }
-    if (controller?.powerDistroInstanceId) {
+    if (!acPowered && controller?.powerDistroInstanceId) {
       const distro = distroById.get(controller.powerDistroInstanceId);
       if (distro) {
         const resolved = resolveDistroSource(distro);
@@ -1028,7 +1034,7 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
       }
     }
     const autoGroup = powerPlan.psuGroups.find((candidate) => candidate.poweredControllerIds.includes(controllerId));
-    if (autoGroup) sourceIds.add(autoGroup.groupId);
+    if (!acPowered && autoGroup?.powerSupply) sourceIds.add(autoGroup.groupId);
     if (sourceIds.size >= 2) {
       groups.push({
         controllerId,
@@ -1053,14 +1059,16 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
   const participatingDistroIds = required
     ? [...new Set(groups.flatMap((group) => group.distroIds))].sort()
     : topology === 'bridge_distro' || topology === 'busbar_distro' ? allDistroIds : [];
+  const groundBonds = planDcGroundBonds(
+    project, powerPlan, topology, groups, participatingPsuIds, participatingDistroIds,
+  );
   return {
     topology,
     required,
     groups,
-    participatingPsuIds,
-    participatingDistroIds,
-    insufficientDistros: (topology === 'bridge_distro' || topology === 'busbar_distro') && participatingDistroIds.length < 2,
-    insufficientPsus: (topology === 'bridge_psu' || topology === 'busbar_psu') && participatingPsuIds.length < 2,
+    insufficientDistros: (topology === 'bridge_distro' || topology === 'busbar_distro') && groundBonds.participatingDistroIds.length < 2,
+    insufficientPsus: (topology === 'bridge_psu' || topology === 'busbar_psu') && groundBonds.participatingPsuIds.length < 2,
+    ...groundBonds,
   };
 }
 

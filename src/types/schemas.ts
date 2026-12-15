@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { diagramDetails } from './models';
+import { diagramDetails, type DcGroundNodeId } from './models';
 
 const voltageSchema = z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]);
 const protocolTypeSchema = z.enum(['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED']);
@@ -7,6 +7,8 @@ const artNetIndexingSchema = z.enum(['zero_based', 'one_based']);
 const injectionModeSchema = z.enum(['auto_voltage_drop', 'common_rule', 'custom_interval']);
 const meanWellSeriesSchema = z.enum(['LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom']);
 const dcGroundTopologySchema = z.enum(['none', 'bridge_psu', 'bridge_distro', 'busbar_psu', 'busbar_distro']);
+const dcGroundNodeIdSchema = z.string().regex(/^(?:psu|group|dedicated|distro):.+$/)
+  .transform((id): DcGroundNodeId => id as DcGroundNodeId);
 const ipRatingSchema = z.enum(['IP20', 'IP65', 'IP66', 'IP67']);
 const autoSupplyBindingSchema = z.object({ groupId: z.string().min(1), voltage: voltageSchema });
 
@@ -296,6 +298,7 @@ export const projectSchema = z.object({
   depositPercent: z.number().nonnegative().optional(),
   assumptions: calculationAssumptionsSchema,
   dcGroundTopology: dcGroundTopologySchema.optional(),
+  dcGroundBonds: z.array(z.tuple([dcGroundNodeIdSchema, dcGroundNodeIdSchema])).optional(),
   bomIncludedCategories: z.array(accessoryProductSchema.shape.category).optional(),
   ledPricingMode: z.enum(['reel', 'foot']).optional(),
   controllers: z.array(projectControllerSchema),

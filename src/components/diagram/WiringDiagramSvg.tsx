@@ -8,7 +8,7 @@ import { falconF16v4ChainPorts, falconF16v4Layout } from '../../engine/falconF16
 import { receiverPowerSpec } from '../../engine/receiverPower';
 import type { InjectionPointKey, PsuGroupPlan } from '../../engine/powerPlan';
 import { metersToFeet } from '../../engine/units';
-import type { Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
+import type { DcGroundNodeId, Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
 import { returnKey } from './dcReturns';
 
 interface WiringDiagramSvgProps {
@@ -255,6 +255,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const distroPlans = plan.powerPlan.distroPlans;
   const hasDistros = distroPlans.length > 0;
   const groundTopology = plan.commonGround.topology;
+  const hasGroundBusbar = (groundTopology === 'busbar_psu' && plan.commonGround.participatingPsuIds.length >= 2)
+    || (groundTopology === 'busbar_distro' && plan.commonGround.participatingDistroIds.length >= 2);
+  const groundBonds = plan.commonGround.bonds;
   const psuGroundSpacing = groundTopology === 'bridge_psu' ? 96 : groundTopology === 'busbar_psu' ? 220 : 32;
   const distroGroundSpacing = groundTopology === 'bridge_distro' ? 96 : groundTopology === 'busbar_distro' ? 220 : 32;
   const distroPlanById = new Map(distroPlans.map((distro) => [distro.distro.id, distro]));
@@ -410,6 +413,24 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     return { id: distroPlan.distro.id, desired };
   });
   const distroX = spreadPositions(distroDesired, maxDistroWidth + distroGroundSpacing, distroMinimum, distroMaximum);
+
+  const groundCards = new Map<DcGroundNodeId, { tier: 'psu' | 'distro'; x: number; width: number }>();
+  for (const terminal of plan.commonGround.dcGroundNodes) {
+    const colon = terminal.indexOf(':');
+    const kind = terminal.slice(0, colon);
+    const id = terminal.slice(colon + 1);
+    const groupId = kind === 'psu' ? `instance:${id}` : kind === 'dedicated' ? `distro:${id}` : id;
+    const x = kind === 'distro' ? distroX.get(id) : groupX.get(groupId);
+    if (x === undefined) continue;
+    groundCards.set(terminal, kind === 'distro'
+      ? { tier: 'distro', x, width: distroWidthById.get(id) ?? 296 }
+      : { tier: 'psu', x, width: PSU_W });
+  }
+  const groundRoutes = groundBonds.flatMap(bond => {
+    const a = groundCards.get(bond.terminals[0]);
+    const b = groundCards.get(bond.terminals[1]);
+    return a && b ? [{ ...bond, a, b }] : [];
+  });
 
   const patchByRunId = new Map(plan.dataPlan.patchTable.map((patch) => [patch.runId, patch]));
   const chainByRunId = new Map<string, ChainInfo>();
@@ -763,10 +784,14 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const distroOutputChannelH = hasDistros ? Math.max(54, maxDistroOutputLanes * 26 + 34) : 0;
   const psuGroundStripH = groundTopology === 'busbar_psu' && plan.commonGround.participatingPsuIds.length >= 3 ? 64 : 0;
   const distroGroundStripH = groundTopology === 'busbar_distro' && plan.commonGround.participatingDistroIds.length >= 3 ? 64 : 0;
+  const distroBondCount = groundRoutes.filter(({ a, b }) => a.tier === 'distro' && b.tier === 'distro').length;
+  const connectorChannel = (count: number) => count ? 26 + count * 16 : 0;
+  const psuBondChannel = connectorChannel(groundRoutes.length - distroBondCount);
+  const distroBondChannel = connectorChannel(distroBondCount);
   const PSU_BOTTOM_Y = PSU_Y + PSU_H;
-  const DISTRO_Y = PSU_BOTTOM_Y + (hasDistros ? psuOutputChannelH + psuGroundStripH : 0);
+  const DISTRO_Y = PSU_BOTTOM_Y + (hasDistros ? psuOutputChannelH + psuGroundStripH + psuBondChannel : 0);
   const DISTRO_BOTTOM = DISTRO_Y + DISTRO_H;
-  const FUSE_TOP_Y = hasDistros ? DISTRO_BOTTOM + distroOutputChannelH + distroGroundStripH : PSU_BOTTOM_Y + psuOutputChannelH + psuGroundStripH;
+  const FUSE_TOP_Y = hasDistros ? DISTRO_BOTTOM + distroOutputChannelH + distroGroundStripH + distroBondChannel : PSU_BOTTOM_Y + psuOutputChannelH + psuGroundStripH + psuBondChannel;
   const RUN_Y = FUSE_TOP_Y + FUSE_BAND_H + 12;
   const runHeight = (count: number) => Math.max(RUN_H, 138 + count * 17);
   const RUN_BOTTOM = RUN_Y + runHeight(Math.max(0, ...plan.powerPlan.runPowerPlans.map((power) => power.injection.injectionCount)));
@@ -1498,10 +1523,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       {/* Common DC ground bonding */}
       {(() => {
         const topology = plan.commonGround.topology;
-        if (topology === 'none') return null;
+        if (topology === 'none' && !groundRoutes.length) return null;
         const groundColor = '#334155';
         const gndBadge = (x: number, y: number) => terminalBadge(x, y, 'GND', groundColor, 26, 14);
-        const bridgePill = (x: number, y: number) => centeredPill(x, y, 'COMMON - GND', groundColor, 7.5, 68);
         const psuParticipants = plan.commonGround.participatingPsuIds
           .map((id) => ({ id, x: groupX.get(id) }))
           .filter((entry): entry is { id: string; x: number } => entry.x !== undefined)
@@ -1510,24 +1534,42 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           .map((id) => ({ id, x: distroX.get(id), width: distroWidthById.get(id) ?? 296 }))
           .filter((entry): entry is { id: string; x: number; width: number } => entry.x !== undefined)
           .sort((a, b) => a.x - b.x);
-        const renderBridge = (participants: Array<{ id: string; x: number; width: number }>, y: number, key: string) => (
-          <g key={key} data-common-ground={topology}>
-            {participants.flatMap((participant, index) => {
-              if (index === participants.length - 1) return [];
-              const next = participants[index + 1];
-              const startX = participant.x + participant.width / 2;
-              const endX = next.x - next.width / 2;
-              return [
-                <g key={`${key}-${participant.id}-${next.id}`}>
-                  <line x1={startX + 14} y1={y} x2={endX - 14} y2={y} stroke={groundColor} strokeWidth="2.4" strokeDasharray="6 3" />
-                  {gndBadge(startX, y)}
-                  {gndBadge(endX, y)}
-                  {bridgePill((startX + endX) / 2, y)}
-                </g>,
-              ];
-            })}
-          </g>
-        );
+        const psuBondLaneY = PSU_BOTTOM_Y + psuOutputChannelH + psuGroundStripH;
+        const distroBondLaneY = DISTRO_BOTTOM + distroOutputChannelH + distroGroundStripH;
+        let psuLane = 0;
+        let distroLane = 0;
+        const renderBonds = (manual: boolean) => {
+          const routes = groundRoutes.filter(route => route.automatic === !manual);
+          if (!routes.length) return null;
+          return (
+            <g data-common-ground={manual ? 'manual' : topology}>
+              {routes.map(({ terminals, a, b }) => {
+                const pin = (card: typeof a) => ({
+                  x: card.x - card.width / 2 + 18,
+                  y: card.tier === 'psu' ? PSU_BOTTOM_Y : DISTRO_Y,
+                });
+                const start = pin(a);
+                const end = pin(b);
+                if (a.tier === 'distro' && b.tier === 'distro') {
+                  // On the same distro tier, bond terminals on the output edge.
+                  start.y = DISTRO_BOTTOM;
+                  end.y = DISTRO_BOTTOM;
+                }
+                const laneY = a.tier === 'distro' && b.tier === 'distro'
+                  ? distroBondLaneY + 14 + 16 * distroLane++
+                  : psuBondLaneY + 14 + 16 * psuLane++;
+                return (
+                  <g key={JSON.stringify(terminals)} data-dc-ground-from={terminals[0]} data-dc-ground-to={terminals[1]}>
+                    <path d={orthogonalDrop(start.x, start.y, end.x, end.y, laneY)} fill="none" stroke={groundColor} strokeWidth="2.4" strokeDasharray={manual ? undefined : '6 3'} strokeLinejoin="round" />
+                    {gndBadge(start.x, start.y)}
+                    {gndBadge(end.x, end.y)}
+                    <title>{`${manual ? 'Manual DC negative bond' : 'Automatic DC negative bridge'}: ${dcSourceLabel(terminals[0])} to ${dcSourceLabel(terminals[1])}`}</title>
+                  </g>
+                );
+              })}
+            </g>
+          );
+        };
         const renderBusbar = (participants: Array<{ id: string; x: number; width: number }>, tierY: number, tierH: number, key: string, outputChannelH = 0) => {
           if (participants.length < 2) return null;
           const y = tierY + tierH / 2;
@@ -1580,8 +1622,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         };
         return (
           <g>
-            {topology === 'bridge_psu' && renderBridge(psuParticipants.map((entry) => ({ ...entry, width: PSU_W })), PSU_Y + PSU_H - 22, 'psu-ground-bridge')}
-            {topology === 'bridge_distro' && renderBridge(distroParticipants, DISTRO_Y + DISTRO_H - 22, 'distro-ground-bridge')}
+            {renderBonds(false)}{renderBonds(true)}
             {topology === 'busbar_psu' && renderBusbar(psuParticipants.map((entry) => ({ ...entry, width: PSU_W })), PSU_Y, PSU_H, 'psu-ground-busbar', psuOutputChannelH)}
             {topology === 'busbar_distro' && renderBusbar(distroParticipants, DISTRO_Y, DISTRO_H, 'distro-ground-busbar', distroOutputChannelH)}
           </g>
@@ -1866,9 +1907,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                     <text x={legendLeft + colWidth * 2 + 28} y={FOOTER_Y + 51} fill={colors.muted}>open DC− return</text>
                   </g>
                 )}
-                {plan.commonGround.topology !== 'none' && (
+                {(groundRoutes.length > 0 || hasGroundBusbar) && (
                   <g>
-                    <line x1={legendLeft + colWidth * 3 + 12} y1={FOOTER_Y + 48} x2={legendLeft + colWidth * 3 + 42} y2={FOOTER_Y + 48} stroke="#334155" strokeWidth="2.4" strokeDasharray="6 3" />
+                    <line x1={legendLeft + colWidth * 3 + 12} y1={FOOTER_Y + 48} x2={legendLeft + colWidth * 3 + 42} y2={FOOTER_Y + 48} stroke="#334155" strokeWidth="2.4" strokeDasharray={hasGroundBusbar || groundRoutes.some(route => route.automatic) ? '6 3' : undefined} />
                     <text x={legendLeft + colWidth * 3 + 50} y={FOOTER_Y + 51} fill={colors.muted}>COMMON - GND</text>
                   </g>
                 )}
