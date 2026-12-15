@@ -159,9 +159,7 @@ export function RunCard({
               <button type="button" aria-label={`Move ${run.name} up`} disabled={index === 0} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index - 1)}><ChevronUp size={14} /></button>
               <button type="button" aria-label={`Move ${run.name} down`} disabled={index === runCount - 1} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index + 1)}><ChevronDown size={14} /></button>
               <button type="button" aria-label={`Duplicate ${run.name}`} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800" onClick={() => duplicateRun(project.id, run.id)}><Copy size={12} />Duplicate</button>
-              <button type="button" aria-label={`Delete ${run.name}`} className="rounded p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950" onClick={() => {
-                if (window.confirm(`Delete run "${run.name}"?`)) deleteRun(project.id, run.id);
-              }}><Trash2 size={14} /></button>
+              <button type="button" aria-label={`Delete ${run.name}`} className="rounded p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950" onClick={() => deleteRun(project.id, run.id)}><Trash2 size={14} /></button>
             </div>
           </div>
           <p className="mt-1 break-words pl-6 text-[13px] font-medium leading-5 tabular-nums text-slate-700 dark:text-slate-200" title={summary}>{summary}</p>
