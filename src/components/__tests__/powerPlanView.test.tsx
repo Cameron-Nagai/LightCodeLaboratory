@@ -87,6 +87,25 @@ describe('PowerPlanView distro section', () => {
   });
 });
 
+describe('PowerPlanView voltage-drop breakdown', () => {
+  it('renders feed-wire, strip, and total voltage drop in separate labeled columns', () => {
+    const project = createExampleProject();
+    const libraries = createSeedLibraries();
+    const plan = calculateProjectPlan(project, libraries);
+    const markup = renderPowerPlan(project);
+    const power = plan.powerPlan.runPowerPlans[0];
+    const drop = power.voltageDrop;
+
+    expect(markup).toContain('Feed Wire Drop');
+    expect(markup).toContain('Strip Drop');
+    expect(markup).toContain('Total Voltage Drop');
+    expect(markup).toContain(`>${drop.feedDropVolts.toFixed(2)}V (${(drop.feedDropVolts / power.voltage * 100).toFixed(1)}%)<`);
+    expect(markup).toContain(`>${drop.stripDropVolts.toFixed(2)}V (${(drop.stripDropVolts / power.voltage * 100).toFixed(1)}%)<`);
+    expect(markup).toContain(`>${drop.totalDropVolts.toFixed(2)}V (${drop.dropPercent.toFixed(1)}%)<`);
+    expect(markup).not.toContain(`${drop.feedDropVolts.toFixed(2)}V + ${drop.stripDropVolts.toFixed(2)}V`);
+  });
+});
+
 describe('PowerPlanView common DC grounding', () => {
   it('renders the topology selector and neutral single-supply status', () => {
     const example = createExampleProject();

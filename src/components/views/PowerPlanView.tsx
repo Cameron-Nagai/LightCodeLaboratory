@@ -122,8 +122,8 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <header className="border-b border-slate-200 px-4 py-3 dark:border-slate-800"><h2 className="font-semibold">Per-Run Power & Voltage Drop</h2></header>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1250px] text-left text-sm tabular-nums">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Run</th><th className="px-3 py-2">Voltage</th><th className="px-3 py-2">Watts</th><th className="px-3 py-2">Amps</th><th className="px-3 py-2">Feed Wire</th><th className="px-3 py-2">Voltage Drop</th><th className="px-3 py-2">Fuse</th><th className="px-3 py-2">Injection Points</th></tr></thead>
+          <table className="w-full min-w-[1450px] text-left text-sm tabular-nums">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Run</th><th className="px-3 py-2">Voltage</th><th className="px-3 py-2">Watts</th><th className="px-3 py-2">Amps</th><th className="px-3 py-2">Feed Wire</th><th className="px-3 py-2">Feed Wire Drop</th><th className="px-3 py-2">Strip Drop</th><th className="px-3 py-2">Total Voltage Drop</th><th className="px-3 py-2">Fuse</th><th className="px-3 py-2">Injection Points</th></tr></thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {plan.powerPlan.runPowerPlans.map((power) => {
                 const run = project.runs.find((candidate) => candidate.id === power.runId);
@@ -137,7 +137,9 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                     <td className="px-3 py-2">{power.watts.toFixed(1)} W</td>
                     <td className="px-3 py-2">{power.amps.toFixed(2)} A</td>
                     <td className="px-3 py-2"><span className={power.recommendedWire.exceedsMaxGauge ? 'font-semibold text-red-500' : ''}>{length(run.feedWireLengthMeters).toFixed(1)} {lengthUnit} · {power.recommendedWire.awg} AWG{run.feedWireGaugeAwg ? ' manual' : ' auto'}</span></td>
-                    <td className="px-3 py-2"><span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${drop.exceedsLimit ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{drop.feedDropVolts.toFixed(2)}V + {drop.stripDropVolts.toFixed(2)}V = {drop.totalDropVolts.toFixed(2)}V ({drop.dropPercent.toFixed(1)}%)</span></td>
+                    <td className="px-3 py-2">{drop.feedDropVolts.toFixed(2)}V ({(drop.feedDropVolts / power.voltage * 100).toFixed(1)}%)</td>
+                    <td className="px-3 py-2">{drop.stripDropVolts.toFixed(2)}V ({(drop.stripDropVolts / power.voltage * 100).toFixed(1)}%)</td>
+                    <td className="px-3 py-2"><span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${drop.exceedsLimit ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{drop.totalDropVolts.toFixed(2)}V ({drop.dropPercent.toFixed(1)}%)</span></td>
                     <td className="px-3 py-2"><span className={power.fuse.exceedsWireAmpacity ? 'font-semibold text-red-500' : ''}>{power.fuse.recommendedAmps}A</span></td>
                     <td className="px-3 py-2 text-xs">
                       <span className="mr-2 rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">{injection.modeUsed === 'manual' ? 'Manual points only' : injection.modeUsed.replace(/_/g, ' ')}</span>
