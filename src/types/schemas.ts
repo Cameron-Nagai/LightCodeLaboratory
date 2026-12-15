@@ -42,6 +42,7 @@ export const calculationAssumptionsSchema = z.object({
   autoControllerEnabled: z.boolean().optional(),
   autoControllerScope: z.enum(['auto', 'global', 'perRun']).optional(),
   autoControllerPortMode: z.enum(['daisyChain', 'onePerOutput']).optional(),
+  autoControllerExpandedMode: z.boolean().optional(),
   preferredControllerId: z.string().optional(),
   preferredPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
   preferredPsuIpRating: z.union([ipRatingSchema, z.literal('any')]).optional(),

@@ -114,6 +114,17 @@ describe('AutoControllerPreferences panel', () => {
     expect(withPreference).toContain('+ Add Advatek PixLite 4 Rugged');
   });
 
+  it('shows the expanded-mode auto-add option only when an active preferred model supports it', () => {
+    const html = renderPanel(fixtureProject({ preferredControllerId: PIXLITE4 }));
+    expect(html).toContain('Auto-add in expanded mode');
+    expect(html).toContain('double the data outputs at half the per-port pixel capacity');
+    const wled = renderPanel(fixtureProject());
+    expect(wled).not.toContain('Auto-add in expanded mode');
+    // Dig-Quad has no expanded mode — the option stays hidden for it.
+    const digquad = renderPanel(fixtureProject({ preferredControllerId: DIG_QUAD }));
+    expect(digquad).not.toContain('Auto-add in expanded mode');
+  });
+
   it('project-wide scope renders the preferred controller dropdown grouped by brand', () => {
     const html = renderPanel(fixtureProject({ autoControllerScope: 'global', preferredControllerId: PIXLITE4 }));
     expect(html).toContain('Preferred controller');

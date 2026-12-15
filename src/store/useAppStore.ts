@@ -455,6 +455,7 @@ function withAutoControllers(project: Project, libraries: Libraries): Project {
       protocol: product.protocolsSupported[0] ?? 'Art-Net',
       ipAddress: '',
       startUniverse: next.assumptions.defaultStartUniverse,
+      ...(product.supportsExpandedMode && next.assumptions.autoControllerExpandedMode ? { expandedMode: true } : {}),
     };
     const longRange = longRangeProductOf(instance, libraries);
     if (longRange) {

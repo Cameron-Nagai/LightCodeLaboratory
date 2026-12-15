@@ -144,6 +144,29 @@ describe('automatic controller instance creation', () => {
     expect(project().controllers).toHaveLength(1);
   });
 
+  it('creates instances in expanded mode when the option is on and the model supports it', () => {
+    const expandable = controllerProduct({ id: 'ctrl-exp', name: 'ExpandTest', ports: 4, maxPixelsPerPort: 100, maxPixelsTotal: 1600, supportsExpandedMode: true });
+    const known = testLibraries({ leds: libraries.leds, controllers: [expandable], powerSupplies: [supply], receivers: libraries.receivers });
+    const { project, plan, add } = setup({ assumptions: { ...autoAssumptions, preferredControllerId: expandable.id, autoControllerExpandedMode: true } }, known);
+    add();
+    expect(project().controllers).toHaveLength(1);
+    expect(project().controllers[0].expandedMode).toBe(true);
+    // Expanded: 8 ports at half capacity (50 px/port). A 60 px run can never fit one port,
+    // while the 50 px run patches fine — proving halved per-port capacity is in effect.
+    const sixty = add(strip(60));
+    expect(plan().dataPlan.unassignedRunIds).toContain(sixty);
+    expect(project().controllers).toHaveLength(1);
+  });
+
+  it('never expands models without expanded mode support, and defaults off', () => {
+    const { project, add } = setup({ assumptions: { ...autoAssumptions, autoControllerExpandedMode: true } });
+    add();
+    expect(project().controllers[0].expandedMode).toBeUndefined();
+    const off = setup();
+    off.add();
+    expect(off.project().controllers[0].expandedMode).toBeUndefined();
+  });
+
   it('populates existing unassigned runs when the setting is enabled afterwards', () => {
     const { store, id, project, plan, add } = setup({ assumptions: { ...autoAssumptions, preferredControllerId: undefined, autoControllerScope: 'auto' as const } });
     add();

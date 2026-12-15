@@ -55,6 +55,12 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
     .filter((product): product is NonNullable<typeof product> => Boolean(product))
     .filter((product) => !project.controllers.some((instance) => instance.controllerLibraryId === product.id));
 
+  // Expanded-mode creation option: only meaningful when an active preferred model supports it.
+  const expandablePreferred = [...activePreferredIds]
+    .map((id) => libraries.controllers.find((controller) => controller.id === id))
+    .filter((product): product is NonNullable<typeof product> => Boolean(product?.supportsExpandedMode));
+  const showExpandedOption = expandablePreferred.length > 0;
+
   const unassignedCount = plan ? plan.dataPlan.assignments.filter((assignment) => !assignment.assigned && assignment.reason !== 'Data cable disconnected').length : 0;
   const unassignedReasons = plan ? [...new Set(plan.dataPlan.assignments.filter((assignment) => !assignment.assigned && assignment.reason && assignment.reason !== 'Data cable disconnected' && assignment.reason !== 'Missing LED product or load calculation').map((assignment) => assignment.reason!))] : [];
 
@@ -90,6 +96,16 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
           {missingGlobal && <p className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">The preferred controller is missing from the library. Choose another model to assign these runs.</p>}
           {globalProduct && (
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400"><strong>{globalProduct.name}</strong> instances are added automatically as capacity is needed — no manual adding required.</p>
+          )}
+          {showExpandedOption && (
+            <label className="mt-2 flex items-start gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+              <input type="checkbox" className="mt-0.5" checked={project.assumptions.autoControllerExpandedMode ?? false} onChange={(event) => update({ autoControllerExpandedMode: event.target.checked || undefined })} />
+              <span>Auto-add in expanded mode
+                <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                  New {expandablePreferred.map((product) => product.name).join('/')} instances are created in expanded mode — double the data outputs at half the per-port pixel capacity. Existing instances are never changed.
+                </span>
+              </span>
+            </label>
           )}
         </div>
         {scope === 'auto' && (

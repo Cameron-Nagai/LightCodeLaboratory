@@ -85,6 +85,8 @@ export interface CalculationAssumptions {
   autoControllerScope?: 'auto' | 'global' | 'perRun';
   /** How automatically chosen data ports are allocated. Undefined = daisy chain when possible. */
   autoControllerPortMode?: AutoControllerPortMode;
+  /** Create auto-populated controller instances in expanded mode when the model supports it. */
+  autoControllerExpandedMode?: boolean;
   /** Project-wide preferred controller library product id used in global scope. */
   preferredControllerId?: string;
   preferredPsuSeries?: MeanWellSeries | 'any';
