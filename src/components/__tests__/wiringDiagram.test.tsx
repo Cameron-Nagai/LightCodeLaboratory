@@ -485,6 +485,15 @@ describe('WiringDiagramSvg controller power and common DC grounding', () => {
     expect(renderDiagram(missing)).toContain('data-open-return="true"');
   });
 
+  it('annotates a primary feed that enters through end injection', () => {
+    const project = createExampleProject();
+    project.runs[0].feedPosition = 'end';
+    project.runs[0].powerInputAtInjection = true;
+    const markup = renderDiagram(project);
+    expect(markup).toContain(`data-primary-end-injection="${project.runs[0].id}"`);
+    expect(markup).toContain('END INJECTION');
+  });
+
   it('draws independent controller signal grounds only when enabled', () => {
     const project = createExampleProject();
     // Disabled: nothing rendered.

@@ -244,6 +244,10 @@ export const runSchema = z.object({
   injectionLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
   feedWireGaugeAwg: z.number().int().optional(),
   manualInjectionPositionsMeters: z.array(z.number().finite().positive()).optional(),
+  injectionOutputs: z.record(z.object({
+    source: z.string().regex(/^(?:psu|distro|group):.+$/),
+    output: z.number().int().positive().max(10000),
+  })).optional(),
   injectionModeOverride: injectionModeSchema.or(z.literal('manual')).optional(),
   customInjectionIntervalPixels: z.number().positive().optional(),
   customInjectionIntervalMeters: z.number().positive().optional(),
@@ -251,6 +255,7 @@ export const runSchema = z.object({
   controllerPort: z.number().int().positive().optional(),
   dataDisconnected: z.boolean().optional(),
   powerDisconnected: z.boolean().optional(),
+  powerInputAtInjection: z.boolean().optional(),
   powerFromRunId: z.string().optional(),
   powerReceiverId: z.string().optional(),
   receiverPowerOutput: z.number().int().positive().optional(),

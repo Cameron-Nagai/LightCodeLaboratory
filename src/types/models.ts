@@ -357,6 +357,8 @@ export interface Run {
   feedWireGaugeAwg?: number;
   /** User-placed power taps, measured from the physical start of the strip. */
   manualInjectionPositionsMeters?: number[];
+  /** Persisted source/pin wiring for injection taps, keyed by stringified injection point key. */
+  injectionOutputs?: Record<string, { source: string; output: number }>;
   injectionModeOverride?: RunInjectionMode;
   customInjectionIntervalPixels?: number;
   customInjectionIntervalMeters?: number;
@@ -364,6 +366,8 @@ export interface Run {
   controllerPort?: number;
   dataDisconnected?: boolean;
   powerDisconnected?: boolean;
+  /** Primary DC feed physically enters through the end injection point instead of the top input. */
+  powerInputAtInjection?: boolean;
   powerFromRunId?: string;
   /** Explicit power feed from a receiver board's physical power output (P1…). */
   powerReceiverId?: string;

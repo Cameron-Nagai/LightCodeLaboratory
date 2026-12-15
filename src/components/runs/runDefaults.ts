@@ -30,8 +30,10 @@ export function buildNewRunInput(project: Project, libraries: Libraries, lastUse
     distroOutput: undefined,
     dataDisconnected: undefined,
     powerDisconnected: undefined,
+    powerInputAtInjection: undefined,
     omittedInjectionPixels: undefined,
     manualInjectionPositionsMeters: undefined,
+    injectionOutputs: undefined,
     injectionModeOverride: template.injectionModeOverride === 'manual' ? undefined : template.injectionModeOverride,
     ...(automatic || legacy ? {
       distroInstanceId: undefined,

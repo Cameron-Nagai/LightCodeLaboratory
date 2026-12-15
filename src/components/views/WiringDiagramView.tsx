@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
 import {
   Background, ConnectionMode, Controls, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals,
   type Dimensions, type NodeProps, type Rect, type Viewport, type XYPosition,
@@ -19,6 +19,7 @@ import {
   canDisconnectCable, cardWidth, connectionAction, disconnectCable, editorGraph, injectionColor, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
   type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
+import { canReconnectCable, reconnectCable, validateCableReconnect } from '../diagram/reconnectCable';
 import { addDiagramHardware } from '../diagram/addHardware';
 import { hardwareRemoval, isRemovableHardware } from '../diagram/deleteHardware';
 import type { DiagramDropCorrections } from '../../store/workspaceHistory';
@@ -111,13 +112,24 @@ function Socket({ type, side, id, left, fixed, index, unused, label, title }: {
 function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
-  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.controllerPowerCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
+  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.controllerPowerCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
   const outputs = data.outputCount ?? 0;
   const horizontal = kind === 'mains' && !data.verticalAc;
   const bottomSockets = outputs + (kind === 'receiver' ? (data.receiverPowerCount ?? 0) + (data.chainOut ? 1 : 0) : 0) + (kind === 'controller' ? (data.controllerPowerCount ?? 0) : 0);
+  const addInjectionDragBlocked = !data.newInjection || data.newInjection.spareOutput === false;
+  const addInjectionHint = !data.newInjection
+    ? 'Drag unavailable'
+    : data.newInjection.spareOutput === false
+      ? data.newInjection.firstFeed ? 'No compatible spare output' : 'No spare output'
+      : undefined;
+  const addInjectionSocketTitle = !data.newInjection
+    ? 'No automatic drag target is currently available. Use the button to add a manual injection distance in run settings.'
+    : data.newInjection.firstFeed
+      ? `Drop a compatible spare PSU/distro output here to power the strip end at ${data.newInjection.distance}${data.newInjection.spareOutput === false ? ' — no compatible spare output' : ''}`
+      : `Drop a spare output from this run's feeding PSU/distro here to add injection at ${data.newInjection.distance}${data.newInjection.spareOutput === false ? ' — no spare output' : ''}`;
   return <div style={{ width: cardWidth(data), paddingBottom: bottomSockets && !horizontal ? 30 : 12 }} className={`hardware-card hardware-${kind} ${selected ? 'is-selected' : ''}`}>
     <header className="flex items-center gap-2">
       <Icon size={16} strokeWidth={2.25} />
@@ -222,16 +234,37 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" />
     </>}
     {kind === 'run' && <>
-      <Socket id="power" side={Position.Top} type="target" unused={data.powerDisconnected} label="PWR IN" left="26.5%" />
+      <Socket id="power" side={Position.Top} type="target" unused={data.powerDisconnected || !!data.primaryInjection} label="PWR IN" left="26.5%" />
       <Socket id="data" side={Position.Top} type="target" label="DATA IN" left="73.5%" />
-      {!!data.injectionTaps?.length && <div className="-mx-4 mt-2.5 border-y border-slate-200 dark:border-slate-700">
-        {data.injectionTaps.map(({ key, distance, connected }) => <div key={key} className="relative flex min-h-7 items-center px-4 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
-          <Socket id={`injection:${key}`} side={Position.Right} type="target" unused={!connected} fixed={!connected}
+      <div className="-mx-4 mt-2.5 border-y border-slate-200 dark:border-slate-700">
+        {data.primaryInjection && <div className="relative flex min-h-7 items-center px-4 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+          <Socket id="injection:primary" side={Position.Right} type="target"
+            title={`Primary power input via injection at ${data.primaryInjection.distance} from strip start`} />
+          <span>Power input via injection at {data.primaryInjection.distance}</span>
+        </div>}
+        {data.injectionTaps?.map(({ key, distance, connected }) => <div key={key} className="relative flex min-h-7 items-center px-4 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+          <Socket id={`injection:${key}`} side={Position.Right} type="target" unused={!connected}
             title={`Power injection at ${distance} from strip start${connected ? '' : ' (no cable)'}`} />
           <span>Injection at {distance}</span>
           {!connected && <span className="ml-auto text-slate-500">No cable</span>}
         </div>)}
-      </div>}
+        <div className="relative flex min-h-7 items-center gap-2 px-4 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+          <Socket id="injection:add" side={Position.Right} type="target" unused fixed={addInjectionDragBlocked} title={addInjectionSocketTitle} />
+          <button type="button" aria-label="+ Add injection" title="Open manual injection settings for this run"
+            className="nodrag nopan inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-violet-700 hover:bg-violet-100 dark:text-violet-300 dark:hover:bg-violet-950"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              data.onAddInjection?.();
+            }}>
+            <Plus size={11} />Add injection
+          </button>
+          {data.newInjection && <span className="min-w-0 truncate text-slate-500 dark:text-slate-400">
+            {data.newInjection.firstFeed ? `Power input at ${data.newInjection.distance}` : `Suggested ${data.newInjection.distance}`}
+          </span>}
+          {addInjectionHint && <span className="ml-auto shrink-0 text-slate-500">{addInjectionHint}</span>}
+        </div>
+      </div>
       <Socket id="power:1" side={Position.Bottom} type="source" left="26.5%" label="PWR OUT" />
       <Socket id="data:1" side={Position.Bottom} type="source" left="73.5%" label="DATA OUT" />
     </>}
@@ -259,6 +292,8 @@ function Editor(props: DiagramProps) {
   const [cableId, setCableId] = useState<string>();
   const [boxSelection, setBoxSelection] = useState<Set<string> | null>(null);
   const boxSelectionRef = useRef<Set<string> | null>(null);
+  const reconnectEdgeId = useRef<string>();
+  const reconnectCancelled = useRef(false);
   const drawingBox = useRef(false);
   const [drag, setDrag] = useState<Record<string, XYPosition>>({});
   const [sizes, setSizes] = useState<Record<string, Dimensions>>({});
@@ -270,6 +305,8 @@ function Editor(props: DiagramProps) {
   const [dropNotice, setDropNotice] = useState(false);
   const dropNoticeTimer = useRef<number>();
   const [returnViewport, setReturnViewport] = useState<Viewport>();
+  const [injectionFocusRequest, setInjectionFocusRequest] = useState<{ runId: string; count: number }>();
+  const clearInjectionFocusRequest = useCallback(() => setInjectionFocusRequest(undefined), []);
   const initialFitPending = useRef(true);
   const graph = useMemo(() => editorGraph(props), [props]);
   const boxSelectionCount = boxSelection ? graph.nodes.filter(node => boxSelection.has(node.id)).length : 0;
@@ -279,19 +316,39 @@ function Editor(props: DiagramProps) {
   const cable = graph.edges.find(e => e.id === cableId);
   const source = graph.nodes.find(n => n.id === cable?.source);
   const target = graph.nodes.find(n => n.id === cable?.target);
+  const canReconnectSelected = !!cable && !selectingModules && canReconnectCable(cable, graph.nodes);
   const edges = graph.edges.map(edge => {
-    if (edge.id === cableId) return { ...edge, selected: true, style: { ...edge.style, strokeWidth: 4.5 } };
+    if (edge.id === cableId) return { ...edge, selected: true, reconnectable: canReconnectSelected, style: { ...edge.style, strokeWidth: 4.5 } };
     if (!active || (edge.target !== active.id && edge.source !== active.id)) return edge;
     return { ...edge, style: { ...edge.style, strokeWidth: 4 } };
   });
   const nodes = graph.nodes.map(n => ({
-    ...n, measured: sizes[n.id], position: drag[n.id] ?? n.position, selected: boxSelection?.has(n.id) ?? (selected === n.id),
+    ...n,
+    data: n.data.kind === 'run' ? {
+      ...n.data,
+      onAddInjection: () => {
+        inspect(n.id);
+        setInjectionFocusRequest((current) => ({
+          runId: n.data.key,
+          count: (current?.runId === n.data.key ? current.count : 0) + 1,
+        }));
+      },
+    } : n.data,
+    measured: sizes[n.id], position: drag[n.id] ?? n.position, selected: boxSelection?.has(n.id) ?? (selected === n.id),
     zIndex: n.id === frontId ? 1 : 0,
     ariaLabel: `${titles[n.data.kind]}: ${n.data.label}`,
   }));
   const nodePresence = graph.nodes.map(node => node.id).join('|');
 
   useEffect(() => () => window.clearTimeout(dropNoticeTimer.current), []);
+
+  useEffect(() => {
+    const cancelReconnect = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && reconnectEdgeId.current) reconnectCancelled.current = true;
+    };
+    window.addEventListener('keydown', cancelReconnect, true);
+    return () => window.removeEventListener('keydown', cancelReconnect, true);
+  }, []);
 
   useEffect(() => flowState.subscribe((state, previous) => {
     if (state.userSelectionActive && state.userSelectionRect && state.userSelectionRect !== previous.userSelectionRect) {
@@ -360,6 +417,7 @@ function Editor(props: DiagramProps) {
     drawingBox.current = false;
     updateBoxSelection(null);
     setCableId(undefined);
+    setInjectionFocusRequest(undefined);
     select(id);
     if (id !== frontId) setFrontId(undefined);
     const node = graph.nodes.find(n => n.id === id);
@@ -474,7 +532,7 @@ function Editor(props: DiagramProps) {
   }
 
   function deleteSelected() {
-    if (draggingNode.current || drawingBox.current) return;
+    if (draggingNode.current || drawingBox.current || reconnectEdgeId.current) return;
     if (cable && target && canDisconnectCable(target.data, cable.data)) {
       store.batchEdits(() => disconnectCable(store, project, target.data, cable.data, props.plan.powerPlan.mains.feeds));
       canvas.current?.focus({ preventScroll: true });
@@ -503,11 +561,21 @@ function Editor(props: DiagramProps) {
     if (!origin.closest('.wiring-canvas,[aria-label="Component properties"]')) return;
     if (drawingBox.current || (event.shiftKey && event.key === 'Backspace')) return;
     if (event.key === 'Escape') {
+      if (reconnectEdgeId.current) {
+        reconnectCancelled.current = true;
+        event.stopPropagation();
+        return;
+      }
       if (selected || cableId || boxSelectionRef.current) {
         event.stopPropagation();
         canvas.current?.focus({ preventScroll: true });
         inspect();
       }
+      return;
+    }
+    if (reconnectEdgeId.current) {
+      event.preventDefault();
+      event.stopPropagation();
       return;
     }
     if (selected || cableId || boxSelectionRef.current) {
@@ -566,6 +634,7 @@ function Editor(props: DiagramProps) {
             selectionKeyCode="Shift" selectionMode={SelectionMode.Partial}
             multiSelectionKeyCode={null} deleteKeyCode={null}
             nodesConnectable={!selectingModules} autoPanOnNodeFocus={false} connectOnClick={!selectingModules}
+            edgesReconnectable={false}
             onMouseDownCapture={event => {
               // Stop only the downstream mouse gesture used by D3 node dragging/panning;
               // React Flow's separate pointer capture still draws its native Shift box.
@@ -629,12 +698,49 @@ function Editor(props: DiagramProps) {
               if (!drawingBox.current && !boxSelectionRef.current) inspectCable(edge.id);
               focusCanvas();
             }}
-            isValidConnection={connection => !boxSelectionRef.current && !drawingBox.current && !!connectionAction(project, graph.nodes, {
-              source: connection.source, target: connection.target,
-              sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null,
-            }, props.plan.powerPlan.mains.feeds)}
+            isValidConnection={connection => {
+              if (boxSelectionRef.current || drawingBox.current) return false;
+              const candidate = {
+                source: connection.source, target: connection.target,
+                sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null,
+              };
+              if (reconnectEdgeId.current) {
+                return !reconnectCancelled.current && validateCableReconnect({
+                  project, libraries, nodes: graph.nodes, edges: graph.edges,
+                  edgeId: reconnectEdgeId.current, connection: candidate,
+                  mainsFeeds: props.plan.powerPlan.mains.feeds,
+                });
+              }
+              return !!connectionAction(project, graph.nodes, candidate, props.plan.powerPlan.mains.feeds);
+            }}
+            onReconnectStart={(_, edge) => {
+              if (!canReconnectCable(edge, graph.nodes)) return;
+              reconnectCancelled.current = false;
+              reconnectEdgeId.current = edge.id;
+            }}
+            onReconnectEnd={(_, edge) => {
+              if (reconnectEdgeId.current === edge.id) reconnectEdgeId.current = undefined;
+              reconnectCancelled.current = false;
+            }}
+            onReconnect={(oldEdge, connection) => {
+              if (reconnectCancelled.current || reconnectEdgeId.current !== oldEdge.id || boxSelectionRef.current || drawingBox.current) return;
+              const result = reconnectCable({
+                project, libraries, unitSystem: props.unitSystem, nodes: graph.nodes, edges: graph.edges,
+                edgeId: oldEdge.id,
+                connection: {
+                  source: connection.source, target: connection.target,
+                  sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null,
+                },
+                mainsFeeds: props.plan.powerPlan.mains.feeds,
+              });
+              if (!result) return;
+              store.updateProject(project.id, result.patch);
+              select(undefined);
+              setCableId(result.edgeId);
+              focusCanvas();
+            }}
             onConnect={connection => {
-              if (boxSelectionRef.current || drawingBox.current) return;
+              if (boxSelectionRef.current || drawingBox.current || reconnectEdgeId.current) return;
               const action = connectionAction(project, graph.nodes, connection, props.plan.powerPlan.mains.feeds);
               if (!action) return;
               action(store);
@@ -646,10 +752,13 @@ function Editor(props: DiagramProps) {
           </ReactFlow>
         </div>
         {selected==='auto-supply' && <AutoSupplyInspector {...props} close={()=>inspect()} />}
-        {active && <HardwareInspector key={active.id} {...props} item={active.data} nodes={graph.nodes} close={() => inspect()} remove={canRemoveActive ? deleteSelected : undefined} />}
+        {active && <HardwareInspector key={active.id} {...props} item={active.data} nodes={graph.nodes} close={() => inspect()} remove={canRemoveActive ? deleteSelected : undefined}
+          injectionFocusRequest={active.data.kind === 'run' && injectionFocusRequest?.runId === active.data.key ? injectionFocusRequest.count : undefined}
+          onInjectionFocusHandled={clearInjectionFocusRequest} />}
       </div>
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
         <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-drag to select modules · Backspace/Delete to remove</span>
+        {canReconnectSelected && <span className="font-medium text-sky-700 dark:text-sky-300">Drag either end grip of the selected cable to a compatible socket.</span>}
         <span className="flex items-center gap-2">Connect matching dots
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>DC +
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.data }}/>Data
@@ -657,6 +766,7 @@ function Editor(props: DiagramProps) {
           <i className="h-2 w-2 rounded-full" style={{ background: injectionColor }}/>Injection
         </span>
         <span>Drag between blue − terminals to bond supplies or distros.</span>
+        <span>Powered runs accept injections only from their feeding supply. Unpowered runs can take a compatible spare PSU/distro output at strip end.</span>
         <span className="ml-auto hidden text-slate-500 xl:block">Layout saves with project</span>
       </footer>
     </>}

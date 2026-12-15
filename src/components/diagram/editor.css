@@ -70,6 +70,17 @@
    the same label space inside the top edge as run cards. */
 .hardware-card.hardware-receiver { padding-top: 30px; }
 .wiring-canvas .react-flow__edge, .cable-badge { cursor: pointer; }
+.wiring-canvas .react-flow__edgeupdater {
+  fill: #f8fafce6;
+  stroke: #0284c7;
+  stroke-width: 2.5px;
+  cursor: grab;
+  pointer-events: all;
+}
+.wiring-canvas .react-flow__edgeupdater:hover { fill: #bae6fd; }
+.wiring-canvas .react-flow__edgeupdater:active { cursor: grabbing; }
+.dark .wiring-canvas .react-flow__edgeupdater { fill: #0f172ae6; stroke: #38bdf8; }
+.dark .wiring-canvas .react-flow__edgeupdater:hover { fill: #075985; }
 .cable-badge { pointer-events: all; }
 .cable-badge rect { fill: #f8fafc; }
 .cable-badge text { fill: #475569; }

@@ -1,0 +1,415 @@
+import { describe, expect, it } from 'vitest';
+import { createSeedLibraries } from '../../data/seedLibraries';
+import { memoryRepository } from '../../data/repository';
+import { calculateProjectPlan } from '../../engine';
+import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
+import { testLibraries, testProject, testRun } from '../../engine/__tests__/helpers';
+import { createAppStore } from '../../store/useAppStore';
+import type { Libraries, Project, ProjectController } from '../../types/models';
+import { editorGraph, nodeId, type CableEdge } from '../diagram/editorGraph';
+import { canReconnectCable, reconnectCable, validateCableReconnect } from '../diagram/reconnectCable';
+
+const libraries = testLibraries();
+
+function graph(project: Project, libs: Libraries = libraries) {
+  const plan = calculateProjectPlan(project, libs);
+  return { plan, ...editorGraph({ project, plan, libraries: libs, unitSystem: 'metric' }) };
+}
+
+function inputFor(project: Project, edge: CableEdge, connection: { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }, libs: Libraries = libraries) {
+  const current = graph(project, libs);
+  return {
+    project,
+    libraries: libs,
+    unitSystem: 'metric' as const,
+    nodes: current.nodes,
+    edges: current.edges,
+    edgeId: edge.id,
+    connection: {
+      source: connection.source,
+      target: connection.target,
+      sourceHandle: connection.sourceHandle ?? null,
+      targetHandle: connection.targetHandle ?? null,
+    },
+    mainsFeeds: current.plan.powerPlan.mains.feeds,
+  };
+}
+
+function patched(project: Project, patch: Partial<Project>): Project {
+  return { ...project, ...patch };
+}
+
+function psu(id: string) {
+  return { id, psuProductId: 'psu-100-5', label: id.toUpperCase(), outputCount: 4 };
+}
+
+function powerProject(overrides: Partial<Project> = {}): Project {
+  return testProject({
+    controllers: [{
+      id: 'controller-instance-1', controllerLibraryId: 'controller-1', label: 'Controller A',
+      protocol: 'Art-Net', ipAddress: '', startUniverse: 0,
+    }],
+    psus: [psu('psu-a'), psu('psu-b')],
+    distros: [],
+    runs: [
+      testRun({ id: 'run-a', name: 'Run A', psuInstanceId: 'psu-a', psuOutput: 1, controllerInstanceId: 'controller-instance-1', controllerPort: 1 }),
+      testRun({ id: 'run-b', name: 'Run B', powerDisconnected: true, dataDisconnected: true }),
+      testRun({ id: 'run-c', name: 'Run C', psuInstanceId: 'psu-b', psuOutput: 1, controllerInstanceId: 'controller-instance-1', controllerPort: 2 }),
+    ],
+    ...overrides,
+  });
+}
+
+function powerEdge(project: Project, runId = 'run-a') {
+  return graph(project).edges.find(edge => edge.data.kind === 'power' && edge.target === nodeId('run', runId) && edge.data.injectionKey === undefined)!;
+}
+
+describe('reconnectCable power moves', () => {
+  it('moves a PSU feed target to a disconnected run while reusing its own occupied output', () => {
+    const project = powerProject();
+    const originalRuns = project.runs;
+    const edge = powerEdge(project);
+    const result = reconnectCable(inputFor(project, edge, {
+      source: edge.source,
+      target: nodeId('run', 'run-b'),
+      sourceHandle: edge.sourceHandle,
+      targetHandle: 'power',
+    }));
+    expect(result).toBeDefined();
+    expect(project.runs).toBe(originalRuns);
+    expect(project.runs.find(run => run.id === 'run-b')?.psuInstanceId).toBeUndefined();
+    const next = patched(project, result!.patch);
+    expect(next.runs.find(run => run.id === 'run-a')).toMatchObject({ powerDisconnected: true, psuInstanceId: undefined });
+    expect(next.runs.find(run => run.id === 'run-b')).toMatchObject({ psuInstanceId: 'psu-a', psuOutput: 1 });
+    expect(next.runs.find(run => run.id === 'run-b')).not.toHaveProperty('powerDisconnected');
+    const edges = graph(next).edges;
+    expect(edges.some(candidate => candidate.data.kind === 'power' && candidate.target === nodeId('run', 'run-a') && candidate.targetHandle === 'power')).toBe(false);
+    expect(edges.find(candidate => candidate.id === result!.edgeId)).toMatchObject({ source: edge.source, target: nodeId('run', 'run-b'), sourceHandle: edge.sourceHandle });
+  });
+
+  it('moves a PSU feed source to a free output without disconnecting the destination input', () => {
+    const project = powerProject();
+    const edge = powerEdge(project);
+    const result = reconnectCable(inputFor(project, edge, {
+      source: nodeId('psu', 'psu-b'),
+      target: edge.target,
+      sourceHandle: 'power:3',
+      targetHandle: edge.targetHandle,
+    }));
+    expect(result).toBeDefined();
+    const run = patched(project, result!.patch).runs.find(candidate => candidate.id === 'run-a')!;
+    expect(run).toMatchObject({ psuInstanceId: 'psu-b', psuOutput: 3 });
+  });
+
+  it('restores primary end-injection metadata when moving its feeding source', () => {
+    const project = powerProject({
+      runs: [
+        testRun({ id: 'run-a', name: 'Run A', psuInstanceId: 'psu-a', psuOutput: 1, controllerInstanceId: 'controller-instance-1', controllerPort: 1, feedPosition: 'end', powerInputAtInjection: true }),
+        testRun({ id: 'run-b', name: 'Run B', powerDisconnected: true, dataDisconnected: true }),
+        testRun({ id: 'run-c', name: 'Run C', psuInstanceId: 'psu-b', psuOutput: 1, controllerInstanceId: 'controller-instance-1', controllerPort: 2 }),
+      ],
+    });
+    const edge = powerEdge(project);
+    expect(edge.targetHandle).toBe('injection:primary');
+    const result = reconnectCable(inputFor(project, edge, {
+      source: nodeId('psu', 'psu-b'),
+      target: edge.target,
+      sourceHandle: 'power:3',
+      targetHandle: edge.targetHandle,
+    }));
+    expect(result).toBeDefined();
+    const run = patched(project, result!.patch).runs.find(candidate => candidate.id === 'run-a')!;
+    expect(run).toMatchObject({ psuInstanceId: 'psu-b', psuOutput: 3, feedPosition: 'end', powerInputAtInjection: true });
+    expect(graph(patched(project, result!.patch)).edges.find(candidate => candidate.id === result!.edgeId)?.targetHandle).toBe('injection:primary');
+  });
+
+  it('materializes injection:add as the canonical primary injection target', () => {
+    const project = powerProject();
+    const edge = powerEdge(project);
+    const result = reconnectCable(inputFor(project, edge, {
+      source: edge.source,
+      target: nodeId('run', 'run-b'),
+      sourceHandle: edge.sourceHandle,
+      targetHandle: 'injection:add',
+    }));
+    expect(result).toBeDefined();
+    const next = patched(project, result!.patch);
+    expect(next.runs.find(run => run.id === 'run-b')).toMatchObject({
+      psuInstanceId: 'psu-a', psuOutput: 1, feedPosition: 'end', powerInputAtInjection: true,
+    });
+    expect(next.runs.find(run => run.id === 'run-b')).not.toHaveProperty('powerDisconnected');
+    expect(graph(next).edges.find(candidate => candidate.id === result!.edgeId)?.targetHandle).toBe('injection:primary');
+  });
+
+  it('rejects occupied or incompatible drops as no-ops', () => {
+    const project = powerProject();
+    const before = project.runs;
+    const edge = powerEdge(project);
+    const occupied = inputFor(project, edge, {
+      source: nodeId('psu', 'psu-b'),
+      target: edge.target,
+      sourceHandle: 'power:1',
+      targetHandle: edge.targetHandle,
+    });
+    expect(validateCableReconnect(occupied)).toBe(false);
+    expect(reconnectCable(occupied)).toBeUndefined();
+    const incompatible = inputFor(project, edge, {
+      source: edge.source,
+      target: edge.target,
+      sourceHandle: 'data:1',
+      targetHandle: edge.targetHandle,
+    });
+    expect(validateCableReconnect(incompatible)).toBe(false);
+    expect(reconnectCable(incompatible)).toBeUndefined();
+    const unchanged = inputFor(project, edge, {
+      source: edge.source,
+      target: edge.target,
+      sourceHandle: edge.sourceHandle,
+      targetHandle: edge.targetHandle,
+    });
+    expect(validateCableReconnect(unchanged)).toBe(false);
+    expect(reconnectCable(unchanged)).toBeUndefined();
+    expect(project.runs).toBe(before);
+  });
+
+  it('rejects moving onto a different destination input that already carries the same kind', () => {
+    const project = powerProject();
+    const edge = powerEdge(project);
+    const occupiedTarget = inputFor(project, edge, {
+      source: edge.source,
+      target: nodeId('run', 'run-c'),
+      sourceHandle: edge.sourceHandle,
+      targetHandle: 'power',
+    });
+    expect(validateCableReconnect(occupiedTarget)).toBe(false);
+    expect(reconnectCable(occupiedTarget)).toBeUndefined();
+  });
+
+  it('commits one undo step that restores the original wiring', () => {
+    const project = powerProject();
+    const edge = powerEdge(project);
+    const result = reconnectCable(inputFor(project, edge, {
+      source: edge.source,
+      target: nodeId('run', 'run-b'),
+      sourceHandle: edge.sourceHandle,
+      targetHandle: 'power',
+    }));
+    expect(result).toBeDefined();
+    expect(result!.patch.assumptions).toBeUndefined();
+    const store = createAppStore(memoryRepository({ projects: [project], libraries }));
+    store.getState().clearHistory();
+    store.getState().updateProject(project.id, result!.patch);
+    expect(store.getState().projects[0].runs.find(run => run.id === 'run-b')?.psuInstanceId).toBe('psu-a');
+    store.getState().undo();
+    expect(store.getState().projects[0].runs).toEqual(project.runs);
+    expect(store.getState().canRedo).toBe(true);
+  });
+});
+
+describe('reconnectCable AC mains moves', () => {
+  function acProject(): Project {
+    return powerProject({
+      psus: [...powerProject().psus, psu('psu-c')],
+      acMains: [
+        { id: 'main-1', name: 'Main 1', voltage: 120, breakerRatingAmps: 15 },
+        { id: 'main-2', name: 'Main 2', voltage: 120, breakerRatingAmps: 15 },
+      ],
+      mainsAssignments: {
+        'instance:psu-a': 'main-1',
+        'instance:psu-b': 'main-2',
+        'instance:psu-c': 'main-1',
+      },
+      disconnectedMains: ['instance:psu-c'],
+    });
+  }
+
+  function acEdge(project: Project) {
+    return graph(project).edges.find(edge => edge.data.kind === 'ac' && edge.target === nodeId('psu', 'psu-a'))!;
+  }
+
+  it('moves an AC target to a disconnected PSU and merges disconnections/assignments', () => {
+    const base = acProject();
+    const edge = acEdge(base);
+    const project: Project = {
+      ...base,
+      cableGauges: { [edge.id]: 18 },
+      cableLengthsMeters: { [edge.id]: 3 },
+    };
+    const result = reconnectCable(inputFor(project, edge, {
+      source: edge.source,
+      target: nodeId('psu', 'psu-c'),
+      sourceHandle: edge.sourceHandle,
+      targetHandle: 'ac',
+    }));
+    expect(result).toBeDefined();
+    const next = patched(project, result!.patch);
+    expect(next.disconnectedMains).toContain('instance:psu-a');
+    expect(next.disconnectedMains).not.toContain('instance:psu-c');
+    expect(next.mainsAssignments?.['instance:psu-c']).toBe('main-1');
+    expect(result!.patch.cableGauges?.[result!.edgeId]).toBe(18);
+    expect(result!.patch.cableLengthsMeters?.[result!.edgeId]).toBe(3);
+    expect(result!.patch.cableGauges?.[edge.id]).toBeUndefined();
+    expect(graph(next).edges.some(candidate => candidate.data.kind === 'ac' && candidate.target === nodeId('psu', 'psu-a'))).toBe(false);
+  });
+
+  it('moves AC source assignment to another mains but rejects pin-to-pin moves on the same mains', () => {
+    const project = acProject();
+    const edge = acEdge(project);
+    const result = reconnectCable(inputFor(project, edge, {
+      source: nodeId('mains', 'main-2'),
+      target: edge.target,
+      sourceHandle: 'ac:2',
+      targetHandle: edge.targetHandle,
+    }));
+    expect(result).toBeDefined();
+    expect(patched(project, result!.patch).mainsAssignments?.['instance:psu-a']).toBe('main-2');
+    const sameMains = inputFor(project, edge, {
+      source: edge.source,
+      target: edge.target,
+      sourceHandle: 'ac:2',
+      targetHandle: edge.targetHandle,
+    });
+    expect(validateCableReconnect(sameMains)).toBe(false);
+    expect(reconnectCable(sameMains)).toBeUndefined();
+  });
+});
+
+describe('reconnectCable data, RJ45, and negative returns', () => {
+  it('moves a data target to a disconnected run', () => {
+    const project = powerProject();
+    const edge = graph(project).edges.find(candidate => candidate.data.kind === 'data' && candidate.target === nodeId('run', 'run-a'))!;
+    const result = reconnectCable(inputFor(project, edge, {
+      source: edge.source,
+      target: nodeId('run', 'run-b'),
+      sourceHandle: edge.sourceHandle,
+      targetHandle: 'data',
+    }));
+    expect(result).toBeDefined();
+    const next = patched(project, result!.patch);
+    expect(next.runs.find(run => run.id === 'run-a')).toMatchObject({ dataDisconnected: true, controllerInstanceId: undefined });
+    expect(next.runs.find(run => run.id === 'run-b')).toMatchObject({ controllerInstanceId: 'controller-instance-1', controllerPort: 1 });
+    expect(next.runs.find(run => run.id === 'run-b')).not.toHaveProperty('dataDisconnected');
+  });
+
+  it('moves a negative return source to another supply GND without disconnecting the input', () => {
+    const project = powerProject();
+    const edge = graph(project).edges.find(candidate => candidate.data.kind === 'negative' && candidate.target === nodeId('run', 'run-a') && candidate.data.returnKey)!;
+    expect(edge.sourceHandle).toBe('power:1');
+    const result = reconnectCable(inputFor(project, edge, {
+      source: nodeId('psu', 'psu-b'),
+      target: edge.target,
+      sourceHandle: 'gnd',
+      targetHandle: edge.targetHandle,
+    }));
+    expect(result).toBeDefined();
+    const next = patched(project, result!.patch);
+    expect(next.dcReturns?.[edge.data.returnKey!]).toBe(nodeId('psu', 'psu-b'));
+    expect(graph(next).edges.find(candidate => candidate.id === result!.edgeId)).toMatchObject({ source: nodeId('psu', 'psu-b'), sourceHandle: 'gnd' });
+  });
+
+  it('normalizes a follow-the-positive source when moving a negative return target', () => {
+    const openRunCReturn = JSON.stringify([nodeId('run', 'run-c'), null]);
+    const project = powerProject({ dcReturns: { [openRunCReturn]: null } });
+    const edge = graph(project).edges.find(candidate => candidate.data.kind === 'negative' && candidate.target === nodeId('run', 'run-a') && candidate.data.returnKey)!;
+    expect(edge.sourceHandle).toBe('power:1');
+    const result = reconnectCable(inputFor(project, edge, {
+      source: edge.source,
+      target: nodeId('run', 'run-c'),
+      sourceHandle: edge.sourceHandle,
+      targetHandle: 'power',
+    }));
+    expect(result).toBeDefined();
+    const next = patched(project, result!.patch);
+    expect(next.dcReturns?.[edge.data.returnKey!]).toBeNull();
+    expect(next.dcReturns?.[openRunCReturn]).toBe(nodeId('psu', 'psu-a'));
+    expect(graph(next).edges.find(candidate => candidate.id === result!.edgeId)).toMatchObject({
+      source: nodeId('psu', 'psu-a'), sourceHandle: 'gnd', target: nodeId('run', 'run-c'), targetHandle: 'power',
+    });
+  });
+});
+
+describe('reconnectCable RJ45 and locked plan cables', () => {
+  const seed = createSeedLibraries();
+  const T8 = 'ctrl-advatek-pixlite-t8-s-mk3';
+  const R2F = 'rcvr-advatek-pixlite-r2f-s';
+
+  function senderProject(): Project {
+    const controller: ProjectController = {
+      id: 'ctrl-1', controllerLibraryId: T8, label: 'T8 Sender', protocol: 'Art-Net',
+      ipAddress: '', startUniverse: 0,
+      receivers: [{ id: 'board-1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 1 }],
+    };
+    return {
+      id: 'project-1', schemaVersion: 1, name: 'LR Project', client: '', siteNotes: '', mainsVoltage: 120, breakerRatingAmps: 15,
+      currency: 'USD', markupPercent: 0, laborHours: 0, laborRate: 0, taxPercent: 0,
+      assumptions: { ...DEFAULT_ASSUMPTIONS },
+      controllers: [controller], psus: [], distros: [],
+      runs: [],
+      bomOverrides: {}, customBomLines: [], createdAt: '', updatedAt: '',
+    };
+  }
+
+  it('moves an RJ45 source port on the same sender', () => {
+    const project = senderProject();
+    const edge = graph(project, seed).edges.find(candidate => candidate.data.kind === 'rj45')!;
+    const result = reconnectCable(inputFor(project, edge, {
+      source: edge.source,
+      target: edge.target,
+      sourceHandle: 'rj45:3',
+      targetHandle: edge.targetHandle,
+    }, seed));
+    expect(result).toBeDefined();
+    expect(patched(project, result!.patch).controllers[0].receivers?.[0].senderPort).toBe(3);
+  });
+
+  it('removes a manual DC ground bond before applying its moved pair', () => {
+    const project = testProject({
+      controllers: [],
+      psus: [psu('psu-a'), psu('psu-b'), psu('psu-c')],
+      distros: [],
+      runs: [],
+      dcGroundBonds: [['psu:psu-a', 'psu:psu-b']],
+    });
+    const current = graph(project);
+    const edge = current.edges.find(candidate => candidate.data.dcGroundBond && !candidate.data.dcGroundBond.automatic)!;
+    expect(edge).toBeDefined();
+    const result = reconnectCable({
+      project, libraries, unitSystem: 'metric', nodes: current.nodes, edges: current.edges, edgeId: edge.id,
+      connection: { source: edge.source, target: nodeId('psu', 'psu-c'), sourceHandle: 'gnd', targetHandle: 'gnd' },
+      mainsFeeds: current.plan.powerPlan.mains.feeds,
+    });
+    expect(result).toBeDefined();
+    const bonds = patched(project, result!.patch).dcGroundBonds ?? [];
+    expect(bonds).toHaveLength(1);
+    expect(bonds[0]).toEqual(expect.arrayContaining([edge.source, nodeId('psu', 'psu-c')]));
+    expect(bonds[0]).not.toEqual(expect.arrayContaining([nodeId('psu', edge.source === 'psu:psu-a' ? 'psu-b' : 'psu-a')]));
+  });
+
+  it('keeps automatic DC ground bridges locked', () => {
+    const project = testProject({
+      controllers: [{
+        id: 'controller-instance-1', controllerLibraryId: 'controller-1', label: 'Controller A',
+        protocol: 'Art-Net', ipAddress: '', startUniverse: 0, powerPsuInstanceId: 'psu-a',
+      }],
+      psus: [psu('psu-a'), psu('psu-b')],
+      distros: [
+        { id: 'distro-a', distroLibraryId: 'distro-1', label: 'Distro A', psuInstanceId: 'psu-a' },
+        { id: 'distro-b', distroLibraryId: 'distro-1', label: 'Distro B', psuInstanceId: 'psu-b' },
+      ],
+      runs: [
+        testRun({ id: 'run-a', distroInstanceId: 'distro-a', controllerInstanceId: 'controller-instance-1', controllerPort: 1 }),
+        testRun({ id: 'run-b', distroInstanceId: 'distro-b', controllerInstanceId: 'controller-instance-1', controllerPort: 2 }),
+      ],
+      dcGroundTopology: 'bridge_psu',
+    });
+    const current = graph(project);
+    const edge = current.edges.find(candidate => candidate.data.dcGroundBond?.automatic)!;
+    expect(edge).toBeDefined();
+    expect(canReconnectCable(edge, current.nodes)).toBe(false);
+    expect(reconnectCable({
+      project, libraries, unitSystem: 'metric', nodes: current.nodes, edges: current.edges, edgeId: edge.id,
+      connection: { source: edge.source, target: nodeId('distro', 'distro-a'), sourceHandle: 'gnd', targetHandle: 'gnd' },
+      mainsFeeds: current.plan.powerPlan.mains.feeds,
+    })).toBeUndefined();
+  });
+});

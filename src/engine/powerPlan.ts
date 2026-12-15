@@ -312,7 +312,10 @@ export function calculateInjectionPoints(
     const key: InjectionPointKey = automaticKeys?.[0] ?? `manual:${position}`;
     byKey.set(key, { pixel, positionMeters: position });
   }
-  const points = [...byKey].sort((a, b) => a[1].positionMeters - b[1].positionMeters);
+  const endPixel = manualInjectionPixel(load.lengthMeters, load);
+  const points = [...byKey]
+    .filter(([, point]) => !(run.powerInputAtInjection && run.feedPosition === 'end' && manualInjectionPixel(point.positionMeters, load) === endPixel))
+    .sort((a, b) => a[1].positionMeters - b[1].positionMeters);
   const positionsMeters = points.map(([, point]) => point.positionMeters);
   const pixelPositions = points.map(([, point]) => point.pixel);
 
@@ -525,9 +528,10 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
       });
     }
 
-    // Reserve explicitly wired outputs first, then fill unused sockets in run order.
+    // Reserve explicitly wired outputs first, then matching injection bindings, then fill
+    // unused sockets in the original feed order.
     const reserved = new Set<number>();
-    const automatic: DistroOutputAssignment[] = [];
+    const fixed = new Set<DistroOutputAssignment>();
     for (const assignment of outputAssignments) {
       const pin = assignment.kind === 'primary' ? assignedRuns.find(r => r.id === assignment.runId)?.distroOutput
         : assignment.kind === 'controller' ? project.controllers.find(c => c.id === assignment.controllerId)?.distroOutput
@@ -536,8 +540,21 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
       if (pin && product && pin <= product.outputCount && !reserved.has(pin)) {
         assignment.output = pin;
         reserved.add(pin);
-      } else automatic.push(assignment);
+        fixed.add(assignment);
+      }
     }
+    for (const assignment of outputAssignments) {
+      if (fixed.has(assignment) || assignment.kind !== 'injection' || assignment.injectionKey === undefined) continue;
+      const run = assignedRuns.find(r => r.id === assignment.runId);
+      const binding = run?.injectionOutputs?.[String(assignment.injectionKey)];
+      const pin = binding?.source === `distro:${distro.id}` ? binding.output : undefined;
+      if (pin !== undefined && Number.isInteger(pin) && pin >= 1 && product && pin <= product.outputCount && !reserved.has(pin)) {
+        assignment.output = pin;
+        reserved.add(pin);
+        fixed.add(assignment);
+      }
+    }
+    const automatic = outputAssignments.filter((assignment) => !fixed.has(assignment));
     let nextOutput = 1;
     for (const assignment of automatic) {
       while (reserved.has(nextOutput)) nextOutput++;

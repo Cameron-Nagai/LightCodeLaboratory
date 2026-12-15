@@ -1885,6 +1885,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                 </g>;
               })}
               <text x={left + 16} y={RUN_Y + 14} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN</text>
+              {run.powerInputAtInjection && run.feedPosition === 'end' && <text data-primary-end-injection={run.id} x={left + 68} y={RUN_Y + 14} fill={colors.injection} fontFamily="monospace" fontSize="8" fontWeight="700">END INJECTION</text>}
               <text x={right - 16} y={RUN_Y + 14} fill={colors.faint} fontFamily="monospace" fontSize="8" textAnchor="end">DC OUT</text>
               {terminalBadge(left, RUN_Y + 50, '+', colors.dcPositive)}
               {terminalBadge(left, RUN_Y + 72, '-', colors.dcGround)}

@@ -293,6 +293,12 @@ function patchRun(run: Run, updates: Partial<Run>): Run {
       powerDisconnected: undefined,
     });
   }
+  const primarySourceTouched = ['psuInstanceId', 'distroInstanceId', 'powerFromRunId', 'powerReceiverId', 'powerControllerId', 'powerStepDownId', 'powerDisconnected', 'psuGroupId']
+    .some((key) => key in updates);
+  if (next.powerInputAtInjection && updates.powerInputAtInjection !== true
+    && (primarySourceTouched || ('feedPosition' in updates && next.feedPosition !== 'end'))) {
+    next.powerInputAtInjection = undefined;
+  }
   return next;
 }
 
@@ -908,6 +914,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             name: nextDuplicateRunName(source.name, project.runs),
             distroOutput: undefined,
             psuOutput: undefined,
+            injectionOutputs: undefined,
+            powerInputAtInjection: undefined,
             powerFromRunId: undefined,
             dataFromRunId: undefined,
           };
@@ -1349,7 +1357,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           ...withoutDcGroundBonds(project, `psu:${psuId}`),
           ...(project.distros.some((board) => board.id === project.autoAssignDistroId && board.psuInstanceId === psuId) ? { autoAssignDistroId: undefined } : {}),
           psus: project.psus.filter((psu) => psu.id !== psuId),
-          runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined } : run),
+          runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined, powerInputAtInjection: undefined } : run),
           distros: project.distros.map((distro) => distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined, psuOutput: undefined } : distro),
           controllers: project.controllers.map((controller) => ({
             ...(controller.powerPsuInstanceId === psuId ? { ...controller, powerPsuInstanceId: undefined, psuOutput: undefined } : controller),
@@ -1461,7 +1469,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           ...(project.autoAssignDistroId === distroId ? { autoAssignDistroId: undefined } : {}),
           ...withoutAutoSupplyPins(project, [`distro:${distroId}`]),
           distros: project.distros.filter((distro) => distro.id !== distroId),
-          runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined } : run),
+          runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined, powerInputAtInjection: undefined } : run),
           controllers: project.controllers.map((controller) => ({
             ...(controller.powerDistroInstanceId === distroId ? { ...controller, powerDistroInstanceId: undefined, distroOutput: undefined } : controller),
             receivers: controller.receivers?.map((receiver) => receiver.powerDistroInstanceId === distroId ? { ...receiver, powerDistroInstanceId: undefined, distroOutput: undefined } : receiver),

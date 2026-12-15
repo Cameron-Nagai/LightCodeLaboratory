@@ -26,16 +26,17 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const negative = data.kind === 'negative';
   // A short straight tail keeps gauge badges aligned at the destination, away from crossings.
   const top = targetPosition === Position.Top;
+  const right = targetPosition === Position.Right;
   const tail = top ? 32 : Math.abs(sourceY - targetY) < 10 && sourceX < targetX ? (targetX - sourceX) / 2 : 32;
   // Negative returns run parallel to their positive feed, offset towards the card edge.
   // GND-sourced returns (alternates and signal bonds) attach exactly at their sockets instead.
   const shift = negative && props.sourceHandleId !== 'gnd' ? 9 : 0;
   const shiftX = top ? shift : 0;
   const shiftY = top ? 0 : shift;
-  const x = targetX - (top ? 0 : tail) + shiftX;
+  const x = targetX + (top ? 0 : right ? tail : -tail) + shiftX;
   const y = targetY - (top ? tail : 0) + shiftY;
   const [curve] = getBezierPath({ ...props, sourceX: sourceX + shiftX, sourceY: sourceY + shiftY, targetX: x, targetY: y });
-  const color = data.kind === 'power' && data.injectionKey !== undefined ? injectionColor : wireColors[data.kind];
+  const color = data.kind === 'power' && (data.injectionKey !== undefined || data.primaryInjection) ? injectionColor : wireColors[data.kind];
   const lines = negative ? [] : [label, data.lengthLabel].filter(Boolean);
   const width = 46;
   const height = lines.length === 2 ? 26 : 15;
@@ -122,8 +123,9 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   const injectionLocation = tap ? `${tap.distance} from strip start` : `pixel ${cable.injectionPixel}`;
   const description = negative
     ? cable.dcGroundBond ? (cable.dcGroundBond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond')
-    : cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : 'Negative return'
+    : cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : cable.primaryInjection ? 'Negative return · primary end injection' : 'Negative return'
     : cable.injectionKey !== undefined ? `Injection at ${injectionLocation}`
+    : cable.primaryInjection ? `Power input via end injection · Output ${cable.output}`
     : cable.kind === 'rj45' ? `RJ45 ${cable.output} · Cat cable` : cable.kind === 'data' ? `Data · Port ${cable.output}` : cable.kind === 'ac' ? 'AC mains' : `Power · Output ${cable.output}`;
   const retKey = cable.pairedStepDown ? undefined : cable.returnKey ?? (!negative && cable.kind === 'power' ? returnKey(edge.target, cable.injectionKey) : undefined);
   const retOverride = retKey ? project.dcReturns?.[retKey] : undefined;
@@ -138,7 +140,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   }
   return <div aria-label="Cable properties" role="region" className="absolute inset-x-2 top-2 z-10 mx-auto flex w-fit max-w-[96%] flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-xl dark:border-slate-600 dark:bg-slate-900">
     <div className="min-w-0">
-      <div className="font-semibold" style={{ color: cable.kind === 'power' && cable.injectionKey !== undefined ? injectionColor : wireColors[cable.kind] }}>{description}</div>
+      <div className="font-semibold" style={{ color: cable.kind === 'power' && (cable.injectionKey !== undefined || cable.primaryInjection) ? injectionColor : wireColors[cable.kind] }}>{description}</div>
       <div className="max-w-72 truncate">{source.label} {cable.dcGroundBond ? '↔' : '→'} {target.label}</div>
       {run && !negative && <div className="mt-1 text-[10px] text-slate-500">Gauge applies to all feeds on this run.</div>}
       {run && !negative && cable.injectionKey === undefined && target.injectionTaps?.some((tap) => tap.connected) && !run.powerFromRunId &&
