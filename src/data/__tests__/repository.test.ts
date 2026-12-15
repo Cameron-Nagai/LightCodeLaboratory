@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LocalStorageRepository, memoryRepository, normalizeImportedLibraries, withMk2Receiver } from '../repository';
+import { LocalStorageRepository, memoryRepository, normalizeImportedLibraries, withDinRailFusedDistros, withMk2Receiver } from '../repository';
 import { createExampleProject } from '../exampleProject';
 import { createSeedLibraries } from '../seedLibraries';
+import { SEED_DIN_RAIL_DISTROS } from '../dinRailDistroTemplates';
 import { librariesSchema } from '../../types/schemas';
+import type { DistroProduct } from '../../types/models';
 
 function installLocalStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -503,6 +505,108 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
     });
     const migratedCustomized = new LocalStorageRepository().loadLibraries();
     expect(migratedCustomized.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')?.notes).toBe(oldNotes);
+  });
+
+  it('migration v13 backfills only missing DIN-rail distros once, preserving same-ID edits and unrelated deletions', () => {
+    const existing = createSeedLibraries();
+    const editedSix: DistroProduct = {
+      ...SEED_DIN_RAIL_DISTROS[0],
+      continuousAmps: 7,
+      supportedVoltages: [5],
+      isCustom: true,
+      notes: 'Private import edited before the public seed existed',
+    };
+    existing.distros = existing.distros.filter((product) => (
+      !product.id.startsWith('custom-distro-din-rail-fused-') && product.id !== 'distro-quinled-dig-octa-power-7'
+    ));
+    existing.distros.push(editedSix);
+    const storage = installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '12',
+    });
+    const repository = new LocalStorageRepository();
+
+    const migrated = repository.loadLibraries();
+    for (const size of [6, 12, 18]) {
+      expect(migrated.distros.filter((product) => product.id === `custom-distro-din-rail-fused-${size}`)).toHaveLength(1);
+    }
+    expect(migrated.distros.find((product) => product.id === 'custom-distro-din-rail-fused-6')).toMatchObject({
+      continuousAmps: 7,
+      supportedVoltages: [5],
+      isCustom: true,
+      notes: 'Private import edited before the public seed existed',
+    });
+    expect(migrated.distros.find((product) => product.id === 'custom-distro-din-rail-fused-12')).toMatchObject({
+      outputMaxAmps: 3,
+      inputMaxAmps: 30,
+      isCustom: false,
+    });
+    expect(migrated.distros.find((product) => product.id === 'custom-distro-din-rail-fused-18')).toMatchObject({
+      outputMaxAmps: 3,
+      inputMaxAmps: 30,
+      isCustom: false,
+    });
+    expect(migrated.distros.some((product) => product.id === 'distro-quinled-dig-octa-power-7')).toBe(false);
+    expect(storage.get('led-install-planner:library-migration-version')).toBe('13');
+
+    repository.saveLibraries({
+      ...migrated,
+      distros: migrated.distros.filter((product) => product.id !== 'custom-distro-din-rail-fused-12'),
+    });
+    expect(repository.loadLibraries().distros.some((product) => product.id === 'custom-distro-din-rail-fused-12')).toBe(false);
+  });
+
+  it('memory snapshots and imported backups backfill absent public DIN-rail models without overwriting or cloning shared voltage arrays', () => {
+    const complete = createSeedLibraries();
+    expect(withDinRailFusedDistros(complete)).toBe(complete);
+
+    const editedSix: DistroProduct = {
+      ...SEED_DIN_RAIL_DISTROS[0],
+      continuousAmps: 7,
+      supportedVoltages: [5],
+      isCustom: true,
+    };
+    const privateDistro = {
+      ...complete.distros[0],
+      id: 'custom-unrelated-distro',
+      name: 'Unrelated private distro',
+      isCustom: true,
+    };
+    const snapshot = {
+      ...complete,
+      distros: [
+        ...complete.distros.filter((product) => (
+          !product.id.startsWith('custom-distro-din-rail-fused-') && product.id !== 'distro-quinled-dig-octa-power-7'
+        )),
+        editedSix,
+        privateDistro,
+      ],
+    };
+
+    const cloud = memoryRepository({ libraries: snapshot }).loadLibraries();
+    const backup = normalizeImportedLibraries(snapshot);
+    for (const loaded of [cloud, backup]) {
+      expect(loaded.distros.find((product) => product.id === 'custom-distro-din-rail-fused-6')).toMatchObject({
+        continuousAmps: 7,
+        supportedVoltages: [5],
+        isCustom: true,
+      });
+      for (const size of [12, 18]) {
+        expect(loaded.distros.filter((product) => product.id === `custom-distro-din-rail-fused-${size}`)).toHaveLength(1);
+      }
+      expect(loaded.distros.some((product) => product.id === 'custom-unrelated-distro')).toBe(true);
+      expect(loaded.distros.some((product) => product.id === 'distro-quinled-dig-octa-power-7')).toBe(false);
+      expect(librariesSchema.safeParse(loaded).success).toBe(true);
+    }
+
+    const cloudTwelve = cloud.distros.find((product) => product.id === 'custom-distro-din-rail-fused-12')!;
+    const backupTwelve = backup.distros.find((product) => product.id === 'custom-distro-din-rail-fused-12')!;
+    expect(cloudTwelve.supportedVoltages).not.toBe(backupTwelve.supportedVoltages);
+    expect(cloudTwelve.supportedVoltages).not.toBe(SEED_DIN_RAIL_DISTROS[1].supportedVoltages);
+    expect(backupTwelve.supportedVoltages).not.toBe(SEED_DIN_RAIL_DISTROS[1].supportedVoltages);
+    cloudTwelve.supportedVoltages.push(48);
+    expect(backupTwelve.supportedVoltages).toEqual([5, 12, 24]);
+    expect(SEED_DIN_RAIL_DISTROS[1].supportedVoltages).toEqual([5, 12, 24]);
   });
 
 });
