@@ -877,8 +877,8 @@ describe('Multiple AC mains wiring', () => {
         { id: 'psu-b', psuProductId: 'psu-100-5', label: 'PSU B' },
       ],
       runs: [
-        testRun({ id: 'run-a', psuInstanceId: 'psu-a', dataDisconnected: true }),
-        testRun({ id: 'run-b', psuInstanceId: 'psu-b', dataDisconnected: true }),
+        testRun({ id: 'run-a', psuInstanceId: 'psu-a', dataDisconnected: true, inputMode: 'pixels', pixelCount: 100, lengthMeters: 2, wattageMode: 'custom', customWattsPerPixel: 7 }),
+        testRun({ id: 'run-b', psuInstanceId: 'psu-b', dataDisconnected: true, inputMode: 'pixels', pixelCount: 100, lengthMeters: 2, wattageMode: 'custom', customWattsPerPixel: 7 }),
       ],
     });
     const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
@@ -917,6 +917,37 @@ describe('Multiple AC mains wiring', () => {
     store.getState().updateProject(project.id, setMainSource(current(), 'instance:psu-b', 'auto'));
     expect(current().disconnectedMains).toBeUndefined();
     expect(localGraph(current()).edges.some((edge) => edge.target === psuB.id && edge.data.kind === 'ac')).toBe(true);
+  });
+
+  it('numbers sequential automatic AC outputs in feed order on each main', () => {
+    const localLibraries = testLibraries();
+    const wattages = [500, 600, 300, 500];
+    const psuIds = ['psu-z', 'psu-m', 'psu-y', 'psu-a'];
+    const project = testProject({
+      controllers: [],
+      acMains: [
+        { id: 'main-1', name: 'Main 1', voltage: 120, breakerRatingAmps: 15 },
+        { id: 'main-2', name: 'Main 2', voltage: 120, breakerRatingAmps: 15 },
+      ],
+      psus: wattages.map((_, index) => ({ id: psuIds[index], psuProductId: 'psu-100-5', label: `PSU ${index}` })),
+      runs: wattages.map((watts, index) => testRun({
+        id: `ordered-run-${index}`,
+        psuInstanceId: psuIds[index],
+        dataDisconnected: true,
+        inputMode: 'pixels',
+        pixelCount: 100,
+        lengthMeters: 2,
+        wattageMode: 'custom',
+        customWattsPerPixel: watts / 100,
+      })),
+    });
+    const result = editorGraph({ project, plan: calculateProjectPlan(project, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    expect(result.edges.filter((edge) => edge.data.kind === 'ac').map((edge) => [edge.source, edge.sourceHandle, edge.target])).toEqual([
+      ['mains:main-1', 'ac:1', 'psu:psu-z'],
+      ['mains:main-1', 'ac:2', 'psu:psu-m'],
+      ['mains:main-2', 'ac:1', 'psu:psu-y'],
+      ['mains:main-2', 'ac:2', 'psu:psu-a'],
+    ]);
   });
 
   it('keeps the legacy mains:ac diagram position for the implicit single main', () => {
