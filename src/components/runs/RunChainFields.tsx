@@ -25,6 +25,13 @@ export function RunChainFields({ project, run, libraries, onChange, idPrefix, in
   });
   const downstream = (key: LinkKey) => project.runs.find((candidate) => candidate.id !== run.id && candidate[key] === run.id);
   const upstream = (key: LinkKey) => project.runs.find((candidate) => candidate.id === run[key]);
+  const combinedOptions = project.runs.filter((candidate) => {
+    if (candidate.id === run.id) return false;
+    const candidateVoltage = voltageFor(candidate);
+    return targetVoltage !== undefined && candidateVoltage === targetVoltage
+      && canLink(project.runs, candidate.id, run.id, 'powerFromRunId')
+      && canLink(project.runs, candidate.id, run.id, 'dataFromRunId');
+  });
 
   const select = (key: LinkKey, label: string, defaultLabel: string) => {
     const options = eligible(key);
@@ -47,9 +54,25 @@ export function RunChainFields({ project, run, libraries, onChange, idPrefix, in
   const dataOut = downstream('dataFromRunId');
   const powerIn = upstream('powerFromRunId');
   const dataIn = upstream('dataFromRunId');
+  const sharedSource = powerIn && dataIn && powerIn.id === dataIn.id && combinedOptions.some((candidate) => candidate.id === powerIn.id) ? powerIn.id : '';
 
   return (
     <>
+      <label htmlFor={`${idPrefix}-both`} className={`${labelClass} sm:col-span-2`}>
+        <span className="mb-0.5 block truncate" title="Power & data in from run">Power &amp; data in from run</span>
+        <select id={`${idPrefix}-both`} className={inputClass} value={sharedSource} disabled={combinedOptions.length === 0} onChange={(event) => {
+          const source = event.target.value;
+          if (!combinedOptions.some((candidate) => candidate.id === source)) return;
+          onChange({ ...linkPatch('powerFromRunId', source), ...linkPatch('dataFromRunId', source) });
+        }}>
+          <option value="" disabled>Select an upstream run</option>
+          {combinedOptions.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
+        </select>
+        <span className="mt-1 block text-[10px] font-normal normal-case tracking-normal text-slate-500 dark:text-slate-400">
+          Selecting a run replaces both input sources; the individual fields can change or clear either one separately.
+          {combinedOptions.length === 0 && ' No shared upstream runs: both outputs must be available and the effective voltages must match.'}
+        </span>
+      </label>
       {select('powerFromRunId', 'Power in from run', 'Use supply settings')}
       {select('dataFromRunId', 'Data in from run', 'Use controller settings')}
       <div className="rounded bg-white p-2 text-[11px] leading-5 dark:bg-slate-900 sm:col-span-2">

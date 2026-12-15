@@ -492,3 +492,43 @@ describe('ProjectPowerSupplies section', () => {
     expect(editor).not.toContain('None — automatic grouping');
   });
 });
+
+describe('RunInlineEditor combined run chaining', () => {
+  it('shows the eligible shared upstream selection in quick-edit wiring and names it in the collapsed wiring summary', () => {
+    const { project, libraries } = fixture();
+    const source = project.runs[0];
+    const linked = {
+      ...project.runs[1],
+      powerFromRunId: source.id,
+      dataFromRunId: source.id,
+      controllerInstanceId: undefined,
+      controllerPort: undefined,
+      distroInstanceId: undefined,
+    };
+    const chainedProject = { ...project, runs: project.runs.map((run) => run.id === linked.id ? linked : run) };
+    const open = renderToStaticMarkup(
+      <RunInlineEditor
+        quickEdit
+        project={chainedProject}
+        run={linked}
+        libraries={libraries}
+        unitSystem="imperial"
+        defaultOpenSections={['wiring']}
+      />,
+    );
+    expect(open).toContain(`id="chain-${linked.id}-both"`);
+    expect(open).toContain(`<option value="${source.id}" selected="">${source.name}</option>`);
+    expect(open.indexOf(`id="chain-${linked.id}-both"`)).toBeLessThan(open.indexOf('Manual power injection'));
+
+    const collapsed = renderToStaticMarkup(
+      <RunInlineEditor
+        quickEdit
+        project={chainedProject}
+        run={linked}
+        libraries={libraries}
+        unitSystem="imperial"
+      />,
+    );
+    expect(collapsed).toContain(`Power &amp; data from ${source.name}`);
+  });
+});

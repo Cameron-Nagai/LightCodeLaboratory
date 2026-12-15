@@ -138,7 +138,10 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
     ? `${round(toInput(run.lengthMeters))} ${unitLabel}`
     : `${run.pixelCount} px`;
   const injectionSummary = run.injectionModeOverride ? ` · ${run.injectionModeOverride.replace(/_/g, ' ')}` : '';
-  const wiringSummary = `${run.feedPosition}${quickEdit ? '' : ` · ${round(toInput(run.feedWireLengthMeters))} ${unitLabel}`}${run.feedWireGaugeAwg ? ` · ${run.feedWireGaugeAwg} AWG` : ''}${injectionSummary}`;
+  const upstreamSummary = powerSource && dataSource && powerSource.id === dataSource.id
+    ? `Power & data from ${powerSource.name}`
+    : [powerSource ? `Power from ${powerSource.name}` : '', dataSource ? `Data from ${dataSource.name}` : ''].filter(Boolean).join(' · ');
+  const wiringSummary = `${upstreamSummary ? `${upstreamSummary} · ` : ''}${run.feedPosition}${quickEdit ? '' : ` · ${round(toInput(run.feedWireLengthMeters))} ${unitLabel}`}${run.feedWireGaugeAwg ? ` · ${run.feedWireGaugeAwg} AWG` : ''}${injectionSummary}`;
 
   const toggleSection = (section: SectionId) => setOpenSections((current) => ({ ...current, [section]: !current[section] }));
   const setAllSections = (open: boolean) => setOpenSections({ general: open, spec: open, power: open, wiring: open, assignment: open });
@@ -318,6 +321,9 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
       </Section>
 
       <Section id={`run-${run.id}-wiring`} title="Wiring & Injection" summary={wiringSummary} open={openSections.wiring} onToggle={() => toggleSection('wiring')}>
+        <div className="mb-2 grid gap-2 sm:grid-cols-2">
+          <RunChainFields project={project} run={run} libraries={libraries} onChange={update} idPrefix={`chain-${run.id}`} inputClass={inputClass} labelClass={labelClass} />
+        </div>
         <div className="mb-2"><ManualInjectionPoints run={run} load={effectiveLoad} unitSystem={unitSystem} onChange={update} /></div>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <Field label="Feed position" htmlFor={`feed-position-${run.id}`}>
@@ -356,7 +362,6 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
 
       <Section id={`run-${run.id}-assignment`} title="Controller & Power" summary={`${assignmentSummary}${psuLabel ? ` · ${psuLabel}` : ''}${distroLabel ? ` · ${distroLabel}` : ''}${stepDownLabel ? ` · Power: ${stepDownLabel} (12 V output)` : ''}${receiverPowerLabel ? ` · ${receiverPowerLabel}` : ''}${controllerPowerLabel ? ` · ${controllerPowerLabel}` : ''}`} open={openSections.assignment} onToggle={() => toggleSection('assignment')}>
         <div className="grid gap-2 sm:grid-cols-2">
-          <RunChainFields project={project} run={run} libraries={libraries} onChange={update} idPrefix={`chain-${run.id}`} inputClass={inputClass} labelClass={labelClass} />
           <div className="sm:col-span-2">
             <Field label="Controller & port" htmlFor={`assignment-${run.id}`}>
               <select id={`assignment-${run.id}`} className={inputClass} value={assignmentValue} disabled={Boolean(run.dataFromRunId)} onChange={(event) => {
