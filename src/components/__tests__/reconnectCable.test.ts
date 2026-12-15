@@ -7,7 +7,7 @@ import { testLibraries, testProject, testRun } from '../../engine/__tests__/help
 import { createAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, ProjectController } from '../../types/models';
 import { editorGraph, nodeId, type CableEdge } from '../diagram/editorGraph';
-import { canReconnectCable, reconnectCable, validateCableReconnect } from '../diagram/reconnectCable';
+import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect } from '../diagram/reconnectCable';
 
 const libraries = testLibraries();
 
@@ -62,6 +62,27 @@ function powerProject(overrides: Partial<Project> = {}): Project {
 
 function powerEdge(project: Project, runId = 'run-a') {
   return graph(project).edges.find(edge => edge.data.kind === 'power' && edge.target === nodeId('run', runId) && edge.data.injectionKey === undefined)!;
+}
+
+function injectionProject(overrides: Partial<Project> = {}): Project {
+  return testProject({
+    controllers: [],
+    psus: [psu('psu-a'), psu('psu-b')],
+    distros: [],
+    runs: [
+      testRun({
+        id: 'run-a', psuInstanceId: 'psu-a', psuOutput: 1, dataDisconnected: true,
+        manualInjectionPositionsMeters: [5], injectionModeOverride: 'manual',
+        injectionOutputs: { 'manual:5': { source: nodeId('psu', 'psu-a'), output: 2 } },
+      }),
+      testRun({ id: 'run-b', lengthMeters: 2, pixelCount: 120, psuInstanceId: 'psu-a', psuOutput: 3, dataDisconnected: true }),
+    ],
+    ...overrides,
+  });
+}
+
+function injectionEdge(project: Project, kind: 'power' | 'negative', key: string | number = 'manual:5') {
+  return graph(project).edges.find(edge => edge.data.kind === kind && edge.data.injectionKey === key)!;
 }
 
 describe('reconnectCable power moves', () => {
@@ -273,6 +294,152 @@ describe('reconnectCable power moves', () => {
     store.getState().undo();
     expect(store.getState().projects[0].runs).toEqual(project.runs);
     expect(store.getState().canRedo).toBe(true);
+  });
+});
+
+describe('paired power injection moves', () => {
+  it('moves the positive injection with a dragged negative target', () => {
+    const project = injectionProject();
+    const negative = injectionEdge(project, 'negative');
+    const result = reconnectCable(inputFor(project, negative, {
+      source: negative.source,
+      target: nodeId('run', 'run-b'),
+      sourceHandle: negative.sourceHandle,
+      targetHandle: 'injection:add',
+    }));
+    expect(result).toBeDefined();
+    const next = patched(project, result!.patch);
+    expect(next.runs.find(run => run.id === 'run-a')?.injectionOutputs).toBeUndefined();
+    expect(next.runs.find(run => run.id === 'run-b')?.injectionOutputs).toEqual({
+      'manual:2': { source: nodeId('psu', 'psu-a'), output: 2 },
+    });
+    const edges = graph(next).edges;
+    const positive = edges.find(candidate => candidate.data.kind === 'power' && candidate.data.injectionKey === 'manual:2')!;
+    const movedNegative = edges.find(candidate => candidate.id === result!.edgeId)!;
+    expect(positive).toMatchObject({ source: negative.source, sourceHandle: 'power:2', target: nodeId('run', 'run-b') });
+    expect(movedNegative).toMatchObject({ source: positive.source, sourceHandle: positive.sourceHandle, target: positive.target, targetHandle: positive.targetHandle });
+    expect(movedNegative.data.kind).toBe('negative');
+  });
+
+  it('moves the positive injection output when dragging the negative output', () => {
+    const project = injectionProject();
+    const negative = injectionEdge(project, 'negative');
+    const result = reconnectCable(inputFor(project, negative, {
+      source: negative.source,
+      target: negative.target,
+      sourceHandle: 'power:4',
+      targetHandle: negative.targetHandle,
+    }));
+    expect(result).toBeDefined();
+    const next = patched(project, result!.patch);
+    expect(next.runs.find(run => run.id === 'run-a')?.injectionOutputs?.['manual:5']).toEqual({ source: nodeId('psu', 'psu-a'), output: 4 });
+    const edges = graph(next).edges;
+    expect(edges.find(candidate => candidate.data.kind === 'power' && candidate.data.injectionKey === 'manual:5')).toMatchObject({ sourceHandle: 'power:4' });
+    expect(edges.find(candidate => candidate.id === result!.edgeId)).toMatchObject({ sourceHandle: 'power:4' });
+  });
+
+  it('moves primary end-injection pairs from the negative output', () => {
+    const project = injectionProject({
+      runs: [
+        testRun({ id: 'run-a', psuInstanceId: 'psu-a', psuOutput: 1, dataDisconnected: true, feedPosition: 'end', powerInputAtInjection: true }),
+        testRun({ id: 'run-b', lengthMeters: 2, pixelCount: 120, powerDisconnected: true, dataDisconnected: true }),
+      ],
+    });
+    const negative = graph(project).edges.find(candidate => candidate.data.kind === 'negative' && candidate.data.primaryInjection)!;
+    expect(negative.sourceHandle).toBe('power:1');
+    const result = reconnectCable(inputFor(project, negative, {
+      source: nodeId('psu', 'psu-b'),
+      target: negative.target,
+      sourceHandle: 'power:3',
+      targetHandle: negative.targetHandle,
+    }));
+    expect(result).toBeDefined();
+    const next = patched(project, result!.patch);
+    expect(next.runs.find(run => run.id === 'run-a')).toMatchObject({ psuInstanceId: 'psu-b', psuOutput: 3, powerInputAtInjection: true });
+    const edges = graph(next).edges;
+    expect(edges.find(candidate => candidate.data.kind === 'power' && candidate.data.primaryInjection)).toMatchObject({ source: nodeId('psu', 'psu-b'), sourceHandle: 'power:3', targetHandle: 'injection:primary' });
+    expect(edges.find(candidate => candidate.id === result!.edgeId)).toMatchObject({ source: nodeId('psu', 'psu-b'), sourceHandle: 'power:3', targetHandle: 'injection:primary' });
+  });
+
+  it('re-pairs a custom negative return when the positive injection output moves', () => {
+    const key = JSON.stringify([nodeId('run', 'run-a'), 'manual:5']);
+    const project = injectionProject({ dcReturns: { [key]: nodeId('psu', 'psu-b') } });
+    const positive = injectionEdge(project, 'power');
+    expect(injectionEdge(project, 'negative').source).toBe(nodeId('psu', 'psu-b'));
+    const result = reconnectCable(inputFor(project, positive, {
+      source: positive.source,
+      target: positive.target,
+      sourceHandle: 'power:4',
+      targetHandle: positive.targetHandle,
+    }));
+    expect(result).toBeDefined();
+    const next = patched(project, result!.patch);
+    expect(next.dcReturns?.[key]).toBeUndefined();
+    expect(graph(next).edges.find(candidate => candidate.data.kind === 'negative' && candidate.data.injectionKey === 'manual:5')).toMatchObject({
+      source: nodeId('psu', 'psu-a'),
+      sourceHandle: 'power:4',
+    });
+  });
+
+  it('still allows an explicit GND drop to reroute only the negative return', () => {
+    const project = injectionProject();
+    const negative = injectionEdge(project, 'negative');
+    const result = reconnectCable(inputFor(project, negative, {
+      source: nodeId('psu', 'psu-b'),
+      target: negative.target,
+      sourceHandle: 'gnd',
+      targetHandle: negative.targetHandle,
+    }));
+    expect(result).toBeDefined();
+    const next = patched(project, result!.patch);
+    expect(next.runs.find(run => run.id === 'run-a')?.injectionOutputs?.['manual:5']).toEqual({ source: nodeId('psu', 'psu-a'), output: 2 });
+    expect(next.dcReturns?.[negative.data.returnKey!]).toBe(nodeId('psu', 'psu-b'));
+  });
+});
+
+describe('direct socket cable grabs', () => {
+  it('translates a target-socket drag into moving that cable input', () => {
+    const project = powerProject();
+    const edge = graph(project).edges.find(candidate => candidate.data.kind === 'data' && candidate.target === nodeId('run', 'run-a'))!;
+    const grab = cableGrabAtSocket(graph(project).edges, edge.target, edge.targetHandle ?? null, 'target');
+    expect(grab?.edgeId).toBe(edge.id);
+    const raw = {
+      source: nodeId('run', 'run-b'), sourceHandle: 'data',
+      target: edge.target, targetHandle: edge.targetHandle ?? null,
+    };
+    const moved = connectionForCableSocketGrab(graph(project).edges, grab!, raw);
+    expect(moved).toEqual({
+      source: edge.source, sourceHandle: edge.sourceHandle ?? null,
+      target: nodeId('run', 'run-b'), targetHandle: 'data',
+    });
+    expect(validateCableReconnect(inputFor(project, edge, moved!))).toBe(true);
+  });
+
+  it('translates a source-socket drag into moving that cable output', () => {
+    const project = powerProject();
+    const edge = powerEdge(project);
+    const grab = cableGrabAtSocket(graph(project).edges, edge.source, edge.sourceHandle ?? null, 'source');
+    expect(grab?.edgeId).toBe(edge.id);
+    const raw = {
+      source: edge.source, sourceHandle: edge.sourceHandle ?? null,
+      target: edge.source, targetHandle: 'power:3',
+    };
+    const moved = connectionForCableSocketGrab(graph(project).edges, grab!, raw);
+    expect(moved).toEqual({
+      source: edge.source, sourceHandle: 'power:3',
+      target: edge.target, targetHandle: edge.targetHandle ?? null,
+    });
+    expect(validateCableReconnect(inputFor(project, edge, moved!))).toBe(true);
+  });
+
+  it('prefers the positive feed when its negative return shares a socket', () => {
+    const project = powerProject();
+    const current = graph(project);
+    const positive = powerEdge(project);
+    const negative = current.edges.find(candidate => candidate.data.kind === 'negative' && candidate.target === positive.target)!;
+    expect(negative).toBeDefined();
+    expect(cableGrabAtSocket(current.edges, positive.target, positive.targetHandle ?? null, 'target')?.edgeId).toBe(positive.id);
+    expect(cableGrabAtSocket(current.edges, positive.source, positive.sourceHandle ?? null, 'source')?.edgeId).toBe(positive.id);
   });
 });
 

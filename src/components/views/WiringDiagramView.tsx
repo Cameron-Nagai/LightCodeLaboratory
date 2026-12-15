@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
 import {
   Background, ConnectionMode, Controls, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals,
-  type Dimensions, type NodeProps, type Rect, type Viewport, type XYPosition,
+  type Connection, type Dimensions, type NodeProps, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
 } from '@xyflow/react';
 import {
   AlertTriangle, ArrowDownToLine, Cable, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
@@ -19,7 +19,7 @@ import {
   canDisconnectCable, cardWidth, connectionAction, disconnectCable, editorGraph, injectionColor, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
   type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
-import { canReconnectCable, reconnectCable, validateCableReconnect } from '../diagram/reconnectCable';
+import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
 import { addDiagramHardware } from '../diagram/addHardware';
 import { hardwareRemoval, isRemovableHardware } from '../diagram/deleteHardware';
 import type { DiagramDropCorrections } from '../../store/workspaceHistory';
@@ -293,6 +293,7 @@ function Editor(props: DiagramProps) {
   const [boxSelection, setBoxSelection] = useState<Set<string> | null>(null);
   const boxSelectionRef = useRef<Set<string> | null>(null);
   const reconnectEdgeId = useRef<string>();
+  const socketCableGrab = useRef<CableSocketGrab>();
   const reconnectCancelled = useRef(false);
   const drawingBox = useRef(false);
   const [drag, setDrag] = useState<Record<string, XYPosition>>({});
@@ -320,7 +321,9 @@ function Editor(props: DiagramProps) {
   const edges = graph.edges.map(edge => {
     if (edge.id === cableId) return { ...edge, selected: true, reconnectable: canReconnectSelected, style: { ...edge.style, strokeWidth: 4.5 } };
     if (!active || (edge.target !== active.id && edge.source !== active.id)) return edge;
-    return { ...edge, style: { ...edge.style, strokeWidth: 4 } };
+    const followsPositive = edge.data.kind === 'negative' && edge.data.pairedSource === edge.source;
+    const reconnectable = !selectingModules && !followsPositive && canReconnectCable(edge, graph.nodes);
+    return { ...edge, reconnectable, style: { ...edge.style, strokeWidth: 4 } };
   });
   const nodes = graph.nodes.map(n => ({
     ...n,
@@ -551,6 +554,47 @@ function Editor(props: DiagramProps) {
     }
   }
 
+  function startSocketCableGrab(params: OnConnectStartParams) {
+    socketCableGrab.current = undefined;
+    if (boxSelectionRef.current || drawingBox.current || reconnectEdgeId.current) return;
+    const grab = cableGrabAtSocket(graph.edges, params.nodeId, params.handleId, params.handleType);
+    const edge = grab && graph.edges.find(candidate => candidate.id === grab.edgeId);
+    if (!grab || !edge || !canReconnectCable(edge, graph.nodes)) return;
+    socketCableGrab.current = grab;
+    reconnectCancelled.current = false;
+    reconnectEdgeId.current = grab.edgeId;
+  }
+
+  function grabbedSocketConnection(connection: Connection) {
+    const grab = socketCableGrab.current;
+    if (!grab || grab.edgeId !== reconnectEdgeId.current) return undefined;
+    return connectionForCableSocketGrab(graph.edges, grab, connection);
+  }
+
+  function finishSocketCableGrab() {
+    socketCableGrab.current = undefined;
+    reconnectEdgeId.current = undefined;
+    reconnectCancelled.current = false;
+  }
+
+  function applyCableReconnect(edgeId: string, connection: Connection) {
+    const result = reconnectCable({
+      project, libraries, unitSystem: props.unitSystem, nodes: graph.nodes, edges: graph.edges,
+      edgeId,
+      connection: {
+        source: connection.source, target: connection.target,
+        sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null,
+      },
+      mainsFeeds: props.plan.powerPlan.mains.feeds,
+    });
+    if (!result) return false;
+    store.updateProject(project.id, result.patch);
+    select(undefined);
+    setCableId(result.edgeId);
+    focusCanvas();
+    return true;
+  }
+
   function onEditorKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (preview || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key !== 'Escape' && event.key !== 'Delete' && event.key !== 'Backspace') return;
@@ -698,6 +742,10 @@ function Editor(props: DiagramProps) {
               if (!drawingBox.current && !boxSelectionRef.current) inspectCable(edge.id);
               focusCanvas();
             }}
+            onConnectStart={(_, params) => startSocketCableGrab(params)}
+            onClickConnectStart={(_, params) => startSocketCableGrab(params)}
+            onConnectEnd={finishSocketCableGrab}
+            onClickConnectEnd={finishSocketCableGrab}
             isValidConnection={connection => {
               if (boxSelectionRef.current || drawingBox.current) return false;
               const candidate = {
@@ -705,7 +753,15 @@ function Editor(props: DiagramProps) {
                 sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null,
               };
               if (reconnectEdgeId.current) {
-                return !reconnectCancelled.current && validateCableReconnect({
+                if (reconnectCancelled.current) return false;
+                const grabbed = grabbedSocketConnection(candidate);
+                if (grabbed && validateCableReconnect({
+                  project, libraries, nodes: graph.nodes, edges: graph.edges,
+                  edgeId: reconnectEdgeId.current, connection: grabbed,
+                  mainsFeeds: props.plan.powerPlan.mains.feeds,
+                })) return true;
+                if (socketCableGrab.current) return !!connectionAction(project, graph.nodes, candidate, props.plan.powerPlan.mains.feeds);
+                return validateCableReconnect({
                   project, libraries, nodes: graph.nodes, edges: graph.edges,
                   edgeId: reconnectEdgeId.current, connection: candidate,
                   mainsFeeds: props.plan.powerPlan.mains.feeds,
@@ -724,23 +780,22 @@ function Editor(props: DiagramProps) {
             }}
             onReconnect={(oldEdge, connection) => {
               if (reconnectCancelled.current || reconnectEdgeId.current !== oldEdge.id || boxSelectionRef.current || drawingBox.current) return;
-              const result = reconnectCable({
-                project, libraries, unitSystem: props.unitSystem, nodes: graph.nodes, edges: graph.edges,
-                edgeId: oldEdge.id,
-                connection: {
-                  source: connection.source, target: connection.target,
-                  sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null,
-                },
-                mainsFeeds: props.plan.powerPlan.mains.feeds,
-              });
-              if (!result) return;
-              store.updateProject(project.id, result.patch);
-              select(undefined);
-              setCableId(result.edgeId);
-              focusCanvas();
+              applyCableReconnect(oldEdge.id, connection);
             }}
             onConnect={connection => {
-              if (boxSelectionRef.current || drawingBox.current || reconnectEdgeId.current) return;
+              if (boxSelectionRef.current || drawingBox.current) return;
+              if (reconnectEdgeId.current) {
+                if (reconnectCancelled.current) return;
+                const grabbed = grabbedSocketConnection(connection);
+                if (grabbed && validateCableReconnect({
+                  project, libraries, nodes: graph.nodes, edges: graph.edges,
+                  edgeId: reconnectEdgeId.current, connection: grabbed,
+                  mainsFeeds: props.plan.powerPlan.mains.feeds,
+                })) {
+                  applyCableReconnect(reconnectEdgeId.current, grabbed);
+                  return;
+                }
+              }
               const action = connectionAction(project, graph.nodes, connection, props.plan.powerPlan.mains.feeds);
               if (!action) return;
               action(store);
@@ -759,7 +814,7 @@ function Editor(props: DiagramProps) {
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
         <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-drag to select modules · Backspace/Delete to remove</span>
         {canReconnectSelected && <span className="font-medium text-sky-700 dark:text-sky-300">Drag either end grip of the selected cable to a compatible socket.</span>}
-        <span className="flex items-center gap-2">Connect matching dots
+        <span className="flex items-center gap-2">Connect matching dots · drag a connected dot to move its cable
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>DC +
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.data }}/>Data
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.negative }}/>DC −
