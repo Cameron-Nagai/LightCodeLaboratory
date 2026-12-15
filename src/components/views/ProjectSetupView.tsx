@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
@@ -10,6 +10,7 @@ import { useAppStore } from '../../store/useAppStore';
 import type { ArtNetIndexing, Libraries, Project, ProtocolType, UnitSystem } from '../../types/models';
 import { BulkEditModal } from '../runs/BulkEditModal';
 import { buildNewRunInput } from '../runs/runDefaults';
+import { selectRun, type RunSelection } from '../runs/runSelection';
 import { RunCard } from '../runs/RunCard';
 import { ControllerOptions } from '../controllers/ControllerOptions';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
@@ -50,6 +51,11 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
   const reorderRuns = useAppStore((state) => state.reorderRuns);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [runSelection, setRunSelection] = useState<RunSelection>({ ids: new Set() });
+  useEffect(() => {
+    setRunSelection({ ids: new Set() });
+    setBulkOpen(false);
+  }, [project.id]);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [quickControllerId, setQuickControllerId] = useState(libraries.controllers[0]?.id ?? '');
@@ -103,6 +109,15 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
     }
     quickAddController(quickControllerId);
   };
+
+  const orderedRunIds = useMemo(() => project.runs.map((run) => run.id), [project.runs]);
+  const selectedIds = useMemo(() => new Set([...runSelection.ids].filter((id) => orderedRunIds.includes(id))), [runSelection, orderedRunIds]);
+  const handleRunSelect = (runId: string, shiftKey: boolean, mode: 'replace' | 'toggle') => {
+    setRunSelection((current) => selectRun(orderedRunIds, current, runId, shiftKey ? 'range' : mode, mode));
+    setSelectedRunId(runId);
+  };
+  const selectAllRuns = () => setRunSelection({ ids: new Set(orderedRunIds) });
+  const clearRunSelection = () => setRunSelection({ ids: new Set() });
 
   const allRunsExpanded = project.runs.length > 0 && project.runs.every((run) => expandedRuns[run.id]);
   const toggleAllRuns = () => setExpandedRuns(Object.fromEntries(project.runs.map((run) => [run.id, !allRunsExpanded] as const)));
@@ -335,9 +350,16 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
               </div>
               {project.runs.length > 1 && <p className="mt-0.5 text-xs text-slate-500">Drag to reorder daisy-chain order</p>}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {(selectedIds.size < project.runs.length || project.runs.length === 0) && (
+                <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={selectAllRuns}>Select all</button>
+              )}
+              {selectedIds.size > 0 && (
+                <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" onClick={clearRunSelection}>Clear selection</button>
+              )}
+              {selectedIds.size > 0 && <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{selectedIds.size} selected</span>}
               <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500" onClick={addRunInline}><Plus size={14} />Add Run</button>
-              <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={() => setBulkOpen(true)}>Bulk Edit</button>
+              <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={() => setBulkOpen(true)}>Bulk Edit{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}</button>
               <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={toggleAllRuns} title={allRunsExpanded ? 'Collapse all run cards' : 'Expand all run cards'}>
                 {allRunsExpanded ? <span className="inline-flex items-center gap-1"><ChevronsDownUp size={13} />Collapse all</span> : <span className="inline-flex items-center gap-1"><ChevronsUpDown size={13} />Expand all</span>}
               </button>
@@ -361,13 +383,13 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                     load={loadByRun.get(run.id)}
                     patch={patchByRun.get(run.id)}
                     chain={chainByRunId.get(run.id)}
-                    selected={selectedRunId === run.id}
+                    selected={selectedIds.has(run.id)}
                     expanded={Boolean(expandedRuns[run.id])}
                     dragging={dragIndex === index}
                     dropBefore={dragOverIndex === index && dragIndex !== null && dragIndex > index}
                     dropAfter={dragOverIndex === index && dragIndex !== null && dragIndex < index}
                     onToggleExpanded={() => setExpandedRuns((current) => ({ ...current, [run.id]: !current[run.id] }))}
-                    onSelect={() => setSelectedRunId(run.id)}
+                    onSelect={(shiftKey, mode) => handleRunSelect(run.id, shiftKey, mode)}
                     onDragStart={(event) => {
                       setDragIndex(index);
                       event.dataTransfer.effectAllowed = 'move';
@@ -397,7 +419,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
         </section>
       </div>
 
-      <BulkEditModal open={bulkOpen} onClose={() => setBulkOpen(false)} project={project} libraries={libraries} />
+      <BulkEditModal open={bulkOpen} onClose={() => setBulkOpen(false)} project={project} libraries={libraries} initialSelectedRunIds={[...selectedIds]} />
     </div>
   );
 }

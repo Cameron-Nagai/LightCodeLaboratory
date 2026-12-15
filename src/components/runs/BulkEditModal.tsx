@@ -13,9 +13,10 @@ interface BulkEditModalProps {
   onClose: () => void;
   project: Project;
   libraries: Libraries;
+  initialSelectedRunIds?: readonly string[];
 }
 
-export function BulkEditModal({ open, onClose, project, libraries }: BulkEditModalProps) {
+export function BulkEditModal({ open, onClose, project, libraries, initialSelectedRunIds }: BulkEditModalProps) {
   const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [groupFilter, setGroupFilter] = useState('all');
@@ -35,12 +36,22 @@ export function BulkEditModal({ open, onClose, project, libraries }: BulkEditMod
 
   const groups = useMemo(() => [...new Set(project.runs.map((run) => run.group).filter((group): group is string => Boolean(group)))], [project.runs]);
   const visibleRuns = groupFilter === 'all' ? project.runs : project.runs.filter((run) => run.group === groupFilter);
+  const liveSelectedIds = useMemo(() => {
+    const liveIds = new Set(project.runs.map((run) => run.id));
+    return [...selectedIds].filter((id) => liveIds.has(id));
+  }, [selectedIds, project.runs]);
 
   useEffect(() => {
     if (open) {
-      setSelectedIds(new Set(project.runs.map((run) => run.id)));
+      // Seed once per open/project switch so mid-modal checkbox and group controls are not overwritten.
+      const requested = initialSelectedRunIds ?? [];
+      const seeded = requested.length > 0
+        ? requested.filter((id) => project.runs.some((run) => run.id === id))
+        : project.runs.map((run) => run.id);
+      setSelectedIds(new Set(seeded));
       setGroupFilter('all');
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, project.id]);
 
   useEffect(() => {
@@ -82,7 +93,7 @@ export function BulkEditModal({ open, onClose, project, libraries }: BulkEditMod
       updates.controllerInstanceId = controllerId;
       updates.controllerPort = Number(port);
     }
-    bulkUpdateRuns(project.id, [...selectedIds], updates);
+    bulkUpdateRuns(project.id, liveSelectedIds, updates);
     onClose();
   };
 
@@ -116,7 +127,7 @@ export function BulkEditModal({ open, onClose, project, libraries }: BulkEditMod
                 </label>
               ))}
             </div>
-            <p className="mt-3 text-xs text-slate-500">{selectedIds.size} runs selected</p>
+            <p className="mt-3 text-xs text-slate-500">{liveSelectedIds.length} runs selected</p>
           </aside>
 
           <div className="grid gap-3">
@@ -182,7 +193,7 @@ export function BulkEditModal({ open, onClose, project, libraries }: BulkEditMod
 
         <footer className="flex justify-end gap-2 border-t border-slate-200 px-5 py-4 dark:border-slate-800">
           <button type="button" className="rounded border border-slate-300 px-4 py-2 text-sm dark:border-slate-700" onClick={onClose}>Cancel</button>
-          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={selectedIds.size === 0} onClick={apply}>Apply to {selectedIds.size} Runs</button>
+          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={liveSelectedIds.length === 0} onClick={apply}>Apply to {liveSelectedIds.length} Runs</button>
         </footer>
       </section>
     </div>

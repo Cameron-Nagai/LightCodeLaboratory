@@ -24,7 +24,7 @@ export interface RunCardProps {
   dropBefore: boolean;
   dropAfter: boolean;
   onToggleExpanded: () => void;
-  onSelect: () => void;
+  onSelect: (shiftKey: boolean, mode: 'replace' | 'toggle') => void;
   onDragStart: (event: React.DragEvent) => void;
   onDragOver: (event: React.DragEvent) => void;
   onDrop: (event: React.DragEvent) => void;
@@ -78,7 +78,11 @@ export function RunCard({
     <article
       draggable
       className={`cursor-pointer rounded-lg border p-4 transition ${selected ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/30' : 'border-slate-200 hover:border-slate-400 dark:border-slate-800 dark:hover:border-slate-600'} ${dragging ? 'opacity-50' : ''} ${dropBefore ? 'border-t-2 border-t-sky-500' : ''} ${dropAfter ? 'border-b-2 border-b-sky-500' : ''}`}
-      onClick={onSelect}
+      onClick={(event) => {
+        if (!(event.target instanceof Element)) return;
+        if (event.target.closest('input, textarea, select, button, a, label, [contenteditable], [role="button"]')) return;
+        onSelect(event.shiftKey, 'replace');
+      }}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDrop={onDrop}
@@ -90,6 +94,13 @@ export function RunCard({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${run.name}`}
+                  className="h-3.5 w-3.5 shrink-0 accent-sky-600"
+                  checked={selected}
+                  onChange={(event) => onSelect((event.nativeEvent as MouseEvent).shiftKey === true, 'toggle')}
+                />
                 <button
                   type="button"
                   aria-expanded={expanded}
