@@ -153,22 +153,31 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     if (run.powerReceiverId || run.powerControllerId) return [run.id];
     return [];
   }));
-  const { psuGroups, distroSplits, generatedDistros, autoDistroFallbacks } = planAutomaticPower(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, {
+  const { psuGroups, distroSplits, generatedDistros, autoDistroFallbacks, controllerDistroFeeds } = planAutomaticPower(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, {
     project: powerProject, distroPlans: baseDistroPlans, dataPlan, controllerPlans, rootByRun,
   });
   const splitById = new Map(distroSplits.map((split) => [split.distro.id, split]));
   const generatedIds = new Set(generatedDistros.map(({ distro }) => distro.id));
   const plannedDistros = [...distroSplits, ...generatedDistros];
   const plannedDistroByRun = new Map(plannedDistros.flatMap((split) => split.runIds.map((runId) => [runId, split.distro.id] as const)));
-  const allocatedPowerProject = plannedDistros.length === 0 ? powerProject : {
+  const controllerFeedById = new Map(controllerDistroFeeds.map((feed) => [feed.controllerId, feed.distroId] as const));
+  const virtualLayout = plannedDistros.length > 0 || controllerDistroFeeds.length > 0;
+  // Automatic controller distro feeds are virtual like generated boards: the stored project
+  // keeps the controller in automatic mode, while planning sees the fused-output feed.
+  const allocatedPowerProject = !virtualLayout ? powerProject : {
     ...powerProject,
     distros: [...powerProject.distros, ...plannedDistros.map((split) => split.distro)],
     runs: powerProject.runs.map((run) => {
       const distroInstanceId = plannedDistroByRun.get(run.id);
       return distroInstanceId ? { ...run, distroInstanceId, distroOutput: undefined } : run;
     }),
+    controllers: powerProject.controllers.map((controller) => {
+      const distroId = controllerFeedById.get(controller.id);
+      return distroId ? { ...controller, powerDistroInstanceId: distroId } : controller;
+    }),
   };
-  const partPlans = plannedDistros.length === 0 ? baseDistroPlans : calculateDistroPlans(runPowerPlans, allocatedPowerProject, libraries, receiverPlans, controllerPlans);
+  const effectiveControllerPlans = !virtualLayout ? controllerPlans : calculateControllerPowerPlans(allocatedPowerProject, libraries, runPowerPlans);
+  const partPlans = !virtualLayout ? baseDistroPlans : calculateDistroPlans(runPowerPlans, allocatedPowerProject, libraries, receiverPlans, effectiveControllerPlans);
   const autoPsuByDistro = new Map(psuGroups.flatMap((group) => group.fedDistroIds.map((id) => [id, group] as const)));
   const distroPlans = partPlans.map((plan) => {
     const autoPsu = autoPsuByDistro.get(plan.distro.id);
@@ -180,7 +189,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     };
   });
   const stepDownPlans = calculateStepDownPlans(powerProject, libraries, runPowerPlans);
-  const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, allocatedPowerProject, libraries, receiverPlans, controllerPlans, stepDownPlans);
+  const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, allocatedPowerProject, libraries, receiverPlans, effectiveControllerPlans, stepDownPlans);
   // Finalize receiver input state against the actual resolved source: a PSU instance must
   // exist, and a distro must itself be fed — directly (product or upstream instance) or by
   // an automatic group. The distro's load voltage is NOT its supply voltage.
@@ -200,7 +209,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     return { ...plan, powered: false, inputVoltage: undefined };
   });
   const controllerProducts = new Map(libraries.controllers.map((product) => [product.id, product]));
-  const controllerPlanById = new Map(controllerPlans.map((plan) => [plan.controller.id, plan]));
+  const controllerPlanById = new Map(effectiveControllerPlans.map((plan) => [plan.controller.id, plan]));
   const mains = calculateMainsPlan(project, psuGroups, psuInstancePlans, distroPlans, project.controllers.flatMap((controller) => {
     const product = controllerProducts.get(controller.controllerLibraryId);
     if (!product?.acInput) return [];
@@ -214,7 +223,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
       runIds: plan?.runIds ?? [],
     }];
   }));
-  const finalizedControllerPlans = controllerPlans.map((plan) => {
+  const finalizedControllerPlans = effectiveControllerPlans.map((plan) => {
     const controller = plan.controller;
     const product = controllerProducts.get(controller.controllerLibraryId);
     if (product?.acInput) {

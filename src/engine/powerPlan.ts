@@ -669,6 +669,8 @@ export interface AutomaticPowerAllocation {
   distroSplits: { distro: ProjectDistro; fromDistroId: string; runIds: string[] }[];
   generatedDistros: { distro: ProjectDistro; runIds: string[] }[];
   autoDistroFallbacks: AutoDistroFallback[];
+  /** Automatic controllers fed from a fused output of a same-circuit distro board. */
+  controllerDistroFeeds: { controllerId: string; distroId: string }[];
 }
 
 /** Sizes independent DC circuits within each voltage/model preference group. */
@@ -680,7 +682,7 @@ export function planAutomaticPower(
   excludedRunIds: ReadonlySet<string> = new Set(),
   context?: { project: Project; distroPlans: DistroPlan[]; dataPlan: DataPlan; controllerPlans?: ControllerPowerPlan[]; rootByRun?: ReadonlyMap<string, string> },
 ): AutomaticPowerAllocation {
-  const result: AutomaticPowerAllocation = { psuGroups: [], distroSplits: [], generatedDistros: [], autoDistroFallbacks: [] };
+  const result: AutomaticPowerAllocation = { psuGroups: [], distroSplits: [], generatedDistros: [], autoDistroFallbacks: [], controllerDistroFeeds: [] };
   // Automatic sizing fully off: no groups, no automatic BOM/mains/diagram supply nodes.
   // Manual instances, distro feeds, and all stored preferences are untouched.
   if (assumptions.autoPsuEnabled === false) return result;
@@ -959,6 +961,7 @@ export function planAutomaticPower(
         fedDistroIds.push(id);
       }
       const circuitRunIds = new Set(circuit.loads.flatMap((load) => load.runIds ?? []));
+      const generatedBoards: { distroId: string; runIds: string[]; usedOutputs: number; amps: number; product: DistroProduct }[] = [];
       if (useAutoDistros && !key.startsWith('manual:') && circuitRunIds.size > 0) {
         const product = preferredDistro?.supportedVoltages.includes(psu.voltage) ? preferredDistro
           : libraries.distros.find((candidate) => candidate.supportedVoltages.includes(psu.voltage));
@@ -975,9 +978,91 @@ export function planAutomaticPower(
               autoSupply: { groupId, voltage: psu.voltage },
             };
             result.generatedDistros.push({ distro, runIds: board.runIds });
+            generatedBoards.push({ distroId: id, runIds: board.runIds, usedOutputs: board.feeds, amps: board.amps, product });
             fedDistroIds.push(id);
             for (const runId of board.runIds) circuitRunIds.delete(runId);
           }
+        }
+      }
+      // Automatically powered controllers belong behind one fused output of a distro board
+      // already fed by this same circuit — physically the controller sits next to the board
+      // in the same enclosure. Only auto-eligible controllers reach the circuit buckets, so
+      // explicit power wiring is never touched. A controller that cannot fit any board
+      // (no free output, passthrough above the output fuse, board input limit) keeps the
+      // direct supply feed instead. Split manual boards are skipped because their residual
+      // output usage is not tracked per part.
+      const fedControllerIds = new Set<string>();
+      if (context) {
+        const controllerPlanById = new Map((context.controllerPlans ?? []).map((plan) => [plan.controller.id, plan]));
+        const patchedRunIdsByController = new Map<string, Set<string>>();
+        for (const patch of context.dataPlan.patchTable) {
+          if (!patch.controllerId) continue;
+          const set = patchedRunIdsByController.get(patch.controllerId) ?? new Set<string>();
+          set.add(patch.runId);
+          patchedRunIdsByController.set(patch.controllerId, set);
+        }
+        interface FeedBoard {
+          distroId: string;
+          runIds: string[];
+          product: DistroProduct;
+          usedOutputs: number;
+          amps: number;
+          inputLimitAmps: number;
+          voltage?: Voltage;
+          mixedVoltage: boolean;
+          associatedControllerId?: string;
+        }
+        const splitSourceIds = new Set(result.distroSplits.map((split) => split.fromDistroId));
+        const feedBoards: FeedBoard[] = [];
+        for (const load of circuit.loads) {
+          if (!load.board || load.board.index !== 1 || splitSourceIds.has(load.board.distro.id)) continue;
+          const boardPlan = context.distroPlans.find((candidate) => candidate.distro.id === load.board?.distro.id);
+          if (!boardPlan?.product) continue;
+          feedBoards.push({
+            distroId: load.board.distro.id,
+            runIds: boardPlan.runIds,
+            product: boardPlan.product,
+            usedOutputs: boardPlan.outputAssignments.length,
+            amps: boardPlan.totalAmps,
+            inputLimitAmps: boardPlan.inputLimitAmps,
+            voltage: boardPlan.voltage,
+            mixedVoltage: boardPlan.mixedVoltage,
+            associatedControllerId: load.board.distro.controllerInstanceId,
+          });
+        }
+        for (const board of generatedBoards) {
+          feedBoards.push({
+            distroId: board.distroId,
+            runIds: board.runIds,
+            product: board.product,
+            usedOutputs: board.usedOutputs,
+            amps: board.amps,
+            inputLimitAmps: distroInputLimitAmps(board.product),
+            voltage: psu.voltage,
+            mixedVoltage: false,
+          });
+        }
+        for (const load of circuit.loads) {
+          if (!load.controllerId) continue;
+          const controllerPlan = controllerPlanById.get(load.controllerId);
+          if (!controllerPlan || controllerPlan.mixedVoltage) continue;
+          const controllerAmps = controllerPlan.totalAmps;
+          const fits = (board: FeedBoard) => board.usedOutputs + 1 <= board.product.outputCount
+            && board.amps + controllerAmps <= board.inputLimitAmps + POWER_CAPACITY_EPSILON
+            && controllerAmps <= board.product.outputMaxAmps + POWER_CAPACITY_EPSILON
+            && board.product.supportedVoltages.includes(psu.voltage)
+            && !board.mixedVoltage
+            && (board.voltage === undefined || board.voltage === psu.voltage);
+          const candidates = feedBoards.filter(fits);
+          if (candidates.length === 0) continue;
+          const patched = patchedRunIdsByController.get(load.controllerId);
+          const chosen = candidates.find((board) => board.associatedControllerId === load.controllerId)
+            ?? (patched ? candidates.find((board) => board.runIds.some((runId) => patched.has(runId))) : undefined)
+            ?? candidates[0];
+          chosen.usedOutputs += 1;
+          chosen.amps += controllerAmps;
+          fedControllerIds.add(load.controllerId);
+          result.controllerDistroFeeds.push({ controllerId: load.controllerId, distroId: chosen.distroId });
         }
       }
       const overloaded = circuit.watts > limitWatts + POWER_CAPACITY_EPSILON;
@@ -986,7 +1071,7 @@ export function planAutomaticPower(
         ...(allocation.circuits.length > 1 ? { module: { groupId: key, index: i + 1, total: allocation.circuits.length } } : {}),
         groupWatts: circuit.watts, powerSupply: psu, count: 1, loadPercent: circuit.watts / psu.wattage * 100,
         runIds: plans.filter((plan) => circuitRunIds.has(plan.runId)).map((plan) => plan.runId),
-        poweredControllerIds: circuit.loads.flatMap((load) => load.controllerId ? [load.controllerId] : []),
+        poweredControllerIds: circuit.loads.flatMap((load) => load.controllerId && !fedControllerIds.has(load.controllerId) ? [load.controllerId] : []),
         reason: overloaded ? `This circuit needs ${circuit.watts.toFixed(1)} W; one ${psu.modelNumber} can supply ${limitWatts.toFixed(1)} W at the configured limit.` : undefined,
       });
     }
