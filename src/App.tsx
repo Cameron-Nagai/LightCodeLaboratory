@@ -28,7 +28,7 @@ export default function App({ accountControls }: { accountControls?: ReactNode }
   const plan = useMemo(() => activeProject ? calculateProjectPlan(activeProject, libraries) : undefined, [activeProject, libraries]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-slate-900 lg:h-screen lg:overflow-hidden dark:bg-slate-950 dark:text-slate-100">
+    <div className={`flex min-h-screen flex-col bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100${activeProject && plan ? ' lg:h-screen lg:overflow-hidden' : ''}`}>
       <HeaderBar onOpenLibrary={() => setLibraryOpen(true)} accountControls={accountControls} />
       <DisclaimerBanner />
       {!activeProject || !plan ? (
