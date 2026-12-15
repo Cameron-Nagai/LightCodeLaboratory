@@ -383,7 +383,9 @@ describe('WiringDiagramSvg controller power and common DC grounding', () => {
     const controller = base.controllers[0];
     const psuA = base.psus[0];
     const psuB = { ...psuA, id: 'psu-b-test', label: 'PSU B' };
-    const distroA = { ...base.distros[0], label: 'Distro 1' };
+    // Fixed id (sorting before distro-b-test) keeps the normalized bond pair direction deterministic:
+    // random UUIDs starting with e/f would flip the cosmetic from/to ends and flake the assertions.
+    const distroA = { ...base.distros[0], id: 'distro-a-test', label: 'Distro 1' };
     const distroB = { ...base.distros[0], id: 'distro-b-test', label: 'Distro 2', psuInstanceId: psuB.id };
     const [runA, runB] = base.runs;
     return {
