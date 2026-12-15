@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Background, ConnectionMode, Controls, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals,
   type Connection, type Dimensions, type NodeProps, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
@@ -20,6 +20,7 @@ import {
   type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
 import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
+import { trackToolbarDrag } from '../diagram/toolbarDrag';
 import { addDiagramHardware } from '../diagram/addHardware';
 import { hardwareRemoval, isRemovableHardware } from '../diagram/deleteHardware';
 import type { DiagramDropCorrections } from '../../store/workspaceHistory';
@@ -42,23 +43,35 @@ function AddButton({ kind, disabled, add, canvas }: {
   const Icon = icons[kind];
   const start = useRef<{ id: number; x: number; y: number }>();
   const moved = useRef(false);
+  const stopTracking = useRef<() => void>();
+  const latestAdd = useRef(add);
+  latestAdd.current = add;
   const [ghost, setGhost] = useState<(XYPosition & { valid: boolean })>();
   const overCanvas = (x: number, y: number) => {
     const rect = canvas.current?.getBoundingClientRect();
     return !!rect && x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
   };
   function cancel() {
+    stopTracking.current?.();
+    stopTracking.current = undefined;
     start.current = undefined;
     setGhost(undefined);
   }
-  function move(event: PointerEvent<HTMLButtonElement>) {
+  function move({ x, y }: XYPosition) {
     const origin = start.current;
-    if (!origin || origin.id !== event.pointerId) return;
-    const { clientX: x, clientY: y } = event;
+    if (!origin) return;
     if (!moved.current && Math.hypot(x - origin.x, y - origin.y) < 6) return;
     moved.current = true;
     setGhost({ x, y, valid: overCanvas(x, y) });
   }
+  function drop(point: XYPosition) {
+    if (!start.current) return;
+    move(point);
+    const shouldAdd = moved.current && overCanvas(point.x, point.y);
+    cancel();
+    if (shouldAdd) latestAdd.current(kind, point);
+  }
+  useEffect(() => () => stopTracking.current?.(), []);
   return <>
     <button disabled={disabled} className="touch-none select-none cursor-grab active:cursor-grabbing"
       onDragStart={e => e.preventDefault()}
@@ -66,22 +79,20 @@ function AddButton({ kind, disabled, add, canvas }: {
       aria-label={`Add ${titles[kind]}`}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary) return;
-        moved.current = false;
-        start.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
-        event.currentTarget.setPointerCapture(event.pointerId);
-      }}
-      onPointerMove={move}
-      onPointerUp={event => {
-        if (start.current?.id !== event.pointerId) return;
-        move(event);
         cancel();
-        if (moved.current && overCanvas(event.clientX, event.clientY)) add(kind, { x: event.clientX, y: event.clientY });
+        moved.current = false;
+        const pointerId = event.pointerId;
+        start.current = { id: pointerId, x: event.clientX, y: event.clientY };
+        stopTracking.current = trackToolbarDrag(window, pointerId, { move, drop, cancel });
+        try {
+          event.currentTarget.setPointerCapture(pointerId);
+        } catch {
+        }
       }}
-      onPointerCancel={cancel} onLostPointerCapture={cancel}
       onKeyDown={event => { if (event.key === 'Escape' && start.current) { moved.current = true; cancel(); } }}
       onClick={event => {
         // Captured pointer releases also dispatch a click. Keyboard activation has detail zero.
-        if (!moved.current || event.detail === 0) add(kind);
+        if (!moved.current || event.detail === 0) latestAdd.current(kind);
       }}>
       <Icon size={15}/>{kind === 'distro' ? 'Distro' : kind === 'psu' ? 'PSU' : titles[kind]}<Plus size={12}/>
     </button>
