@@ -20,6 +20,7 @@ interface Props extends DiagramProps {
   item: HardwareNode['data'];
   nodes?: HardwareNode[];
   close: () => void;
+  remove?: () => void;
 }
 
 function Field({ name, children }: { name: string; children: ReactNode }) {
@@ -28,7 +29,7 @@ function Field({ name, children }: { name: string; children: ReactNode }) {
 
 
 export function HardwareInspector(props: Props) {
-  const { item, project, plan, libraries, close } = props;
+  const { item, project, plan, libraries, close, remove } = props;
   const autoOff = project.assumptions.autoPsuEnabled === false;
   const { kind, key } = item;
   const [creating, setCreating] = useState(false);
@@ -44,8 +45,6 @@ export function HardwareInspector(props: Props) {
   const group = kind === 'group' && plan.powerPlan.psuGroups.find(g => g.groupId === key);
   const mainsCircuit = kind === 'mains' && plan.powerPlan.mains.circuits.find(main => main.id === key);
   const updateCtrl = (patch: Partial<ProjectController>) => store.updateProjectController(id, key, patch);
-  const remove = run ? store.deleteRun : psu ? store.deleteProjectPsu : ctrl ? store.deleteProjectController
-    : kind === 'distro' ? store.deleteProjectDistro : undefined;
   return <aside aria-label="Component properties" className={`flex max-h-[48%] shrink-0 flex-col border-t border-slate-200 bg-white shadow-lg md:max-h-full ${run ? 'md:w-[22rem]' : 'md:w-72'} md:border-l md:border-t-0 dark:border-slate-700 dark:bg-slate-900`}>
     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
       <h3 className="font-semibold">{titles[kind]}</h3>
@@ -200,11 +199,7 @@ export function HardwareInspector(props: Props) {
         <AutoSupplyGroup project={project} libraries={libraries} group={group} powerPlan={plan.powerPlan}/>
         <AutoSupplySettings project={project} libraries={libraries}/>
       </>}
-      {remove && <button className="mt-1 flex items-center justify-center gap-2 rounded-lg border border-red-300 p-2 text-xs font-medium text-red-500" onClick={() => {
-        if (!window.confirm(`Remove "${item.label}" from the project and clear its assignments?`)) return;
-        remove(id, key);
-        close();
-      }}><Trash2 size={14}/>Remove from project</button>}
+      {remove && <button className="mt-1 flex items-center justify-center gap-2 rounded-lg border border-red-300 p-2 text-xs font-medium text-red-500" onClick={remove}><Trash2 size={14}/>Remove from project</button>}
     </div>
     {creating && (kind === 'psu' || kind === 'distro' || kind === 'controller') &&
       <LibraryEditorModal open onClose={() => setCreating(false)} createModel={{

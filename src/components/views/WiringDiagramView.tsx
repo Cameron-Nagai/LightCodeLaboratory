@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
 import {
-  Background, ConnectionMode, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useUpdateNodeInternals,
-  type Dimensions, type NodeProps, type Rect, type XYPosition,
+  Background, ConnectionMode, Controls, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals,
+  type Dimensions, type NodeProps, type Rect, type Viewport, type XYPosition,
 } from '@xyflow/react';
 import {
   AlertTriangle, Cable, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
@@ -16,10 +16,11 @@ import { DiagramDetails } from '../diagram/DiagramDetails';
 import { SchematicPreview } from '../diagram/SchematicPreview';
 import { placeDrop, revealDrop } from '../diagram/dropPlacement';
 import {
-  cardWidth, connectionAction, editorGraph, injectionColor, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
+  canDisconnectCable, cardWidth, connectionAction, disconnectCable, editorGraph, injectionColor, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
   type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
 import { addDiagramHardware } from '../diagram/addHardware';
+import { hardwareRemoval, isRemovableHardware } from '../diagram/deleteHardware';
 import type { DiagramDropCorrections } from '../../store/workspaceHistory';
 import '@xyflow/react/dist/style.css';
 import '../diagram/editor.css';
@@ -96,7 +97,9 @@ function Socket({ type, side, id, left, fixed, index, unused, label, title }: {
   const injection = id.startsWith('injection:');
   const role = id === 'gnd' ? 'negative' : injection ? 'power' : id.split(':')[0] as WireKind;
   const color = injection ? injectionColor : wireColors[role];
-  return <Handle id={id} type={type} position={side} isConnectable={!fixed}
+  const nodesConnectable = useStore(state => state.nodesConnectable);
+  return <Handle id={id} type={type} position={side} isConnectable={nodesConnectable && !fixed}
+    isConnectableStart={nodesConnectable} isConnectableEnd={nodesConnectable}
     className={`${index ? 'numbered' : ''} ${unused ? 'unused' : ''}`}
     title={title ?? `${role === 'negative' ? 'GND' : role.toUpperCase()} ${type === 'source' ? 'OUT' : 'IN'} ${index ?? ''}${unused ? ' (free)' : ''}`}
     style={{ left, color, background: color }}>
@@ -196,7 +199,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       <Socket id="data" side={Position.Top} type="target" label="DATA IN" left="73.5%" />
       {!!data.injectionTaps?.length && <div className="-mx-4 mt-2.5 border-y border-slate-200 dark:border-slate-700">
         {data.injectionTaps.map(({ key, distance, connected }) => <div key={key} className="relative flex min-h-7 items-center px-4 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
-          <Socket id={`injection:${key}`} side={Position.Left} type="target" unused={!connected} fixed={!connected}
+          <Socket id={`injection:${key}`} side={Position.Right} type="target" unused={!connected} fixed={!connected}
             title={`Power injection at ${distance} from strip start${connected ? '' : ' (no cable)'}`} />
           <span>Injection at {distance}</span>
           {!connected && <span className="ml-auto text-slate-500">No cable</span>}
@@ -217,6 +220,9 @@ function Editor(props: DiagramProps) {
   const store = workspaceStore.getState();
   const theme = useAppStore(state => state.theme);
   const flow = useReactFlow<HardwareNode, CableEdge>();
+  const refreshInternals = useUpdateNodeInternals();
+  const flowState = useStoreApi<HardwareNode, CableEdge>();
+  const selectionBounds = useRef<Rect>();
   // Keep grid snapping finer than a small pointer movement when zoomed in.
   const gridStep = useStore(state => state.transform[2] > 2 ? 1 : state.transform[2] > 1 ? 2 : 10);
   const snapGrid = useMemo<[number, number]>(() => [gridStep, gridStep], [gridStep]);
@@ -224,6 +230,9 @@ function Editor(props: DiagramProps) {
   const [expanded, setExpanded] = useState(false);
   const [selected, select] = useState<string>();
   const [cableId, setCableId] = useState<string>();
+  const [boxSelection, setBoxSelection] = useState<Set<string> | null>(null);
+  const boxSelectionRef = useRef<Set<string> | null>(null);
+  const drawingBox = useRef(false);
   const [drag, setDrag] = useState<Record<string, XYPosition>>({});
   const [sizes, setSizes] = useState<Record<string, Dimensions>>({});
   const canvas = useRef<HTMLDivElement>(null);
@@ -233,8 +242,13 @@ function Editor(props: DiagramProps) {
   const dropSources = useRef<DropSources>({});
   const [dropNotice, setDropNotice] = useState(false);
   const dropNoticeTimer = useRef<number>();
+  const [returnViewport, setReturnViewport] = useState<Viewport>();
+  const initialFitPending = useRef(true);
   const graph = useMemo(() => editorGraph(props), [props]);
+  const boxSelectionCount = boxSelection ? graph.nodes.filter(node => boxSelection.has(node.id)).length : 0;
+  const selectingModules = boxSelection !== null;
   const active = graph.nodes.find(n => n.id === selected);
+  const canRemoveActive = !!active && active.data.kind !== 'mains' && active.data.kind !== 'receiver' && isRemovableHardware(project, active.data);
   const cable = graph.edges.find(e => e.id === cableId);
   const source = graph.nodes.find(n => n.id === cable?.source);
   const target = graph.nodes.find(n => n.id === cable?.target);
@@ -244,7 +258,7 @@ function Editor(props: DiagramProps) {
     return { ...edge, style: { ...edge.style, strokeWidth: 4 } };
   });
   const nodes = graph.nodes.map(n => ({
-    ...n, measured: sizes[n.id], position: drag[n.id] ?? n.position, selected: selected === n.id,
+    ...n, measured: sizes[n.id], position: drag[n.id] ?? n.position, selected: boxSelection?.has(n.id) ?? (selected === n.id),
     zIndex: n.id === frontId ? 1 : 0,
     ariaLabel: `${titles[n.data.kind]}: ${n.data.label}`,
   }));
@@ -252,13 +266,72 @@ function Editor(props: DiagramProps) {
 
   useEffect(() => () => window.clearTimeout(dropNoticeTimer.current), []);
 
+  useEffect(() => flowState.subscribe((state, previous) => {
+    if (state.userSelectionActive && state.userSelectionRect && state.userSelectionRect !== previous.userSelectionRect) {
+      selectionBounds.current = state.userSelectionRect;
+    }
+  }), [flowState]);
+
+  useLayoutEffect(() => {
+    const live = new Set(graph.nodes.map(node => node.id));
+    setSizes(current => {
+      const stale = Object.keys(current).filter(id => !live.has(id));
+      if (!stale.length) return current;
+      const next = { ...current };
+      for (const id of stale) delete next[id];
+      return next;
+    });
+  }, [graph.nodes]);
+
+  useLayoutEffect(() => {
+    if (preview || !nodePresence) return;
+    refreshInternals(nodePresence.split('|'));
+  }, [refreshInternals, nodePresence, preview]);
+
+  useEffect(() => {
+    if (!initialFitPending.current || preview || returnViewport) return;
+    if (!graph.nodes.length || graph.nodes.some(node => !sizes[node.id])) return;
+    const frame = requestAnimationFrame(() => {
+      initialFitPending.current = false;
+      void flow.fitView(fitOptions);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [flow, preview, returnViewport, graph.nodes, sizes]);
+
   function showDropNotice() {
     setDropNotice(true);
     window.clearTimeout(dropNoticeTimer.current);
     dropNoticeTimer.current = window.setTimeout(() => setDropNotice(false), 2400);
   }
 
+  function updateBoxSelection(next: Set<string> | null) {
+    boxSelectionRef.current = next;
+    setBoxSelection(next);
+  }
+
+  function finishBoxSelection() {
+    drawingBox.current = false;
+    const rect = selectionBounds.current;
+    selectionBounds.current = undefined;
+    if (!rect) {
+      updateBoxSelection(null);
+      return;
+    }
+    // React Flow clears its private rectangle before onSelectionEnd, so use the last
+    // committed viewport-pixel rectangle and calculate final membership ourselves.
+    const { x, y, zoom } = flow.getViewport();
+    const hits = flow.getIntersectingNodes({
+      x: (rect.x - x) / zoom,
+      y: (rect.y - y) / zoom,
+      width: rect.width / zoom,
+      height: rect.height / zoom,
+    }, true);
+    updateBoxSelection(hits.length ? new Set(hits.map(node => node.id)) : null);
+  }
+
   function inspect(id?: string) {
+    drawingBox.current = false;
+    updateBoxSelection(null);
     setCableId(undefined);
     select(id);
     if (id !== frontId) setFrontId(undefined);
@@ -266,21 +339,11 @@ function Editor(props: DiagramProps) {
     if (node?.data.kind === 'run') store.setSelectedRunId(node.data.key);
   }
 
-  // Fit after the panel or canvas changes size, never while typing or dragging.
-  useEffect(() => {
-    if (!canvas.current || preview) return;
-    let frame: number;
-    const observer = new ResizeObserver(() => {
-      if (pendingDrops.current.size) return;
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (pendingDrops.current.size) return;
-        if (!draggingNode.current) void flow.fitView({ ...fitOptions, duration: 200 });
-      });
-    });
-    observer.observe(canvas.current);
-    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
-  }, [flow, preview, graph.nodes.length]);
+  function inspectCable(id: string) {
+    setFrontId(undefined);
+    select(undefined);
+    setCableId(id);
+  }
 
   // Once dropped cards have rendered, correct their estimated positions using measured dimensions
   // and reveal the newest card without fitting or moving the rest of the graph.
@@ -345,6 +408,8 @@ function Editor(props: DiagramProps) {
   }, [flow, sizes, nodePresence, project.id]);
 
   const add = (kind: AddKind, point?: XYPosition) => store.batchEdits(() => {
+    drawingBox.current = false;
+    updateBoxSelection(null);
     setCableId(undefined);
     const key = addDiagramHardware(store, props, kind, point ? dropSources.current : undefined);
     const addedId = nodeId(kind, key);
@@ -376,9 +441,63 @@ function Editor(props: DiagramProps) {
     store.updateProject(project.id, { diagramPositions });
     setDrag({});
   }
-  return <div className={`wiring-editor flex flex-col bg-slate-50 dark:bg-slate-950 ${expanded ? 'fixed inset-0 z-40' : 'h-[78dvh] min-h-[520px] lg:h-full lg:min-h-0'}`}>
+
+  function focusCanvas() {
+    if (!canvas.current?.contains(document.activeElement)) canvas.current?.focus({ preventScroll: true });
+  }
+
+  function deleteSelected() {
+    if (draggingNode.current || drawingBox.current) return;
+    if (cable && target && canDisconnectCable(target.data, cable.data)) {
+      store.batchEdits(() => disconnectCable(store, project, target.data, cable.data, props.plan.powerPlan.mains.feeds));
+      canvas.current?.focus({ preventScroll: true });
+      inspect();
+      return;
+    }
+    const selectedHardware = boxSelectionRef.current;
+    const items = selectedHardware
+      ? graph.nodes.filter(node => selectedHardware.has(node.id)).map(node => node.data)
+      : active ? [active.data] : [];
+    const removal = items.length ? hardwareRemoval(workspaceStore, project.id, items) : undefined;
+    if (removal && window.confirm(removal.message)) {
+      removal.apply();
+      canvas.current?.focus({ preventScroll: true });
+      inspect();
+    }
+  }
+
+  function onEditorKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (preview || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== 'Escape' && event.key !== 'Delete' && event.key !== 'Backspace') return;
+    if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+    const origin = event.nativeEvent.composedPath()[0] ?? event.target;
+    if (origin instanceof HTMLElement && origin.isContentEditable) return;
+    if (!(origin instanceof Element) || origin.closest('input,textarea,select,[role="textbox"]')) return;
+    if (!origin.closest('.wiring-canvas,[aria-label="Component properties"]')) return;
+    if (drawingBox.current || (event.shiftKey && event.key === 'Backspace')) return;
+    if (event.key === 'Escape') {
+      if (selected || cableId || boxSelectionRef.current) {
+        event.stopPropagation();
+        canvas.current?.focus({ preventScroll: true });
+        inspect();
+      }
+      return;
+    }
+    if (selected || cableId || boxSelectionRef.current) {
+      event.preventDefault();
+      deleteSelected();
+    }
+  }
+
+  return <div onKeyDownCapture={onEditorKeyDown} className={`wiring-editor flex flex-col bg-slate-50 dark:bg-slate-950 ${expanded ? 'fixed inset-0 z-40' : 'h-[78dvh] min-h-[520px] lg:h-full lg:min-h-0'}`}>
     <div className="wiring-toolbar relative flex flex-wrap items-center gap-1 border-b border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
-      <button className="mode" onClick={() => setPreview(!preview)}>
+      <button className="mode" onClick={() => {
+        if (!preview) {
+          setReturnViewport(flow.getViewport());
+          inspect();
+        }
+        setPreview(!preview);
+      }}>
         {preview ? <Workflow size={15}/> : <FileDown size={15}/>}
         {preview ? 'Back to editor' : 'Schematic & SVG'}
       </button>
@@ -405,19 +524,40 @@ function Editor(props: DiagramProps) {
     </div>
     {preview ? <SchematicPreview {...props} /> : <>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <div ref={canvas} className="wiring-canvas relative min-h-0 min-w-0 flex-1" onDoubleClick={e => {
+        <div ref={canvas} tabIndex={-1} className="wiring-canvas relative min-h-0 min-w-0 flex-1" onDoubleClick={e => {
             const target = e.target as HTMLElement;
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
           }}>
           {dropNotice && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-sky-300 bg-sky-950/90 px-3 py-1.5 text-xs font-semibold text-sky-100 shadow-lg">Placed nearby to avoid overlap</div>}
-          {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} mainsFeeds={props.plan.powerPlan.mains.feeds} close={() => setCableId(undefined)} />}
+          {!dropNotice && boxSelectionCount > 0 && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 shadow dark:border-sky-700 dark:bg-slate-900 dark:text-sky-200">
+            {boxSelectionCount} selected. Drag to move; Esc to clear.
+          </div>}
+          {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} remove={deleteSelected} close={() => setCableId(undefined)} />}
           <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
-            fitView fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={0} autoPanOnNodeDrag autoPanSpeed={8}
-            deleteKeyCode={null} multiSelectionKeyCode={null} selectionKeyCode={null}
+            defaultViewport={returnViewport} fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={2} autoPanOnNodeDrag autoPanSpeed={8}
+            selectionKeyCode="Shift" selectionMode={SelectionMode.Partial}
+            multiSelectionKeyCode={null} deleteKeyCode={null}
+            nodesConnectable={!selectingModules} autoPanOnNodeFocus={false} connectOnClick={!selectingModules}
+            onMouseDownCapture={event => {
+              // Stop only the downstream mouse gesture used by D3 node dragging/panning;
+              // React Flow's separate pointer capture still draws its native Shift box.
+              if (event.shiftKey && event.button === 0 && event.target instanceof Element && event.target.closest('.react-flow__pane')) event.stopPropagation();
+            }}
+            onSelectionStart={() => {
+              selectionBounds.current = undefined;
+              drawingBox.current = true;
+              setCableId(undefined);
+              select(undefined);
+              setFrontId(undefined);
+              updateBoxSelection(new Set());
+            }}
+            onSelectionEnd={finishBoxSelection}
             onNodesChange={changes => {
               const updates: Record<string, XYPosition> = {};
               const measurements: Record<string, Dimensions> = {};
+              const box = boxSelectionRef.current;
+              const nextBox = drawingBox.current && box ? new Set(box) : null;
               let moving = false;
               for (const change of changes) {
                 if (change.type === 'dimensions' && change.dimensions) measurements[change.id] = change.dimensions;
@@ -425,26 +565,52 @@ function Editor(props: DiagramProps) {
                   updates[change.id] = change.position;
                   moving ||= !!change.dragging;
                 }
-                if (change.type === 'select' && change.selected) inspect(change.id);
+                if (change.type === 'select' && nextBox) {
+                  if (change.selected) nextBox.add(change.id);
+                  else nextBox.delete(change.id);
+                }
+                if (change.type === 'select' && !box && !drawingBox.current && change.selected) inspect(change.id);
               }
+              if (nextBox) updateBoxSelection(nextBox);
               if (Object.keys(measurements).length) setSizes(current => ({ ...current, ...measurements }));
               if (Object.keys(updates).length) {
                 if (moving) setDrag(updates);
                 else savePositions(updates);
               }
             }}
+            onEdgesChange={changes => {
+              if (drawingBox.current || boxSelectionRef.current) return;
+              for (const change of changes) {
+                if (change.type === 'select' && change.selected) inspectCable(change.id);
+              }
+            }}
             selectNodesOnDrag={false}
-            onNodeClick={(_, node) => inspect(node.id)} onPaneClick={() => inspect()}
-            onNodeDragStart={(_, node) => { pendingDrops.current.delete(node.id); draggingNode.current = true; setFrontId(node.id); }}
+            onNodeClick={(_, node) => {
+              if (!drawingBox.current && !boxSelectionRef.current) inspect(node.id);
+              focusCanvas();
+            }}
+            onPaneClick={() => { inspect(); focusCanvas(); }}
+            onNodeDragStart={(_, node, movingNodes) => {
+              if (boxSelectionRef.current && !boxSelectionRef.current.has(node.id)) inspect();
+              for (const movingNode of movingNodes) pendingDrops.current.delete(movingNode.id);
+              draggingNode.current = true;
+              setFrontId(node.id);
+            }}
             onNodeDragStop={() => { draggingNode.current = false; }}
-            onNodeDoubleClick={(_, node) => inspect(node.id)} zoomOnDoubleClick={false}
-            onEdgeClick={(_, edge) => { select(undefined); setCableId(edge.id); }}
-            isValidConnection={connection => !!connectionAction(project, graph.nodes, {
+            zoomOnDoubleClick={false}
+            onEdgeClick={(_, edge) => {
+              if (!drawingBox.current && !boxSelectionRef.current) inspectCable(edge.id);
+              focusCanvas();
+            }}
+            isValidConnection={connection => !boxSelectionRef.current && !drawingBox.current && !!connectionAction(project, graph.nodes, {
               source: connection.source, target: connection.target,
               sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null,
             }, props.plan.powerPlan.mains.feeds)}
             onConnect={connection => {
-              connectionAction(project, graph.nodes, connection, props.plan.powerPlan.mains.feeds)?.(store);
+              if (boxSelectionRef.current || drawingBox.current) return;
+              const action = connectionAction(project, graph.nodes, connection, props.plan.powerPlan.mains.feeds);
+              if (!action) return;
+              action(store);
               inspect(connection.target);
             }}
           >
@@ -453,10 +619,10 @@ function Editor(props: DiagramProps) {
           </ReactFlow>
         </div>
         {selected==='auto-supply' && <AutoSupplyInspector {...props} close={()=>inspect()} />}
-        {active && <HardwareInspector key={active.id} {...props} item={active.data} nodes={graph.nodes} close={() => inspect()} />}
+        {active && <HardwareInspector key={active.id} {...props} item={active.data} nodes={graph.nodes} close={() => inspect()} remove={canRemoveActive ? deleteSelected : undefined} />}
       </div>
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-        <span className="flex items-center gap-1.5"><Cable size={14}/>Click or drag to add · Click cables to edit or delete</span>
+        <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-drag to select modules · Backspace/Delete to remove</span>
         <span className="flex items-center gap-2">Connect matching dots
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>DC +
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.data }}/>Data

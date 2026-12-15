@@ -5,8 +5,7 @@ import { WIRE_SPECS } from '../../engine/constants';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
-import type { MainsFeed } from '../../engine/mains';
-import { canDisconnectCable, disconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
+import { canDisconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
 import { returnKey, returnSourceKinds } from './dcReturns';
 
 export function CablePath(props: EdgeProps<CableEdge>) {
@@ -72,11 +71,11 @@ interface Props {
   source: HardwareNode['data'];
   target: HardwareNode['data'];
   nodes?: HardwareNode[];
-  mainsFeeds?: readonly MainsFeed[];
+  remove: () => void;
   close: () => void;
 }
 
-export function CableInspector({ project, unitSystem, edge, source, target, nodes, mainsFeeds, close }: Props) {
+export function CableInspector({ project, unitSystem, edge, source, target, nodes, remove, close }: Props) {
   const store = useWorkspaceStore().getState();
   const cable = edge.data;
   const run = cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
@@ -108,23 +107,6 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     }
   }
   const canRemove = canDisconnectCable(target, cable);
-  const remove = () => {
-    if (!canRemove) return;
-    store.batchEdits(() => disconnectCable(store, project, target, cable, mainsFeeds));
-    close();
-  };
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
-      if (event.target instanceof HTMLElement && event.target.closest('input,select,textarea,[contenteditable]')) return;
-      if ((event.key === 'Delete' || event.key === 'Backspace') && !event.repeat) {
-        event.preventDefault();
-        remove();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
   function setGauge(value: string) {
     if (run) {
       store.updateRun(project.id, run.id, { feedWireGaugeAwg: Number(value) || undefined });
