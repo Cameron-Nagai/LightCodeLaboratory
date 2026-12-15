@@ -29,7 +29,9 @@ export function resolveEffectiveLedProduct(run: Run, product: LedProduct): LedPr
 
 /**
  * Derives electrical load from pixel count and the product's per-pixel rating,
- * falling back to maxWattsPerUnit / pixelsPerUnit for legacy ratings:
+ * falling back to maxWattsPerUnit / pixelsPerUnit at the original library density
+ * for legacy ratings (a run's density override resizes the strip but must not
+ * rescale its per-pixel power):
  * watts = pixels * wattsPerPixel * brightnessCapPercent / 100. Current is P/V.
  */
 export function calculateRunLoad(run: Run, baseProduct: LedProduct): RunLoad {
@@ -37,7 +39,7 @@ export function calculateRunLoad(run: Run, baseProduct: LedProduct): RunLoad {
   const pixelsPerMeter = product.pixelsPerUnit;
   const pixels = run.inputMode === 'pixels' ? run.pixelCount : Math.ceil(run.lengthMeters * pixelsPerMeter);
   const lengthMeters = run.inputMode === 'length' ? run.lengthMeters : run.lengthMeters || pixels / pixelsPerMeter;
-  const productWattsPerPixel = product.maxWattsPerPixel ?? product.maxWattsPerUnit / product.pixelsPerUnit;
+  const productWattsPerPixel = baseProduct.maxWattsPerPixel ?? baseProduct.maxWattsPerUnit / baseProduct.pixelsPerUnit;
   let effectiveWattsPerPixel = productWattsPerPixel;
 
   if (run.wattageMode === 'preset') {

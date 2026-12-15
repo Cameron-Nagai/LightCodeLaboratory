@@ -111,13 +111,15 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const ledById = new Map(libraries.leds.map((led) => [led.id, led]));
   const validPairs = project.runs.flatMap((run) => {
     const led = ledById.get(run.ledProductId);
-    return led ? [{ run, led: resolveEffectiveLedProduct(run, led) }] : [];
+    return led ? [{ run, led: resolveEffectiveLedProduct(run, led), rawLed: led }] : [];
   });
-  const runLoads = validPairs.map(({ run, led }) => calculateRunLoad(run, led));
+  // Load sizing needs the raw library product: the legacy watts-per-pixel fallback
+  // divides the unchanged library W/m by the original library density, not the override.
+  const runLoads = validPairs.map(({ run, rawLed }) => calculateRunLoad(run, rawLed));
   const dataPlan = calculateDataPlan(project, libraries, runLoads);
   const controllerPlan = calculateControllerPlan(project, libraries, dataPlan, runLoads);
   const loadByRun = new Map(runLoads.map((load) => [load.runId, load]));
-  const baseRunPowerPlans = validPairs.map(({ run, led }) => calculateRunPowerPlan(run, led, loadByRun.get(run.id) ?? calculateRunLoad(run, led), project.assumptions));
+  const baseRunPowerPlans = validPairs.map(({ run, led, rawLed }) => calculateRunPowerPlan(run, led, loadByRun.get(run.id) ?? calculateRunLoad(run, rawLed), project.assumptions));
   const voltageByRun = new Map(runLoads.map((load) => [load.runId, load.voltage]));
   const rootByRun = new Map(project.runs.map((run) => [run.id, powerChainRootId(project, run.id, voltageByRun)]));
   const powerProject = withInheritedPowerChains(project, rootByRun);

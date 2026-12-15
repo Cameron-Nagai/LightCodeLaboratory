@@ -438,7 +438,7 @@ function withAutoControllers(project: Project, libraries: Libraries): Project {
   if (project.assumptions.autoControllerEnabled === false) return project;
   const runLoadsFor = (proj: Project) => proj.runs.flatMap((run) => {
     const led = libraries.leds.find((product) => product.id === run.ledProductId);
-    return led ? [calculateRunLoad(run, resolveEffectiveLedProduct(run, led))] : [];
+    return led ? [calculateRunLoad(run, led)] : [];
   });
   let next = project;
   for (let iteration = 0; iteration < 200; iteration += 1) {
