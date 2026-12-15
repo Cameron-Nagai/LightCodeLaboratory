@@ -4,18 +4,20 @@ import { calculateMainsSummary, type MainsSummary } from './powerPlan';
 
 export interface MainsFeed {
   key: string;
-  inheritedMainsKey?: string;
   label: string;
   dcWatts: number;
   mainId?: string;
+  inheritedMainsKey?: string;
   runIds: string[];
   model?: string;
+  acVa?: number;
 }
 
 export interface MainsPlan {
   circuits: (AcMain & MainsSummary)[];
   feeds: MainsFeed[];
   acWatts: number;
+  hasRatedVa: boolean;
   overloaded: boolean;
   loadPercent: number;
   circuitsNeeded: number;
@@ -102,6 +104,7 @@ export function calculateMainsPlan(
   psuGroups: PsuGroupPlan[],
   psuInstancePlans: PsuInstancePlan[],
   distroPlans: DistroPlan[],
+  controllerFeeds: MainsFeed[] = [],
 ): MainsPlan {
   const distroPlanById = new Map(distroPlans.map((plan) => [plan.distro.id, plan]));
   const feeds: MainsFeed[] = [
@@ -109,7 +112,7 @@ export function calculateMainsPlan(
       key: `instance:${instance.psu.id}`,
       label: instance.psu.label,
       dcWatts: instance.totalWatts,
-      runIds: unique([...instance.directRunIds, ...instance.fedDistroIds.flatMap((id) => distroPlanById.get(id)?.runIds ?? [])]),
+      runIds: unique([...instance.directRunIds, ...instance.stepDownRunIds, ...instance.fedDistroIds.flatMap((id) => distroPlanById.get(id)?.runIds ?? [])]),
       model: instance.product?.modelNumber,
     })),
     ...psuGroups.filter((group) => group.powerSupply).map((group) => {
@@ -131,7 +134,9 @@ export function calculateMainsPlan(
       runIds: plan.runIds,
       model: plan.powerSupply?.modelNumber,
     })),
+    ...controllerFeeds,
   ];
+  const apparentVa = (feed: MainsFeed): number => feed.dcWatts / project.assumptions.psuEfficiency + (feed.acVa ?? 0);
 
   const mains = projectMains(project);
   const liveMainIds = new Set(mains.map((main) => main.id));
@@ -146,15 +151,15 @@ export function calculateMainsPlan(
 
   const automatic = feeds
     .filter((feed) => !feed.mainId && configuredMainSource(project, feed) !== 'off')
-    .sort((a, b) => b.dcWatts - a.dcWatts || a.key.localeCompare(b.key));
+    .sort((a, b) => apparentVa(b) - apparentVa(a) || a.key.localeCompare(b.key));
   for (const feed of automatic) {
     let bestIndex = -1;
     let bestScore = Number.POSITIVE_INFINITY;
     let bestCount = 0;
     mains.forEach((main, index) => {
       const current = assigned.get(main.id) ?? [];
-      const assignedDc = current.reduce((sum, candidate) => sum + candidate.dcWatts, 0);
-      const projected = (assignedDc + feed.dcWatts) / (main.voltage * main.breakerRatingAmps * project.assumptions.breakerMaxLoadFactor * project.assumptions.psuEfficiency);
+      const assignedDc = current.reduce((sum, candidate) => sum + apparentVa(candidate), 0);
+      const projected = (assignedDc + apparentVa(feed)) / (main.voltage * main.breakerRatingAmps * project.assumptions.breakerMaxLoadFactor);
       const better = bestIndex < 0
         || projected < bestScore - 1e-9
         || (Math.abs(projected - bestScore) <= 1e-9 && current.length < bestCount);
@@ -171,13 +176,15 @@ export function calculateMainsPlan(
   }
 
   const circuits = mains.map((main) => {
-    const dcWatts = (assigned.get(main.id) ?? []).reduce((sum, feed) => sum + feed.dcWatts, 0);
+    const mainFeeds = assigned.get(main.id) ?? [];
+    const dcWatts = mainFeeds.reduce((sum, feed) => sum + feed.dcWatts, 0);
+    const ratedVa = mainFeeds.reduce((sum, feed) => sum + (feed.acVa ?? 0), 0);
     return {
       ...calculateMainsSummary(dcWatts, {
         ...project,
         mainsVoltage: main.voltage,
         breakerRatingAmps: main.breakerRatingAmps,
-      }),
+      }, ratedVa),
       ...main,
     };
   });
@@ -185,6 +192,7 @@ export function calculateMainsPlan(
     circuits,
     feeds: feeds.map((feed) => ({ ...feed })),
     acWatts: circuits.reduce((sum, circuit) => sum + circuit.acWatts, 0),
+    hasRatedVa: circuits.some((circuit) => circuit.hasRatedVa),
     overloaded: circuits.some((circuit) => circuit.overloaded),
     loadPercent: circuits.reduce((max, circuit) => Math.max(max, circuit.loadPercent), 0),
     circuitsNeeded: circuits.reduce((sum, circuit) => sum + circuit.circuitsNeeded, 0),

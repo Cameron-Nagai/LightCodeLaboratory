@@ -137,21 +137,25 @@ describe('RunCard', () => {
     );
   }
 
-  it('renders stat tiles, actions, and parameter sections when expanded', () => {
+  it('renders editable quick tiles, actions, and parameter sections when expanded', () => {
     const markup = renderCard(true);
-    for (const text of ['Pixels', 'Length', 'Watts', 'Pix/m', 'Amps', 'Voltage', 'Duplicate', 'Delete', 'General &amp; Product', 'LED Spec &amp; Sizing', 'Power &amp; Brightness', 'Wiring &amp; Injection', 'Controller &amp; Power']) {
+    for (const text of ['Length (ft)', 'Pix/m', 'LEDs/Px', 'Voltage', 'Feed Wire (ft)', 'LED Product', 'Duplicate', 'Delete', 'General', 'LED Spec &amp; Sizing', 'Power &amp; Brightness', 'Wiring &amp; Injection', 'Controller &amp; Power']) {
       expect(markup).toContain(text);
     }
+    expect(markup).not.toContain('General &amp; Product');
     expect(markup).not.toContain('channels');
     expect(markup).toContain('aria-label="Collapse details for ');
+    expect(markup).toContain('aria-haspopup="listbox"');
     // The five parameter sections themselves start minimized inside the expanded card.
-    expect(markup.match(/aria-expanded="false"/g)).toHaveLength(5);
+    expect(markup.match(/aria-expanded="false" aria-controls="run-/g)).toHaveLength(5);
   });
 
   it('renders only the header summary when collapsed', () => {
     const markup = renderCard(false);
     expect(markup).toContain('px/m');
-    expect(markup).not.toContain('<dl');
+    expect(markup).not.toContain('Quick settings for');
+    expect(markup).not.toContain('Feed Wire (ft)');
+    expect(markup).not.toContain('LED Product');
     expect(markup).toContain('aria-label="Duplicate ');
     expect(markup).not.toContain('General &amp; Product');
     expect(markup).toContain('aria-label="Expand details for ');
@@ -205,6 +209,33 @@ describe('RunInlineEditor', () => {
     expect(markup).toContain('Common pixel rule');
     expect(markup).toContain('Custom interval');
     expect(markup.match(/aria-expanded="true"/g)).toHaveLength(5);
+  });
+
+  it.each(['pixels', 'length'] as const)('keeps one set of quick fields and all other settings in %s mode', (inputMode) => {
+    const { project, libraries } = fixture();
+    const run = { ...project.runs[0], inputMode, pixelCount: 120, lengthMeters: inputMode === 'pixels' ? 0 : 6, pixelsPerMeterOverride: 40, ledsPerPixelOverride: 3, voltageOverride: 24 as const };
+    const markup = renderToStaticMarkup(
+      <RunInlineEditor
+        quickEdit
+        project={project}
+        run={run}
+        libraries={libraries}
+        unitSystem="metric"
+        defaultOpenSections={['general', 'spec', 'power', 'wiring', 'assignment']}
+      />,
+    );
+    const start = markup.indexOf(`aria-controls="run-${run.id}-general"`);
+    expect(start).toBeGreaterThan(0);
+    for (const prefix of ['length', 'density', 'leds-per-pixel', 'voltage', 'feed-wire', 'led-product']) {
+      const id = `id="${prefix}-${run.id}"`;
+      expect(markup.slice(0, start)).toContain(id);
+      expect(markup.slice(start)).not.toContain(id);
+    }
+    expect(markup).toMatch(new RegExp(`id="length-${run.id}"[^>]*value="${inputMode === 'pixels' ? 3 : 6}"`));
+    expect(markup).toMatch(new RegExp(`id="feed-wire-${run.id}"[^>]*value="4.5"`));
+    expect(markup.includes(`id="pixel-count-${run.id}"`)).toBe(inputMode === 'pixels');
+    for (const prefix of ['type', 'run-notes', 'brightness', 'data-wire', 'wire-gauge', 'injection-mode', 'assignment']) expect(markup.slice(start)).toContain(`id="${prefix}-${run.id}"`);
+    expect(markup).toContain('Reset specs');
   });
 });
 

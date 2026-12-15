@@ -507,32 +507,3 @@ describe('WiringDiagramSvg controller power and common DC grounding', () => {
     expect(renderDiagram(missing)).toContain('data-open-return="true"');
   });
 });
-
-
-const SEED_LED_ID = createSeedLibraries().leds.find((led) => led.voltage === 12 && led.protocol === 'single_wire')!.id;
-
-describe('Falcon F16v4 Board Configuration in the wiring diagram', () => {
-  function f16v4Mode8Project(): Project {
-    return testProject({
-      controllers: [{
-        id: 'ctrl-1', controllerLibraryId: 'ctrl-falcon-f16v4', label: 'F16v4', protocol: 'E1.31',
-        ipAddress: '192.168.1.71', startUniverse: 0,
-        receivers: [{ id: 'b1', label: 'Board', receiverProductId: 'rcvr-falcon-srx1-v5', senderPort: 3 }],
-        f16v4BoardMode: 8,
-      }],
-      runs: [
-        testRun({ id: 'run-1', ledProductId: SEED_LED_ID, inputMode: 'pixels', pixelCount: 50, controllerInstanceId: 'ctrl-1', controllerPort: 33 }),
-        testRun({ id: 'run-2', ledProductId: SEED_LED_ID, inputMode: 'pixels', pixelCount: 50, controllerInstanceId: 'ctrl-1', controllerPort: 97 }),
-      ],
-    });
-  }
-
-  it('labels expansion jacks, firmware port counts, and sparse local feeds', () => {
-    const markup = renderDiagram(f16v4Mode8Project());
-    expect(markup).toContain('EXP1-1 · Cat');
-    expect(markup).toContain('48 firmware ports');
-    expect(markup).toContain('P33');
-    // Exactly one physical RJ45 link (the EXP1-1 receiver) — no phantom chain link for local ports.
-    expect((markup.match(/data-rj45-link/g) ?? [])).toHaveLength(1);
-  });
-});

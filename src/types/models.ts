@@ -74,6 +74,9 @@ export interface CalculationAssumptions {
   autoPsuScope?: 'global' | 'perRun' | 'series';
   autoPsuSeries?: MeanWellSeries | 'any';
   autoPsuEnabled?: boolean;
+  /** Plan distribution boards for automatically powered LED runs; undefined leaves legacy projects unchanged. */
+  autoDistroEnabled?: boolean;
+  preferredDistroId?: string;
   /** Project-wide preferred PSU product id used in global scope. */
   preferredPsuId?: string;
   /** Automatic controller port assignment master switch. Undefined = on (legacy projects unchanged). */
@@ -104,6 +107,7 @@ export interface LedProduct {
   cutLengthMeters: number;
   reelLengthMeters: number;
   maxWattsPerUnit: number;
+  maxWattsPerPixel?: number;
   wattagePresetId?: string;
   stripResistanceOhmsPerMeter: number;
   maxRunLengthBeforeInjectionMeters: number;
@@ -136,6 +140,14 @@ export interface ControllerLongRangeSpec {
   localOutputs?: number;
 }
 
+export interface ControllerPixelPowerSpec {
+  outputs: number;
+  maxAmpsPerOutput?: number;
+  maxAmps?: number;
+  bank?: { outputs: number; maxAmps: number };
+  builtInSupply?: { voltage: Voltage; maxWattsPerOutput: number; maxWatts: number }[];
+}
+
 export interface ControllerProduct {
   id: string;
   name: string;
@@ -151,8 +163,14 @@ export interface ControllerProduct {
   notes?: string;
   /** Present when the controller is a long-range transmitter requiring receivers near the fixtures. */
   longRange?: ControllerLongRangeSpec;
-  /** True when the hardware supports an expanded mode that doubles pixel outputs at half the max pixels per output. */
+  /** True when the hardware supports an expanded mode that doubles data outputs at half the max pixels per output; physical power outputs do not increase. */
   supportsExpandedMode?: boolean;
+  /** Physical powered pixel-output capabilities, independent of expanded data-output count. */
+  pixelPower?: ControllerPixelPowerSpec;
+  /** AC mains input (supported project 120/240 V); not a DC load. */
+  acInput?: { maxVa?: number };
+  /** Hardware outputs clockless/3-wire data only; clocked SPI pixels are not supported. */
+  clocklessOnly?: boolean;
   verified: boolean;
   isCustom: boolean;
 }
@@ -259,6 +277,8 @@ export interface ProjectController {
   powerPsuInstanceId?: string;
   powerDistroInstanceId?: string;
   powerDisconnected?: boolean;
+  /** Factory-selected built-in 5V/12V supply version on plug-and-play controllers; not an adjustable regulator. */
+  internalSupplyVoltage?: Voltage;
   autoSupply?: AutoSupplyBinding;
   distroOutput?: number;
   psuOutput?: number;
@@ -278,6 +298,15 @@ export interface ProjectPsu {
   label: string;
   notes?: string;
   outputCount?: number;
+}
+
+export interface ProjectStepDown {
+  id: string;
+  label: string;
+  ratedOutputWatts: number;
+  efficiencyPercent: number;
+  psuInstanceId?: string;
+  psuOutput?: number;
 }
 
 export interface ProjectDistro {
@@ -331,6 +360,11 @@ export interface Run {
   /** Explicit power feed from a receiver board's physical power output (P1…). */
   powerReceiverId?: string;
   receiverPowerOutput?: number;
+  /** Explicit power feed from a controller board's physical fused output (PWR n). */
+  powerControllerId?: string;
+  /** Explicit fixed 12V feed from a project step-down converter. */
+  powerStepDownId?: string;
+  controllerPowerOutput?: number;
   dataFromRunId?: string;
   distroOutput?: number;
   psuOutput?: number;
@@ -380,7 +414,7 @@ export interface AcMain {
 }
 
 /** Persisted DC-negative terminals; ids match the diagram hardware ids. */
-export type DcGroundNodeId = `${'psu' | 'group' | 'dedicated' | 'distro'}:${string}`;
+export type DcGroundNodeId = `${'psu' | 'group' | 'dedicated' | 'distro' | 'stepDown'}:${string}`;
 export type DcGroundPair = [DcGroundNodeId, DcGroundNodeId];
 
 export interface Project {
@@ -424,6 +458,7 @@ export interface Project {
   controllers: ProjectController[];
   psus: ProjectPsu[];
   distros: ProjectDistro[];
+  stepDowns?: ProjectStepDown[];
   runs: Run[];
   bomOverrides: Record<string, BomLineOverride>;
   customBomLines: CustomBomLine[];
@@ -438,8 +473,6 @@ export interface Libraries {
   distros: DistroProduct[];
   receivers: ReceiverProduct[];
   accessories: AccessoryProduct[];
-  /** Tracks the one-time addition of Falcon presets to an existing saved library. */
-  falconSeedsAdded?: true;
 }
 
 export interface ValidationIssue {
@@ -451,5 +484,6 @@ export interface ValidationIssue {
   controllerId?: string;
   psuId?: string;
   distroId?: string;
+  stepDownId?: string;
   port?: number;
 }

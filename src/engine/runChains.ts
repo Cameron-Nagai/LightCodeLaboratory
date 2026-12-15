@@ -18,13 +18,13 @@ export function canLink(runs: Run[], source: string, target: string, key: LinkKe
 
 export function linkPatch(key: LinkKey, source?: string): Partial<Run> {
   return key === 'powerFromRunId'
-    ? { powerFromRunId: source, psuInstanceId: undefined, distroInstanceId: undefined, distroOutput: undefined, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: undefined }
+    ? { powerFromRunId: source, psuInstanceId: undefined, distroInstanceId: undefined, distroOutput: undefined, powerReceiverId: undefined, receiverPowerOutput: undefined, powerControllerId: undefined, controllerPowerOutput: undefined, powerStepDownId: undefined, powerDisconnected: undefined }
     : { dataFromRunId: source, controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: undefined };
 }
 
 function conflictsWithLink(run: Run, key: LinkKey): boolean {
   return key === 'powerFromRunId'
-    ? Boolean(run.powerDisconnected || run.psuInstanceId || run.distroInstanceId || run.powerReceiverId)
+    ? Boolean(run.powerDisconnected || run.psuInstanceId || run.distroInstanceId || run.powerReceiverId || run.powerControllerId || run.powerStepDownId)
     : Boolean(run.dataDisconnected || run.controllerInstanceId);
 }
 

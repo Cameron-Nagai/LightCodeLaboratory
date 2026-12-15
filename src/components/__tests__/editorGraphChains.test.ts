@@ -130,6 +130,7 @@ describe('F16v4 expansion topology in the wiring editor graph', () => {
     expect(card.controllerLocalPorts).toContain(33);
     expect(card.controllerLocalPorts).not.toContain(17);
     expect(card.controllerLocalPorts).toHaveLength(32);
+    expect(card.controllerPowerCount).toBe(16);
     expect(card.outputCount).toBe(36); // 32 rendered locals + 4 chain sockets
     const socket = card.controllerChainSockets?.find((s) => s.port === 3);
     expect(socket).toMatchObject({ pin: 51, label: 'EXP1-1' });

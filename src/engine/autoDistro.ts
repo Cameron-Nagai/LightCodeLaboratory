@@ -1,27 +1,10 @@
 import type { Libraries, Project, Run, Voltage } from '../types/models';
 import { calculateProjectPlan, type PowerPlan } from './index';
-import { POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
+import { explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
 import { autoPsuScope } from './autoPsu';
 import { configuredMainSource } from './mains';
 import { resolveEffectiveLedProduct } from './load';
 import { receiverPowerSpec } from './receiverPower';
-
-function explicitPowerNodes(project: Project): Set<string> {
-  const nodes = new Set(Object.values(project.autoSupplyPins ?? {}).flatMap((pins) => Object.keys(pins)));
-  for (const [key, source] of Object.entries(project.dcReturns ?? {})) {
-    if (source) nodes.add(source);
-    try {
-      const target: unknown = JSON.parse(key);
-      if (Array.isArray(target) && typeof target[0] === 'string') nodes.add(target[0]);
-    } catch {
-      // Invalid saved return keys do not describe a diagram cable.
-    }
-  }
-  for (const controller of project.controllers) {
-    if (controller.signalGround) nodes.add(controller.signalGround);
-  }
-  return nodes;
-}
 
 function poweredBoards(project: Project, power: PowerPlan) {
   const existingDistroIds = new Set(project.distros.map(({ id }) => id));
@@ -79,20 +62,22 @@ function changesAutomaticWiring(project: Project, currentFeeds: ReturnType<typeo
 }
 
 function hasFixedRunPower(run: Run, useRunPreference: boolean): boolean {
-  return Boolean(run.powerDisconnected || run.powerFromRunId || run.psuInstanceId || run.distroInstanceId
+  return Boolean(run.powerDisconnected || run.powerFromRunId || run.psuInstanceId || run.distroInstanceId || run.powerControllerId || run.powerStepDownId
     || run.powerReceiverId || run.psuGroupId || (useRunPreference && run.preferredPsuId))
-    || run.distroOutput !== undefined || run.psuOutput !== undefined || run.receiverPowerOutput !== undefined;
+    || run.distroOutput !== undefined || run.psuOutput !== undefined || run.receiverPowerOutput !== undefined || run.controllerPowerOutput !== undefined;
 }
 
 export function defaultAutoDistro(project: Project) {
-  return project.autoAssignDistroEnabled === true ? project.distros.find(({ id }) => id === project.autoAssignDistroId) : undefined;
+  return project.assumptions.autoDistroEnabled === undefined && project.autoAssignDistroEnabled === true
+    ? project.distros.find(({ id }) => id === project.autoAssignDistroId)
+    : undefined;
 }
 
 function acceptsDistroVoltage(project: Project, libraries: Libraries, distroId: string, voltage: Voltage): boolean {
   return project.controllers.every((controller) => {
     if (controller.powerDistroInstanceId === distroId && !controller.powerDisconnected) {
       const product = libraries.controllers.find(({ id }) => id === controller.controllerLibraryId);
-      if ((controller.powerPsuInstanceId || !product?.outputVoltages.includes(voltage))) return false;
+      if (!product?.acInput && (controller.powerPsuInstanceId || !product?.outputVoltages.includes(voltage))) return false;
     }
     return (controller.receivers ?? []).every((receiver) => receiver.powerDistroInstanceId !== distroId
       || (!receiver.powerPsuInstanceId && receiverPowerSpec(receiver.receiverProductId)?.voltages.includes(voltage)));

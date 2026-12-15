@@ -69,7 +69,9 @@ export function RunCard({
   const roundLength = Number(lengthInUnits.toFixed(1));
 
   const summary = led && load
-    ? `${led.name} · ${led.type.replace(/_/g, ' ')} · ${led.voltage}V · ${led.pixelsPerUnit} px/m · ${roundLength} ${unitLabel} · ${load.pixels} px · ${load.watts.toFixed(1)} W`
+    ? expanded
+      ? `${led.name} · ${led.type.replace(/_/g, ' ')} · ${load.pixels} px · ${load.watts.toFixed(1)} W · ${load.amps.toFixed(1)} A`
+      : `${led.name} · ${led.type.replace(/_/g, ' ')} · ${led.voltage}V · ${led.pixelsPerUnit} px/m · ${roundLength} ${unitLabel} · ${load.pixels} px · ${load.watts.toFixed(1)} W`
     : `${led?.name ?? 'Missing LED product'}`;
 
   return (
@@ -154,35 +156,8 @@ export function RunCard({
           <p className="mt-1 break-words pl-6 text-[13px] font-medium leading-5 tabular-nums text-slate-700 dark:text-slate-200" title={summary}>{summary}</p>
 
           {expanded && (
-            <>
-              {load && led && (
-                <dl className="mt-3 grid grid-cols-2 gap-2 text-center tabular-nums sm:grid-cols-3 lg:grid-cols-6">
-                  {[
-                    ['Pixels', load.pixels],
-                    ['Length', `${roundLength} ${unitLabel}`],
-                    ['Watts', load.watts.toFixed(1)],
-                    ['Pix/m', load.pixelsPerMeter],
-                    ['Amps', load.amps.toFixed(1)],
-                    ['Voltage', `${load.voltage} V`],
-                  ].map(([label, value]) => (
-                    <div key={label} className="rounded bg-slate-100 p-2 dark:bg-slate-800">
-                      <dt className="text-xs font-medium text-slate-600 dark:text-slate-300">{label}</dt>
-                      <dd className="text-sm font-bold">{value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-
-              <RunInlineEditor
-                project={project}
-                run={run}
-                libraries={libraries}
-                unitSystem={unitSystem}
-                load={load}
-                patch={patch}
-                onQuickAddController={onQuickAddController}
-              />
-            </>
+            <RunInlineEditor quickEdit project={project} run={run} libraries={libraries} unitSystem={unitSystem}
+              load={load} patch={patch} onQuickAddController={onQuickAddController} />
           )}
         </div>
       </div>

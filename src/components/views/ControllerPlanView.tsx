@@ -4,8 +4,8 @@ import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { controllerMaxPixelsPerPort, controllerPortCount } from '../../engine/dataPlan';
 import { controllerOutputs } from '../../engine/receivers';
-import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
+import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import type { ArtNetIndexing, Libraries, Project, ProtocolType } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
@@ -41,7 +41,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
   const chosenSender = receiverProductId
     ? senders.find((sender) => sender.instance.id === receiverSenderId) ?? defaultSenderForReceiver(senders, receiverProductId, libraries)
     : undefined;
-  const senderFull = chosenSender ? senderBoardCapacityFull(chosenSender, libraries, receiverProductId ?? undefined) : false;
+  const senderFull = chosenSender ? senderBoardCapacityFull(chosenSender) : false;
 
   const addController = () => {
     if (!selectedLibraryId) return;
@@ -66,7 +66,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
           </select>
         </label>
         {receiverPicked && senders.length === 0 && (
-          <p className="max-w-xs pb-2 text-xs font-medium text-amber-700 dark:text-amber-300">Receiver boards require a compatible long-range sender with an active, available receiver jack.</p>
+          <p className="max-w-xs pb-2 text-xs font-medium text-amber-700 dark:text-amber-300">Receiver boards require a long-range sender — add a PixLite T8-S, T16X-S, or Mk2 controller first.</p>
         )}
         {receiverPicked && senders.length === 1 && chosenSender && (
           <span className="pb-2 text-xs text-slate-500 dark:text-slate-400">→ {chosenSender.instance.label}{senderFull ? ' (full)' : ''}</span>
@@ -75,8 +75,8 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
           <label className="text-xs font-medium text-slate-500">Sender
             <select aria-label="Sender for new receiver" className={`${inputClass} mt-1 block w-52`} value={chosenSender?.instance.id ?? ''} onChange={(event) => setReceiverSenderId(event.target.value)}>
               {senders.map((sender) => (
-                <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender, libraries, receiverProductId ?? undefined)}>
-                  {sender.instance.label}{senderSupportsReceiver(sender.product, receiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender, libraries, receiverProductId ?? undefined) ? ' (full)' : ''}
+                <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender, libraries)}>
+                  {sender.instance.label}{senderSupportsReceiver(sender.product, receiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender, libraries) ? ' (full)' : ''}
                 </option>
               ))}
             </select>
@@ -234,19 +234,20 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                   <label className="text-xs font-medium text-slate-500">Start universe<input type="number" min="0" className={`${inputClass} mt-1 w-full`} value={instance.startUniverse} onChange={(event) => updateProjectController(project.id, instance.id, { startUniverse: Math.max(0, Math.round(Number(event.target.value))) })} /></label>
                   <label className="text-xs font-medium text-slate-500">Art-Net indexing<select className={`${inputClass} mt-1 w-full`} value={instance.artNetIndexingOverride ?? 'inherit'} onChange={(event) => updateProjectController(project.id, instance.id, { artNetIndexingOverride: event.target.value === 'inherit' ? undefined : event.target.value as ArtNetIndexing })}><option value="inherit">Inherit project default</option><option value="zero_based">0-based</option><option value="one_based">1-based</option></select></label>
                   <label className="text-xs font-medium text-slate-500">Powered by
-                    <ControllerPowerSourceSelect project={project} controller={instance} libraries={libraries} className={`${inputClass} mt-1 w-full`} />
+                    <ControllerPowerSourceSelect project={project} controller={instance} libraries={libraries} mains={plan.powerPlan.mains} className={`${inputClass} mt-1 w-full`} />
                   </label>
                   {product?.supportsExpandedMode && (
                     <label className="flex items-center gap-2 self-end pb-1.5 text-xs font-medium text-slate-500">
                       <input type="checkbox" checked={instance.expandedMode ?? false} onChange={(event) => updateProjectController(project.id, instance.id, { expandedMode: event.target.checked || undefined })} />
-                      Expanded mode ({product.ports * 2} outputs)
+                      Expanded mode ({product.ports * 2} data outputs)
+                      <span className="max-w-56 text-[10px] font-normal text-slate-400">Half the pixels per output; data-only; physical power outputs do not increase.</span>
                     </label>
                   )}
                 </div>
               </div>
 
-              <ReceiverSettings project={project} libraries={libraries} controller={instance} />
               <FalconF16v4Settings project={project} libraries={libraries} controller={instance} />
+              <ReceiverSettings project={project} libraries={libraries} controller={instance} />
 
               <div className="mt-4">
                 <div className="flex justify-between text-xs tabular-nums"><span>Total pixel usage</span><strong className={overloaded ? 'text-red-500' : ''}>{usedPixels} / {maxPixels || '—'} px · {universes} universes</strong></div>

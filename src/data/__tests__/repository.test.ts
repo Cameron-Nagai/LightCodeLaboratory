@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LocalStorageRepository, memoryRepository, withMk2Receiver } from '../repository';
+import { LocalStorageRepository, memoryRepository, normalizeImportedLibraries, withMk2Receiver } from '../repository';
 import { createExampleProject } from '../exampleProject';
 import { createSeedLibraries } from '../seedLibraries';
 import { librariesSchema } from '../../types/schemas';
@@ -293,7 +293,6 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
         return { ...rest, price: 260, notes: 'My F16 notes' };
       });
     existing.receivers = existing.receivers.filter((receiver) => !receiver.id.startsWith('rcvr-falcon-'));
-    existing.falconSeedsAdded = undefined;
     installLocalStorage({
       'led-install-planner:libraries': JSON.stringify(existing),
       'led-install-planner:library-migration-version': '9',
@@ -333,61 +332,177 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
     expect(cloud.loadLibraries().receivers.some((r) => r.id === 'rcvr-advatek-pixlite-mk2-long-range-receiver')).toBe(true);
   });
 
-describe('withFalconSeedHardware via memoryRepository', () => {
-  function preFalconSnapshot() {
-    const seeds = createSeedLibraries();
-    const parsed = librariesSchema.parse({
-      ...seeds,
-      falconSeedsAdded: undefined,
-      controllers: seeds.controllers
-        .filter((controller) => !['ctrl-falcon-f16v4', 'ctrl-falcon-f48v5', 'ctrl-falcon-f48v4-ns'].includes(controller.id))
-        .map((controller) => controller.id !== 'ctrl-falcon-f16v5' ? controller : { ...controller, longRange: undefined, price: 260, notes: 'My F16 notes' }),
-      receivers: seeds.receivers.filter((receiver) => !receiver.id.startsWith('rcvr-falcon-') && receiver.id !== 'rcvr-advatek-pixlite-r2f-s'),
+
+  it('migration v11 corrects an old 8-output Rugged without treating it as software-expanded or losing user edits', () => {
+    const existing = createSeedLibraries();
+    existing.controllers = existing.controllers.map((controller) => {
+      const rest = { ...controller } as typeof controller & Record<string, unknown>;
+      delete rest.pixelPower;
+      delete rest.acInput;
+      delete rest.clocklessOnly;
+      if (controller.id === 'ctrl-advatek-pixlite-4-rugged') {
+        return {
+          ...rest,
+          name: 'Advatek PixLite 4 Rugged',
+          ports: 8,
+          maxPixelsPerPort: 340,
+          maxPixelsTotal: 2720,
+          price: 999,
+          notes: 'Verify against datasheet',
+          manufacturer: 'User-kept manufacturer field',
+        };
+      }
+      if (controller.id === 'ctrl-sheet-advatek-pixlite-4-mk2') return { ...rest, ports: 8, maxPixelsPerPort: 510, maxPixelsTotal: 4080 };
+      if (controller.id === 'ctrl-sheet-advatek-pixlite-16-plug-and-play-mk2') return { ...rest, ports: 32, maxPixelsPerPort: 510, maxPixelsTotal: 16320 };
+      return rest;
     });
-    return parsed;
-  }
+    const custom = {
+      ...existing.controllers.find((controller) => controller.id === 'ctrl-advatek-pixlite-4-rugged')!,
+      id: 'custom-rugged-copy',
+      name: 'Custom Rugged Copy',
+      isCustom: true,
+      ports: 8,
+    };
+    const { pixelPower: _pixelPower, acInput: _acInput, clocklessOnly: _clocklessOnly, ...customWithoutAudit } = custom;
+    existing.controllers.push({ ...customWithoutAudit, isCustom: true });
 
-  it('seeds Falcon hardware once, keeps custom edits, and never resurrects deletions', () => {
-    const snapshot = preFalconSnapshot();
-    const loaded = memoryRepository({ libraries: snapshot }).loadLibraries();
-    // Falcon controllers and receivers become available with the audited totals
-    const f16v4 = loaded.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')!;
-    expect(f16v4).toBeDefined();
-    expect(f16v4.maxPixelsTotal).toBe(32768);
-    expect(loaded.receivers.some((receiver) => receiver.id === 'rcvr-falcon-srx1-v5')).toBe(true);
-    // customized F16v5 keeps user price/notes but gains the chain-capable spec
-    const f16v5 = loaded.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v5')!;
-    expect(f16v5.price).toBe(260);
-    expect(f16v5.notes).toBe('My F16 notes');
-    expect(f16v5.longRange?.chainPorts).toBe(4);
-    // unrelated missing seeds are not restored by the Falcon-only helper
-    expect(loaded.receivers.some((receiver) => receiver.id === 'rcvr-advatek-pixlite-r2f-s')).toBe(false);
-    // marker round-trips through the schema
-    expect(librariesSchema.parse(JSON.parse(JSON.stringify(loaded))).falconSeedsAdded).toBe(true);
-    // deliberate deletion is preserved: the marker stops reseeding
-    const deleted = { ...loaded, controllers: loaded.controllers.filter((controller) => controller.id !== 'ctrl-falcon-f16v4') };
-    const reloaded = memoryRepository({ libraries: deleted }).loadLibraries();
-    expect(reloaded.controllers.some((controller) => controller.id === 'ctrl-falcon-f16v4')).toBe(false);
+    const project = createExampleProject();
+    project.controllers = [
+      { id: 'rugged-instance', controllerLibraryId: 'ctrl-advatek-pixlite-4-rugged', label: 'Rugged', protocol: 'Art-Net', ipAddress: '', startUniverse: 0 },
+      { id: 'mk2-instance', controllerLibraryId: 'ctrl-sheet-advatek-pixlite-4-mk2', label: 'Mk2', protocol: 'Art-Net', ipAddress: '', startUniverse: 0 },
+      { id: 'pnp-instance', controllerLibraryId: 'ctrl-sheet-advatek-pixlite-16-plug-and-play-mk2', label: 'PnP', protocol: 'Art-Net', ipAddress: '', startUniverse: 0 },
+      { id: 'explicit-normal', controllerLibraryId: 'ctrl-sheet-advatek-pixlite-4-mk2', label: 'Explicit normal', protocol: 'Art-Net', ipAddress: '', startUniverse: 0, expandedMode: false },
+    ];
+    const storage = installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:projects': JSON.stringify([project]),
+      'led-install-planner:library-migration-version': '10',
+    });
+
+    const migrated = new LocalStorageRepository().loadLibraries();
+    const seed = createSeedLibraries().controllers.find((controller) => controller.id === 'ctrl-advatek-pixlite-4-rugged')!;
+    const rugged = migrated.controllers.find((controller) => controller.id === 'ctrl-advatek-pixlite-4-rugged')!;
+    expect(rugged.name).toBe('Advatek PixLite 4 Rugged Mk2');
+    expect(rugged.ports).toBe(4);
+    expect(rugged.maxPixelsPerPort).toBe(680);
+    expect(rugged.maxPixelsTotal).toBe(2720);
+    expect(rugged.pixelPower).toEqual({ outputs: 4, maxAmpsPerOutput: 5, maxAmps: 30 });
+    expect(rugged.notes).toBe(seed.notes);
+    // price, custom records, and unrelated fields survive the built-in capability refresh
+    expect(rugged.price).toBe(999);
+    expect(rugged.manufacturer).toBe('User-kept manufacturer field');
+    expect(migrated.controllers.find((controller) => controller.id === 'custom-rugged-copy')).toMatchObject({ name: 'Custom Rugged Copy', ports: 8 });
+    expect(migrated.controllers.find((controller) => controller.id === 'custom-rugged-copy')?.pixelPower).toBeUndefined();
+
+    const savedProjects = JSON.parse(storage.get('led-install-planner:projects')!) as typeof project[];
+    const byId = new Map(savedProjects[0].controllers.map((instance) => [instance.id, instance]));
+    // Rugged was incorrectly represented as 8 hardware ports, not as the software-expanded
+    // 4-port base model — do not silently preserve that wrong topology as expanded mode.
+    expect(byId.get('rugged-instance')?.expandedMode).toBeUndefined();
+    // Actual old PixLite expanded topology is preserved before the corrected 4/16-port base library is written.
+    expect(byId.get('mk2-instance')?.expandedMode).toBe(true);
+    expect(byId.get('pnp-instance')?.expandedMode).toBe(true);
+    expect(byId.get('explicit-normal')?.expandedMode).toBe(false);
   });
 
-  it('refreshes exact legacy stock F16v4 notes but never custom text', () => {
-    const seeds = createSeedLibraries();
-    const legacyNotes = '16 local outputs plus 2 SmartReceiver chain ports, up to 6 chain slots each sharing the port pixel budget; reaches 16/32/48 outputs with expansion boards; superseded by the F16V5; price unknown — confirm before ordering; verify against datasheet';
-    const legacy = {
-      ...seeds,
-      controllers: seeds.controllers.map((controller) => controller.id !== 'ctrl-falcon-f16v4' ? controller : { ...controller, notes: legacyNotes, maxPixelsTotal: 16384 }),
-    };
-    const loaded = memoryRepository({ libraries: legacy }).loadLibraries();
-    const refreshed = loaded.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')!;
-    expect(refreshed.notes).not.toBe(legacyNotes);
-    expect(refreshed.maxPixelsTotal).toBe(32768);
-    // byte-identical notes on a user-customized copy stay untouched
-    const customCopy = {
-      ...seeds,
-      controllers: seeds.controllers.map((controller) => controller.id !== 'ctrl-falcon-f16v4' ? controller : { ...controller, notes: legacyNotes, isCustom: true }),
-    };
-    const customLoaded = memoryRepository({ libraries: customCopy }).loadLibraries();
-    expect(customLoaded.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')!.notes).toBe(legacyNotes);
+  it('preserves a user-renamed/user-noted audited controller while refreshing only capability fields', () => {
+    const existing = createSeedLibraries();
+    existing.controllers = existing.controllers.map((controller) => {
+      if (controller.id !== 'ctrl-advatek-pixlite-4-rugged') return controller;
+      const rest = { ...controller } as typeof controller & Record<string, unknown>;
+      delete rest.pixelPower;
+      return { ...rest, name: 'Garage rugged controller', notes: 'Mounted in the east box', ports: 8, maxPixelsPerPort: 340 };
+    });
+    installLocalStorage({ 'led-install-planner:libraries': JSON.stringify(existing), 'led-install-planner:library-migration-version': '10' });
+    const rugged = new LocalStorageRepository().loadLibraries().controllers.find((controller) => controller.id === 'ctrl-advatek-pixlite-4-rugged')!;
+    expect(rugged.name).toBe('Garage rugged controller');
+    expect(rugged.notes).toBe('Mounted in the east box');
+    expect(rugged.ports).toBe(4);
+    expect(rugged.pixelPower?.outputs).toBe(4);
   });
-});
+
+  it('applies the audit refresh on cloud snapshots and imported backup libraries, including the F48 receiver backfill', () => {
+    const old = createSeedLibraries();
+    old.controllers = old.controllers.map((controller) => {
+      const rest = { ...controller } as typeof controller & Record<string, unknown>;
+      delete rest.pixelPower;
+      delete rest.acInput;
+      delete rest.clocklessOnly;
+      if (controller.id === 'ctrl-advatek-pixlite-4-rugged') return { ...rest, name: 'Advatek PixLite 4 Rugged', ports: 8, maxPixelsPerPort: 340 };
+      return rest;
+    });
+    old.receivers = old.receivers.filter((receiver) => receiver.id !== 'rcvr-falcon-srx1-v5');
+
+    const cloud = memoryRepository({ libraries: old }).loadLibraries();
+    const cloudRugged = cloud.controllers.find((controller) => controller.id === 'ctrl-advatek-pixlite-4-rugged')!;
+    expect(cloudRugged.name).toBe('Advatek PixLite 4 Rugged Mk2');
+    expect(cloudRugged.pixelPower?.outputs).toBe(4);
+    expect(cloud.receivers.some((receiver) => receiver.id === 'rcvr-falcon-srx1-v5')).toBe(true);
+
+    const backup = normalizeImportedLibraries(old);
+    expect(backup.controllers.find((controller) => controller.id === 'ctrl-advatek-pixlite-4-rugged')).toMatchObject({ ports: 4, maxPixelsPerPort: 680 });
+    expect(backup.receivers.some((receiver) => receiver.id === 'rcvr-falcon-srx1-v5')).toBe(true);
+  });
+
+  it('preserves already-audited long-range user capability edits in imported libraries', () => {
+    const imported = createSeedLibraries();
+    imported.controllers = imported.controllers.map((controller) => controller.id === 'ctrl-falcon-f16v5'
+      ? { ...controller, longRange: { ...controller.longRange!, maxReceivers: 20 } }
+      : controller);
+    const normalized = normalizeImportedLibraries(imported);
+    expect(normalized.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v5')?.longRange?.maxReceivers).toBe(20);
+    expect(librariesSchema.safeParse(normalized).success).toBe(true);
+
+    const legacy = structuredClone(imported);
+    legacy.controllers = legacy.controllers.map((controller) => {
+      if (controller.id !== 'ctrl-falcon-f16v5') return controller;
+      const rest = { ...controller } as typeof controller & Record<string, unknown>;
+      delete rest.pixelPower;
+      return rest;
+    });
+    const legacyNormalized = normalizeImportedLibraries(legacy);
+    expect(legacyNormalized.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v5')?.longRange?.maxReceivers).toBe(24);
+    expect(librariesSchema.safeParse(legacyNormalized).success).toBe(true);
+  });
+
+  it('migration v12 rewrites only the stock v11 F16v4 expansion sentence, preserving custom notes and price', () => {
+    const existing = createSeedLibraries();
+    const seed = createSeedLibraries().controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')!;
+    const oldNotes = "16 local fused pixel outputs (local powered DATA/CLK outputs; SmartReceiver outputs are clockless) plus 2 SmartReceiver chain ports; total budget 32768 pixels including receivers. Planning uses 5A/output, 30A per 8-output bank, 60A board total. Optional physical expansion boards may be fitted but are not implied by any software switch and are not modeled here; two independent supply banks are represented as one shared upstream voltage with per-bank current validation. Superseded by the F16V5; price unknown \u2014 confirm before ordering.";
+    existing.controllers = existing.controllers.map((controller) =>
+      controller.id === 'ctrl-falcon-f16v4' ? { ...controller, notes: oldNotes, price: 222 } : controller);
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '11',
+    });
+    const migrated = new LocalStorageRepository().loadLibraries();
+    const f16 = migrated.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')!;
+    expect(f16.notes).toBe(seed.notes);
+    expect(f16.notes).toContain('up to two physical expansion boards');
+    expect(f16.notes).not.toContain('not modeled here');
+    expect(f16.price).toBe(222);
+
+    // Custom user notes are never rewritten.
+    const custom = createSeedLibraries();
+    custom.controllers = custom.controllers.map((controller) =>
+      controller.id === 'ctrl-falcon-f16v4' ? { ...controller, notes: 'My own notes about expansion' } : controller);
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(custom),
+      'led-install-planner:library-migration-version': '11',
+    });
+    const migratedCustom = new LocalStorageRepository().loadLibraries();
+    expect(migratedCustom.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')?.notes).toBe('My own notes about expansion');
+
+    // A user-customized copy of the F16v4 keeps even byte-identical stock notes.
+    const customized = createSeedLibraries();
+    customized.controllers = customized.controllers.map((controller) =>
+      controller.id === 'ctrl-falcon-f16v4' ? { ...controller, notes: oldNotes, isCustom: true } : controller);
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(customized),
+      'led-install-planner:library-migration-version': '11',
+    });
+    const migratedCustomized = new LocalStorageRepository().loadLibraries();
+    expect(migratedCustomized.controllers.find((controller) => controller.id === 'ctrl-falcon-f16v4')?.notes).toBe(oldNotes);
+  });
+
 });

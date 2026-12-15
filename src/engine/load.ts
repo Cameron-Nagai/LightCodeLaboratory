@@ -28,8 +28,8 @@ export function resolveEffectiveLedProduct(run: Run, product: LedProduct): LedPr
 }
 
 /**
- * Derives electrical load from pixel count. Product wattage is normalized as
- * maxWattsPerUnit / pixelsPerUnit, then brightness scaling is applied linearly:
+ * Derives electrical load from pixel count and the product's per-pixel rating,
+ * falling back to maxWattsPerUnit / pixelsPerUnit for legacy ratings:
  * watts = pixels * wattsPerPixel * brightnessCapPercent / 100. Current is P/V.
  */
 export function calculateRunLoad(run: Run, baseProduct: LedProduct): RunLoad {
@@ -37,7 +37,7 @@ export function calculateRunLoad(run: Run, baseProduct: LedProduct): RunLoad {
   const pixelsPerMeter = product.pixelsPerUnit;
   const pixels = run.inputMode === 'pixels' ? run.pixelCount : Math.ceil(run.lengthMeters * pixelsPerMeter);
   const lengthMeters = run.inputMode === 'length' ? run.lengthMeters : run.lengthMeters || pixels / pixelsPerMeter;
-  const productWattsPerPixel = product.maxWattsPerUnit / product.pixelsPerUnit;
+  const productWattsPerPixel = product.maxWattsPerPixel ?? product.maxWattsPerUnit / product.pixelsPerUnit;
   let effectiveWattsPerPixel = productWattsPerPixel;
 
   if (run.wattageMode === 'preset') {

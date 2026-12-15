@@ -8,12 +8,13 @@ import { droppedRunSettings, type DiagramProps, type DropSources } from './edito
  * mains, controllers keep their power and data unassigned, and new AC mains do not rebalance
  * existing feeds. Already wired hardware is never touched.
  */
-export function addDiagramHardware(store: AppState, { project, libraries, plan }: DiagramProps, kind: 'mains' | 'run' | 'psu' | 'controller' | 'distro', sources?: DropSources): string {
+export function addDiagramHardware(store: AppState, { project, libraries, plan }: DiagramProps, kind: 'mains' | 'run' | 'psu' | 'controller' | 'distro' | 'stepDown', sources?: DropSources): string {
   const id = project.id;
   const automatic = project.autoConnectDroppedRuns === true;
   if (kind === 'run') return store.addRun(id, { name: `Run ${project.runs.length + 1}`, ...(!automatic || sources ? droppedRunSettings(project, libraries, sources) : {}) });
   if (kind === 'psu') return store.addProjectPsu(id, {}, !automatic);
   if (kind === 'distro') return store.addProjectDistro(id);
+  if (kind === 'stepDown') return store.addProjectStepDown(id);
   if (kind === 'mains') {
     const added = appendAcMain(project);
     if (!automatic) {

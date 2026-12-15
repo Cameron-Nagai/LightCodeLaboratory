@@ -42,13 +42,14 @@ interface LedProductPickerProps {
   onChange: (ledProductId: string) => void;
   disabled?: boolean;
   className?: string;
+  compact?: boolean;
 }
 
 function specText(led: LedProduct): string {
   return `${led.voltage}V · ${led.chip} · ${led.colorOrder} · ${led.channelsPerPixel === 4 ? 'RGBW' : 'RGB'}`;
 }
 
-export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, onChange, disabled = false, className = '' }: LedProductPickerProps) {
+export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, onChange, disabled = false, className = '', compact = false }: LedProductPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -121,7 +122,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
   );
 
   return (
-    <div ref={rootRef} className={`relative ${className}`}>
+    <div ref={rootRef} className={`${compact ? 'static' : 'relative'} ${className}`}>
       <button
         ref={triggerRef}
         type="button"
@@ -130,12 +131,15 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
         aria-haspopup="listbox"
         aria-expanded={open}
         disabled={disabled}
-        className="flex w-full items-center gap-2 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-left text-sm text-slate-900 outline-none hover:border-sky-400 focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+        title={compact ? selected?.name : undefined}
+        className={compact
+          ? 'flex h-8 w-full min-w-0 items-center gap-1 rounded-md border border-slate-300 bg-white px-2 text-left text-sm font-semibold text-slate-900 outline-none hover:border-sky-400 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
+          : 'flex w-full items-center gap-2 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-left text-sm text-slate-900 outline-none hover:border-sky-400 focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'}
         onClick={() => setOpen((current) => !current)}
       >
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">{selected?.name ?? 'Select LED product'}</span>
-          {selected && (
+          {selected && !compact && (
             <span className="mt-1 flex flex-wrap gap-1">
               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{selected.voltage}V</span>
               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{selected.chip}</span>
@@ -147,7 +151,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
       </button>
 
       {open && (
-        <div className="absolute left-0 z-50 mt-1 w-[min(42rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900">
+        <div className={`absolute z-50 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900 ${compact ? 'right-0 top-full w-full max-w-[42rem]' : 'left-0 w-[min(42rem,calc(100vw-2rem))]'}`}>
           <div className="border-b border-slate-200 p-2 dark:border-slate-800">
             <label className="relative block">
               <span className="sr-only">Search LED products</span>
@@ -190,7 +194,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
                 })}
               </div>
 
-              <div className="hidden sm:grid sm:grid-cols-[190px_1fr]">
+              <div className="hidden sm:grid sm:grid-cols-[190px_minmax(0,1fr)]">
                 <nav aria-label="LED categories" className="max-h-72 overflow-y-auto border-r border-slate-200 p-1.5 dark:border-slate-800">
                   {groups.map((group) => (
                     <button

@@ -218,8 +218,8 @@ describe('automatic controller assignment', () => {
   it('chained runs follow the root preference and cumulative capacity', () => {
     const p = project(
       [
-        run('root', 500, { preferredControllerId: PIXLITE4 }),
-        run('child', 400, { dataFromRunId: 'root' }),
+        run('root', 400, { preferredControllerId: PIXLITE4 }),
+        run('child', 200, { dataFromRunId: 'root' }),
       ],
       [controller('quad', DIG_QUAD), controller('pix', PIXLITE4)],
       { autoControllerScope: 'perRun' },
@@ -258,7 +258,7 @@ describe('automatic controller assignment', () => {
     );
     const a = planOf(p).assignments[0];
     expect(a.assigned).toBe(false);
-    expect(a.reason).toContain('No Advatek PixLite 4 Rugged controller added to this project');
+    expect(a.reason).toContain('No Advatek PixLite 4 Rugged Mk2 controller added to this project');
   });
 
   it('preferred model present but full: exhausted reason, no fallback', () => {

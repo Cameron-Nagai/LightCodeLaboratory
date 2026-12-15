@@ -65,7 +65,7 @@ export function MainFields({ project, mains, main, showAdd = false }: { project:
         </label>
       </div>
       <div className={`rounded-md px-2 py-1.5 font-mono text-[11px] tabular-nums ${over ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-200' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
-        {main.acWatts.toFixed(1)} W AC · {main.mainsAmps.toFixed(2)} A / {main.breakerLimitAmps.toFixed(1)} A continuous · {main.loadPercent.toFixed(0)}% · {feedCount} suppl{feedCount === 1 ? 'y' : 'ies'}
+        {main.acWatts.toFixed(1)}{main.hasRatedVa ? ' VA est.' : ' W AC'} · {main.mainsAmps.toFixed(2)} A / {main.breakerLimitAmps.toFixed(1)} A continuous · {main.loadPercent.toFixed(0)}% · {feedCount} suppl{feedCount === 1 ? 'y' : 'ies'}
       </div>
       <div className="flex gap-2">
         {showAdd && <button type="button" className={smallButtonClass} onClick={add}><Plus size={12} />Add AC mains</button>}
@@ -106,7 +106,7 @@ export function MainsSettings({ project, mains }: { project: Project; mains: Mai
       <div className="mt-4 grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))' }}>
         <h3 className="col-span-full text-sm font-semibold">Supply assignments</h3>
         {mains.feeds.map((feed) => <label key={feed.key} className="grid min-w-0 gap-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-          <span className="break-words">{feed.label}{feed.model ? ` · ${feed.model}` : ''}</span>
+          <span className="break-words">{feed.label}{feed.model ? ` · ${feed.model}` : ''}{feed.acVa ? ` · ${feed.acVa} VA` : feed.dcWatts > 0 ? ` · ${feed.dcWatts.toFixed(1)} W DC` : ''}</span>
           <MainsSourceSelect project={project} mains={mains} supplyKey={feed.key} />
         </label>)}
       </div>

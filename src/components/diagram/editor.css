@@ -55,6 +55,7 @@
   pointer-events: none;
 }
 .hardware-card.hardware-run { padding-top: 30px; }
+.hardware-card.hardware-stepDown { --accent: #087f8c; padding-top: 30px; }
 .hardware-card .socket-label {
   position: absolute;
   left: 50%;

@@ -272,6 +272,19 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
     setDraft((current) => current ? setField(current, field, value) : current);
   };
 
+  const updateLedPower = (patch: Partial<Pick<LedProduct, 'pixelsPerUnit' | 'maxWattsPerUnit' | 'maxWattsPerPixel'>>) => {
+    setDraft((current) => {
+      if (!current || !('pixelsPerUnit' in current)) return current;
+      const next = { ...current, ...patch };
+      // Preserve the equivalent per-unit rating when switching back from per-pixel entry.
+      const wattsPerPixel = next.maxWattsPerPixel ?? current.maxWattsPerPixel;
+      const maxWattsPerUnit = wattsPerPixel === undefined ? next.maxWattsPerUnit : wattsPerPixel * next.pixelsPerUnit;
+      if (!Number.isFinite(next.pixelsPerUnit) || next.pixelsPerUnit <= 0 || !Number.isFinite(maxWattsPerUnit) || maxWattsPerUnit < 0) return current;
+      return { ...next, maxWattsPerUnit };
+    });
+  };
+  const ledWattsPer = draft && 'pixelsPerUnit' in draft && draft.unitMode === 'per_unit' ? 'unit' : 'metre';
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose();
@@ -351,7 +364,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                     <SelectInput label="Color order" value={draft.colorOrder} options={['RGB', 'GRB', 'BRG', 'BGR', 'RGBW', 'GRBW', 'WRGB', 'BGRW'] as const} onChange={(value) => update('colorOrder', value)} />
                     <SelectInput label="Channels/pixel" value={draft.channelsPerPixel} options={[3, 4] as const} onChange={(value) => update('channelsPerPixel', value)} />
                     <SelectInput label="Unit mode" value={draft.unitMode} options={['per_meter', 'per_unit'] as const} onChange={(value) => update('unitMode', value)} />
-                    <NumberInput label={draft.unitMode === 'per_meter' ? 'Pixel density (pixels/m)' : 'Pixels per unit'} value={draft.pixelsPerUnit} onChange={(value) => update('pixelsPerUnit', value)} />
+                    <NumberInput label={draft.unitMode === 'per_meter' ? 'Pixel density (pixels/m)' : 'Pixels per unit'} value={draft.pixelsPerUnit} onChange={(pixelsPerUnit) => updateLedPower({ pixelsPerUnit })} />
                     <NumberInput label="LEDs / pixel" value={draft.ledsPerPixel ?? 1} step="1" onChange={(value) => update('ledsPerPixel', Math.max(1, value))} />
                     {draft.unitMode === 'per_meter' && (
                       <div className="rounded border border-slate-800 bg-slate-950 p-3 text-sm tabular-nums text-slate-300">
@@ -361,7 +374,8 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                     )}
                     <NumberInput label="Cut length (m)" value={draft.cutLengthMeters} onChange={(value) => update('cutLengthMeters', value)} />
                     <NumberInput label="Reel length (m; 0 = not reeled)" value={draft.reelLengthMeters} onChange={(value) => update('reelLengthMeters', value)} />
-                    <NumberInput label="Max watts per metre/unit" value={draft.maxWattsPerUnit} onChange={(value) => update('maxWattsPerUnit', value)} />
+                    <SelectInput label="Wattage units" value={draft.maxWattsPerPixel === undefined ? `Watts per ${ledWattsPer}` : 'Watts per pixel'} options={[`Watts per ${ledWattsPer}`, 'Watts per pixel']} onChange={(value) => updateLedPower({ maxWattsPerPixel: value === 'Watts per pixel' ? draft.maxWattsPerUnit / draft.pixelsPerUnit : undefined })} />
+                    <NumberInput label={`Max watts per ${draft.maxWattsPerPixel === undefined ? ledWattsPer : 'pixel'}`} value={draft.maxWattsPerPixel ?? draft.maxWattsPerUnit} onChange={(value) => updateLedPower(draft.maxWattsPerPixel === undefined ? { maxWattsPerUnit: value } : { maxWattsPerPixel: value })} />
                     <NumberInput label="Loop resistance (Ω/m)" value={draft.stripResistanceOhmsPerMeter} onChange={(value) => update('stripResistanceOhmsPerMeter', value)} />
                     <NumberInput label="Max length before injection (m)" value={draft.maxRunLengthBeforeInjectionMeters} onChange={(value) => update('maxRunLengthBeforeInjectionMeters', value)} />
                     <TextInput label="Wattage preset ID (optional)" value={draft.wattagePresetId ?? ''} onChange={(value) => update('wattagePresetId', value || undefined)} />
@@ -372,14 +386,24 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                   <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
                     <h4 className="col-span-full text-sm font-semibold text-slate-200">Controller capabilities</h4>
                     <TextInput label="Manufacturer / brand" value={draft.manufacturer ?? ''} onChange={(value) => update('manufacturer', value || undefined)} />
-                    <NumberInput label="Ports" value={draft.ports} onChange={(value) => update('ports', Math.round(value))} />
+                    <NumberInput label="Normal data ports" value={draft.ports} onChange={(value) => update('ports', Math.round(value))} />
                     <NumberInput label="Max pixels/port" value={draft.maxPixelsPerPort} onChange={(value) => update('maxPixelsPerPort', Math.round(value))} />
                     <NumberInput label="Max total pixels" value={draft.maxPixelsTotal} onChange={(value) => update('maxPixelsTotal', Math.round(value))} />
                     <Choices label="Protocols" values={draft.protocolsSupported} options={['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED']} change={values => update('protocolsSupported', values)} />
-                    <Choices label="Output voltages" values={draft.outputVoltages} options={[5, 12, 24, 48]} change={values => update('outputVoltages', values)} />
+                    <Choices label="DC input / built-in output voltages" values={draft.outputVoltages} options={[5, 12, 24, 48]} change={values => update('outputVoltages', values)} />
                     <label className="flex items-center gap-2 self-end pb-1 text-sm text-slate-300">
-                      <input type="checkbox" checked={draft.supportsExpandedMode ?? false} onChange={(event) => update('supportsExpandedMode', event.target.checked || undefined)} /> Supports expanded mode
+                      <input type="checkbox" checked={draft.supportsExpandedMode ?? false} onChange={(event) => update('supportsExpandedMode', event.target.checked || undefined)} /> Supports expanded data mode
+                      <span className="text-xs font-normal text-slate-500">Doubles data outputs at half pixels each; physical power outputs do not increase.</span>
                     </label>
+                    <p className="col-span-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-400">
+                      {draft.pixelPower?.outputs
+                        ? `${draft.pixelPower.outputs} physical powered pixel output${draft.pixelPower.outputs === 1 ? '' : 's'}${draft.supportsExpandedMode ? `; expanded mode provides ${draft.ports * 2} data outputs without adding power connectors` : ''}${draft.pixelPower.maxAmpsPerOutput ? `; planning limit ${draft.pixelPower.maxAmpsPerOutput}A/output` : ''}${draft.pixelPower.maxAmps ? `, ${draft.pixelPower.maxAmps}A total` : ''}${draft.pixelPower.builtInSupply ? '; internal factory supply version' : ''}.`
+                        : draft.longRange
+                          ? 'Receiver-only transmitter: no direct powered pixel outputs; receivers are powered locally.'
+                          : 'Data-only controller outputs: pixel power is not routed through the controller.'}
+                      {draft.acInput ? ' AC mains input — not a DC supply/distro load.' : ''}
+                      {draft.clocklessOnly ? ' Clockless/3-wire pixel data only.' : ''}
+                    </p>
                   </section>
                 )}
 

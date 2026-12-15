@@ -8,4 +8,4 @@ export const returnKey = (target: string, injectionKey?: InjectionPointKey) => J
 export const returnSourceKinds: Kind[] = ['psu', 'group', 'dedicated', 'distro', 'run', 'receiver'];
 
 /** Node kinds exposing a GND terminal that controller signal grounds may bond to. Mains (AC) is excluded. */
-export const bondTargetKinds: Kind[] = ['psu', 'group', 'dedicated', 'distro', 'run', 'controller', 'receiver'];
+export const bondTargetKinds: Kind[] = ['psu', 'group', 'dedicated', 'distro', 'stepDown', 'run', 'controller', 'receiver'];

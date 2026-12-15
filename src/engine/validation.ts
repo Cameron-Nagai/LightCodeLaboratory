@@ -5,13 +5,13 @@ import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
 import { manualInjectionPixel } from './powerPlan';
 import { configuredMainSource } from './mains';
-import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, senderPortNumbers, usesT8LimitedPinout } from './receivers';
 import { falconF16v4Layout } from './falconF16v4';
+import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, senderPortNumbers, usesT8LimitedPinout } from './receivers';
 import { receiverPowerSpec } from './receiverPower';
 import { canLink } from './runChains';
 import { metersToFeet } from './units';
 
-function issue(severity: ValidationIssue['severity'], code: string, message: string, suggestedFix?: string, ids: Partial<Pick<ValidationIssue, 'runId' | 'controllerId' | 'psuId' | 'distroId' | 'port'>> = {}): ValidationIssue {
+function issue(severity: ValidationIssue['severity'], code: string, message: string, suggestedFix?: string, ids: Partial<Pick<ValidationIssue, 'runId' | 'controllerId' | 'psuId' | 'distroId' | 'stepDownId' | 'port'>> = {}): ValidationIssue {
   return { severity, code, message, suggestedFix, ...ids };
 }
 
@@ -28,6 +28,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   const injectionFeedRunIds = new Set([
     ...plan.powerPlan.psuGroups.flatMap((group) => group.runIds),
     ...plan.powerPlan.psuInstancePlans.flatMap((supply) => supply.directRunIds),
+    ...plan.powerPlan.stepDownPlans.flatMap((stepDown) => stepDown.runIds.filter((id) => !stepDown.incompatibleRunIds.includes(id))),
     ...plan.powerPlan.distroPlans.flatMap((distro) => distro.outputAssignments.flatMap((output) => output.kind === 'injection' && output.runId ? [output.runId] : [])),
   ]);
   const chainedSecondaryRunIds = new Set(plan.dataPlan.portUsage.flatMap((usage) => usage.runIds.slice(1)));
@@ -39,6 +40,12 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (configuredMainSource(project, feed) === 'off') {
       issues.push(issue('error', 'disconnected-mains', `${feed.label} has no mains cable.`, 'Reconnect AC mains in the wiring editor.'));
     }
+  }
+
+  for (const { runId, reason } of plan.powerPlan.autoDistroFallbacks) {
+    const run = project.runs.find((candidate) => candidate.id === runId);
+    const detail = reason === 'no-compatible-model' ? 'no distribution board supports this voltage' : 'its run or power chain cannot fit on one board';
+    issues.push(issue('warning', 'automatic-distro-direct-feed', `Run "${run?.name ?? runId}" stays on its automatic PSU directly: ${detail}.`, 'Choose a compatible board with enough capacity, or wire this load manually.', { runId }));
   }
 
   for (const run of project.runs) {
@@ -60,7 +67,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       const kind = key === 'powerFromRunId' ? 'power' : 'data';
       const source = project.runs.find((candidate) => candidate.id === sourceId);
       const conflict = key === 'powerFromRunId'
-        ? Boolean(run.powerDisconnected || run.psuInstanceId || run.distroInstanceId)
+        ? Boolean(run.powerDisconnected || run.psuInstanceId || run.distroInstanceId || run.powerStepDownId)
         : Boolean(run.dataDisconnected || run.controllerInstanceId);
       if (!source) {
         issues.push(issue('error', `missing-${kind}-chain-source`, `Run "${run.name}" references a missing upstream ${kind} run.`, 'Choose an existing upstream run or use direct settings.', { runId: run.id }));
@@ -116,7 +123,15 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (run.psuInstanceId && projectPsuIds.has(run.psuInstanceId) && run.distroInstanceId && projectDistroIds.has(run.distroInstanceId)) {
       issues.push(issue('error', 'conflicting-power-assignment', `Run "${run.name}" is assigned to both a power supply and a power distro.`, 'Power the run either directly from the supply or through the distro, not both.', { runId: run.id, psuId: run.psuInstanceId, distroId: run.distroInstanceId }));
     }
-    if (!run.powerDisconnected && !run.powerFromRunId && !run.psuInstanceId && !run.distroInstanceId && !run.powerReceiverId && project.assumptions.autoPsuEnabled === false) {
+    if (run.powerStepDownId) {
+      if (!(project.stepDowns ?? []).some((stepDown) => stepDown.id === run.powerStepDownId)) {
+        issues.push(issue('error', 'missing-step-down', `Run "${run.name}" references a missing step-down converter.`, 'Reassign the run to an existing converter or choose another power source.', { runId: run.id, stepDownId: run.powerStepDownId }));
+      }
+      if (run.powerFromRunId || run.psuInstanceId || run.distroInstanceId || run.powerReceiverId || run.powerControllerId || run.powerDisconnected) {
+        issues.push(issue('error', 'conflicting-step-down-power', `Run "${run.name}" mixes a step-down converter feed with another power source.`, 'Use either the converter output or the other power source, not both.', { runId: run.id, stepDownId: run.powerStepDownId }));
+      }
+    }
+    if (!run.powerDisconnected && !run.powerFromRunId && !run.psuInstanceId && !run.distroInstanceId && !run.powerReceiverId && !run.powerControllerId && !run.powerStepDownId && project.assumptions.autoPsuEnabled === false) {
       issues.push(issue('error', 'unassigned-run-power', `Run "${run.name}" has no power source and automatic PSU sizing is off.`, 'Assign a power supply or distribution board manually, or enable automatic PSUs in Project Setup.', { runId: run.id }));
     }
 
@@ -153,14 +168,40 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
   }
 
+  for (const stepDownPlan of plan.powerPlan.stepDownPlans) {
+    const { stepDown } = stepDownPlan;
+    const hasRuns = stepDownPlan.runIds.length > 0;
+    if (stepDownPlan.sourceVoltage === undefined && (stepDown.psuInstanceId || hasRuns)) {
+      issues.push(issue('error', 'step-down-input-missing', `Step Down "${stepDown.label}" has no connected input power supply.`, 'Connect exactly one 24V or 48V project power supply to the converter input.', { stepDownId: stepDown.id }));
+    }
+    if (stepDownPlan.sourceVoltage !== undefined && stepDownPlan.sourceVoltage !== 24 && stepDownPlan.sourceVoltage !== 48) {
+      issues.push(issue('error', 'step-down-input-voltage', `Step Down "${stepDown.label}" is connected to a ${stepDownPlan.sourceVoltage}V supply; its input must be 24V or 48V.`, 'Use one 24V or 48V project supply for the converter input.', { stepDownId: stepDown.id, psuId: stepDown.psuInstanceId }));
+    }
+    if (stepDownPlan.inputAmps !== undefined && hasRuns) {
+      const feed = plan.powerPlan.mains.feeds.find((candidate) => candidate.key === `instance:${stepDown.psuInstanceId}` && candidate.mainId);
+      if (!feed) {
+        issues.push(issue('error', 'step-down-input-unpowered', `Step Down "${stepDown.label}" input supply has no AC mains feed.`, 'Reconnect AC mains to the feeding power supply in the wiring editor.', { stepDownId: stepDown.id, psuId: stepDown.psuInstanceId }));
+      }
+    }
+    for (const runId of stepDownPlan.incompatibleRunIds) {
+      const run = project.runs.find((candidate) => candidate.id === runId);
+      issues.push(issue('error', 'step-down-output-voltage', `Run "${run?.name ?? runId}" is not a 12V run; Step Down "${stepDown.label}" provides a fixed 12V output.`, 'Use 12V runs on the converter output or power this run from a matching-voltage source.', { runId, stepDownId: stepDown.id }));
+    }
+    if (stepDownPlan.overloaded) {
+      issues.push(issue('error', 'step-down-overload', `Step Down "${stepDown.label}" output demand is ${stepDownPlan.outputWatts.toFixed(1)}W, above its ${stepDown.ratedOutputWatts}W continuous rating.`, 'Split the output load across more converters or select an appropriately rated converter using the datasheet continuous rating.', { stepDownId: stepDown.id }));
+    }
+  }
+
   for (const instance of project.controllers) {
-    if (instance.powerPsuInstanceId && !projectPsuIds.has(instance.powerPsuInstanceId)) {
+    const instanceProduct = controllerById.get(instance.controllerLibraryId);
+    const acPowered = Boolean(instanceProduct?.acInput);
+    if (!acPowered && instance.powerPsuInstanceId && !projectPsuIds.has(instance.powerPsuInstanceId)) {
       issues.push(issue('error', 'missing-controller-power-psu', `Controller "${instance.label}" references missing power supply ${instance.powerPsuInstanceId} for controller power.`, 'Select an existing project power supply or clear the controller power assignment.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId }));
     }
-    if (instance.powerDistroInstanceId && !projectDistroIds.has(instance.powerDistroInstanceId)) {
+    if (!acPowered && instance.powerDistroInstanceId && !projectDistroIds.has(instance.powerDistroInstanceId)) {
       issues.push(issue('error', 'missing-controller-power-distro', `Controller "${instance.label}" references missing power distro ${instance.powerDistroInstanceId} for controller power.`, 'Select an existing project power distro or clear the controller power assignment.', { controllerId: instance.id, distroId: instance.powerDistroInstanceId }));
     }
-    if (instance.powerPsuInstanceId && instance.powerDistroInstanceId) {
+    if (!acPowered && instance.powerPsuInstanceId && instance.powerDistroInstanceId) {
       issues.push(issue('error', 'conflicting-controller-power', `Controller "${instance.label}" is assigned power from both a power supply and a power distro.`, 'Power the controller from either the supply or the distro, not both.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
     }
 
@@ -194,14 +235,17 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       }
     }
     const autoPsuOff = project.assumptions.autoPsuEnabled === false;
-    if (!instance.powerPsuInstanceId && !instance.powerDistroInstanceId && !instance.powerDisconnected && autoPsuOff) {
+    if (!acPowered && !instance.powerPsuInstanceId && !instance.powerDistroInstanceId && !instance.powerDisconnected && autoPsuOff) {
       issues.push(issue('warning', 'controller-power-unassigned', `Controller "${instance.label}" has no explicit power feed and automatic PSUs are off.`, 'Assign a power supply or distribution board manually, or enable automatic PSUs.', { controllerId: instance.id }));
     }
-    if (!instance.powerPsuInstanceId && !instance.powerDistroInstanceId && !instance.powerDisconnected && !autoPsuOff && product.outputVoltages.length === 0) {
+    if (!acPowered && !instance.powerPsuInstanceId && !instance.powerDistroInstanceId && !instance.powerDisconnected && !autoPsuOff && product.outputVoltages.length === 0) {
       issues.push(issue('warning', 'controller-power-voltages-unknown', `Controller "${instance.label}" does not specify supported input voltages, so it cannot be automatically assigned to a supply group.`, 'Update the controller product with supported input voltages or assign its power source manually.', { controllerId: instance.id }));
     }
-    if (supplyVoltage !== undefined && product.outputVoltages.length > 0 && !product.outputVoltages.includes(supplyVoltage)) {
+    if (!acPowered && supplyVoltage !== undefined && product.outputVoltages.length > 0 && !product.outputVoltages.includes(supplyVoltage)) {
       issues.push(issue('warning', 'controller-power-voltage-mismatch', `Controller "${instance.label}" is powered from a ${supplyVoltage}V source but only supports ${product.outputVoltages.join('/')}V input.`, 'Choose a power source whose voltage is supported by the controller.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
+    }
+    if (acPowered && (instance.powerPsuInstanceId || instance.powerDistroInstanceId || instance.autoSupply || instance.powerDisconnected)) {
+      issues.push(issue('warning', 'controller-power-ac-dc-assignment', `Controller "${instance.label}" is AC mains powered, but obsolete DC power/disconnect settings are still saved on it.`, 'Use the AC mains source control; clear the obsolete DC power assignment.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
     }
 
     if (product.longRange) {
@@ -276,6 +320,72 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
   }
 
+  // Direct controller fused pixel-power validation. These boards do not convert voltage:
+  // the resolved input source must exactly match the load voltage, and expanded DATA mode
+  // never increases the physical power-output count.
+  for (const controllerPlan of plan.powerPlan.controllerPlans) {
+    const controller = controllerPlan.controller;
+    const product = controllerById.get(controller.controllerLibraryId);
+    const spec = controllerPlan.spec;
+    if (controllerPlan.runIds.length === 0) continue;
+    if (controllerPlan.mixedVoltage) {
+      issues.push(issue('error', 'controller-power-mixed-voltage', `Controller "${controller.label}" powers runs of mixed voltages; its outputs do not convert voltage.`, 'Move runs so each powered controller feeds a single voltage.', { controllerId: controller.id }));
+    }
+    if (!controllerPlan.mixedVoltage && controllerPlan.voltage !== undefined && product && product.outputVoltages.length > 0 && !product.outputVoltages.includes(controllerPlan.voltage)) {
+      issues.push(issue('error', 'controller-power-unsupported', `Controller "${controller.label}" does not support the ${controllerPlan.voltage}V load on its powered pixel outputs; supported choices are ${product.outputVoltages.join('/') }V.`, 'Move the load to a compatible controller/supply or use pixels at a supported voltage.', { controllerId: controller.id }));
+    }
+    if (!controllerPlan.powered) {
+      issues.push(issue('error', 'controller-output-unpowered', `Controller "${controller.label}" feeds pixel power but has no resolved powered input source.`, product?.acInput ? 'Connect its AC mains feed and select the correct factory internal supply voltage.' : 'Connect the controller to a powered PSU, distro, or matching automatic supply group.', { controllerId: controller.id }));
+    }
+    if (controllerPlan.inputVoltage !== undefined && controllerPlan.voltage !== undefined && controllerPlan.inputVoltage !== controllerPlan.voltage) {
+      issues.push(issue('error', 'controller-output-voltage-mismatch', `Controller "${controller.label}" is supplied ${controllerPlan.inputVoltage}V but powers ${controllerPlan.voltage}V pixels; it does not convert voltage.`, 'Use a supply/input variant matching the pixel voltage.', { controllerId: controller.id }));
+    }
+    const builtIn = controller.internalSupplyVoltage !== undefined
+      ? spec.builtInSupply?.find((variant) => variant.voltage === controller.internalSupplyVoltage)
+      : undefined;
+    if (spec.builtInSupply) {
+      if (controller.internalSupplyVoltage === undefined) {
+        issues.push(issue('error', 'controller-internal-supply-unselected', `Controller "${controller.label}" powers pixels but its factory internal supply voltage (5V or 12V) is not selected.`, 'Select the voltage version printed/configured on the plug-and-play controller before assigning pixel loads.', { controllerId: controller.id }));
+      } else if (!builtIn) {
+        issues.push(issue('error', 'controller-power-unsupported', `Controller "${controller.label}" is not available with a ${controller.internalSupplyVoltage}V internal supply version.`, 'Choose the factory-supported 5V or 12V version.', { controllerId: controller.id }));
+      }
+    }
+    if (spec.maxAmpsPerOutput !== undefined) {
+      for (const output of controllerPlan.outputs) {
+        if (output.amps > spec.maxAmpsPerOutput) {
+          issues.push(issue('error', 'controller-output-overload', `Controller "${controller.label}" output PWR ${output.output} draws ${output.amps.toFixed(1)}A, above the ${spec.maxAmpsPerOutput}A stock-fuse planning limit.`, 'Move runs to other outputs or supplies, reduce brightness/length, or verify correctly rated fuses and wiring before using the hardware maximum.', { controllerId: controller.id }));
+        }
+      }
+    }
+    if (builtIn) {
+      for (const output of controllerPlan.outputs) {
+        if (output.watts > builtIn.maxWattsPerOutput) {
+          issues.push(issue('error', 'controller-output-overload', `Controller "${controller.label}" output PWR ${output.output} draws ${output.watts.toFixed(1)}W, above the ${builtIn.maxWattsPerOutput}W capacity of its ${builtIn.voltage}V internal supply version.`, 'Move runs to other outputs or supplies, or reduce brightness/length.', { controllerId: controller.id }));
+        }
+      }
+      if (controllerPlan.totalWatts > builtIn.maxWatts) {
+        issues.push(issue('error', 'controller-power-overload', `Controller "${controller.label}" draws ${controllerPlan.totalWatts.toFixed(1)}W in total, above the ${builtIn.maxWatts}W capacity of its ${builtIn.voltage}V internal supply version.`, 'Split load across another controller or external supplies.', { controllerId: controller.id }));
+      }
+    }
+    if (spec.bank) {
+      const banks = new Map<number, number>();
+      for (const output of controllerPlan.outputs) {
+        const bank = Math.floor((output.output - 1) / spec.bank.outputs);
+        banks.set(bank, (banks.get(bank) ?? 0) + output.amps);
+      }
+      for (const [bank, amps] of banks) {
+        if (amps > spec.bank.maxAmps) {
+          const first = bank * spec.bank.outputs + 1;
+          const last = first + spec.bank.outputs - 1;
+          issues.push(issue('error', 'controller-power-bank-overload', `Controller "${controller.label}" outputs PWR ${first}–${last} draw ${amps.toFixed(1)}A together, above the ${spec.bank.maxAmps}A bank limit.`, 'Rebalance runs across independent output banks or supplies.', { controllerId: controller.id }));
+        }
+      }
+    }
+    if (spec.maxAmps !== undefined && controllerPlan.totalAmps > spec.maxAmps) {
+      issues.push(issue('error', 'controller-power-overload', `Controller "${controller.label}" draws ${controllerPlan.totalAmps.toFixed(1)}A in total, above its ${spec.maxAmps}A board planning limit.`, 'Split load across another controller or external supplies.', { controllerId: controller.id }));
+    }
+  }
+
   // Receiver board DC power validation. Data never arrives powered over RJ45 — every board
   // needs a local DC input, and powered runs must match the board supply exactly.
   const receiverOwnerById = new Map(project.controllers.flatMap((controller) => (controller.receivers ?? []).map((receiver) => [receiver.id, controller])));
@@ -330,8 +440,29 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       }
     }
   }
-  // Run-level receiver feed checks.
+  // Run-level receiver/controller feed checks.
   for (const run of project.runs) {
+    if (run.powerControllerId || run.controllerPowerOutput !== undefined) {
+      const owner = run.powerControllerId ? effectiveControllerById.get(run.powerControllerId) : undefined;
+      if (!owner) {
+        issues.push(issue('error', 'missing-power-controller', `Run "${run.name}" references a missing controller for power.`, 'Reassign the run power source or clear the controller feed.', { runId: run.id }));
+      } else {
+        const product = controllerById.get(owner.controllerLibraryId);
+        const outputs = product?.pixelPower?.outputs ?? 0;
+        const output = run.controllerPowerOutput ?? 1;
+        if (!product?.pixelPower || outputs <= 0) {
+          issues.push(issue('error', 'controller-power-unsupported', `Run "${run.name}" is powered from "${owner.label}", but this controller model has no powered pixel outputs.`, 'Power the run another way or use a controller with physical fused power outputs.', { runId: run.id, controllerId: owner.id }));
+        } else if (!Number.isInteger(output) || output < 1 || output > outputs) {
+          issues.push(issue('error', 'invalid-controller-power-output', `Run "${run.name}" uses controller power output PWR ${output}, but "${owner.label}" only has PWR 1–PWR ${outputs}. Expanded DATA mode does not add power outputs.`, 'Pick a valid physical power output on the controller.', { runId: run.id, controllerId: owner.id }));
+        }
+      }
+      if (run.powerFromRunId || run.psuInstanceId || run.distroInstanceId || run.powerReceiverId || run.powerStepDownId || run.powerDisconnected) {
+        issues.push(issue('error', 'conflicting-power-assignment', `Run "${run.name}" mixes a controller power feed with another power source.`, 'Use either the controller feed or the other power source, not both.', { runId: run.id, controllerId: run.powerControllerId }));
+      }
+    }
+    if (!run.powerControllerId && run.controllerPowerOutput !== undefined) {
+      issues.push(issue('error', 'invalid-controller-power-output', `Run "${run.name}" has a controller power output but no controller selected.`, 'Choose the controller or clear the output number.', { runId: run.id }));
+    }
     if (!run.powerReceiverId && run.receiverPowerOutput !== undefined) {
       issues.push(issue('error', 'invalid-receiver-power-output', `Run "${run.name}" has a receiver power output but no receiver selected.`, 'Choose the receiver board or clear the output number.', { runId: run.id }));
       continue;

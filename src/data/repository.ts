@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { Libraries, Project, UnitSystem } from '../types/models';
 import { librariesSchema, projectSchema } from '../types/schemas';
-import { createSeedLibraries, SEED_ACCESSORIES, SEED_CONTROLLERS, SEED_DISTROS, SEED_LED_PRODUCTS, SEED_POWER_SUPPLIES, SEED_RECEIVERS } from './seedLibraries';
 import { FALCON_F16V4_ID } from '../engine/falconF16v4';
+import { createSeedLibraries, SEED_ACCESSORIES, SEED_CONTROLLERS, SEED_DISTROS, SEED_LED_PRODUCTS, SEED_POWER_SUPPLIES, SEED_RECEIVERS } from './seedLibraries';
 
 export interface UiPrefs {
   theme: 'dark' | 'light';
@@ -24,7 +24,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 10;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 12;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -68,48 +68,6 @@ function mergeMissingSeedItems<T extends { id: string }>(current: T[], seeds: T[
   return missing.length > 0 ? [...current, ...missing] : current;
 }
 
-const FALCON_NEW_CONTROLLER_IDS: readonly string[] = [FALCON_F16V4_ID, 'ctrl-falcon-f48v5', 'ctrl-falcon-f48v4-ns'];
-const FALCON_NEW_RECEIVER_IDS: readonly string[] = ['rcvr-falcon-srx1-v5', 'rcvr-falcon-srx2', 'rcvr-falcon-srx4'];
-const LEGACY_F16V4_NOTES = new Set([
-  '16 local outputs plus 2 SmartReceiver chain ports, up to 6 chain slots each sharing the port pixel budget; reaches 16/32/48 outputs with expansion boards; superseded by the F16V5; price unknown — confirm before ordering; verify against datasheet',
-  '16 local fused pixel outputs (local powered DATA/CLK outputs; SmartReceiver outputs are clockless) plus 2 SmartReceiver chain ports; total budget 32768 pixels including receivers. Planning uses 5A/output, 30A per 8-output bank, 60A board total. Optional physical expansion boards may be fitted but are not implied by any software switch and are not modeled here; two independent supply banks are represented as one shared upstream voltage with per-bank current validation. Superseded by the F16V5; price unknown — confirm before ordering.',
-]);
-
-/**
- * Idempotently seeds the Falcon SmartReceiver hardware (controllers and receivers) and
- * upgrades a legacy F16V5 entry with its chain-capable long-range spec. The marker makes
- * re-runs safe for signed-in/cloud-restored libraries and preserves deliberate deletions;
- * exact stock F16v4 notes (and the mistaken 16384 total) are refreshed in place, never
- * user-edited text.
- */
-export function withFalconSeedHardware(libraries: Libraries): Libraries {
-  if (!libraries.falconSeedsAdded) {
-    const controllers = SEED_CONTROLLERS.filter(seed => FALCON_NEW_CONTROLLER_IDS.includes(seed.id));
-    const receivers = SEED_RECEIVERS.filter(seed => FALCON_NEW_RECEIVER_IDS.includes(seed.id));
-    const f16v5 = SEED_CONTROLLERS.find(seed => seed.id === 'ctrl-falcon-f16v5');
-    libraries = {
-      ...libraries,
-      falconSeedsAdded: true,
-      controllers: mergeMissingSeedItems(libraries.controllers, controllers).map(controller =>
-        !controller.isCustom && controller.id === f16v5?.id && !controller.longRange && f16v5.longRange
-          ? { ...controller, longRange: f16v5.longRange }
-          : controller),
-      receivers: mergeMissingSeedItems(libraries.receivers ?? [], receivers),
-    };
-  }
-  const old = libraries.controllers.find(controller => controller.id === FALCON_F16V4_ID);
-  const seed = SEED_CONTROLLERS.find(controller => controller.id === FALCON_F16V4_ID);
-  if (!old || !seed || old.isCustom || !old.notes || !LEGACY_F16V4_NOTES.has(old.notes)) return libraries;
-  return {
-    ...libraries,
-    controllers: libraries.controllers.map(controller => controller !== old ? controller : {
-      ...controller,
-      notes: seed.notes,
-      maxPixelsTotal: controller.maxPixelsTotal === 16384 ? seed.maxPixelsTotal : controller.maxPixelsTotal,
-    }),
-  };
-}
-
 /**
  * Targeted capability refresh: backfill the standard Mk2 Long Range receiver product when an
  * Mk2 transmitter exists but the receiver product is missing (e.g. libraries saved before the
@@ -122,6 +80,104 @@ export function withMk2Receiver(libraries: Libraries): Libraries {
   const mk2Receiver = SEED_RECEIVERS.find((seed) => seed.id === 'rcvr-advatek-pixlite-mk2-long-range-receiver');
   if (!mk2Receiver || (libraries.receivers ?? []).some((receiver) => receiver.id === mk2Receiver.id)) return libraries;
   return { ...libraries, receivers: [...(libraries.receivers ?? []), { ...mk2Receiver }] };
+}
+
+
+/**
+ * Backfills the corrected F16v4 expansion notes on stock libraries saved at v11 or earlier
+ * (local/cloud/import): only when the built-in F16v4 still carries the exact v11 stock notes
+ * unchanged — custom notes, prices, and deletions are never touched.
+ */
+export function withF16v4ExpansionNotes(libraries: Libraries): Libraries {
+  const seed = SEED_CONTROLLERS.find((controller) => controller.id === FALCON_F16V4_ID);
+  if (!seed) return libraries;
+  const target = libraries.controllers.find((controller) => controller.id === FALCON_F16V4_ID);
+  if (!target || target.isCustom || target.notes !== OLD_F16V4_V11_NOTES) return libraries;
+  return {
+    ...libraries,
+    controllers: libraries.controllers.map((controller) => controller.id === FALCON_F16V4_ID ? { ...controller, notes: seed.notes } : controller),
+  };
+}
+
+const OLD_F16V4_V11_NOTES = '16 local fused pixel outputs (local powered DATA/CLK outputs; SmartReceiver outputs are clockless) plus 2 SmartReceiver chain ports; total budget 32768 pixels including receivers. Planning uses 5A/output, 30A per 8-output bank, 60A board total. Optional physical expansion boards may be fitted but are not implied by any software switch and are not modeled here; two independent supply banks are represented as one shared upstream voltage with per-bank current validation. Superseded by the F16V5; price unknown — confirm before ordering.';
+
+const AUDITED_CAPABILITY_KEYS = ['ports', 'maxPixelsPerPort', 'maxPixelsTotal', 'outputVoltages', 'longRange', 'supportsExpandedMode', 'pixelPower', 'acInput', 'clocklessOnly'] as const;
+
+const OLD_AUDITED_NOTES: Record<string, string[]> = {
+  'ctrl-advatek-pixlite-4-rugged': ['Verify against datasheet'],
+  'ctrl-advatek-pixlite-16-mkii': ['Verify against datasheet'],
+  'ctrl-advatek-pixlite-a4-s-mk3': ['24 universes; expanded mode doubles to 8 outputs at 510 px each; powered pixel outputs with smart electronic fusing; 5-24V DC input; verify against datasheet'],
+  'ctrl-advatek-pixlite-e4-s-mk3': ['24 universes; expanded mode doubles to 8 outputs at 510 px each; non-powered outputs — pixel power not routed through controller; verify against datasheet'],
+  'ctrl-advatek-pixlite-e16-s-mk3': ['96 universes; expanded mode doubles to 32 outputs at 510 px each; non-powered outputs — pixel power not routed through controller; verify against datasheet'],
+  'ctrl-sheet-falcon-f4v3': ['Specs estimated from community controller database (per-port = total pixels / outputs); verify against manufacturer datasheet'],
+  'ctrl-sheet-falcon-f48': ['Specs estimated from community controller database (per-port = total pixels / outputs); verify against manufacturer datasheet'],
+  'ctrl-sheet-advatek-pixlite-4-mk2': ['Specs estimated from community controller database (per-port = total pixels / outputs); verify against manufacturer datasheet. Sheet notes: new firmware has a pixel counting test pattern, great for mapping'],
+  'ctrl-sheet-advatek-pixlite-16-plug-and-play-mk2': ['network protocols inferred from product type; Specs estimated from community controller database (per-port = total pixels / outputs); verify against manufacturer datasheet. Sheet notes: 5V or 12V available. Multiple power plug versions available.'],
+  'ctrl-falcon-f16v5': [
+    'Verify against datasheet',
+    '16 local fused pixel outputs plus 4 dedicated SmartReceiver ports; each SmartReceiver port drives one daisy-chained receiver chain of up to 6 chain slots (SRx1=1 slot, SRx2=2, SRx4=4) sharing the 1024-pixel port budget; rated 32 outputs with SmartReceivers; v5 receivers report voltage, current, fuse status and firmware over the data wire; chains up to ~250 ft with termination enabled on the last receiver only; verify against datasheet',
+  ],
+  'ctrl-falcon-f16v4': [
+    '16 local outputs plus 2 SmartReceiver chain ports, up to 6 chain slots each sharing the port pixel budget; reaches 16/32/48 outputs with expansion boards; superseded by the F16V5; price unknown — confirm before ordering; verify against datasheet',
+    '16 local fused pixel outputs (local powered DATA/CLK outputs; SmartReceiver outputs are clockless) plus 2 SmartReceiver chain ports; total budget 32768 pixels including receivers. Planning uses 5A/output, 30A per 8-output bank, 60A board total. Optional physical expansion boards may be fitted but are not implied by any software switch and are not modeled here; two independent supply banks are represented as one shared upstream voltage with per-bank current validation. Superseded by the F16V5; price unknown — confirm before ordering.',
+  ],
+  'ctrl-falcon-f48v5': ['48 differential outputs across 12 SmartReceiver chain ports (up to 6 slots per chain, sharing the 704-pixel-per-port budget in 48-port mode); embedded local SRx1 v5 SmartReceiver — ports 1-4A are the local receiver ports; up to 32768 pixels; bi-directional v5 receiver telemetry (voltage, port current, firmware, pixel counts); price unknown — confirm before ordering; verify against datasheet'],
+  'ctrl-falcon-f48v4-ns': ['Differential-only controller: up to 32768 pixels; 12 SmartReceiver chains with a built-in local SmartReceiver (ports 1-4A local); superseded by the F48V5; price unknown — confirm before ordering; verify against datasheet'],
+  'ctrl-advatek-pixlite-t8-s-mk3': ['96 universes; long-range transmitter: 8 RJ45 outputs, 4 differential pairs each (all 8 pins), feed receivers up to 300m away; receivers required and powered locally. Normal mode (16 x 1020 px): R2F-S (2 data+clock outputs per RJ45) or R1F-S in its limited pinout (2 data-only outputs, no clock). Expanded mode (32 x 510 px): R4D-S (4 data-only outputs per RJ45, recommended) or R2F-S (4 data-only outputs across its 2 power connectors — partial use, not recommended); verify against datasheet'],
+  'ctrl-advatek-pixlite-t16x-s-mk3': ['96 universes; long-range transmitter: 16 RJ45 outputs, 2 differential pairs each (4 of 8 pins), feed receivers up to 300m away; receivers required and powered locally. Normal mode: R1F-S only, 1 data+clock output per RJ45 (16 x 1020 px). Expanded mode (32 x 510 px, data-only outputs): R1F-S or R2F-S, 2 outputs per RJ45 — the two R1F-S outputs share its single 10A connector; verify against datasheet'],
+  'ctrl-sheet-advatek-pixlite-16-long-range-mk2': ['Transmitter-only controller: 8 RJ45 outputs feed Mk2 Long Range or Mk2 Isolated receivers (sold separately, receivers required and powered locally); 16 x 1020 px in normal mode, 32 x 510 px in expanded mode; no direct pixel outputs. Superseded by the PixLite Mk3 long-range series. Specs estimated from community controller database; verify against manufacturer datasheet'],
+};
+
+function auditedNotes<T extends { id: string; notes?: string }>(item: T, seed: T): T {
+  if (item.notes !== undefined && !(OLD_AUDITED_NOTES[item.id] ?? []).includes(item.notes)) return item;
+  return { ...item, notes: seed.notes };
+}
+
+/**
+ * One-time hardware audit refresh for built-in controller records. Only seed-owned
+ * capability fields are replaced; custom records, deleted records, prices, unrelated
+ * fields, user names, and user-written notes survive. The pixelPower marker prevents
+ * repeated application and lets users deliberately adjust capabilities afterward.
+ */
+export function refreshAuditedControllerSpecs(libraries: Libraries): Libraries {
+  const seedById = new Map(SEED_CONTROLLERS.filter((seed) => seed.pixelPower !== undefined).map((seed) => [seed.id, seed]));
+  let changed = false;
+  const controllers = libraries.controllers.map((controller) => {
+    const seed = seedById.get(controller.id);
+    if (!seed || controller.isCustom || controller.pixelPower !== undefined) return controller;
+    let next: Libraries['controllers'][number] = { ...controller };
+    for (const key of AUDITED_CAPABILITY_KEYS) {
+      if (seed[key] === undefined) delete next[key];
+      else (next as unknown as Record<string, unknown>)[key] = seed[key];
+    }
+    if (controller.id === 'ctrl-advatek-pixlite-4-rugged' && (!controller.name || controller.name === 'Advatek PixLite 4 Rugged')) next.name = seed.name;
+    next = auditedNotes(next, seed);
+    changed = true;
+    return next;
+  });
+  let result = changed ? { ...libraries, controllers } : libraries;
+  const f48Present = result.controllers.some((controller) => controller.id === 'ctrl-sheet-falcon-f48');
+  const srx1 = SEED_RECEIVERS.find((seed) => seed.id === 'rcvr-falcon-srx1-v5');
+  if (f48Present && srx1 && !(result.receivers ?? []).some((receiver) => receiver.id === srx1.id)) {
+    result = { ...result, receivers: [...(result.receivers ?? []), { ...srx1 }] };
+  }
+  return withF16v4ExpansionNotes(result);
+}
+
+/** Preserves the effective output topology of projects saved before the corrected PixLite audit. */
+export function withLegacyControllerModes(project: Project, priorLibraries: Libraries): Project {
+  let changed = false;
+  const controllers = project.controllers.map((controller) => {
+    if (controller.expandedMode !== undefined) return controller;
+    const product = priorLibraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
+    if (!product || product.isCustom || product.pixelPower !== undefined) return controller;
+    const legacyExpanded = (product.id === 'ctrl-sheet-advatek-pixlite-4-mk2' && product.ports === 8)
+      || (product.id === 'ctrl-sheet-advatek-pixlite-16-plug-and-play-mk2' && product.ports === 32);
+    if (!legacyExpanded) return controller;
+    changed = true;
+    return { ...controller, expandedMode: true };
+  });
+  return changed ? { ...project, controllers } : project;
 }
 
 function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries {
@@ -254,8 +310,32 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
     migrated = withMk2Receiver(migrated);
   }
   if (fromVersion < 10) {
-    migrated = withFalconSeedHardware(migrated);
+    // Falcon differential SmartReceiver support: seed the SRx receiver boards and the
+    // F16v4/F48 controllers, and upgrade the existing F16V5 seed entry with its
+    // chain-capable long-range spec (4 SmartReceiver ports, 6 slots per chain, 16 local
+    // outputs). Only missing items are merged, so deliberate deletions stay deleted;
+    // the F16V5 long-range patch only applies when the field is absent, preserving any
+    // user edits.
+    const falconReceiverSeeds = SEED_RECEIVERS.filter((seed) => ['rcvr-falcon-srx1-v5', 'rcvr-falcon-srx2', 'rcvr-falcon-srx4'].includes(seed.id));
+    const falconControllerSeeds = SEED_CONTROLLERS.filter((seed) => ['ctrl-falcon-f16v4', 'ctrl-falcon-f48v5', 'ctrl-falcon-f48v4-ns'].includes(seed.id));
+    const f16v5Seed = SEED_CONTROLLERS.find((seed) => seed.id === 'ctrl-falcon-f16v5');
+    migrated = {
+      ...migrated,
+      controllers: mergeMissingSeedItems(migrated.controllers, falconControllerSeeds).map((controller) => (
+        controller.id === 'ctrl-falcon-f16v5' && !controller.longRange && f16v5Seed?.longRange
+          ? { ...controller, longRange: f16v5Seed.longRange }
+          : controller
+      )),
+      receivers: mergeMissingSeedItems(migrated.receivers ?? [], falconReceiverSeeds),
+    };
   }
+  if (fromVersion < 11) {
+    // PixLite/Falcon hardware audit: correct stock data topology, physical fused power
+    // outputs, clockless-only outputs, AC-powered transmitters, and plug-and-play
+    // internal supply variants. This is intentionally marker-based and one-time.
+    migrated = refreshAuditedControllerSpecs(migrated);
+  }
+  if (fromVersion < 12) migrated = withF16v4ExpansionNotes(migrated);
   return migrated;
 }
 
@@ -305,19 +385,20 @@ function patchOutdatedNotes<T extends { id: string; notes?: string }>(item: T, s
 
 /** Normalizes libraries imported from older backups: merges missing seed receivers and patches built-in long-range capability fields. */
 export function normalizeImportedLibraries(libraries: Libraries): Libraries {
-  libraries = withFalconSeedHardware(libraries);
+  libraries = refreshAuditedControllerSpecs(libraries);
+  const patchedLongRange = patchLongRangeCapabilities(libraries.controllers);
   return {
     ...libraries,
-    controllers: patchLongRangeCapabilities(libraries.controllers).map((controller) => patchOutdatedNotes(controller, SEED_CONTROLLERS)),
+    controllers: libraries.controllers.map((item, index) => patchOutdatedNotes(item.pixelPower !== undefined ? item : patchedLongRange[index], SEED_CONTROLLERS)),
     receivers: mergeMissingSeedItems(libraries.receivers ?? [], SEED_RECEIVERS).map((receiver) => patchOutdatedNotes(receiver, SEED_RECEIVERS)),
   };
 }
 
 export function memoryRepository(snapshot?: { projects?: Project[]; libraries?: Libraries; prefs?: UiPrefs }): StorageRepository {
   return {
-    loadProjects: () => snapshot?.projects ?? [],
+    loadProjects: () => (snapshot?.projects ?? []).map((project) => withLegacyControllerModes(project, snapshot?.libraries ?? createSeedLibraries())),
     saveProjects: () => undefined,
-    loadLibraries: () => withFalconSeedHardware(withMk2Receiver(snapshot?.libraries ?? createSeedLibraries())),
+    loadLibraries: () => withMk2Receiver(refreshAuditedControllerSpecs(snapshot?.libraries ?? createSeedLibraries())),
     saveLibraries: () => undefined,
     loadUiPrefs: () => snapshot?.prefs ?? { theme: 'dark', unitSystem: 'imperial' },
     saveUiPrefs: () => undefined,
@@ -338,14 +419,19 @@ export class LocalStorageRepository implements StorageRepository {
     const parsed = librariesSchema.safeParse(readJson(LIBRARIES_KEY));
     const libraries = parsed.success ? parsed.data as Libraries : createSeedLibraries();
     const migrationVersion = readLibraryMigrationVersion();
-    const fromDisk = migrateLibraries(libraries, migrationVersion);
-    // Libraries already migrated past v10 once received the Falcon seeds: a missing marker
-    // there means the user may have deliberately deleted them — mark without re-seeding.
-    const migrated = withFalconSeedHardware(migrationVersion >= 10 && !fromDisk.falconSeedsAdded ? { ...fromDisk, falconSeedsAdded: true } : fromDisk);
+    const migrated = migrateLibraries(libraries, migrationVersion);
     if (migrationVersion < CURRENT_LIBRARY_MIGRATION_VERSION) {
+      if (migrationVersion < 11) {
+        // Legacy output topology must be captured against the pre-audit library before
+        // the corrected port counts are written. Projects are persisted only when the
+        // compatibility pass actually adds an implicit expanded-mode selection.
+        const projects = this.loadProjects();
+        const compatible = projects.map((project) => withLegacyControllerModes(project, libraries));
+        if (compatible.some((project, index) => project !== projects[index])) this.saveProjects(compatible);
+      }
       writeJson(LIBRARY_MIGRATION_VERSION_KEY, CURRENT_LIBRARY_MIGRATION_VERSION);
+      if (migrated !== libraries) writeJson(LIBRARIES_KEY, migrated);
     }
-    if (migrated !== libraries) writeJson(LIBRARIES_KEY, migrated);
     return migrated;
   }
 

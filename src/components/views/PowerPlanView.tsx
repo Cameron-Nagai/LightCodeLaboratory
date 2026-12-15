@@ -108,7 +108,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         </Card>
         <Card label="Mains Circuit Summary" tone={mainsTone}>
           <div className="grid grid-cols-2 gap-2 text-sm tabular-nums">
-            <span>AC load</span><strong className="text-right">{mains.acWatts.toFixed(1)} W</strong>
+            <span>AC load</span><strong className="text-right">{mains.acWatts.toFixed(1)}{mains.hasRatedVa ? ' VA est.' : ' W'}</strong>
             <span>Configured mains</span><strong className="text-right">{mains.circuits.length}</strong>
             <span>Peak continuous use</span><strong className="text-right">{mains.loadPercent.toFixed(1)}%</strong>
             <span>Estimated circuits</span><strong className="text-right">{mains.circuitsNeeded}</strong>
@@ -215,7 +215,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                   {group.powerSupply && <div className="text-right text-sm"><strong>{group.powerSupply.modelNumber}</strong><div className="text-xs text-slate-500">{group.powerSupply.wattage}W · {group.powerSupply.ipRating} · eff {pct(group.powerSupply.efficiency)} · ${group.powerSupply.price}</div></div>}
                 </div>
                 <div className="mt-3 grid grid-cols-3 gap-2 text-sm tabular-nums">
-                  <div><span className="text-xs text-slate-500">Runs</span><div>{group.runIds.length}</div></div>
+                  <div><span className="text-xs text-slate-500">Runs</span><div>{plan.powerPlan.mains.feeds.find(({ key }) => key === group.groupId)?.runIds.length ?? group.runIds.length}</div></div>
                   <div><span className="text-xs text-slate-500">Supply load</span><div>{group.groupWatts.toFixed(1)} W</div></div>
                   <div><span className="text-xs text-slate-500">Quantity</span><div>{group.count || '—'}</div></div>
                 </div>
@@ -277,6 +277,55 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         </section>
       )}
 
+      {plan.powerPlan.controllerPlans.length > 0 && (
+        <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" data-testid="controller-power-plans">
+          <h2 className="font-semibold">Controller Board Power</h2>
+          <p className="mt-1 text-xs text-slate-500">Physical fused outputs are independent of expanded DATA outputs; several runs may deliberately share one connector and are validated together. Controller logic draw is not estimated; independent Falcon supply banks and optional daughterboards are not separately simulated.</p>
+          <div className="mt-3 grid gap-3 lg:grid-cols-2">
+            {plan.powerPlan.controllerPlans.map((controllerPlan) => {
+              const product = libraries.controllers.find((candidate) => candidate.id === controllerPlan.controller.controllerLibraryId);
+              const usedOutputs = new Set(controllerPlan.outputs.map((output) => output.output));
+              const outputLimit = controllerPlan.spec.maxAmpsPerOutput;
+              const overloadedOutput = outputLimit !== undefined && controllerPlan.outputs.some((output) => output.amps > outputLimit);
+              const overloadedTotal = controllerPlan.spec.maxAmps !== undefined && controllerPlan.totalAmps > controllerPlan.spec.maxAmps;
+              return (
+                <article key={controllerPlan.controller.id} className={`rounded-lg border p-3 ${overloadedOutput || overloadedTotal ? 'border-red-300 dark:border-red-800' : 'border-slate-200 dark:border-slate-800'}`}>
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold">{controllerPlan.controller.label}</h3>
+                      <p className="text-xs text-slate-500">
+                        {controllerPlan.spec.outputs} physical PWR outputs{controllerPlan.spec.maxAmpsPerOutput !== undefined ? ` · max ${controllerPlan.spec.maxAmpsPerOutput} A/output` : ''}{controllerPlan.spec.maxAmps !== undefined ? ` · ${controllerPlan.spec.maxAmps} A total` : ''}{controllerPlan.spec.builtInSupply ? ` · factory ${controllerPlan.controller.internalSupplyVoltage ?? 'unselected'}V internal supply` : ''}
+                      </p>
+                    </div>
+                    <div className="text-right text-xs tabular-nums">
+                      <div>{controllerPlan.totalWatts.toFixed(1)} W · {controllerPlan.totalAmps.toFixed(2)} A<span className="text-slate-400"> + controller logic</span></div>
+                      <div className={controllerPlan.powered ? 'text-slate-500' : 'font-semibold text-amber-600 dark:text-amber-300'}>{controllerPlan.powered ? 'Input powered' : 'No resolved powered input'}</div>
+                    </div>
+                  </div>
+                  {controllerPlan.mixedVoltage && <p className="mt-1 text-xs font-semibold text-red-500">Mixed run voltages on one controller — it does not convert voltage.</p>}
+                  {product?.supportsExpandedMode && controllerPlan.controller.expandedMode && <p className="mt-1 text-xs text-slate-500">Expanded DATA outputs share these existing physical PWR connectors; no additional fused outputs are present.</p>}
+                  <div className="mt-2 space-y-1">
+                    {Array.from({ length: controllerPlan.spec.outputs }, (_, index) => {
+                      const outputNumber = index + 1;
+                      const output = controllerPlan.outputs.find((candidate) => candidate.output === outputNumber);
+                      return (
+                        <div key={outputNumber} className="flex flex-wrap items-baseline justify-between gap-1 text-xs tabular-nums">
+                          <span className="font-medium">PWR {outputNumber}</span>
+                          <span className={outputLimit !== undefined && output && output.amps > outputLimit ? 'font-semibold text-red-500' : 'text-slate-500'}>
+                            {(output?.amps ?? 0).toFixed(2)}{outputLimit !== undefined ? ` / ${outputLimit}` : ''} A · {output?.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ') || 'unused'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                    <p className="text-xs text-slate-400">Used {usedOutputs.size}/{controllerPlan.spec.outputs} physical power outputs.</p>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <button type="button" className="flex w-full items-center justify-between px-4 py-3 text-left font-semibold" onClick={() => setAssumptionsOpen((open) => !open)} aria-expanded={assumptionsOpen}>
           <span>Calculation Assumptions</span>
@@ -322,7 +371,7 @@ function PsuInstanceCard({ project, instancePlan, libraries }: { project: Projec
   const limitPercent = project.assumptions.psuMaxLoadFactor * 100;
   const hasProblem = instancePlan.overloaded || instancePlan.mixedVoltage || instancePlan.voltageMismatch || !product;
   const assignableRuns = project.runs.filter((run) => run.psuInstanceId !== psu.id);
-  const noLoad = instancePlan.directRunIds.length === 0 && instancePlan.fedDistroIds.length === 0;
+  const noLoad = instancePlan.directRunIds.length === 0 && instancePlan.fedDistroIds.length === 0 && instancePlan.fedStepDownIds.length === 0;
 
   return (
     <article className={`rounded-lg border p-4 ${hasProblem ? 'border-red-300 dark:border-red-800' : 'border-slate-200 dark:border-slate-800'}`}>
@@ -377,6 +426,18 @@ function PsuInstanceCard({ project, instancePlan, libraries }: { project: Projec
           {instancePlan.directRunIds.length === 0 && assignableRuns.length === 0 && <span className="text-xs text-slate-500">No runs in project</span>}
         </div>
       </div>
+
+      {instancePlan.fedStepDownIds.length > 0 && (
+        <div className="mt-3">
+          <span className="text-xs font-medium text-slate-500">Feeds Step Down</span>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {instancePlan.fedStepDownIds.map((stepDownId) => {
+              const stepDown = project.stepDowns?.find((candidate) => candidate.id === stepDownId);
+              return <span key={stepDownId} className="rounded bg-teal-100 px-2 py-0.5 text-xs text-teal-800 dark:bg-teal-950 dark:text-teal-200">{stepDown?.label ?? stepDownId}</span>;
+            })}
+          </div>
+        </div>
+      )}
 
       {instancePlan.fedDistroIds.length > 0 && (
         <div className="mt-3">

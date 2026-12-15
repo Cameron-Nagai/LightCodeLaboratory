@@ -1,13 +1,38 @@
 import { useWorkspaceStore } from '../../store/useAppStore';
-import type { Libraries, Project, ProjectController } from '../../types/models';
+import type { MainsPlan } from '../../engine';
+import { MainsSourceSelect } from '../MainsSettings';
+import type { Libraries, Project, ProjectController, Voltage } from '../../types/models';
 
-export function ControllerPowerSourceSelect({ project, controller, libraries, className }: {
+export function ControllerPowerSourceSelect({ project, controller, libraries, className, mains }: {
   project: Project;
   controller: ProjectController;
   libraries: Libraries;
   className?: string;
+  mains?: MainsPlan;
 }) {
   const store = useWorkspaceStore();
+  const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
+  if (product?.acInput && mains) {
+    const variants = product.pixelPower?.builtInSupply?.map((variant) => variant.voltage) ?? [];
+    return <div className="grid gap-1">
+      <MainsSourceSelect project={project} mains={mains} supplyKey={`controller:${controller.id}`} />
+      {variants.length > 0 && <select aria-label={`Internal power supply version for ${controller.label}`} className={className} value={controller.internalSupplyVoltage ?? ''} onChange={(event) => {
+        const voltage = event.target.value ? Number(event.target.value) as Voltage : undefined;
+        store.getState().updateProjectController(project.id, controller.id, {
+          internalSupplyVoltage: voltage,
+          powerPsuInstanceId: undefined,
+          powerDistroInstanceId: undefined,
+          distroOutput: undefined,
+          psuOutput: undefined,
+          autoSupply: undefined,
+          powerDisconnected: undefined,
+        });
+      }}>
+        <option value="">Internal power supply version — select</option>
+        {variants.map((voltage) => <option key={voltage} value={voltage}>Factory {voltage}V version</option>)}
+      </select>}
+    </div>;
+  }
   const autoOff = project.assumptions.autoPsuEnabled === false;
   const value = controller.powerPsuInstanceId
     ? `psu:${controller.powerPsuInstanceId}`

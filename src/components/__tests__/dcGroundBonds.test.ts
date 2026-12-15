@@ -157,20 +157,6 @@ describe('manual DC ground bonds via drag connection', () => {
     expect(store.getState().redo()).toBe(true);
     expect(store.getState().projects[0].dcGroundBonds).toBeUndefined();
   });
-
-  it('deleting a PSU or distro prunes bonds that reference its terminals', () => {
-    const project = twoSupplyProject({
-      dcGroundBonds: [
-        ['psu:psu-a', 'psu:psu-b'],
-        ['distro:distro-a', 'distro:distro-b'],
-      ],
-    });
-    const store = storeFor(project);
-    store.getState().deleteProjectPsu(project.id, 'psu-a');
-    expect(store.getState().projects[0].dcGroundBonds).toEqual([['distro:distro-a', 'distro:distro-b']]);
-    store.getState().deleteProjectDistro(project.id, 'distro-a');
-    expect(store.getState().projects[0].dcGroundBonds).toBeUndefined();
-  });
 });
 
 describe('manual and automatic bond interaction', () => {

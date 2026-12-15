@@ -250,6 +250,7 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
       label: `Port ${index + 1}`,
       maxPixelsPerPort,
       output: index + 1,
+      dataOnly: product.clocklessOnly || Boolean(product.supportsExpandedMode && ctrl.expandedMode) || undefined,
     }));
   }
 
@@ -268,7 +269,7 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
     for (const port of locals) {
       // F16v4 ports above the mainboard 16 live on physical expansion boards.
       const label = layout && port > 16 ? `Port ${port} (Expansion ${Math.ceil(port / 16) - 1})` : `Port ${port} (local)`;
-      outputs.push({ port, label, maxPixelsPerPort, output: port });
+      outputs.push({ port, label, maxPixelsPerPort, output: port, dataOnly: product.clocklessOnly || undefined });
     }
     const stride = chainPortStride(product);
     const base = chainAddressBase(product, ctrl);
@@ -333,7 +334,7 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
         maxPixelsPerPort: capacity.maxPixelsPerOutput,
         receiver: board,
         output,
-        dataOnly: Boolean(product.supportsExpandedMode && ctrl.expandedMode) || usesT8LimitedPinout(product, ctrl, board.receiverProductId) || undefined,
+        dataOnly: product.clocklessOnly || Boolean(product.supportsExpandedMode && ctrl.expandedMode) || usesT8LimitedPinout(product, ctrl, board.receiverProductId) || undefined,
       });
     }
   }

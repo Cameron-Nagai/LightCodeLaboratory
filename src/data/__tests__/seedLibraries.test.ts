@@ -102,6 +102,7 @@ describe('seed libraries', () => {
       'ctrl-falcon-f48v5',
       'ctrl-sheet-advatek-pixlite-16-long-range-mk2',
       'ctrl-sheet-experience-lights-genius-long-range-pixel-controller',
+      'ctrl-sheet-falcon-f48',
     ]);
     for (const transmitter of transmitters) {
       expect(transmitter.longRange!.receiverProductIds.length).toBeGreaterThan(0);
@@ -167,6 +168,61 @@ describe('seed libraries', () => {
       expect(distro.verified).toBe(false);
       expect(distro.isCustom).toBe(false);
     }
+  });
+
+
+  it('records the audited data topology and physical power capabilities for all sixteen audited controllers', () => {
+    const expectations: Record<string, {
+      ports: number; maxPixelsPerPort: number; maxPixelsTotal: number; powerOutputs: number;
+      maxAmpsPerOutput?: number; maxAmps?: number; bank?: { outputs: number; maxAmps: number };
+      acVa?: number; builtInSupply?: unknown; clocklessOnly?: boolean; expandedPorts?: number;
+    }> = {
+      'ctrl-falcon-f16v5': { ports: 16, maxPixelsPerPort: 1024, maxPixelsTotal: 32768, powerOutputs: 16, maxAmpsPerOutput: 5, maxAmps: 60, bank: { outputs: 8, maxAmps: 30 } },
+      'ctrl-falcon-f16v4': { ports: 16, maxPixelsPerPort: 1024, maxPixelsTotal: 32768, powerOutputs: 16, maxAmpsPerOutput: 5, maxAmps: 60, bank: { outputs: 8, maxAmps: 30 } },
+      'ctrl-falcon-f48v5': { ports: 48, maxPixelsPerPort: 704, maxPixelsTotal: 32768, powerOutputs: 4, maxAmpsPerOutput: 5, clocklessOnly: true },
+      'ctrl-falcon-f48v4-ns': { ports: 48, maxPixelsPerPort: 704, maxPixelsTotal: 32768, powerOutputs: 4, maxAmpsPerOutput: 5, clocklessOnly: true },
+      'ctrl-advatek-pixlite-16-mkii': { ports: 16, maxPixelsPerPort: 1020, maxPixelsTotal: 16320, powerOutputs: 16, maxAmpsPerOutput: 4, maxAmps: 64, bank: { outputs: 8, maxAmps: 32 }, expandedPorts: 32 },
+      'ctrl-advatek-pixlite-4-rugged': { ports: 4, maxPixelsPerPort: 680, maxPixelsTotal: 2720, powerOutputs: 4, maxAmpsPerOutput: 5, maxAmps: 30, expandedPorts: 8 },
+      'ctrl-advatek-pixlite-a4-s-mk3': { ports: 4, maxPixelsPerPort: 1020, maxPixelsTotal: 4080, powerOutputs: 4, maxAmpsPerOutput: 7, maxAmps: 28, expandedPorts: 8 },
+      'ctrl-advatek-pixlite-e4-s-mk3': { ports: 4, maxPixelsPerPort: 1020, maxPixelsTotal: 4080, powerOutputs: 0, expandedPorts: 8 },
+      'ctrl-advatek-pixlite-e16-s-mk3': { ports: 16, maxPixelsPerPort: 1020, maxPixelsTotal: 16320, powerOutputs: 0, expandedPorts: 32 },
+      'ctrl-advatek-pixlite-t8-s-mk3': { ports: 16, maxPixelsPerPort: 1020, maxPixelsTotal: 16320, powerOutputs: 0, acVa: 50, expandedPorts: 32 },
+      'ctrl-advatek-pixlite-t16x-s-mk3': { ports: 16, maxPixelsPerPort: 1020, maxPixelsTotal: 16320, powerOutputs: 0, acVa: 50, expandedPorts: 32 },
+      'ctrl-sheet-falcon-f4v3': { ports: 4, maxPixelsPerPort: 1024, maxPixelsTotal: 4096, powerOutputs: 4, maxAmpsPerOutput: 5 },
+      'ctrl-sheet-falcon-f48': { ports: 48, maxPixelsPerPort: 1022, maxPixelsTotal: 16384, powerOutputs: 0, clocklessOnly: true },
+      'ctrl-sheet-advatek-pixlite-4-mk2': { ports: 4, maxPixelsPerPort: 1020, maxPixelsTotal: 4080, powerOutputs: 4, maxAmpsPerOutput: 5, maxAmps: 30, expandedPorts: 8 },
+      'ctrl-sheet-advatek-pixlite-16-long-range-mk2': { ports: 16, maxPixelsPerPort: 1020, maxPixelsTotal: 16320, powerOutputs: 0, expandedPorts: 32 },
+      'ctrl-sheet-advatek-pixlite-16-plug-and-play-mk2': { ports: 16, maxPixelsPerPort: 1020, maxPixelsTotal: 16320, powerOutputs: 16, builtInSupply: [
+        { voltage: 5, maxWattsPerOutput: 18.75, maxWatts: 300 },
+        { voltage: 12, maxWattsPerOutput: 20, maxWatts: 320.4 },
+      ], expandedPorts: 32 },
+    };
+    expect(SEED_CONTROLLERS.filter((ctrl) => ctrl.pixelPower !== undefined).map((ctrl) => ctrl.id).sort()).toEqual(Object.keys(expectations).sort());
+    for (const [id, expected] of Object.entries(expectations)) {
+      const ctrl = SEED_CONTROLLERS.find((candidate) => candidate.id === id);
+      expect(ctrl, id).toBeDefined();
+      expect(ctrl).toMatchObject({
+        ports: expected.ports,
+        maxPixelsPerPort: expected.maxPixelsPerPort,
+        maxPixelsTotal: expected.maxPixelsTotal,
+      });
+      if (expected.clocklessOnly) expect(ctrl?.clocklessOnly).toBe(true);
+      expect(ctrl?.pixelPower?.outputs).toBe(expected.powerOutputs);
+      expect(ctrl?.pixelPower?.maxAmpsPerOutput).toBe(expected.maxAmpsPerOutput);
+      expect(ctrl?.pixelPower?.maxAmps).toBe(expected.maxAmps);
+      expect(ctrl?.pixelPower?.bank).toEqual(expected.bank);
+      expect(ctrl?.acInput?.maxVa).toBe(expected.acVa);
+      if (expected.builtInSupply) expect(ctrl?.pixelPower?.builtInSupply).toEqual(expected.builtInSupply);
+      if (expected.expandedPorts) {
+        expect(ctrl?.supportsExpandedMode).toBe(true);
+        expect(ctrl!.ports * 2).toBe(expected.expandedPorts);
+        if (ctrl?.pixelPower?.outputs) expect(ctrl.notes).toContain('physical power outputs');
+      }
+    }
+    // The headline Rugged correction: expanded mode is 8×340 DATA, not 8 powered outputs.
+    const rugged = SEED_CONTROLLERS.find((ctrl) => ctrl.id === 'ctrl-advatek-pixlite-4-rugged')!;
+    expect(rugged.maxPixelsPerPort / 2).toBe(340);
+    expect(rugged.pixelPower).toEqual({ outputs: 4, maxAmpsPerOutput: 5, maxAmps: 30 });
   });
 
   it('passes Zod library validation', () => {

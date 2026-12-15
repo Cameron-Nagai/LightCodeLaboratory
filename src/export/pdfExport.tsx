@@ -218,11 +218,11 @@ function addPowerTables(doc: jsPDF, project: Project, plan: ProjectPlan, unitSys
   autoTable(doc, {
     startY: y,
     margin: { left: MARGIN, right: MARGIN },
-    head: [['PSU Group', 'Voltage', 'Runs', 'Load W', 'Mean Well Model', 'Qty', 'Load %']],
+    head: [['Automatic PSU', 'Voltage', 'Runs', 'Load W', 'Mean Well Model', 'Qty', 'Load %']],
     body: plan.powerPlan.psuGroups.map((group) => [
-      group.groupId,
+      plan.powerPlan.mains.feeds.find((feed) => feed.key === group.groupId)?.label ?? group.groupId,
       group.voltage ? `${group.voltage}V` : 'Mixed',
-      String(group.runIds.length),
+      String(plan.powerPlan.mains.feeds.find((feed) => feed.key === group.groupId)?.runIds.length ?? group.runIds.length),
       group.groupWatts.toFixed(1),
       group.powerSupply ? `${group.powerSupply.modelNumber} ${group.powerSupply.wattage}W ${group.powerSupply.ipRating}` : 'Not selected',
       String(group.count || '—'),
@@ -242,7 +242,7 @@ function addPowerTables(doc: jsPDF, project: Project, plan: ProjectPlan, unitSys
       main.name,
       `${main.voltage}V`,
       `${main.breakerRatingAmps}A`,
-      `${main.acWatts.toFixed(1)}W`,
+      `${main.acWatts.toFixed(1)}${main.hasRatedVa ? ' VA est.' : 'W'}`,
       `${main.mainsAmps.toFixed(2)}A / ${main.breakerLimitAmps.toFixed(2)}A`,
       mains.feeds.filter((feed) => feed.mainId === main.id).map((feed) => feed.label).join('; ') || '—',
     ]),
@@ -571,7 +571,7 @@ export async function exportInstallerPdf(project: Project, plan: ProjectPlan, li
     ['Runs / Pixels', `${project.runs.length} / ${totalPixels}`],
     ['Estimated DC Load', `${totalWatts.toFixed(1)} W`],
     ['Controllers / Ports', `${project.controllers.length} / ${plan.dataPlan.portUsage.length}`],
-    ['Mains', `${plan.powerPlan.mains.circuits.length} configured · ${plan.powerPlan.mains.acWatts.toFixed(1)}W AC · ${plan.powerPlan.mains.circuitsNeeded} estimated circuit(s)`],
+    ['Mains', `${plan.powerPlan.mains.circuits.length} configured · ${plan.powerPlan.mains.acWatts.toFixed(1)}${plan.powerPlan.mains.hasRatedVa ? ' VA est.' : 'W AC'} · ${plan.powerPlan.mains.circuitsNeeded} estimated circuit(s)`],
   ], MARGIN, y, pageSize(doc).width - MARGIN * 2);
   if (plan.validationIssues.length > 0) validationSummary(doc, plan, y);
 

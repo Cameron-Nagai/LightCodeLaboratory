@@ -80,7 +80,7 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
         </div>
         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Separate-output mode leaves runs unassigned if no unused compatible output fits. Manual ports and explicit data chains are kept.</p>
         {scope === 'auto' && (
-          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatic uses the first compatible controller in the project with free capacity. Exact manual ports are always reserved first.</p>
+          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatic uses the first compatible controller in the project with free capacity. Exact manual ports are always reserved first. New instances are never guessed in this mode — choose project-wide or per-run to auto-add a preferred model.</p>
         )}
         {scope === 'global' && (
           <div className="mt-2">
@@ -92,12 +92,12 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
               </select>
             </label>
             {missingGlobal && <p className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">The preferred controller is missing from the library. Choose another model to assign these runs.</p>}
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Automatically assigned runs use this model only — there is no silent fallback to other models. Per-run overrides are kept but inactive while project-wide.</p>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Automatically assigned runs use this model only — there is no silent fallback to other models. Controller instances are added automatically as capacity is needed. Per-run overrides are kept but inactive while project-wide.</p>
           </div>
         )}
         {scope === 'perRun' && (
           <div className="mt-2 space-y-2">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">Each eligible run can prefer a controller model. This is a model preference, not a wiring assignment — the engine still picks the instance and port. Runs with manual wiring, chained children, and disconnected runs are not listed.</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Each eligible run can prefer a controller model. This is a model preference, not a wiring assignment — the engine still picks the instance and port, adding instances automatically as capacity is needed. Runs with manual wiring, chained children, and disconnected runs are not listed.</p>
             {eligibleRoots.length === 0 && <p className="text-[11px] text-slate-500 dark:text-slate-400">No automatically assigned runs.</p>}
             {eligibleRoots.map((run) => {
               const patch = plan?.dataPlan.patchTable.find((entry) => entry.runId === run.id);
@@ -118,8 +118,8 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
         {missingInstances.length > 0 && (
           <div className="mt-2 space-y-1">
             {missingInstances.map((product) => (
-              <div key={product.id} className="flex flex-wrap items-center gap-2 rounded bg-amber-50 px-2 py-1.5 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                <span>No <strong>{product.name}</strong> controller in this project — runs preferring it stay unassigned.</span>
+              <div key={product.id} className="flex flex-wrap items-center gap-2 rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+                <span>No <strong>{product.name}</strong> controller in this project yet — one is added automatically when a run needs it. Add it now to configure network settings in advance.</span>
                 <button type="button" className="rounded bg-sky-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-500" onClick={() => {
                   store.getState().addProjectController(project.id, { controllerLibraryId: product.id, label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net' });
                 }}>+ Add {product.name}</button>

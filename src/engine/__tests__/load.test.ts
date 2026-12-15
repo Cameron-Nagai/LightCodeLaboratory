@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { librariesSchema } from '../../types/schemas';
 import { calculateProjectPlan } from '../index';
 import { calculateRunLoad, resolveEffectiveLedProduct } from '../load';
 import { ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
@@ -33,6 +34,17 @@ describe('calculateRunLoad', () => {
     const load = calculateRunLoad(testRun({ wattageMode: 'custom', customWattsPerPixel: 0.12, inputMode: 'pixels', pixelCount: 20 }), ledProduct());
     expect(load.effectiveWattsPerPixel).toBeCloseTo(0.12);
     expect(load.watts).toBeCloseTo(2.4);
+  });
+
+  it('uses a saved per-pixel library rating even when the run overrides density', () => {
+    const led = ledProduct({ isCustom: true, type: 'bullet_node', unitMode: 'per_unit', pixelsPerUnit: 50, maxWattsPerUnit: 21, maxWattsPerPixel: 0.42 });
+    const libraries = librariesSchema.parse(JSON.parse(JSON.stringify(testLibraries({ leds: [led] }))));
+    const run = testRun({ inputMode: 'pixels', pixelCount: 100, pixelsPerMeterOverride: 25 });
+    const { runLoads: [load] } = calculateProjectPlan(testProject({ runs: [run] }), libraries);
+    expect(load.effectiveWattsPerPixel).toBe(0.42);
+    expect(load.watts).toBeCloseTo(42);
+    expect(load.wattsPerMeter).toBeCloseTo(10.5);
+    expect(calculateRunLoad({ ...run, wattageMode: 'custom', customWattsPerPixel: 0.2 }, libraries.leds[0]).watts).toBeCloseTo(20);
   });
 
 

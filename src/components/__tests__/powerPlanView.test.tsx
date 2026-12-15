@@ -29,6 +29,8 @@ describe('PowerPlanView distro section', () => {
     expect(markup).toContain('Upper Gable — Peak');
     expect(markup).toContain('Garage Arch &amp; Columns');
     expect(markup).toContain('Fused output allocation');
+    expect(markup).toContain('Automatic Distros');
+    expect(markup).toContain('Automatic Distros');
   });
 
   it('renders power supply instance cards with product selector and fed distro chips', () => {
@@ -118,5 +120,32 @@ describe('PowerPlanView common DC grounding', () => {
     const bonded = renderPowerPlan({ ...project, dcGroundBonds: [[`psu:${psuA.id}`, `psu:${psuB.id}`]] });
     expect(bonded).toContain('Common DC grounding includes 1 manual bond.');
     expect(bonded).not.toContain('spans multiple power supplies without a common DC ground');
+  });
+});
+
+describe('PowerPlanView automatic distros', () => {
+  function autoFixture(patch: Partial<Project> = {}) {
+    const example = createExampleProject();
+    const project: Project = {
+      ...example,
+      distros: [],
+      runs: example.runs.slice(0, 2).map((run) => ({ ...run, distroInstanceId: undefined, psuInstanceId: undefined, powerFromRunId: undefined })),
+      controllers: [],
+      assumptions: { ...example.assumptions, autoDistroEnabled: true, preferredDistroId: 'distro-quinled-dig-octa-power-5' },
+      ...patch,
+    };
+    return project;
+  }
+
+  it('renders the model selector and planned board cards instead of the empty state', () => {
+    const markup = renderPowerPlan(autoFixture());
+    expect(markup).toContain('aria-label="Preferred distro"');
+    expect(markup).toContain('Automatic distro');
+    expect(markup).not.toContain('No distribution boards yet');
+  });
+
+  it('explains paused automatic power without hiding saved settings', () => {
+    const markup = renderPowerPlan(autoFixture({ assumptions: { ...autoFixture().assumptions, autoPsuEnabled: false } }));
+    expect(markup).toContain('Automatic distros need Automatic PSUs. Your distro settings are saved.');
   });
 });

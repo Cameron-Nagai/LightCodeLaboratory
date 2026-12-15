@@ -70,6 +70,8 @@ export function ReceiverPowerPicker({ id, project, run, onChange }: ReceiverPowe
             distroOutput: undefined,
             powerDisconnected: undefined,
             powerFromRunId: undefined,
+            powerControllerId: undefined,
+            controllerPowerOutput: undefined,
           });
           return;
         }

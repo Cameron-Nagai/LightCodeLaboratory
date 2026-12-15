@@ -182,6 +182,8 @@ describe('calculateBom', () => {
       directRunIds: [],
       poweredControllerIds: [],
       fedDistroIds: ['distro-instance-1'],
+      fedStepDownIds: [],
+      stepDownRunIds: [],
       directWatts: 0,
       distroWatts: 90,
       totalWatts: 90,

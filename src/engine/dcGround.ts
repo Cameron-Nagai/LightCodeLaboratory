@@ -40,6 +40,9 @@ export function planDcGroundBonds(
   for (const group of power.psuGroups) {
     if (group.powerSupply) supplyNodes.set(group.groupId, `group:${group.groupId}`);
   }
+  for (const stepDown of project.stepDowns ?? []) {
+    supplyNodes.set(`stepDown:${stepDown.id}`, `stepDown:${stepDown.id}`);
+  }
   for (const { distro, product, powerSupply } of power.distroPlans) {
     if (product && !distro.psuInstanceId && distro.psuProductId && powerSupply) {
       supplyNodes.set(`distro:${distro.id}`, `dedicated:${distro.id}`);
@@ -51,7 +54,7 @@ export function planDcGroundBonds(
   }
   const dcGroundNodes = [...supplyNodes.values(), ...distroNodes.values()];
   const validNodes = new Set(dcGroundNodes);
-  const validPsuIds = participatingPsuIds.filter(id => supplyNodes.has(id));
+  const validPsuIds = participatingPsuIds.filter(id => supplyNodes.has(id) && !id.startsWith('stepDown:'));
   const validDistroIds = participatingDistroIds.filter(id => distroNodes.has(id));
   const psuTerminals = validPsuIds.map(id => supplyNodes.get(id)!);
   const distroTerminals = validDistroIds.map(id => distroNodes.get(id)!);

@@ -1,22 +1,27 @@
-import type { Libraries, Project, ValidationIssue } from '../types/models';
+import type { Libraries, PowerSupplyProduct, Project, ValidationIssue } from '../types/models';
 import { calculateBom, type BomResult } from './bom';
 import { calculateControllerPlan, type ControllerPlan } from './controllerPlan';
 import { calculateDataPlan, type DataPlan } from './dataPlan';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './load';
 import { calculateMainsPlan, type MainsPlan } from './mains';
 import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, planAutomaticPower, type CommonGroundPlan, type DistroPlan, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
+import { POWER_CAPACITY_EPSILON, type AutoDistroFallback } from './autoPowerAllocation';
+import { calculateControllerPowerPlans, type ControllerPowerPlan } from './controllerPower';
 import { calculateReceiverPowerPlans, type ReceiverPowerPlan } from './receiverPower';
 import { validUpstreamId } from './runChains';
-import { POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
+import { calculateStepDownPlans, STEP_DOWN_OUTPUT_VOLTAGE, type StepDownPlan } from './stepDown';
 import { validateProjectPlan } from './validation';
 
 export interface PowerPlan {
   runPowerPlans: RunPowerPlan[];
   receiverPlans: ReceiverPowerPlan[];
+  controllerPlans: ControllerPowerPlan[];
   psuGroups: PsuGroupPlan[];
   distroPlans: DistroPlan[];
   psuInstancePlans: PsuInstancePlan[];
+  stepDownPlans: StepDownPlan[];
   mains: MainsPlan;
+  autoDistroFallbacks: AutoDistroFallback[];
 }
 
 export interface ProjectPlan {
@@ -46,24 +51,56 @@ function powerChainRootId(project: Project, runId: string, voltageByRun: Readonl
   return runId;
 }
 
-function withInheritedPowerChains(project: Project, voltageByRun: ReadonlyMap<string, number>): Project {
+function withInheritedPowerChains(project: Project, rootByRun: ReadonlyMap<string, string>): Project {
   return {
     ...project,
     runs: project.runs.map((run) => {
-      const rootId = powerChainRootId(project, run.id, voltageByRun);
-      if (rootId === run.id) return run;
-      const root = project.runs.find((candidate) => candidate.id === rootId);
-      if (!root) return run;
-      return {
-        ...run,
-        psuInstanceId: root.psuInstanceId,
-        distroInstanceId: root.distroInstanceId,
-        psuGroupId: root.psuGroupId,
-        preferredPsuId: root.preferredPsuId,
-        powerReceiverId: root.powerReceiverId,
-        receiverPowerOutput: root.receiverPowerOutput,
-        powerDisconnected: root.powerDisconnected,
+      const rootId = rootByRun.get(run.id) ?? run.id;
+      const inherited = rootId === run.id ? run : (() => {
+        const root = project.runs.find((candidate) => candidate.id === rootId);
+        return root ? {
+          ...run,
+          psuInstanceId: root.psuInstanceId,
+          distroInstanceId: root.distroInstanceId,
+          psuGroupId: root.psuGroupId,
+          preferredPsuId: root.preferredPsuId,
+          powerReceiverId: root.powerReceiverId,
+          receiverPowerOutput: root.receiverPowerOutput,
+          powerControllerId: root.powerControllerId,
+          controllerPowerOutput: root.controllerPowerOutput,
+          powerStepDownId: root.powerStepDownId,
+          powerDisconnected: root.powerDisconnected,
+          distroOutput: undefined,
+        } : run;
+      })();
+      if (inherited.powerStepDownId) return {
+        ...inherited,
+        psuInstanceId: undefined,
+        psuOutput: undefined,
+        distroInstanceId: undefined,
         distroOutput: undefined,
+        psuGroupId: undefined,
+        preferredPsuId: undefined,
+        powerReceiverId: undefined,
+        receiverPowerOutput: undefined,
+        powerControllerId: undefined,
+        controllerPowerOutput: undefined,
+      };
+      // A controller pixel-power feed is an explicit physical source. Malformed legacy
+      // combinations are reported against the original project, but calculation must not
+      // also count the same load through a stale supply/distro/receiver binding.
+      if (!inherited.powerControllerId) return inherited;
+      return {
+        ...inherited,
+        psuInstanceId: undefined,
+        distroInstanceId: undefined,
+        psuGroupId: undefined,
+        preferredPsuId: undefined,
+        powerReceiverId: undefined,
+        receiverPowerOutput: undefined,
+        powerDisconnected: undefined,
+        distroOutput: undefined,
+        psuOutput: undefined,
       };
     }),
   };
@@ -83,14 +120,18 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const baseRunPowerPlans = validPairs.map(({ run, led }) => calculateRunPowerPlan(run, led, loadByRun.get(run.id) ?? calculateRunLoad(run, led), project.assumptions));
   const voltageByRun = new Map(runLoads.map((load) => [load.runId, load.voltage]));
   const rootByRun = new Map(project.runs.map((run) => [run.id, powerChainRootId(project, run.id, voltageByRun)]));
-  const powerProject = withInheritedPowerChains(project, voltageByRun);
+  const powerProject = withInheritedPowerChains(project, rootByRun);
   const distroIds = new Set(project.distros.map((distro) => distro.id));
   const psuInstanceIds = new Set(project.psus.map((psu) => psu.id));
-  const injectionFeedRunIds = new Set(powerProject.runs.filter((run) =>
-    !run.powerDisconnected && !run.powerReceiverId && (
+  const stepDownIds = new Set((project.stepDowns ?? []).map((stepDown) => stepDown.id));
+  const injectionFeedRunIds = new Set(powerProject.runs.filter((run) => {
+    if (run.powerStepDownId) {
+      return !run.powerDisconnected && stepDownIds.has(run.powerStepDownId) && voltageByRun.get(run.id) === STEP_DOWN_OUTPUT_VOLTAGE;
+    }
+    return !run.powerDisconnected && !run.powerControllerId && !run.powerReceiverId && (
       distroIds.has(run.distroInstanceId ?? '') || psuInstanceIds.has(run.psuInstanceId ?? '') || project.assumptions.autoPsuEnabled !== false
-    )
-  ).map((run) => run.id));
+    );
+  }).map((run) => run.id));
   const runPowerPlans = applyPowerChainSizing(
     baseRunPowerPlans,
     project.runs,
@@ -99,42 +140,47 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     injectionFeedRunIds,
   );
   const receiverPlans = calculateReceiverPowerPlans(powerProject, libraries, runPowerPlans);
-  const baseDistroPlans = calculateDistroPlans(runPowerPlans, powerProject, libraries, receiverPlans);
+  const controllerPlans = calculateControllerPowerPlans(powerProject, libraries, runPowerPlans);
+  const baseDistroPlans = calculateDistroPlans(runPowerPlans, powerProject, libraries, receiverPlans, controllerPlans);
   const instancePoweredRunIds = new Set(powerProject.runs.flatMap((run) => {
     if (run.distroInstanceId && distroIds.has(run.distroInstanceId)) return [run.id];
     if (run.psuInstanceId && psuInstanceIds.has(run.psuInstanceId)) return [run.id];
+    // Converter-fed runs are committed even when the converter reference is stale;
+    // validation reports the missing module rather than falling back to automatic power.
+    if (run.powerStepDownId) return [run.id];
     // Receiver-fed runs are committed to the receiver power path even when the board's
     // own DC input is missing or the reference is stale — validation reports those.
-    if (run.powerReceiverId) return [run.id];
+    if (run.powerReceiverId || run.powerControllerId) return [run.id];
     return [];
   }));
-  const { psuGroups, distroSplits } = planAutomaticPower(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, {
-    project: powerProject, distroPlans: baseDistroPlans, dataPlan, rootByRun,
+  const { psuGroups, distroSplits, generatedDistros, autoDistroFallbacks } = planAutomaticPower(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, {
+    project: powerProject, distroPlans: baseDistroPlans, dataPlan, controllerPlans, rootByRun,
   });
   const splitById = new Map(distroSplits.map((split) => [split.distro.id, split]));
-  const splitDistroByRun = new Map(distroSplits.flatMap((split) => split.runIds.map((runId) => [runId, split.distro.id] as const)));
-  const allocatedPowerProject = distroSplits.length === 0 ? powerProject : {
+  const generatedIds = new Set(generatedDistros.map(({ distro }) => distro.id));
+  const plannedDistros = [...distroSplits, ...generatedDistros];
+  const plannedDistroByRun = new Map(plannedDistros.flatMap((split) => split.runIds.map((runId) => [runId, split.distro.id] as const)));
+  const allocatedPowerProject = plannedDistros.length === 0 ? powerProject : {
     ...powerProject,
-    distros: [...powerProject.distros, ...distroSplits.map((split) => split.distro)],
+    distros: [...powerProject.distros, ...plannedDistros.map((split) => split.distro)],
     runs: powerProject.runs.map((run) => {
-      const distroInstanceId = splitDistroByRun.get(run.id);
+      const distroInstanceId = plannedDistroByRun.get(run.id);
       return distroInstanceId ? { ...run, distroInstanceId, distroOutput: undefined } : run;
     }),
   };
-  const partPlans = distroSplits.length === 0 ? baseDistroPlans : calculateDistroPlans(runPowerPlans, allocatedPowerProject, libraries, receiverPlans);
+  const partPlans = plannedDistros.length === 0 ? baseDistroPlans : calculateDistroPlans(runPowerPlans, allocatedPowerProject, libraries, receiverPlans, controllerPlans);
   const autoPsuByDistro = new Map(psuGroups.flatMap((group) => group.fedDistroIds.map((id) => [id, group] as const)));
   const distroPlans = partPlans.map((plan) => {
     const autoPsu = autoPsuByDistro.get(plan.distro.id);
     const psu = autoPsu?.powerSupply;
     return {
-      ...plan,
-      autoSplitFrom: splitById.get(plan.distro.id)?.fromDistroId,
-      autoPsu,
+      ...plan, autoSplitFrom: splitById.get(plan.distro.id)?.fromDistroId, autoGenerated: generatedIds.has(plan.distro.id) || undefined, autoPsu,
       psuLoadPercent: psu ? plan.totalWatts / psu.wattage * 100 : plan.psuLoadPercent,
       psuOverloaded: psu ? plan.totalWatts > psu.wattage * Math.min(1, project.assumptions.psuMaxLoadFactor) + POWER_CAPACITY_EPSILON : plan.psuOverloaded,
     };
   });
-  const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, allocatedPowerProject, libraries, receiverPlans);
+  const stepDownPlans = calculateStepDownPlans(powerProject, libraries, runPowerPlans);
+  const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, allocatedPowerProject, libraries, receiverPlans, controllerPlans, stepDownPlans);
   // Finalize receiver input state against the actual resolved source: a PSU instance must
   // exist, and a distro must itself be fed — directly (product or upstream instance) or by
   // an automatic group. The distro's load voltage is NOT its supply voltage.
@@ -153,8 +199,59 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     }
     return { ...plan, powered: false, inputVoltage: undefined };
   });
-  const mains = calculateMainsPlan(project, psuGroups, psuInstancePlans, distroPlans);
-  const powerPlan = { runPowerPlans, receiverPlans: finalizedReceiverPlans, psuGroups, distroPlans, psuInstancePlans, mains };
+  const controllerProducts = new Map(libraries.controllers.map((product) => [product.id, product]));
+  const controllerPlanById = new Map(controllerPlans.map((plan) => [plan.controller.id, plan]));
+  const mains = calculateMainsPlan(project, psuGroups, psuInstancePlans, distroPlans, project.controllers.flatMap((controller) => {
+    const product = controllerProducts.get(controller.controllerLibraryId);
+    if (!product?.acInput) return [];
+    const plan = controllerPlanById.get(controller.id);
+    return [{
+      key: `controller:${controller.id}`,
+      label: controller.label,
+      model: product.name,
+      dcWatts: plan?.totalWatts ?? 0,
+      acVa: product.acInput.maxVa,
+      runIds: plan?.runIds ?? [],
+    }];
+  }));
+  const finalizedControllerPlans = controllerPlans.map((plan) => {
+    const controller = plan.controller;
+    const product = controllerProducts.get(controller.controllerLibraryId);
+    if (product?.acInput) {
+      const feed = mains.feeds.find((candidate) => candidate.key === `controller:${controller.id}`);
+      const builtIn = controller.internalSupplyVoltage !== undefined
+        ? plan.spec.builtInSupply?.find((variant) => variant.voltage === controller.internalSupplyVoltage)
+        : undefined;
+      return { ...plan, powered: Boolean(feed?.mainId && builtIn), inputVoltage: builtIn?.voltage };
+    }
+    if (controller.powerDisconnected) return plan;
+    const fromSupply = (supply: PowerSupplyProduct | undefined, mainsKey: string | undefined) => ({
+      ...plan,
+      powered: Boolean(supply && mainsKey && mains.feeds.some((feed) => feed.key === mainsKey && feed.mainId)),
+      inputVoltage: supply?.voltage,
+    });
+    const distroPlan = controller.powerDistroInstanceId
+      ? distroPlans.find((candidate) => candidate.distro.id === controller.powerDistroInstanceId)
+      : undefined;
+    if (distroPlan) {
+      if (distroPlan.distro.psuInstanceId) {
+        const instance = project.psus.find((psu) => psu.id === distroPlan.distro.psuInstanceId);
+        const supply = instance ? libraries.powerSupplies.find((psuProduct) => psuProduct.id === instance.psuProductId) : undefined;
+        return fromSupply(supply, `instance:${distroPlan.distro.psuInstanceId}`);
+      }
+      if (distroPlan.distro.psuProductId) return fromSupply(distroPlan.powerSupply, `distro:${distroPlan.distro.id}`);
+      const group = psuGroups.find((candidate) => candidate.fedDistroIds.includes(distroPlan.distro.id));
+      return fromSupply(group?.powerSupply, group?.groupId);
+    }
+    if (controller.powerPsuInstanceId) {
+      const instance = project.psus.find((psu) => psu.id === controller.powerPsuInstanceId);
+      const supply = instance ? libraries.powerSupplies.find((psuProduct) => psuProduct.id === instance.psuProductId) : undefined;
+      return fromSupply(supply, `instance:${controller.powerPsuInstanceId}`);
+    }
+    const group = psuGroups.find((candidate) => candidate.poweredControllerIds.includes(controller.id));
+    return fromSupply(group?.powerSupply, group?.groupId);
+  });
+  const powerPlan = { runPowerPlans, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks };
   const commonGround = calculateCommonGroundPlan(allocatedPowerProject, powerPlan, dataPlan, libraries);
   const preValidationPlan = {
     runLoads,
@@ -173,10 +270,12 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
 export * from './bom';
 export * from './constants';
 export * from './controllerPlan';
+export * from './controllerPower';
 export * from './dataPlan';
 export * from './load';
 export * from './mains';
 export * from './powerPlan';
 export * from './runChains';
+export * from './stepDown';
 export * from './units';
 export * from './validation';

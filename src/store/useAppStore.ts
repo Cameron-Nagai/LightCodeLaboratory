@@ -2,13 +2,15 @@ import { createContext, useContext } from 'react';
 import { create, useStore } from 'zustand';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { withoutDcGroundBonds } from '../engine/dcGround';
-import { resolveEffectiveLedProduct } from '../engine/load';
+import { calculateRunLoad, resolveEffectiveLedProduct } from '../engine/load';
 import { receiverPowerSpec } from '../engine/receiverPower';
 import { boardFitsOnPort, chainPortCount, compatibleReceivers, controllerOutputs, firstChainPortWithCapacity, isChainSender, localOutputCount, senderHasCapacityFor, senderPortNumbers, senderWidth } from '../engine/receivers';
 import { FALCON_F16V4_ID, falconF16v4Layout } from '../engine/falconF16v4';
 import { conversionHostFor } from '../components/controllers/receiverPick';
 import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
-import { sanitizeRunLinks } from '../engine/runChains';
+import { preferredControllerId } from '../engine/autoController';
+import { resolvePortAssignments } from '../engine/dataPlan';
+import { chainRoot, sanitizeRunLinks } from '../engine/runChains';
 import { setMainSource } from '../engine/mains';
 import { defaultAutoDistro, withDefaultDistroForNewRun } from '../engine/autoDistro';
 import type {
@@ -25,13 +27,14 @@ import type {
   ProjectDistro,
   ProjectPsu,
   ProjectReceiver,
+  ProjectStepDown,
   ReceiverProduct,
   Run,
   UnitSystem,
 } from '../types/models';
-import { librariesSchema, projectBackupSchema, projectSchema } from '../types/schemas';
+import { librariesSchema, projectBackupSchema, projectSchema, projectStepDownSchema } from '../types/schemas';
 import { createExampleProject } from '../data/exampleProject';
-import { localStorageRepository, normalizeImportedLibraries, withFalconSeedHardware, type StorageRepository } from '../data/repository';
+import { localStorageRepository, normalizeImportedLibraries, refreshAuditedControllerSpecs, withLegacyControllerModes, type StorageRepository } from '../data/repository';
 import { createSeedLibraries } from '../data/seedLibraries';
 import { correctDroppedPositions, editSnapshot, sameWorkspaceValue, workspaceEdited, type DiagramDropCorrections, type WorkspaceEdit } from './workspaceHistory';
 
@@ -88,6 +91,10 @@ export interface AppState {
   addProjectPsu: (projectId: string, psu?: Partial<ProjectPsu>, disconnectMains?: boolean) => string;
   updateProjectPsu: (projectId: string, psuId: string, updates: Partial<ProjectPsu>) => void;
   deleteProjectPsu: (projectId: string, psuId: string) => void;
+
+  addProjectStepDown: (projectId: string) => string;
+  updateProjectStepDown: (projectId: string, stepDownId: string, updates: Partial<Omit<ProjectStepDown, 'id'>>) => void;
+  deleteProjectStepDown: (projectId: string, stepDownId: string) => void;
 
   setBomOverride: (projectId: string, lineId: string, override: BomLineOverride) => void;
   clearBomOverride: (projectId: string, lineId: string) => void;
@@ -210,10 +217,13 @@ function nextDuplicateRunName(sourceName: string, runs: Run[]): string {
 
 function patchRun(run: Run, updates: Partial<Run>): Run {
   const next = { ...run, ...updates, id: run.id, projectId: run.projectId };
+  if (updates.psuInstanceId || updates.distroInstanceId || updates.powerFromRunId || updates.powerReceiverId || updates.powerControllerId || updates.powerDisconnected) next.powerStepDownId = undefined;
   if (updates.psuInstanceId || updates.distroInstanceId || updates.powerDisconnected) {
     next.powerFromRunId = undefined;
     next.powerReceiverId = undefined;
     next.receiverPowerOutput = undefined;
+    next.powerControllerId = undefined;
+    next.controllerPowerOutput = undefined;
   }
   if (updates.controllerInstanceId || updates.dataDisconnected) next.dataFromRunId = undefined;
   if (updates.powerFromRunId) {
@@ -222,6 +232,8 @@ function patchRun(run: Run, updates: Partial<Run>): Run {
     next.distroOutput = undefined;
     next.powerReceiverId = undefined;
     next.receiverPowerOutput = undefined;
+    next.powerControllerId = undefined;
+    next.controllerPowerOutput = undefined;
     next.powerDisconnected = undefined;
   }
   // Selecting a receiver power feed is exclusive with every other power source.
@@ -231,8 +243,24 @@ function patchRun(run: Run, updates: Partial<Run>): Run {
     next.distroOutput = undefined;
     next.psuOutput = undefined;
     next.powerFromRunId = undefined;
+    next.powerControllerId = undefined;
+    next.controllerPowerOutput = undefined;
     next.powerDisconnected = undefined;
   }
+  // Selecting a controller power feed is exclusive with every other power source.
+  if (updates.powerControllerId) {
+    next.psuInstanceId = undefined;
+    next.distroInstanceId = undefined;
+    next.distroOutput = undefined;
+    next.psuOutput = undefined;
+    next.powerFromRunId = undefined;
+    next.powerReceiverId = undefined;
+    next.receiverPowerOutput = undefined;
+    next.powerDisconnected = undefined;
+  }
+  if (next.powerControllerId !== run.powerControllerId) next.controllerPowerOutput = updates.controllerPowerOutput;
+  if (!next.powerControllerId) delete next.controllerPowerOutput;
+  if (next.powerControllerId) delete next.powerDisconnected;
   if (next.powerReceiverId !== run.powerReceiverId) next.receiverPowerOutput = updates.receiverPowerOutput;
   if (!next.powerReceiverId) delete next.receiverPowerOutput;
   if (next.powerReceiverId) delete next.powerDisconnected;
@@ -247,13 +275,30 @@ function patchRun(run: Run, updates: Partial<Run>): Run {
   if (!next.distroInstanceId) delete next.distroOutput;
   if (next.psuInstanceId !== run.psuInstanceId) next.psuOutput = updates.psuOutput;
   if (!next.psuInstanceId) delete next.psuOutput;
+  if (updates.powerStepDownId) {
+    Object.assign(next, {
+      psuInstanceId: undefined,
+      psuOutput: undefined,
+      distroInstanceId: undefined,
+      distroOutput: undefined,
+      psuGroupId: undefined,
+      preferredPsuId: undefined,
+      powerFromRunId: undefined,
+      powerReceiverId: undefined,
+      receiverPowerOutput: undefined,
+      powerControllerId: undefined,
+      controllerPowerOutput: undefined,
+      powerDisconnected: undefined,
+    });
+  }
   return next;
 }
 
 
 function automaticGroupKey(run: Run, libraries: Libraries, project?: Project): string | undefined {
+  if (run.powerStepDownId) return undefined;
   if (run.psuGroupId) return `manual:${run.psuGroupId}`;
-  if (run.psuInstanceId || run.distroInstanceId || run.powerDisconnected || run.powerFromRunId || run.powerReceiverId) return undefined;
+  if (run.psuInstanceId || run.distroInstanceId || run.powerDisconnected || run.powerFromRunId || run.powerReceiverId || run.powerControllerId) return undefined;
   const product = libraries.leds.find((candidate) => candidate.id === run.ledProductId);
   const voltage = product ? resolveEffectiveLedProduct(run, product).voltage : undefined;
   if (voltage === undefined) return undefined;
@@ -311,7 +356,8 @@ function controllerPowerPatch(controller: ProjectController, updates: Partial<Pr
 }
 
 function controllerPowerChanged(before: ProjectController, after: ProjectController): boolean {
-  return before.powerPsuInstanceId !== after.powerPsuInstanceId
+  return before.controllerLibraryId !== after.controllerLibraryId
+    || before.powerPsuInstanceId !== after.powerPsuInstanceId
     || before.powerDistroInstanceId !== after.powerDistroInstanceId
     || before.powerDisconnected !== after.powerDisconnected
     || before.autoSupply?.groupId !== after.autoSupply?.groupId;
@@ -349,12 +395,12 @@ function nextReceiverLabel(boards: ProjectReceiver[]): string {
 }
 
 /**
- * Builds initial receiver boards for a long-range sender that has no receivers array yet.
+ * Builds initial receiver boards for a receiver-only sender that has no receivers array yet.
  * Manual run ports already pointing at the sender are covered by boards at the RJ45
  * positions those ports map to; otherwise a single board on RJ45 1 is created.
  */
 function createInitialReceivers(controller: ProjectController, product: ControllerProduct, libraries: Libraries, project?: Project): ProjectReceiver[] {
-  if (!product.longRange || localOutputCount(product, controller) > 0) return [];
+  if (!product.longRange || localOutputCount(product) > 0) return [];
   const receiverProduct = compatibleReceivers(product, controller, libraries)[0];
   if (!receiverProduct) return [];
   const width = Math.max(1, senderWidth(product, controller));
@@ -375,6 +421,53 @@ function createInitialReceivers(controller: ProjectController, product: Controll
     receiverProductId: receiverProduct.id,
     senderPort,
   }));
+}
+
+/**
+ * Auto-creates project controller instances for automatically assigned runs that no existing
+ * instance can fit. Controllers are configuration-bearing hardware (IP, universes, receivers),
+ * so unlike automatic PSUs and distros they persist as real instances — exactly what manually
+ * clicking "Add controller" would produce, and the BOM/patch/power flow needs no special cases.
+ * Creation needs a resolvable model (run or project preferred controller); hardware is never
+ * guessed. A candidate instance that absorbs nothing — incompatible or oversized units — is
+ * discarded so impossible assignments never leave phantom controllers behind.
+ */
+function withAutoControllers(project: Project, libraries: Libraries): Project {
+  if (project.assumptions.autoControllerEnabled === false) return project;
+  const runLoadsFor = (proj: Project) => proj.runs.flatMap((run) => {
+    const led = libraries.leds.find((product) => product.id === run.ledProductId);
+    return led ? [calculateRunLoad(run, resolveEffectiveLedProduct(run, led))] : [];
+  });
+  let next = project;
+  for (let iteration = 0; iteration < 200; iteration += 1) {
+    const assignments = resolvePortAssignments(next, libraries, runLoadsFor(next));
+    const failing = assignments.find((assignment) => !assignment.assigned && !assignment.manual);
+    if (!failing) return next;
+    const root = chainRoot(next.runs, failing.runId, 'dataFromRunId') ?? next.runs.find((run) => run.id === failing.runId);
+    const modelId = (root ? preferredControllerId(next, root) : undefined) ?? next.assumptions.preferredControllerId;
+    const product = modelId ? libraries.controllers.find((candidate) => candidate.id === modelId) : undefined;
+    if (!product) return next;
+    const sameModel = next.controllers.filter((controller) => controller.controllerLibraryId === product.id).length;
+    const instance: ProjectController = {
+      id: id(),
+      controllerLibraryId: product.id,
+      label: sameModel === 0 ? product.name : `${product.name} ${sameModel + 1}`,
+      protocol: product.protocolsSupported[0] ?? 'Art-Net',
+      ipAddress: '',
+      startUniverse: next.assumptions.defaultStartUniverse,
+    };
+    const longRange = longRangeProductOf(instance, libraries);
+    if (longRange) {
+      const receivers = createInitialReceivers(instance, longRange, libraries, next);
+      if (receivers.length > 0) instance.receivers = receivers;
+    }
+    const candidate = { ...next, controllers: [...next.controllers, instance] };
+    const absorbed = resolvePortAssignments(candidate, libraries, runLoadsFor(candidate))
+      .some((assignment) => assignment.assigned && assignment.controllerId === instance.id);
+    if (!absorbed) return next;
+    next = candidate;
+  }
+  return next;
 }
 
 /** Initializes receiver arrays for legacy long-range senders missing them; explicit arrays (including empty) are preserved. */
@@ -437,19 +530,37 @@ function reconcileReceiverRunPorts(before: Project, next: Project, libraries: Li
       powerPatched.set(run.id, { ...run, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true });
     }
   }
+  // Controller model loss/shrink invalidates physical fused outputs. Expanded DATA mode
+  // never changes this count; invalid stale imports remain for validation.
+  for (const run of next.runs) {
+    if (!run.powerControllerId || powerPatched.has(run.id)) continue;
+    const beforeController = before.controllers.find((controller) => controller.id === run.powerControllerId);
+    const afterController = next.controllers.find((controller) => controller.id === run.powerControllerId);
+    if (!beforeController) continue;
+    const output = run.controllerPowerOutput ?? 1;
+    const beforeProduct = libraries.controllers.find((product) => product.id === beforeController.controllerLibraryId);
+    const beforeCount = beforeProduct?.pixelPower?.outputs ?? 0;
+    if (output > beforeCount) continue;
+    const afterProduct = afterController ? libraries.controllers.find((product) => product.id === afterController.controllerLibraryId) : undefined;
+    const afterCount = afterProduct?.pixelPower?.outputs ?? 0;
+    if (output > afterCount) {
+      changed = true;
+      powerPatched.set(run.id, { ...run, powerControllerId: undefined, controllerPowerOutput: undefined, powerDisconnected: true });
+    }
+  }
   const runs = next.runs.map((run) => {
     const powerPatch = powerPatched.get(run.id);
     const base = powerPatch ?? run;
     if (!run.controllerInstanceId || run.controllerPort === undefined || run.dataFromRunId) return base;
     const beforeEntry = outputsBefore.get(run.controllerInstanceId)?.find((output) => output.port === run.controllerPort);
-    const beforeController = before.controllers.find((candidate) => candidate.id === run.controllerInstanceId);
-    const afterController = next.controllers.find((candidate) => candidate.id === run.controllerInstanceId);
-    const beforeProduct = beforeController ? libraries.controllers.find((product) => product.id === beforeController.controllerLibraryId) : undefined;
-    const afterProduct = afterController ? libraries.controllers.find((product) => product.id === afterController.controllerLibraryId) : undefined;
     if (!beforeEntry) {
       // F16v4 Board Configuration changes re-purpose logical port numbers: a previously
       // invalid manual port can suddenly collide with a real output (e.g. chain address 17
       // becoming a live local expansion port). Never silently rebind those runs.
+      const beforeController = before.controllers.find((candidate) => candidate.id === run.controllerInstanceId);
+      const afterController = next.controllers.find((candidate) => candidate.id === run.controllerInstanceId);
+      const beforeProduct = beforeController ? libraries.controllers.find((product) => product.id === beforeController.controllerLibraryId) : undefined;
+      const afterProduct = afterController ? libraries.controllers.find((product) => product.id === afterController.controllerLibraryId) : undefined;
       const beforeLayout = falconF16v4Layout(beforeProduct, beforeController);
       const afterLayout = falconF16v4Layout(afterProduct, afterController);
       if (beforeLayout && afterLayout && beforeLayout.mode !== afterLayout.mode
@@ -460,9 +571,6 @@ function reconcileReceiverRunPorts(before: Project, next: Project, libraries: Li
       return base;
     }
     if (!beforeEntry.receiver) {
-      // Local outputs only disappear on an F16v4 layout change in this release; every other
-      // model keeps the legacy behavior of leaving manual assignments for validation.
-      if (!falconF16v4Layout(beforeProduct, beforeController) || !falconF16v4Layout(afterProduct, afterController)) return base;
       const afterEntry = outputsAfter.get(run.controllerInstanceId)?.find((output) => output.port === run.controllerPort && !output.receiver);
       if (afterEntry) return base;
       changed = true;
@@ -586,13 +694,17 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         set({ projects });
         persist();
       },
-      restoreWorkspace: (workspace) => mutate(() => ({
-        ...workspace,
-        libraries: withFalconSeedHardware(workspace.libraries),
-        activeProjectId: workspace.projects.find((project) => project.id === workspace.activeProjectId)?.id ?? workspace.projects[0]?.id,
-        activeTab: 'setup',
-        selectedRunId: undefined,
-      })),
+      restoreWorkspace: (workspace) => mutate(() => {
+        const projects = workspace.projects.map((project) => withLegacyControllerModes(project, workspace.libraries));
+        return {
+          ...workspace,
+          projects,
+          libraries: refreshAuditedControllerSpecs(workspace.libraries),
+          activeProjectId: projects.find((project) => project.id === workspace.activeProjectId)?.id ?? projects[0]?.id,
+          activeTab: 'setup',
+          selectedRunId: undefined,
+        };
+      }),
 
       createProject: (partial = {}) => {
         const project = createBlankProject(partial);
@@ -607,7 +719,10 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       },
 
       updateProject: (projectId, updates) => {
-        mutateProject(projectId, (project) => ({ ...project, ...updates }));
+        mutateProject(projectId, (project) => {
+          const merged = { ...project, ...updates };
+          return updates.assumptions ? withAutoControllers(merged, get().libraries) : merged;
+        });
       },
 
       deleteProject: (projectId) => {
@@ -627,7 +742,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
 
       importProjectJson: (json, confirmed) => {
         try {
-          const { backup, ...project } = projectBackupSchema.parse(JSON.parse(json.replace(/^\uFEFF/, '')));
+          const { backup, ...rawProject } = projectBackupSchema.parse(JSON.parse(json.replace(/^\uFEFF/, '')));
+          const project = backup ? withLegacyControllerModes(rawProject as Project, backup.libraries as Libraries) : rawProject;
           const state = get();
           const previous = state.projects.find((candidate) => candidate.id === project.id);
           const warnings: string[] = [];
@@ -701,7 +817,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         mutateProject(projectId, (project) => {
           const { libraries } = get();
           const runs = sanitizeProjectRuns([...project.runs, defaultRun(projectId, libraries, { ...run, id: runId })], libraries);
-          return withDefaultDistroForNewRun(project, runs, runId, libraries);
+          return withAutoControllers(withDefaultDistroForNewRun(project, runs, runId, libraries), libraries);
         });
         set({ selectedRunId: runId });
         persist();
@@ -716,10 +832,13 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           const powerChanged = before && after && (
             before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
             || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
+            || before.powerReceiverId !== after.powerReceiverId || before.powerControllerId !== after.powerControllerId
+            || before.powerStepDownId !== after.powerStepDownId
+            || before.controllerPowerOutput !== after.controllerPowerOutput
             || before.psuGroupId !== after.psuGroupId
             || automaticGroupKey(before, get().libraries, project) !== automaticGroupKey(after, get().libraries, project)
           );
-          return { ...project, runs, ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) };
+          return withAutoControllers({ ...project, runs, ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) }, get().libraries);
         });
       },
 
@@ -739,7 +858,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             powerFromRunId: undefined,
             dataFromRunId: undefined,
           };
-          return withDefaultDistroForNewRun(project, [...project.runs, copy], copyId, get().libraries);
+          return withAutoControllers(withDefaultDistroForNewRun(project, [...project.runs, copy], copyId, get().libraries), get().libraries);
         });
         set({ selectedRunId: copyId });
         return copyId;
@@ -784,11 +903,12 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             return before && after && (
               before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
               || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
+              || before.powerStepDownId !== after.powerStepDownId
               || before.psuGroupId !== after.psuGroupId
               || automaticGroupKey(before, get().libraries, project) !== automaticGroupKey(after, get().libraries, project)
             ) ? [`run:${runId}`] : [];
           });
-          return { ...project, runs, ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) };
+          return withAutoControllers({ ...project, runs, ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) }, get().libraries);
         });
       },
 
@@ -832,6 +952,17 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               // A stale F16v4 Board Configuration must never carry across model changes —
               // not even away and back, since modes are controller firmware state.
               if (nextProduct?.id !== FALCON_F16V4_ID && next.f16v4BoardMode !== undefined) next = { ...next, f16v4BoardMode: undefined };
+              if (nextProduct?.acInput) {
+                next = {
+                  ...next,
+                  powerPsuInstanceId: undefined,
+                  powerDistroInstanceId: undefined,
+                  psuOutput: undefined,
+                  distroOutput: undefined,
+                  autoSupply: undefined,
+                  powerDisconnected: undefined,
+                };
+              }
               const product = longRangeProductOf(next, libraries);
               if (product) {
                 if (next.receivers === undefined) {
@@ -897,6 +1028,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               let next = run;
               if (next.controllerInstanceId === controllerId) next = { ...next, controllerInstanceId: undefined, controllerPort: undefined };
               if (next.powerReceiverId && receiverIds.has(next.powerReceiverId)) next = { ...next, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true };
+              if (next.powerControllerId === controllerId) next = { ...next, powerControllerId: undefined, controllerPowerOutput: undefined, powerDisconnected: true };
               return next;
             }),
           };
@@ -986,6 +1118,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               let next = run;
               if (next.controllerInstanceId === controllerId) next = { ...next, controllerInstanceId: undefined, controllerPort: undefined };
               if (next.powerReceiverId && nestedBoardIds.has(next.powerReceiverId)) next = { ...next, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true };
+              if (next.powerControllerId === controllerId) next = { ...next, powerControllerId: undefined, controllerPowerOutput: undefined, powerDisconnected: true };
               return next;
             }),
           };
@@ -1019,6 +1152,10 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           if (crossOwner && !('senderPort' in updates)) {
             nextBoard.senderPort = firstChainPortWithCapacity(target, targetProduct, nextProduct, libraries);
           }
+          // F16v4: an explicitly targeted RJ45 jack that cannot host the board rejects the
+          // move outright — silently falling back to another jack or the old position would
+          // re-cable hardware the user did not choose. Same-owner model swaps onto a chain
+          // the larger board no longer fits are reverted the same way.
           const f16Target = falconF16v4Layout(targetProduct, target) !== undefined;
           // Enforce the RJ45/chain assignment. Point-to-point senders require unique ports;
           // chain senders allow sharing within the chain slot capacity.
@@ -1165,7 +1302,57 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             ...(controller.powerPsuInstanceId === psuId ? { ...controller, powerPsuInstanceId: undefined, psuOutput: undefined } : controller),
             receivers: controller.receivers?.map((receiver) => receiver.powerPsuInstanceId === psuId ? { ...receiver, powerPsuInstanceId: undefined, psuOutput: undefined } : receiver),
           })),
+          ...(project.stepDowns ? {
+            stepDowns: project.stepDowns.map((stepDown) => stepDown.psuInstanceId === psuId
+              ? { ...stepDown, psuInstanceId: undefined, psuOutput: undefined }
+              : stepDown),
+          } : {}),
         }));
+      },
+
+      addProjectStepDown: (projectId) => {
+        const stepDownId = id();
+        mutateProject(projectId, (project) => ({
+          ...project,
+          stepDowns: [...(project.stepDowns ?? []), {
+            id: stepDownId,
+            label: `Step Down ${(project.stepDowns?.length ?? 0) + 1}`,
+            ratedOutputWatts: 120,
+            efficiencyPercent: 90,
+          }],
+        }));
+        return stepDownId;
+      },
+
+      updateProjectStepDown: (projectId, stepDownId, updates) => {
+        mutateProject(projectId, (project) => ({
+          ...project,
+          stepDowns: project.stepDowns?.map((unit) => {
+            if (unit.id !== stepDownId) return unit;
+            const next = { ...unit, ...updates, id: unit.id };
+            if (next.psuInstanceId !== unit.psuInstanceId) next.psuOutput = updates.psuOutput;
+            if (!next.psuInstanceId) delete next.psuOutput;
+            return projectStepDownSchema.safeParse(next).success ? next : unit;
+          }),
+        }));
+      },
+
+      deleteProjectStepDown: (projectId, stepDownId) => {
+        mutateProject(projectId, (project) => {
+          const diagramPositions = project.diagramPositions && Object.fromEntries(Object.entries(project.diagramPositions).filter(([key]) => key !== `stepDown:${stepDownId}`));
+          return {
+            ...project,
+            ...withoutDcGroundBonds(project, `stepDown:${stepDownId}`),
+            stepDowns: project.stepDowns?.filter((stepDown) => stepDown.id !== stepDownId),
+            runs: project.runs.map((run) => run.powerStepDownId === stepDownId
+              ? { ...run, powerStepDownId: undefined, powerDisconnected: true }
+              : run),
+            controllers: project.controllers.map((controller) => controller.signalGround === `stepDown:${stepDownId}`
+              ? { ...controller, signalGround: null }
+              : controller),
+            ...(diagramPositions ? { diagramPositions: Object.keys(diagramPositions).length ? diagramPositions : undefined } : {}),
+          };
+        });
       },
 
       addProjectDistro: (projectId, distro = {}) => {
@@ -1218,8 +1405,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         mutateProject(projectId, (project) => ({
           ...project,
           ...withoutDcGroundBonds(project, `distro:${distroId}`, `dedicated:${distroId}`),
-          ...withoutAutoSupplyPins(project, [`distro:${distroId}`]),
           ...(project.autoAssignDistroId === distroId ? { autoAssignDistroId: undefined } : {}),
+          ...withoutAutoSupplyPins(project, [`distro:${distroId}`]),
           distros: project.distros.filter((distro) => distro.id !== distroId),
           runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined } : run),
           controllers: project.controllers.map((controller) => ({

@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest';
+import { calculateProjectPlan } from '../../engine';
+import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
+import { controllerProduct, ledProduct, psuProduct, testLibraries } from '../../engine/__tests__/helpers';
+import { createSeedLibraries } from '../../data/seedLibraries';
+import type { Project, Run } from '../../types/models';
+import { createAppStore } from '../useAppStore';
+
+/** 4-port controller, 100 px/port, 400 px total — small caps so capacity tests need few runs. */
+const ctrl = controllerProduct({ id: 'ctrl-4p', name: 'OctaTest', ports: 4, maxPixelsPerPort: 100, maxPixelsTotal: 400 });
+const supply = psuProduct({ id: 'psu-300', voltage: 12, wattage: 300 });
+const libraries = testLibraries({
+  leds: [ledProduct({ voltage: 12 })],
+  controllers: [ctrl],
+  powerSupplies: [supply],
+});
+const strip = (pixels = 50, patch: Partial<Run> = {}): Partial<Run> => ({
+  name: 'Strip', inputMode: 'pixels', pixelCount: pixels, feedWireLengthMeters: 0, wattageMode: 'custom',
+  customWattsPerPixel: 0.1, injectionModeOverride: 'manual', ...patch,
+});
+const autoAssumptions = {
+  ...DEFAULT_ASSUMPTIONS,
+  autoControllerScope: 'global' as const,
+  preferredControllerId: ctrl.id,
+  preferredPsuId: supply.id,
+};
+
+function setup(overrides: Partial<Project> = {}, known = libraries) {
+  const store = createAppStore({
+    loadProjects: () => [], loadLibraries: () => known, loadUiPrefs: () => ({ theme: 'dark', unitSystem: 'metric' }),
+    saveProjects: () => {}, saveLibraries: () => {}, saveUiPrefs: () => {},
+  });
+  const id = store.getState().createProject({ assumptions: autoAssumptions, ...overrides });
+  const project = () => store.getState().projects.find((candidate) => candidate.id === id)!;
+  const plan = () => calculateProjectPlan(project(), known);
+  const add = (input: Partial<Run> = strip()) => store.getState().addRun(id, input);
+  return { store, id, project, plan, add };
+}
+
+describe('automatic controller instance creation', () => {
+  it('creates a real controller on the first automatic run and wires data, power, and BOM', () => {
+    const { project, plan, add } = setup();
+    const first = add();
+    expect(project().controllers).toHaveLength(1);
+    const instance = project().controllers[0];
+    expect(instance).toMatchObject({
+      controllerLibraryId: ctrl.id, label: 'OctaTest', protocol: 'Art-Net', ipAddress: '',
+      startUniverse: DEFAULT_ASSUMPTIONS.defaultStartUniverse,
+    });
+    // Data assignment flows through the new instance; the run itself stays automatic.
+    const patch = plan().dataPlan.patchTable.find((entry) => entry.runId === first);
+    expect(patch).toMatchObject({ controllerId: instance.id, port: 1 });
+    expect(project().runs[0].controllerInstanceId).toBeUndefined();
+    // The controller is powered by the automatic PSU system and counted in the BOM.
+    expect(plan().powerPlan.psuGroups.flatMap((group) => group.poweredControllerIds)).toContain(instance.id);
+    expect(plan().bom.lines.find((line) => line.category === 'controller')?.quantity).toBe(1);
+  });
+
+  it('fills existing instances before spawning more, and spawns on total pixel capacity', () => {
+    const { project, add } = setup();
+    // 100 px/port × 4 ports but only 400 px total: run pairs share ports up to 400 px.
+    for (let i = 0; i < 8; i += 1) add();
+    // 8 × 50 px = 400 px — everything still fits one controller.
+    expect(project().controllers).toHaveLength(1);
+    add();
+    expect(project().controllers).toHaveLength(2);
+    expect(project().controllers[1].label).toBe('OctaTest 2');
+    expect(project().controllers[1].id).not.toBe(project().controllers[0].id);
+  });
+
+  it('spawns per output count in separate-output mode', () => {
+    const { project, plan, add } = setup({ assumptions: { ...autoAssumptions, autoControllerPortMode: 'onePerOutput' as const } });
+    for (let i = 0; i < 4; i += 1) add();
+    expect(project().controllers).toHaveLength(1);
+    const fifth = add();
+    expect(project().controllers).toHaveLength(2);
+    const second = project().controllers[1];
+    expect(plan().dataPlan.patchTable.find((entry) => entry.runId === fifth)).toMatchObject({ controllerId: second.id, port: 1 });
+  });
+
+  it('uses manually added instances before creating any', () => {
+    const { store, id, project, add } = setup();
+    const manualId = store.getState().addProjectController(id, { controllerLibraryId: ctrl.id, label: 'Mine' });
+    add();
+    add();
+    expect(project().controllers).toHaveLength(1);
+    expect(project().controllers[0]).toMatchObject({ id: manualId, label: 'Mine' });
+  });
+
+  it('never creates controllers when automatic assignment is off or no model is resolvable', () => {
+    const off = setup({ assumptions: { ...autoAssumptions, autoControllerEnabled: false } });
+    off.add();
+    expect(off.project().controllers).toHaveLength(0);
+    const noModel = setup({ assumptions: { ...autoAssumptions, autoControllerScope: 'auto' as const, preferredControllerId: undefined } });
+    noModel.add();
+    expect(noModel.project().controllers).toHaveLength(0);
+    expect(noModel.plan().dataPlan.unassignedRunIds).toHaveLength(1);
+    const missing = setup({ assumptions: { ...autoAssumptions, preferredControllerId: 'ctrl-missing' } });
+    missing.add();
+    expect(missing.project().controllers).toHaveLength(0);
+  });
+
+  it('discards candidates that cannot absorb impossible units', () => {
+    // 150 px exceeds the 100 px per-port cap — no number of controllers can ever fit it.
+    const { project, plan, add } = setup();
+    add(strip(150));
+    expect(project().controllers).toHaveLength(0);
+    expect(plan().dataPlan.unassignedRunIds).toHaveLength(1);
+    // A second fitting run still creates exactly one controller for itself.
+    add(strip(50));
+    expect(project().controllers).toHaveLength(1);
+    const patches = plan().dataPlan.patchTable;
+    expect(patches).toHaveLength(1);
+    expect(project().runs.filter((run) => run.pixelCount === 50)).toHaveLength(1);
+  });
+
+  it('grows capacity when runs are edited larger', () => {
+    const roomy = controllerProduct({ id: 'ctrl-roomy', ports: 4, maxPixelsPerPort: 150, maxPixelsTotal: 400 });
+    const known = testLibraries({ leds: libraries.leds, controllers: [roomy], powerSupplies: [supply], receivers: libraries.receivers });
+    const { store, id, project, add } = setup({ assumptions: { ...autoAssumptions, preferredControllerId: roomy.id } }, known);
+    const first = add(strip(100));
+    add(strip(100));
+    add(strip(100));
+    add(strip(100));
+    expect(project().controllers).toHaveLength(1);
+    store.getState().updateRun(id, first, { pixelCount: 150 });
+    // 150 + 100 + 100 + 100 = 450 px exceeds the 400 px controller total.
+    expect(project().controllers).toHaveLength(2);
+  });
+
+  it('populates existing unassigned runs when the setting is enabled afterwards', () => {
+    const { store, id, project, plan, add } = setup({ assumptions: { ...autoAssumptions, preferredControllerId: undefined, autoControllerScope: 'auto' as const } });
+    add();
+    expect(project().controllers).toHaveLength(0);
+    store.getState().updateProject(id, { assumptions: { ...project().assumptions, autoControllerScope: 'global', preferredControllerId: ctrl.id } });
+    expect(project().controllers).toHaveLength(1);
+    expect(plan().dataPlan.unassignedRunIds).toHaveLength(0);
+  });
+
+  it('undoes the run and its auto-created controller in one step', () => {
+    const { store, project, add } = setup();
+    add();
+    expect(project().controllers).toHaveLength(1);
+    expect(store.getState().undo()).toBe(true);
+    expect(project().runs).toHaveLength(0);
+    expect(project().controllers).toHaveLength(0);
+    expect(store.getState().redo()).toBe(true);
+    expect(project().controllers).toHaveLength(1);
+  });
+
+  it('honors per-run preferences and falls back to the project-wide model', () => {
+    const other = controllerProduct({ id: 'ctrl-2p', name: 'DuoTest', ports: 2, maxPixelsPerPort: 100, maxPixelsTotal: 200 });
+    const known = testLibraries({ leds: libraries.leds, controllers: [ctrl, other], powerSupplies: [supply], receivers: libraries.receivers });
+    const { project, add } = setup({ assumptions: { ...autoAssumptions, autoControllerScope: 'perRun' as const } }, known);
+    for (let i = 0; i < 4; i += 1) add(strip(50, { preferredControllerId: other.id }));
+    expect(project().controllers.map((instance) => instance.controllerLibraryId)).toEqual([other.id]);
+    // ctrl-2p is now full (200/200 px). An unpreferred run fits any compatible controller —
+    // none have capacity, so the project-wide preferred model is the creation fallback.
+    const free = add();
+    expect(project().controllers.map((instance) => instance.controllerLibraryId)).toEqual([other.id, ctrl.id]);
+    expect(project().runs.find((run) => run.id === free)?.preferredControllerId).toBeUndefined();
+  });
+
+  it('duplicating runs grows controller capacity like adding them', () => {
+    const { store, id, project, add } = setup({ assumptions: { ...autoAssumptions, autoControllerPortMode: 'onePerOutput' as const } });
+    const first = add();
+    for (let i = 0; i < 3; i += 1) store.getState().duplicateRun(id, first);
+    expect(project().controllers).toHaveLength(1);
+    store.getState().duplicateRun(id, first);
+    expect(project().runs).toHaveLength(5);
+    expect(project().controllers).toHaveLength(2);
+  });
+
+  it('initializes receivers on auto-created long-range senders like manual adds', () => {
+    const seeds = createSeedLibraries();
+    const t8 = seeds.controllers.find((product) => product.id === 'ctrl-advatek-pixlite-t8-s-mk3')!;
+    const { project, plan, add } = setup({ assumptions: { ...autoAssumptions, preferredPsuId: undefined, preferredControllerId: t8.id } }, seeds);
+    add();
+    expect(project().controllers).toHaveLength(1);
+    const instance = project().controllers[0];
+    expect(instance.receivers?.length).toBeGreaterThan(0);
+    expect(plan().dataPlan.unassignedRunIds).toHaveLength(0);
+  });
+
+  it('manual assignments are never rewritten and disconnected runs spawn nothing', () => {
+    const { store, id, project, plan, add } = setup();
+    const manualId = store.getState().addProjectController(id, { controllerLibraryId: ctrl.id, label: 'Mine' });
+    const pinned = add(strip(50, { controllerInstanceId: manualId, controllerPort: 2 }));
+    const disconnected = add(strip(50, { dataDisconnected: true }));
+    const automatic = add(strip(50));
+    // The manual instance has ample spare capacity, so the automatic run shares it —
+    // no new controller is created, and neither manual wiring nor disconnects are touched.
+    expect(project().controllers).toHaveLength(1);
+    expect(plan().dataPlan.patchTable.find((entry) => entry.runId === automatic)).toMatchObject({ controllerId: manualId });
+    const pinnedRun = project().runs.find((run) => run.id === pinned)!;
+    expect(pinnedRun).toMatchObject({ controllerInstanceId: manualId, controllerPort: 2 });
+    expect(project().runs.find((run) => run.id === disconnected)?.dataDisconnected).toBe(true);
+  });
+});

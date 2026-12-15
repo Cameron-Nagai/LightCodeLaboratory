@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
-import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
+import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cpu, Plus, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
@@ -93,7 +93,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const quickChosenSender = quickReceiverProductId
     ? quickSenders.find((sender) => sender.instance.id === quickReceiverSenderId) ?? defaultSenderForReceiver(quickSenders, quickReceiverProductId, libraries)
     : undefined;
-  const quickSenderFull = quickChosenSender ? senderBoardCapacityFull(quickChosenSender, libraries, quickReceiverProductId ?? undefined) : false;
+  const quickSenderFull = quickChosenSender ? senderBoardCapacityFull(quickChosenSender, libraries) : false;
 
   const addFromLibraryPicker = () => {
     if (quickReceiverPicked && quickReceiverProductId) {
@@ -128,16 +128,16 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   };
 
   return (
-    <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
-      <section className="grid grid-cols-2 gap-3 md:grid-cols-4" aria-label="Project setup summary">
+    <div className="flex flex-col gap-5 p-4 text-slate-900 xl:h-full dark:text-slate-100">
+      <section className="grid shrink-0 grid-cols-2 gap-3 md:grid-cols-4" aria-label="Project setup summary">
         <SummaryCard label="Runs" value={project.runs.length} />
         <SummaryCard label="Total pixels" value={totals.pixels} />
         <SummaryCard label="Total watts" value={`${totals.watts.toFixed(1)} W`} />
         <SummaryCard label="Total amps" value={`${totals.amps.toFixed(2)} A`} />
       </section>
 
-      <div className="grid items-start gap-5 xl:grid-cols-12">
-        <div className="space-y-5 xl:col-span-5">
+      <div className="grid grid-cols-1 items-start gap-5 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-1">
+        <div className="min-w-0 space-y-5 xl:col-span-5 xl:min-h-0 xl:self-stretch xl:overflow-y-auto">
           <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
             <header className="flex items-center gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
               <Settings2 size={17} className="text-slate-500" />
@@ -233,8 +233,8 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                 {quickReceiverPicked && quickSenders.length > 1 && (
                   <select aria-label="Sender for new receiver" className={`${inputClass} w-36`} value={quickChosenSender?.instance.id ?? ''} onChange={(event) => setQuickReceiverSenderId(event.target.value)}>
                     {quickSenders.map((sender) => (
-                      <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender, libraries, quickReceiverProductId ?? undefined)}>
-                        {sender.instance.label}{senderSupportsReceiver(sender.product, quickReceiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender, libraries, quickReceiverProductId ?? undefined) ? ' (full)' : ''}
+                      <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender, libraries)}>
+                        {sender.instance.label}{senderSupportsReceiver(sender.product, quickReceiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender, libraries) ? ' (full)' : ''}
                       </option>
                     ))}
                   </select>
@@ -242,7 +242,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                 <button type="button" disabled={quickReceiverPicked && (!quickChosenSender || quickSenderFull)} title={quickSenderFull ? `${quickChosenSender?.instance.label} already has the maximum number of receiver boards` : undefined} className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50" onClick={addFromLibraryPicker}><Plus size={13} />{quickReceiverPicked ? 'Add Receiver' : 'Add'}</button>
               </div>
               {quickReceiverPicked && quickSenders.length === 0 && (
-                <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">Receiver boards require a compatible long-range sender with an active, available receiver jack.</p>
+                <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">Receiver boards require a long-range sender — add a PixLite T8-S, T16X-S, or Mk2 controller first.</p>
               )}
               {quickReceiverPicked && quickSenders.length === 1 && quickChosenSender && (
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Receiver will be added to {quickChosenSender.instance.label}{quickSenderFull ? ' (full — free a board slot first)' : ''}.</p>
@@ -278,7 +278,8 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                             {product?.supportsExpandedMode && (
                               <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
                                 <input type="checkbox" checked={controller.expandedMode ?? false} onChange={(event) => updateProjectController(project.id, controller.id, { expandedMode: event.target.checked || undefined })} />
-                                Expanded mode ({product.ports * 2} outputs)
+                                Expanded mode ({product.ports * 2} data outputs)
+                                <span className="text-[10px] font-normal text-slate-500">Half the pixels per output; data-only; physical power outputs do not increase.</span>
                               </label>
                             )}
                             <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1`} value={controller.label} onChange={(event) => updateProjectController(project.id, controller.id, { label: event.target.value })} /></label>
@@ -308,10 +309,10 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                               </select>
                             </label>
                             <label className="text-xs font-medium text-slate-500">Powered by
-                              <ControllerPowerSourceSelect project={project} controller={controller} libraries={libraries} className={`${inputClass} mt-1`} />
+                              <ControllerPowerSourceSelect project={project} controller={controller} libraries={libraries} mains={plan.powerPlan.mains} className={`${inputClass} mt-1`} />
                             </label>
-                            <ReceiverSettings project={project} libraries={libraries} controller={controller} />
                             <FalconF16v4Settings project={project} libraries={libraries} controller={controller} />
+                            <ReceiverSettings project={project} libraries={libraries} controller={controller} />
                           </div>
                         )}
                       </article>
@@ -325,8 +326,8 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
           <DistroSection project={project} powerPlan={plan.powerPlan} libraries={libraries} unitSystem={unitSystem} compact />
         </div>
 
-        <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 xl:col-span-7">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <section className="min-w-0 rounded-lg border border-slate-200 bg-white xl:col-span-7 xl:flex xl:max-h-full xl:flex-col dark:border-slate-800 dark:bg-slate-900">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 xl:shrink-0 dark:border-slate-800">
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="font-semibold">Runs</h2>
@@ -343,7 +344,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
             </div>
           </header>
 
-          <div className="p-4">
+          <div className="p-4 xl:min-h-0 xl:overflow-y-auto">
             {project.runs.length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">No runs yet. Add your first LED run.</div>
             ) : (

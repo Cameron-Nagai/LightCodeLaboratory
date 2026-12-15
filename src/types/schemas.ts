@@ -7,7 +7,7 @@ const artNetIndexingSchema = z.enum(['zero_based', 'one_based']);
 const injectionModeSchema = z.enum(['auto_voltage_drop', 'common_rule', 'custom_interval']);
 const meanWellSeriesSchema = z.enum(['LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom']);
 const dcGroundTopologySchema = z.enum(['none', 'bridge_psu', 'bridge_distro', 'busbar_psu', 'busbar_distro']);
-const dcGroundNodeIdSchema = z.string().regex(/^(?:psu|group|dedicated|distro):.+$/)
+const dcGroundNodeIdSchema = z.string().regex(/^(?:psu|group|dedicated|distro|stepDown):.+$/)
   .transform((id): DcGroundNodeId => id as DcGroundNodeId);
 const ipRatingSchema = z.enum(['IP20', 'IP65', 'IP66', 'IP67']);
 const autoSupplyBindingSchema = z.object({ groupId: z.string().min(1), voltage: voltageSchema });
@@ -36,6 +36,8 @@ export const calculationAssumptionsSchema = z.object({
   autoPsuScope: z.enum(['global', 'perRun', 'series']).optional(),
   autoPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
   autoPsuEnabled: z.boolean().optional(),
+  autoDistroEnabled: z.boolean().optional(),
+  preferredDistroId: z.string().min(1).optional(),
   preferredPsuId: z.string().optional(),
   autoControllerEnabled: z.boolean().optional(),
   autoControllerScope: z.enum(['auto', 'global', 'perRun']).optional(),
@@ -69,6 +71,7 @@ export const ledProductSchema = z.object({
   cutLengthMeters: z.number().positive(),
   reelLengthMeters: z.number().nonnegative(),
   maxWattsPerUnit: z.number().nonnegative(),
+  maxWattsPerPixel: z.number().finite().nonnegative().optional(),
   wattagePresetId: z.string().optional(),
   stripResistanceOhmsPerMeter: z.number().nonnegative(),
   maxRunLengthBeforeInjectionMeters: z.number().positive(),
@@ -94,6 +97,19 @@ export const controllerProductSchema = z.object({
     localOutputs: z.number().int().nonnegative().optional(),
   }).optional(),
   supportsExpandedMode: z.boolean().optional(),
+  pixelPower: z.object({
+    outputs: z.number().int().nonnegative(),
+    maxAmpsPerOutput: z.number().positive().optional(),
+    maxAmps: z.number().positive().optional(),
+    bank: z.object({ outputs: z.number().int().positive(), maxAmps: z.number().positive() }).optional(),
+    builtInSupply: z.array(z.object({
+      voltage: voltageSchema,
+      maxWattsPerOutput: z.number().positive(),
+      maxWatts: z.number().positive(),
+    })).optional(),
+  }).optional(),
+  acInput: z.object({ maxVa: z.number().positive().optional() }).optional(),
+  clocklessOnly: z.boolean().optional(),
 });
 
 export const receiverProductSchema = z.object({
@@ -166,6 +182,7 @@ export const projectControllerSchema = z.object({
   distroOutput: z.number().int().positive().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
   signalGround: z.string().min(1).nullable().optional(),
+  internalSupplyVoltage: voltageSchema.optional(),
   expandedMode: z.boolean().optional(),
   f16v4BoardMode: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9)]).optional(),
   receivers: z.array(projectReceiverSchema).optional(),
@@ -177,6 +194,15 @@ export const projectPsuSchema = z.object({
   label: z.string(),
   notes: z.string().optional(),
   outputCount: z.number().int().positive().max(10000).optional(),
+});
+
+export const projectStepDownSchema = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  ratedOutputWatts: z.number().finite().positive(),
+  efficiencyPercent: z.number().finite().min(1).max(100),
+  psuInstanceId: z.string().min(1).optional(),
+  psuOutput: z.number().int().positive().max(10000).optional(),
 });
 
 export const projectDistroSchema = z.object({
@@ -224,6 +250,9 @@ export const runSchema = z.object({
   powerFromRunId: z.string().optional(),
   powerReceiverId: z.string().optional(),
   receiverPowerOutput: z.number().int().positive().optional(),
+  powerControllerId: z.string().optional(),
+  controllerPowerOutput: z.number().int().positive().optional(),
+  powerStepDownId: z.string().min(1).optional(),
   dataFromRunId: z.string().optional(),
   distroOutput: z.number().int().positive().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
@@ -304,6 +333,7 @@ export const projectSchema = z.object({
   controllers: z.array(projectControllerSchema),
   psus: z.array(projectPsuSchema).default([]),
   distros: z.array(projectDistroSchema).default([]),
+  stepDowns: z.array(projectStepDownSchema).optional(),
   runs: z.array(runSchema),
   bomOverrides: z.record(z.string(), bomLineOverrideSchema),
   customBomLines: z.array(customBomLineSchema),
@@ -318,7 +348,6 @@ export const librariesSchema = z.object({
   distros: z.array(distroProductSchema).default([]),
   receivers: z.array(receiverProductSchema).default([]),
   accessories: z.array(accessoryProductSchema),
-  falconSeedsAdded: z.literal(true).optional(),
 });
 
 export const backupLibrariesSchema = librariesSchema.extend({

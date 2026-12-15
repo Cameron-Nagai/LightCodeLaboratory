@@ -130,7 +130,10 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
     const controller = libraries.controllers.find((candidate) => candidate.id === id);
     if (controller) {
       const expanded = controller.supportsExpandedMode && project.controllers.some((instance) => instance.controllerLibraryId === id && instance.expandedMode);
-      lines.push(line(`controller:${id}`, 'controller', controller.name, `${expanded ? controller.ports * 2 : controller.ports} ports${expanded ? ' (expanded mode)' : ''}`, quantity, 'each', controller.price, controller.supplierLink, controller.notes, id));
+      const dataPorts = expanded ? controller.ports * 2 : controller.ports;
+      const powerCount = controller.pixelPower?.outputs ?? 0;
+      const topology = controller.longRange && powerCount === 0 ? 'receiver-only transmitter' : powerCount > 0 ? `${powerCount} powered outputs` : 'data-only outputs';
+      lines.push(line(`controller:${id}`, 'controller', controller.name, `${dataPorts} data ports${expanded ? ' (expanded mode)' : ''} · ${topology}`, quantity, 'each', controller.price, controller.supplierLink, controller.notes, id));
     }
   }
 

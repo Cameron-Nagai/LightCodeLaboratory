@@ -199,7 +199,7 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
   }
 
   const requiresClock = (unit: AllocationUnit) => unit.runs.some((r) => ledById.get(r.ledProductId)?.protocol === 'spi');
-  const DATA_ONLY_SPI_REASON = 'Clocked SPI pixels require a data + clock output, not a data-only receiver';
+  const DATA_ONLY_SPI_REASON = 'Clocked SPI pixels require a data + clock output, not a data-only port';
   const AUTO_OFF_REASON = 'Automatic controller assignment is off. Select a controller and port.';
   const autoEnabled = project.assumptions.autoControllerEnabled !== false;
   const onePerOutput = autoControllerPortMode(project) === 'onePerOutput';

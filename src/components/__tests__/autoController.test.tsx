@@ -111,10 +111,10 @@ describe('AutoControllerPreferences panel', () => {
     expect(html).toContain('no silent fallback');
   });
 
-  it('missing preferred instances offer an add button without auto-creating hardware', () => {
+  it('missing preferred instances explain automatic creation and offer early manual add', () => {
     const html = renderPanel(fixtureProject({ autoControllerScope: 'global', preferredControllerId: PIXLITE4 }));
     expect(html).toContain('+ Add Advatek PixLite 4 Rugged');
-    expect(html).toContain('runs preferring it stay unassigned');
+    expect(html).toContain('one is added automatically when a run needs it');
   });
 
   it('per-run scope lists eligible roots and hides manually wired runs', () => {

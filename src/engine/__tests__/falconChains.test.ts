@@ -108,7 +108,7 @@ describe('controllerOutputs for chain senders', () => {
   it('exposes only local outputs when no receivers are connected', () => {
     const outputs = controllerOutputs(f16v5(), libraries);
     expect(outputs).toHaveLength(16);
-    expect(outputs.every((o) => o.port <= 16 && !o.receiver && !o.dataOnly)).toBe(true);
+    expect(outputs.every((o) => o.port <= 16 && !o.receiver && o.dataOnly !== true)).toBe(true);
     expect(outputs[0].maxPixelsPerPort).toBe(1024);
   });
 

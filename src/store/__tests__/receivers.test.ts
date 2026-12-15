@@ -51,6 +51,26 @@ describe('long-range receivers in the store', () => {
     expect(controllerOf(store, projectId, controllerId)?.receivers).toBeUndefined();
   });
 
+  it('switches to a hybrid and reloads with no receiver, then adds one when switched to a receiver-only model', () => {
+    const { repository, store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId);
+    store.getState().updateProjectController(projectId, controllerId, { controllerLibraryId: 'ctrl-falcon-f16v5' });
+    expect(controllerOf(store, projectId, controllerId)?.receivers ?? []).toHaveLength(0);
+    const reloaded = createAppStore(repository);
+    expect(controllerOf(reloaded, projectId, controllerId)?.receivers ?? []).toHaveLength(0);
+    reloaded.getState().updateProjectController(projectId, controllerId, { controllerLibraryId: T8 });
+    expect(controllerOf(reloaded, projectId, controllerId)?.receivers).toMatchObject([{ receiverProductId: R2F, senderPort: 1 }]);
+  });
+
+  it('keeps a receiver manually added to a hybrid across reload', () => {
+    const { repository, store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: 'ctrl-falcon-f16v5' });
+    const receiverId = store.getState().addReceiver(projectId, controllerId);
+    expect(receiverId).toBeDefined();
+    const reloaded = createAppStore(repository);
+    expect(controllerOf(reloaded, projectId, controllerId)?.receivers).toMatchObject([{ id: receiverId, receiverProductId: 'rcvr-falcon-srx1-v5', senderPort: 1 }]);
+  });
+
   it('deleting the last receiver leaves an explicit empty array that survives reload with a warning', () => {
     const { repository, store, projectId } = setup();
     const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });

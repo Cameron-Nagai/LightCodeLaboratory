@@ -11,6 +11,7 @@ import { LedProductPicker } from './LedProductPicker';
 import { RunChainFields } from './RunChainFields';
 import { RunPreferredPsuControl } from '../power/AutoPsuPreferences';
 import { ReceiverPowerPicker, receiverPowerOptions } from '../power/ReceiverPowerPicker';
+import { ControllerPowerPicker, controllerPowerOptions } from '../power/ControllerPowerPicker';
 import { ManualInjectionPoints } from './ManualInjectionPoints';
 
 interface RunFormModalProps {
@@ -275,10 +276,11 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
             </Field>
             <Field label="Manual PSU group ID (optional)" htmlFor="psu-group"><input id="psu-group" className={inputClass} value={draft.psuGroupId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => set('psuGroupId', event.target.value || undefined)} /></Field>
             <Field label="Preferred PSU override" htmlFor="preferred-psu">
-              <RunPreferredPsuControl id="preferred-psu" project={project} libraries={libraries} voltage={effectiveLed?.voltage} value={draft.preferredPsuId} chained={Boolean(draft.powerFromRunId)} direct={Boolean(draft.psuInstanceId)} distroFed={Boolean(draft.distroInstanceId)} receiverFed={Boolean(draft.powerReceiverId)} disconnected={Boolean(draft.powerDisconnected)} onChange={(preferredPsuId) => set('preferredPsuId', preferredPsuId)} />
+              <RunPreferredPsuControl id="preferred-psu" project={project} libraries={libraries} voltage={effectiveLed?.voltage} value={draft.preferredPsuId} chained={Boolean(draft.powerFromRunId)} direct={Boolean(draft.psuInstanceId || draft.powerStepDownId)} distroFed={Boolean(draft.distroInstanceId)} receiverFed={Boolean(draft.powerReceiverId || draft.powerControllerId)} disconnected={Boolean(draft.powerDisconnected)} onChange={(preferredPsuId) => set('preferredPsuId', preferredPsuId)} />
             </Field>
+            {draft.powerStepDownId && <div className="rounded bg-teal-50 px-2.5 py-2 text-xs font-medium text-teal-800 dark:bg-teal-950 dark:text-teal-200">Power: {project.stepDowns?.find(({ id }) => id === draft.powerStepDownId)?.label ?? 'Missing Step Down'} (12 V output)</div>}
             <Field label="Power supply (direct feed)" htmlFor="psu-instance-assignment">
-              <select id="psu-instance-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.psuInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, powerReceiverId: event.target.value ? undefined : current.powerReceiverId, receiverPowerOutput: event.target.value ? undefined : current.receiverPowerOutput, powerFromRunId: event.target.value ? undefined : current.powerFromRunId, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : current.distroInstanceId }))}>
+              <select id="psu-instance-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.psuInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, powerReceiverId: event.target.value ? undefined : current.powerReceiverId, receiverPowerOutput: event.target.value ? undefined : current.receiverPowerOutput, powerControllerId: event.target.value ? undefined : current.powerControllerId, controllerPowerOutput: event.target.value ? undefined : current.controllerPowerOutput, powerFromRunId: event.target.value ? undefined : current.powerFromRunId, powerStepDownId: event.target.value ? undefined : current.powerStepDownId, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : current.distroInstanceId }))}>
                 {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
                 {project.psus.map((psu) => <option key={psu.id} value={psu.id}>{psu.label}</option>)}
@@ -286,11 +288,16 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
             </Field>
             {(draft.powerReceiverId || receiverPowerOptions(project).length > 0) && (
               <Field label="Receiver power output" htmlFor="receiver-power-assignment">
-                <ReceiverPowerPicker id="receiver-power-assignment" project={project} run={draft} onChange={(updates) => setDraft((current) => ({ ...current, ...updates }))} />
+                <ReceiverPowerPicker id="receiver-power-assignment" project={project} run={draft} onChange={(updates) => setDraft((current) => ({ ...current, ...updates, ...(updates.powerReceiverId ? { powerStepDownId: undefined } : {}) }))} />
+              </Field>
+            )}
+            {(draft.powerControllerId || controllerPowerOptions(project, libraries).length > 0) && (
+              <Field label="Controller power output" htmlFor="controller-power-assignment">
+                <ControllerPowerPicker id="controller-power-assignment" project={project} libraries={libraries} run={draft} onChange={(updates) => setDraft((current) => ({ ...current, ...updates, ...(updates.powerControllerId ? { powerStepDownId: undefined } : {}) }))} />
               </Field>
             )}
             <Field label="Power distro (feeds this run)" htmlFor="distro-assignment">
-              <select id="distro-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.distroInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, powerReceiverId: event.target.value ? undefined : current.powerReceiverId, receiverPowerOutput: event.target.value ? undefined : current.receiverPowerOutput, powerFromRunId: event.target.value ? undefined : current.powerFromRunId, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : current.psuInstanceId }))}>
+              <select id="distro-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.distroInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, powerReceiverId: event.target.value ? undefined : current.powerReceiverId, receiverPowerOutput: event.target.value ? undefined : current.receiverPowerOutput, powerControllerId: event.target.value ? undefined : current.powerControllerId, controllerPowerOutput: event.target.value ? undefined : current.controllerPowerOutput, powerFromRunId: event.target.value ? undefined : current.powerFromRunId, powerStepDownId: event.target.value ? undefined : current.powerStepDownId, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : current.psuInstanceId }))}>
                 {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
                 {project.distros.map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}

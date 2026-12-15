@@ -1,4 +1,5 @@
 import { defaultAutoDistro } from '../../engine/autoDistro';
+import { usesAutomaticDistros } from '../../engine/autoPowerAllocation';
 import type { Libraries, Project, Run } from '../../types/models';
 
 export function buildNewRunInput(project: Project, libraries: Libraries, lastUsedRunId?: string): Partial<Run> {
@@ -17,6 +18,8 @@ export function buildNewRunInput(project: Project, libraries: Libraries, lastUse
   }
 
   const template = project.runs.find((run) => run.id === lastUsedRunId) ?? project.runs[project.runs.length - 1];
+  const automatic = usesAutomaticDistros(project.assumptions);
+  const legacy = defaultAutoDistro(project);
   const { id: _id, controllerInstanceId: _controllerInstanceId, controllerPort: _controllerPort, ...parameters } = template;
   return {
     ...parameters,
@@ -30,15 +33,17 @@ export function buildNewRunInput(project: Project, libraries: Libraries, lastUse
     omittedInjectionPixels: undefined,
     manualInjectionPositionsMeters: undefined,
     injectionModeOverride: template.injectionModeOverride === 'manual' ? undefined : template.injectionModeOverride,
-    ...(defaultAutoDistro(project) ? {
+    ...(automatic || legacy ? {
       distroInstanceId: undefined,
       psuInstanceId: undefined,
       psuOutput: undefined,
       powerFromRunId: undefined,
       powerReceiverId: undefined,
       receiverPowerOutput: undefined,
+      powerControllerId: undefined,
+      controllerPowerOutput: undefined,
       psuGroupId: undefined,
-      preferredPsuId: undefined,
     } : {}),
+    ...(legacy ? { preferredPsuId: undefined } : {}),
   };
 }

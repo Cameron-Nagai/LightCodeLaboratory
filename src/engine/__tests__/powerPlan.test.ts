@@ -512,14 +512,14 @@ describe('automatic controller and distro supply grouping', () => {
 
   it.each([false, true])('keeps the controller at 5 V when its power voltage is fixed (explicit feed: %s)', (explicit) => {
     const libraries = testLibraries({
-      controllers: [controllerProduct({ outputVoltages: explicit ? [5, 12, 24] : [5] })],
+      controllers: [controllerProduct({ pixelPower: { outputs: 4, maxAmpsPerOutput: 5 } })],
       powerSupplies: [otherPsu, preferredPsu],
     });
     const controller = testProject().controllers[0];
     const project = testProject({
       assumptions: globalPreference,
       controllers: explicit ? [{ ...controller, autoSupply: { groupId: 'voltage:5', voltage: 5 } }] : [controller],
-      runs: [],
+      runs: explicit ? [] : [testRun({ lengthMeters: 1, powerControllerId: controller.id, controllerPowerOutput: 1 })],
     });
     const plan = calculateProjectPlan(project, libraries);
     expect(plan.powerPlan.psuGroups).toMatchObject([{

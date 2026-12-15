@@ -1,7 +1,29 @@
-import type { ProjectDistro, Run } from '../types/models';
-import type { DistroPlan, RunPowerPlan } from './powerPlan';
+import type { CalculationAssumptions, DistroProduct, Project, ProjectDistro, Run } from '../types/models';
+import type { DistroOutputAssignment, DistroPlan, RunPowerPlan } from './powerPlan';
 
 export const POWER_CAPACITY_EPSILON = 1e-8;
+
+export function usesAutomaticDistros(assumptions: CalculationAssumptions): boolean {
+  return assumptions.autoDistroEnabled === true && assumptions.autoPsuEnabled !== false;
+}
+
+/** Diagram pins, negative-return overrides (including open returns), and signal grounds fix power wiring in place. */
+export function explicitPowerNodes(project: Project): Set<string> {
+  const nodes = new Set(Object.values(project.autoSupplyPins ?? {}).flatMap((pins) => Object.keys(pins)));
+  for (const [key, source] of Object.entries(project.dcReturns ?? {})) {
+    if (source) nodes.add(source);
+    try {
+      const target: unknown = JSON.parse(key);
+      if (Array.isArray(target) && typeof target[0] === 'string') nodes.add(target[0]);
+    } catch {
+      // Invalid saved return keys do not describe a diagram cable.
+    }
+  }
+  for (const controller of project.controllers) {
+    if (controller.signalGround) nodes.add(controller.signalGround);
+  }
+  return nodes;
+}
 
 interface BoardPart {
   distro: ProjectDistro;
@@ -30,7 +52,7 @@ interface FeedLoad {
   runIds: string[];
 }
 
-interface AllocationInput {
+export interface AllocationInput {
   limitWatts: number;
   directRuns: RunPowerPlan[];
   controllers: { id: string; watts: number }[];
@@ -98,7 +120,7 @@ function splitBoard(plan: DistroPlan, { limitWatts, powerByRun, runById, rootOf 
     };
     const locked = runIds.some((id) => {
       const run = runById.get(id);
-      return run?.distroOutput !== undefined || Boolean(run?.powerDisconnected || run?.psuInstanceId || run?.powerReceiverId);
+      return run?.distroOutput !== undefined || Boolean(run?.powerDisconnected || run?.psuInstanceId || run?.powerReceiverId || run?.powerControllerId);
     });
     if (locked) fixed = addFeeds(fixed, load);
     else movable.push(load);
@@ -149,4 +171,71 @@ export function allocateAutoPsuCircuits(input: AllocationInput) {
   }
   const excessWatts = circuits.reduce((sum, circuit) => sum + Math.max(0, circuit.watts - limitWatts - POWER_CAPACITY_EPSILON), 0);
   return { circuits, excessWatts, extraBoardCost };
+}
+
+export function distroRunFeeds(plan: RunPowerPlan, chainedPrimary: boolean): Omit<DistroOutputAssignment, 'output'>[] {
+  const feedCount = 1 + plan.injection.injectionCount;
+  const ampsPerFeed = plan.amps / feedCount;
+  const chainSized = plan.chainInputAmps !== undefined;
+  const feeds: Omit<DistroOutputAssignment, 'output'>[] = [];
+  for (let feedIndex = chainedPrimary ? 1 : 0; feedIndex < feedCount; feedIndex += 1) {
+    feeds.push({
+      runId: plan.runId,
+      feedIndex,
+      kind: feedIndex === 0 ? 'primary' : 'injection',
+      amps: feedIndex === 0 && chainSized ? plan.chainInputAmps ?? ampsPerFeed : chainSized ? plan.primaryAmps ?? ampsPerFeed : ampsPerFeed,
+      pixelPosition: feedIndex === 0 ? undefined : plan.injection.pixelPositions[feedIndex - 1],
+      injectionKey: plan.injection.pointKeys[feedIndex - 1],
+      positionMeters: plan.injection.positionsMeters[feedIndex - 1],
+    });
+  }
+  return feeds;
+}
+
+export function distroInputLimitAmps(product: DistroProduct): number {
+  return Math.min(product.continuousAmps, product.inputCount * product.inputMaxAmps);
+}
+
+export interface AutoDistroFallback {
+  runId: string;
+  reason: 'no-compatible-model' | 'board-capacity';
+}
+
+/** Pack whole runs/chains into independent boards behind one PSU. */
+export function packAutoDistros(
+  plans: RunPowerPlan[],
+  product: DistroProduct | undefined,
+  rootOf: AllocationInput['rootOf'],
+  keepDirect: ReadonlySet<string>,
+): { boards: FeedLoad[]; fallbacks: AutoDistroFallback[] } {
+  const boards: FeedLoad[] = [];
+  const fallbacks: AutoDistroFallback[] = [];
+  for (const members of runBundles(plans, rootOf)) {
+    const rootId = rootOf(members[0].runId);
+    const runIds = members.map(({ runId }) => runId);
+    if (!runIds.includes(rootId) || runIds.some((runId) => keepDirect.has(runId))) continue;
+    if (!product) {
+      fallbacks.push({ runId: rootId, reason: 'no-compatible-model' });
+      continue;
+    }
+    const feeds = members.flatMap((plan) => distroRunFeeds(plan, plan.runId !== rootId));
+    const load: FeedLoad = {
+      runIds,
+      watts: members.reduce((sum, plan) => sum + plan.watts, 0),
+      amps: members.reduce((sum, plan) => sum + plan.amps, 0),
+      feeds: feeds.length,
+      peakAmps: feeds.reduce((peak, feed) => Math.max(peak, feed.amps), 0),
+    };
+    const inputLimit = distroInputLimitAmps(product);
+    if (load.amps > inputLimit + POWER_CAPACITY_EPSILON || load.feeds > product.outputCount
+      || load.peakAmps > product.outputMaxAmps + POWER_CAPACITY_EPSILON) {
+      fallbacks.push({ runId: rootId, reason: 'board-capacity' });
+      continue;
+    }
+    const index = boards.findIndex((board) => board.feeds + load.feeds <= product.outputCount
+      && board.amps + load.amps <= inputLimit + POWER_CAPACITY_EPSILON);
+    if (index === -1) boards.push(load);
+    else boards[index] = addFeeds(boards[index], load);
+  }
+  return { boards, fallbacks };
 }

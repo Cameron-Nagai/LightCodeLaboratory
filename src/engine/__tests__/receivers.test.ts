@@ -239,7 +239,7 @@ describe('dataPlan with receivers', () => {
       const plan = dataPlanOf(spiProject(1));
       const assignment = plan.assignments.find((entry) => entry.runId === 'run-1');
       expect(assignment?.assigned).toBe(false);
-      expect(assignment?.reason).toBe('Clocked SPI pixels require a data + clock output, not a data-only receiver');
+      expect(assignment?.reason).toBe('Clocked SPI pixels require a data + clock output, not a data-only port');
     });
 
     it('auto assignment skips data-only ports for SPI runs but uses them for single-wire runs', () => {

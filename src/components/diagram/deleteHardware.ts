@@ -12,6 +12,7 @@ function canRemoveHardware(project: Project, { kind, key, senderId }: Hardware):
     case 'controller': return project.controllers.some(controller => controller.id === key);
     case 'receiver': return project.controllers.some(controller => controller.id === senderId && controller.receivers?.some(board => board.id === key));
     case 'distro': return project.distros.some(distro => distro.id === key);
+    case 'stepDown': return Boolean(project.stepDowns?.some(stepDown => stepDown.id === key));
     case 'mains': {
       const mains = projectMains(project);
       return mains.length > 1 && mains.some(main => main.id === key);
@@ -52,6 +53,7 @@ export function hardwareRemoval(store: AppStore, projectId: string, items: Hardw
         else if (kind === 'controller') state.deleteProjectController(projectId, key);
         else if (kind === 'receiver' && senderId) state.deleteProjectReceiver(projectId, senderId, key);
         else if (kind === 'distro') state.deleteProjectDistro(projectId, key);
+        else if (kind === 'stepDown') state.deleteProjectStepDown(projectId, key);
       }
       const current = store.getState().projects.find(candidate => candidate.id === projectId);
       if (current && removedMains.size) state.updateProject(projectId, editMains(current, projectMains(current).filter(main => !removedMains.has(main.id))));
