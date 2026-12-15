@@ -75,6 +75,55 @@ export function MainFields({ project, mains, main, showAdd = false }: { project:
   );
 }
 
+/** Automatic AC mains preferences: opt-in toggle plus the preferred specs for circuits the planner adds. */
+export function AutoMainsPreferences({ project }: { project: Project }) {
+  const updateProject = useAppStore((state) => state.updateProject);
+  const update = (patch: Partial<Project['assumptions']>) => updateProject(project.id, {
+    assumptions: { ...project.assumptions, ...patch },
+  });
+  const enabled = project.assumptions.autoMainsEnabled === true;
+  const voltage = project.assumptions.autoMainsVoltage ?? project.mainsVoltage;
+  const breaker = project.assumptions.autoMainsBreakerAmps ?? project.breakerRatingAmps;
+  const modeButton = (value: boolean, label: string) => (
+    <button
+      type="button"
+      aria-pressed={enabled === value}
+      className={`rounded border px-2.5 py-1 text-xs font-medium ${enabled === value
+        ? 'border-sky-500 bg-sky-50 text-sky-700 dark:border-sky-600 dark:bg-sky-950/50 dark:text-sky-300'
+        : 'border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'}`}
+      onClick={() => update({ autoMainsEnabled: value })}
+    >{label}</button>
+  );
+  return (
+    <div data-testid="auto-mains-preferences" className="mt-3 rounded-md border border-slate-200 px-3 py-2 dark:border-slate-800">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Automatic AC mains</span>
+        {modeButton(true, 'On')}
+        {modeButton(false, 'Off')}
+      </div>
+      {enabled && (
+        <div className="mt-2 flex flex-wrap items-end gap-3">
+          <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred voltage
+            <select aria-label="Automatic mains voltage" className={`${inputClass} mt-1 w-24`} value={voltage} onChange={(event) => update({ autoMainsVoltage: Number(event.target.value) as 120 | 240 })}>
+              <option value="120">120 V</option><option value="240">240 V</option>
+            </select>
+          </label>
+          <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred breaker
+            <select aria-label="Automatic mains breaker" className={`${inputClass} mt-1 w-24`} value={breaker} onChange={(event) => update({ autoMainsBreakerAmps: Number(event.target.value) as 15 | 20 })}>
+              <option value="15">15 A</option><option value="20">20 A</option>
+            </select>
+          </label>
+        </div>
+      )}
+      <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+        {enabled
+          ? 'When supplies outgrow the continuous capacity of the circuits below, new circuits are added at the preferred specs and supplies balance across them automatically. Existing circuits are never changed; empty ones can be removed manually.'
+          : 'Supplies balance across the circuits below only. Turn on to add circuits automatically as loads grow.'}
+      </p>
+    </div>
+  );
+}
+
 export function MainsSettings({ project, mains }: { project: Project; mains: MainsPlan }) {
   const updateProject = useAppStore((state) => state.updateProject);
   const add = () => {
@@ -90,6 +139,7 @@ export function MainsSettings({ project, mains }: { project: Project; mains: Mai
         </div>
         <button type="button" className={smallButtonClass} onClick={add}><Plus size={13} />Add AC mains</button>
       </div>
+      <AutoMainsPreferences project={project} />
       <div className="mt-3 grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))' }}>
         {mains.circuits.map((main) => {
           const feeds = mains.feeds.filter((feed) => feed.mainId === main.id);

@@ -11,9 +11,11 @@ import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
 import { preferredControllerId } from '../engine/autoController';
 import { resolvePortAssignments } from '../engine/dataPlan';
 import { chainRoot, sanitizeRunLinks } from '../engine/runChains';
-import { setMainSource } from '../engine/mains';
+import { editMains, projectMains, setMainSource } from '../engine/mains';
+import { calculateProjectPlan } from '../engine';
 import { defaultAutoDistro, withDefaultDistroForNewRun } from '../engine/autoDistro';
 import type {
+  AcMain,
   AccessoryProduct,
   BomLineOverride,
   ControllerProduct,
@@ -471,6 +473,49 @@ function withAutoControllers(project: Project, libraries: Libraries): Project {
   return next;
 }
 
+/**
+ * Auto-creates real AC mains entries when automatic assignment cannot fit the supplies within
+ * the continuous capacity of configured circuits. Panel circuits are configuration-bearing
+ * hardware an electrician labels — like controllers they persist as real entries the user can
+ * rename, reposition, and pin supplies to, so no diagram/assignment special cases are needed.
+ * Only the count is automatic: specs come from the preferred voltage/breaker assumptions,
+ * existing entries are never retroactively changed, and emptied circuits are left for the
+ * user to remove. The needed count is computed in a single bin-packing simulation pass, so
+ * oversized single feeds (which even a fresh circuit cannot hold) surface as overload
+ * validation instead of spawning phantom circuits forever.
+ */
+function withAutoMains(project: Project, libraries: Libraries): Project {
+  if (!project.assumptions.autoMainsEnabled) return project;
+  const needed = calculateProjectPlan(project, libraries).powerPlan.mains.autoCircuitsNeeded;
+  if (needed <= 0) return project;
+  const existing = projectMains(project);
+  const usedNames = new Set(existing.map((main) => main.name));
+  const voltage = project.assumptions.autoMainsVoltage ?? project.mainsVoltage;
+  const breakerRatingAmps = project.assumptions.autoMainsBreakerAmps ?? project.breakerRatingAmps;
+  const added: AcMain[] = [];
+  let suffix = existing.length + 1;
+  for (let count = 0; count < needed; count += 1) {
+    while (usedNames.has(`AC mains ${suffix}`)) suffix += 1;
+    usedNames.add(`AC mains ${suffix}`);
+    added.push({ id: id(), name: `AC mains ${suffix}`, voltage, breakerRatingAmps });
+    suffix += 1;
+  }
+  return { ...project, ...editMains(project, [...existing, ...added]) };
+}
+
+/** Reference-equality guard: automatic mains materialization only needs recomputation when AC loads or capacities could have changed. */
+function acPowerRelevant(before: Project, after: Project): boolean {
+  return before.runs !== after.runs
+    || before.psus !== after.psus
+    || before.distros !== after.distros
+    || before.controllers !== after.controllers
+    || before.stepDowns !== after.stepDowns
+    || before.assumptions !== after.assumptions
+    || before.acMains !== after.acMains
+    || before.mainsAssignments !== after.mainsAssignments
+    || before.disconnectedMains !== after.disconnectedMains;
+}
+
 /** Initializes receiver arrays for legacy long-range senders missing them; explicit arrays (including empty) are preserved. */
 function initializeLegacyReceivers(project: Project, libraries: Libraries): Project {
   let changed = false;
@@ -668,7 +713,14 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       return true;
     };
     const mutateProject = (projectId: string, update: (project: Project) => Project) => {
-      mutate((state) => ({ projects: replaceProject(state.projects, projectId, update) }));
+      mutate((state) => ({
+        projects: replaceProject(state.projects, projectId, (project) => {
+          const updated = update(project);
+          // Runs after the mutation's own materializers (auto controllers), so controller
+          // AC feeds are already present when circuit needs are computed.
+          return acPowerRelevant(project, updated) ? withAutoMains(updated, state.libraries) : updated;
+        }),
+      }));
     };
 
     return {

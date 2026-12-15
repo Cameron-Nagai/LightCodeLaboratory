@@ -87,6 +87,12 @@ export interface CalculationAssumptions {
   autoControllerPortMode?: AutoControllerPortMode;
   /** Create auto-populated controller instances in expanded mode when the model supports it. */
   autoControllerExpandedMode?: boolean;
+  /** Automatically add AC mains circuits when supplies exceed the continuous capacity of configured circuits. Undefined = off (legacy projects unchanged). */
+  autoMainsEnabled?: boolean;
+  /** Preferred voltage for automatically added AC mains circuits; undefined follows the project mains voltage. */
+  autoMainsVoltage?: 120 | 240;
+  /** Preferred breaker rating for automatically added AC mains circuits; undefined follows the project breaker rating. */
+  autoMainsBreakerAmps?: 15 | 20;
   /** Project-wide preferred controller library product id used in global scope. */
   preferredControllerId?: string;
   preferredPsuSeries?: MeanWellSeries | 'any';

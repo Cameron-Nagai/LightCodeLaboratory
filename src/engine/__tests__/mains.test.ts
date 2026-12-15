@@ -152,3 +152,79 @@ describe('AC mains helpers', () => {
   });
 
 });
+
+describe('automatic mains circuits', () => {
+  // Continuous capacity of the legacy default circuit: 120 V x 15 A x 0.8 = 1440 W.
+  // A 1000 W DC feed is 1000 / 0.88 = 1136 VA, so one fits but two do not.
+  function autoProject(wattages: number[], overrides: Partial<Project> = {}): Project {
+    return testProject({
+      controllers: [],
+      psus: wattages.map((_, index) => ({ id: `psu-${index}`, psuProductId: 'psu-100-5', label: `PSU ${index}` })),
+      runs: wattages.map((watts, index) => wattRun(`run-${index}`, watts, `psu-${index}`)),
+      ...overrides,
+    });
+  }
+
+  it('needs no additional circuits when auto feeds fit the configured circuits', () => {
+    const plan = calculateProjectPlan(autoProject([1000]), testLibraries()).powerPlan.mains;
+    expect(plan.circuits[0].overloaded).toBe(false);
+    expect(plan.autoCircuitsNeeded).toBe(0);
+  });
+
+  it('counts one additional circuit when two large feeds overflow the continuous limit', () => {
+    const plan = calculateProjectPlan(autoProject([1000, 1000]), testLibraries()).powerPlan.mains;
+    // Unmaterialized, the single legacy circuit overloads; the simulation says one more circuit absorbs it.
+    expect(plan.circuits[0].overloaded).toBe(true);
+    expect(plan.autoCircuitsNeeded).toBe(1);
+  });
+
+  it('lets medium feeds share spawned circuits instead of spawning one per feed', () => {
+    // 500 W DC = 568 VA each. Legacy circuit holds two (1136 VA); the third and fourth need just one more circuit.
+    const plan = calculateProjectPlan(autoProject([500, 500, 500, 500]), testLibraries()).powerPlan.mains;
+    expect(plan.autoCircuitsNeeded).toBe(1);
+  });
+
+  it('counts several circuits when the load genuinely needs them', () => {
+    // Five 600 W feeds (682 VA each): two per 1440 VA circuit -> three circuits total, two spawned.
+    const plan = calculateProjectPlan(autoProject([600, 600, 600, 600, 600]), testLibraries()).powerPlan.mains;
+    expect(plan.autoCircuitsNeeded).toBe(2);
+  });
+
+  it('never spawns for an oversized single feed no circuit could hold', () => {
+    // 2000 W DC = 2273 VA — over even a completely empty 1440 VA circuit.
+    const plan = calculateProjectPlan(autoProject([2000]), testLibraries()).powerPlan.mains;
+    expect(plan.circuits[0].overloaded).toBe(true);
+    expect(plan.autoCircuitsNeeded).toBe(0);
+  });
+
+  it('does not spawn for overloads caused purely by manual pins', () => {
+    // The pinned feed overloads main-120 by itself; the auto feed fits fine on the same circuit's
+    // remainder in reality? No — pinning is the user's explicit choice: auto feeds still pack normally,
+    // and the unfixable manual overload must not spawn circuits.
+    const project = autoProject([1600, 200], {
+      acMains: mains,
+      mainsAssignments: { 'instance:psu-0': 'main-120' },
+    });
+    const plan = calculateProjectPlan(project, testLibraries()).powerPlan.mains;
+    expect(plan.circuits.find((main) => main.id === 'main-120')?.overloaded).toBe(true);
+    expect(plan.autoCircuitsNeeded).toBe(0);
+  });
+
+  it('uses the preferred voltage and breaker specs when sizing fresh circuits', () => {
+    // At 240 V x 20 A x 0.8 = 3840 VA continuous, three 1000 W feeds (3409 VA total) fit one spawned circuit.
+    const project = autoProject([1000, 1000, 1000], {
+      assumptions: { ...testProject().assumptions, autoMainsEnabled: true, autoMainsVoltage: 240, autoMainsBreakerAmps: 20 },
+    });
+    const plan = calculateProjectPlan(project, testLibraries()).powerPlan.mains;
+    expect(plan.autoCircuitsNeeded).toBe(1);
+    // At the legacy 120 V x 15 A specs the same load would have needed two.
+    expect(calculateProjectPlan(autoProject([1000, 1000, 1000]), testLibraries()).powerPlan.mains.autoCircuitsNeeded).toBe(2);
+  });
+
+  it('ignores disconnected feeds when counting circuits', () => {
+    const project = autoProject([1000, 1000], { disconnectedMains: ['instance:psu-1'] });
+    const plan = calculateProjectPlan(project, testLibraries()).powerPlan.mains;
+    expect(plan.autoCircuitsNeeded).toBe(0);
+  });
+});
+

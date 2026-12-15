@@ -21,6 +21,9 @@ export interface MainsPlan {
   overloaded: boolean;
   loadPercent: number;
   circuitsNeeded: number;
+  /** Additional preferred-spec circuits automatic mains mode would materialize so every
+      auto-assigned feed fits within the continuous limit; 0 when configured circuits suffice. */
+  autoCircuitsNeeded: number;
 }
 
 /** Returns configured AC mains, synthesizing the legacy single-main project fields when needed. */
@@ -149,6 +152,11 @@ export function calculateMainsPlan(
     }
   }
 
+  const manualLoadByMain = new Map<string, number>();
+  for (const feed of feeds) {
+    if (!feed.mainId) continue;
+    manualLoadByMain.set(feed.mainId, (manualLoadByMain.get(feed.mainId) ?? 0) + apparentVa(feed));
+  }
   const automatic = feeds
     .filter((feed) => !feed.mainId && configuredMainSource(project, feed) !== 'off')
     .sort((a, b) => apparentVa(b) - apparentVa(a) || a.key.localeCompare(b.key));
@@ -175,6 +183,38 @@ export function calculateMainsPlan(
     assigned.get(best.id)?.push(feed);
   }
 
+  // Automatic mains simulation: replay the same least-loaded packing starting from manual
+  // assignments only, but allow spawning preferred-spec circuits. A feed that fits nowhere
+  // (projected over the continuous limit on every circuit) yet fits on a fresh preferred
+  // circuit spawns one; oversized feeds that even a fresh circuit cannot hold never spawn,
+  // so impossible loads surface as overload warnings instead of phantom circuits.
+  const simFactor = project.assumptions.breakerMaxLoadFactor;
+  const preferredCapacity = (project.assumptions.autoMainsVoltage ?? project.mainsVoltage)
+    * (project.assumptions.autoMainsBreakerAmps ?? project.breakerRatingAmps) * simFactor;
+  const simCircuits = mains.map((main) => ({
+    capacity: main.voltage * main.breakerRatingAmps * simFactor,
+    loadVa: manualLoadByMain.get(main.id) ?? 0,
+  }));
+  let autoCircuitsNeeded = 0;
+  for (const feed of automatic) {
+    const va = apparentVa(feed);
+    let bestIndex = -1;
+    let bestProjected = Number.POSITIVE_INFINITY;
+    simCircuits.forEach((circuit, index) => {
+      const projected = (circuit.loadVa + va) / circuit.capacity;
+      if (bestIndex < 0 || projected < bestProjected - 1e-9) {
+        bestIndex = index;
+        bestProjected = projected;
+      }
+    });
+    if (bestProjected > 1 + 1e-9 && va / preferredCapacity <= 1 + 1e-9) {
+      simCircuits.push({ capacity: preferredCapacity, loadVa: va });
+      autoCircuitsNeeded += 1;
+    } else if (bestIndex >= 0) {
+      simCircuits[bestIndex].loadVa += va;
+    }
+  }
+
   const circuits = mains.map((main) => {
     const mainFeeds = assigned.get(main.id) ?? [];
     const dcWatts = mainFeeds.reduce((sum, feed) => sum + feed.dcWatts, 0);
@@ -196,5 +236,6 @@ export function calculateMainsPlan(
     overloaded: circuits.some((circuit) => circuit.overloaded),
     loadPercent: circuits.reduce((max, circuit) => Math.max(max, circuit.loadPercent), 0),
     circuitsNeeded: circuits.reduce((sum, circuit) => sum + circuit.circuitsNeeded, 0),
+    autoCircuitsNeeded,
   };
 }
