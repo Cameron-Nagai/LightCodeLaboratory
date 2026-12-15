@@ -12,7 +12,7 @@ interface LibraryEditorModalProps {
   onClose: () => void;
   createModel?: {
     kind: 'controller' | 'psu' | 'distro';
-    label: string;
+    label?: string;
     onApply: (product: ControllerProduct | PowerSupplyProduct | DistroProduct, label: string) => void;
   };
 }
@@ -342,9 +342,10 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                   </div>
                 </div>}
 
+                {createModel?.kind === 'distro' && <p className="rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-400">Saved to your library in this workspace.</p>}
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                   <TextInput label={createModel ? 'Model name' : 'Name'} value={draft.name} onChange={(value) => update('name', value)} />
-                  {createModel && <TextInput label="Project label" value={label} onChange={setLabel} />}
+                  {createModel?.label !== undefined && <TextInput label="Project label" value={label} onChange={setLabel} />}
                   <TextInput label="Supplier link" value={draft.supplierLink} onChange={(value) => update('supplierLink', value)} />
                   {'price' in draft && <NumberInput label="Price" value={draft.price} onChange={(value) => update('price', value)} />}
                   {'pricePerReelOrUnit' in draft && <NumberInput label="Price per reel/unit" value={draft.pricePerReelOrUnit} onChange={(value) => update('pricePerReelOrUnit', value)} />}

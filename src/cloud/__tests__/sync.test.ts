@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { memoryRepository } from '../../data/repository';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { createAppStore, guestStore } from '../../store/useAppStore';
-import { testProject } from '../../engine/__tests__/helpers';
+import { distroProduct, testProject } from '../../engine/__tests__/helpers';
 import { createWorkspaceSync, fetchWorkspace, fetchWorkspaceHistoryList, fetchWorkspaceHistoryRevision } from '../sync';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -227,6 +227,36 @@ describe('workspace sync', () => {
       }
     } finally {
       sync.destroy();
+    }
+  });
+
+  it('syncs a custom distro only through the owning account workspace store', async () => {
+    const storeA = accountStore();
+    const storeB = accountStore();
+    const bodiesA: { workspace: { libraries: { distros: { id: string; name: string }[] } } }[] = [];
+    const fetcherA = vi.fn((_input: string, init?: RequestInit) => {
+      bodiesA.push(JSON.parse(String(init?.body)));
+      return Promise.resolve(jsonResponse({ revision: 2 }));
+    });
+    const fetcherB = vi.fn(async () => jsonResponse({ revision: 2 }));
+    const syncA = createWorkspaceSync({ store: storeA, userId: 'user-a', getToken: token, initialRevision: 1, fetcher: fetcherA, debounceMs: 1 });
+    const syncB = createWorkspaceSync({ store: storeB, userId: 'user-b', getToken: token, initialRevision: 1, fetcher: fetcherB, debounceMs: 1 });
+    try {
+      const custom = distroProduct({ id: 'custom-distro-private', name: 'Private Account Board', isCustom: true });
+      storeA.getState().upsertDistro(custom);
+      await vi.waitFor(() => expect(bodiesA).toHaveLength(1));
+      await vi.waitFor(() => expect(syncA.getState().phase).toBe('saved'));
+
+      const init = fetcherA.mock.calls[0][1];
+      expect((init?.headers as Record<string, string>)['X-Workspace-User']).toBe('user-a');
+      expect(bodiesA[0].workspace.libraries.distros).toContainEqual(expect.objectContaining({ id: custom.id, name: custom.name }));
+      expect(storeA.getState().libraries.distros).toContainEqual(custom);
+      expect(fetcherB).not.toHaveBeenCalled();
+      expect(storeB.getState().libraries.distros.some((product) => product.id === custom.id)).toBe(false);
+      expect(guestStore.getState().libraries.distros.some((product) => product.id === custom.id)).toBe(false);
+    } finally {
+      syncA.destroy();
+      syncB.destroy();
     }
   });
 });
