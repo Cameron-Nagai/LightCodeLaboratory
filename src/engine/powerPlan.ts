@@ -860,6 +860,13 @@ export function planAutomaticPower(
     ids.add(id);
     return id;
   }
+  // Per-circuit collection for the global controller feed pass below. The ordinal matches
+  // psuGroups push order across all voltage groups.
+  let circuitOrdinal = 0;
+  const collectedBoards: { distroId: string; runIds: string[]; product: DistroProduct; usedOutputs: number; amps: number; inputLimitAmps: number; voltage?: Voltage; mixedVoltage: boolean; associatedControllerId?: string; ordinal: number }[] = [];
+  const pendingControllers: { controllerId: string; watts: number; ordinal: number }[] = [];
+  const groupByOrdinal = new Map<number, { group: PsuGroupPlan; limitWatts: number }>();
+
   for (const [key, bucket] of groups) {
     const plans = bucket.plans;
     const voltages = new Set<Voltage>();
@@ -984,34 +991,26 @@ export function planAutomaticPower(
           }
         }
       }
-      // Automatically powered controllers belong behind one fused output of a distro board
-      // already fed by this same circuit — physically the controller sits next to the board
-      // in the same enclosure. Only auto-eligible controllers reach the circuit buckets, so
-      // explicit power wiring is never touched. A controller that cannot fit any board
-      // (no free output, passthrough above the output fuse, board input limit) keeps the
-      // direct supply feed instead. Split manual boards are skipped because their residual
-      // output usage is not tracked per part.
-      const fedControllerIds = new Set<string>();
+      // Automatically powered controllers belong behind one fused output of a distro board —
+      // specifically the board powering the pixel runs their data lines drive, which is not
+      // necessarily a board in the controller's own watt-bin-packed circuit. Boards and pending
+      // controllers are collected per circuit here; the actual assignment happens in a global
+      // pass after every circuit's boards exist. Only auto-eligible controllers reach the
+      // circuit buckets, so explicit power wiring is never touched. Split manual boards are
+      // skipped because their residual output usage is not tracked per part.
+      interface FeedBoard {
+        distroId: string;
+        runIds: string[];
+        product: DistroProduct;
+        usedOutputs: number;
+        amps: number;
+        inputLimitAmps: number;
+        voltage?: Voltage;
+        mixedVoltage: boolean;
+        associatedControllerId?: string;
+        ordinal: number;
+      }
       if (context) {
-        const controllerPlanById = new Map((context.controllerPlans ?? []).map((plan) => [plan.controller.id, plan]));
-        const patchedRunIdsByController = new Map<string, Set<string>>();
-        for (const patch of context.dataPlan.patchTable) {
-          if (!patch.controllerId) continue;
-          const set = patchedRunIdsByController.get(patch.controllerId) ?? new Set<string>();
-          set.add(patch.runId);
-          patchedRunIdsByController.set(patch.controllerId, set);
-        }
-        interface FeedBoard {
-          distroId: string;
-          runIds: string[];
-          product: DistroProduct;
-          usedOutputs: number;
-          amps: number;
-          inputLimitAmps: number;
-          voltage?: Voltage;
-          mixedVoltage: boolean;
-          associatedControllerId?: string;
-        }
         const splitSourceIds = new Set(result.distroSplits.map((split) => split.fromDistroId));
         const feedBoards: FeedBoard[] = [];
         for (const load of circuit.loads) {
@@ -1028,6 +1027,7 @@ export function planAutomaticPower(
             voltage: boardPlan.voltage,
             mixedVoltage: boardPlan.mixedVoltage,
             associatedControllerId: load.board.distro.controllerInstanceId,
+            ordinal: circuitOrdinal,
           });
         }
         for (const board of generatedBoards) {
@@ -1040,40 +1040,93 @@ export function planAutomaticPower(
             inputLimitAmps: distroInputLimitAmps(board.product),
             voltage: psu.voltage,
             mixedVoltage: false,
+            ordinal: circuitOrdinal,
           });
         }
+        collectedBoards.push(...feedBoards);
         for (const load of circuit.loads) {
           if (!load.controllerId) continue;
-          const controllerPlan = controllerPlanById.get(load.controllerId);
-          if (!controllerPlan || controllerPlan.mixedVoltage) continue;
-          const controllerAmps = controllerPlan.totalAmps;
-          const fits = (board: FeedBoard) => board.usedOutputs + 1 <= board.product.outputCount
-            && board.amps + controllerAmps <= board.inputLimitAmps + POWER_CAPACITY_EPSILON
-            && controllerAmps <= board.product.outputMaxAmps + POWER_CAPACITY_EPSILON
-            && board.product.supportedVoltages.includes(psu.voltage)
-            && !board.mixedVoltage
-            && (board.voltage === undefined || board.voltage === psu.voltage);
-          const candidates = feedBoards.filter(fits);
-          if (candidates.length === 0) continue;
-          const patched = patchedRunIdsByController.get(load.controllerId);
-          const chosen = candidates.find((board) => board.associatedControllerId === load.controllerId)
-            ?? (patched ? candidates.find((board) => board.runIds.some((runId) => patched.has(runId))) : undefined)
-            ?? candidates[0];
-          chosen.usedOutputs += 1;
-          chosen.amps += controllerAmps;
-          fedControllerIds.add(load.controllerId);
-          result.controllerDistroFeeds.push({ controllerId: load.controllerId, distroId: chosen.distroId });
+          pendingControllers.push({ controllerId: load.controllerId, watts: load.watts, ordinal: circuitOrdinal });
         }
       }
       const overloaded = circuit.watts > limitWatts + POWER_CAPACITY_EPSILON;
-      result.psuGroups.push({
+      const groupPlan: PsuGroupPlan = {
         groupId, voltage, mixedVoltage, fedDistroIds, overloaded,
         ...(allocation.circuits.length > 1 ? { module: { groupId: key, index: i + 1, total: allocation.circuits.length } } : {}),
         groupWatts: circuit.watts, powerSupply: psu, count: 1, loadPercent: circuit.watts / psu.wattage * 100,
         runIds: plans.filter((plan) => circuitRunIds.has(plan.runId)).map((plan) => plan.runId),
-        poweredControllerIds: circuit.loads.flatMap((load) => load.controllerId && !fedControllerIds.has(load.controllerId) ? [load.controllerId] : []),
+        poweredControllerIds: circuit.loads.flatMap((load) => load.controllerId ? [load.controllerId] : []),
         reason: overloaded ? `This circuit needs ${circuit.watts.toFixed(1)} W; one ${psu.modelNumber} can supply ${limitWatts.toFixed(1)} W at the configured limit.` : undefined,
-      });
+      };
+      result.psuGroups.push(groupPlan);
+      groupByOrdinal.set(circuitOrdinal, { group: groupPlan, limitWatts });
+      circuitOrdinal += 1;
+    }
+  }
+
+  // Global controller feed assignment: a controller belongs on the distro board that powers
+  // the runs its data lines drive — the same physical enclosure — even when watt bin-packing
+  // placed the controller in a different supply circuit. Whenever any compatible board carries
+  // the controller's patched data runs, the choice is restricted to those boards alone; only
+  // controllers whose runs are not board-powered at all fall back to proximity ordering.
+  // Explicit physical association (distro mounted with a controller) still outranks affinity.
+  if (context) {
+    const controllerPlanById = new Map((context.controllerPlans ?? []).map((plan) => [plan.controller.id, plan]));
+    const patchedRootsByController = new Map<string, Set<string>>();
+    for (const patch of context.dataPlan.patchTable) {
+      if (!patch.controllerId) continue;
+      const set = patchedRootsByController.get(patch.controllerId) ?? new Set<string>();
+      set.add(rootOf(patch.runId));
+      patchedRootsByController.set(patch.controllerId, set);
+    }
+    for (const pending of pendingControllers) {
+      const controllerPlan = controllerPlanById.get(pending.controllerId);
+      if (!controllerPlan || controllerPlan.mixedVoltage) continue;
+      const instance = context.project.controllers.find((candidate) => candidate.id === pending.controllerId);
+      const controllerProduct = instance ? libraries.controllers.find((candidate) => candidate.id === instance.controllerLibraryId) : undefined;
+      if (!controllerProduct) continue;
+      const controllerAmps = controllerPlan.totalAmps;
+      const fits = (board: (typeof collectedBoards)[number]) => {
+        const boardVoltage = groupByOrdinal.get(board.ordinal)?.group.voltage;
+        return boardVoltage !== undefined
+          && board.usedOutputs + 1 <= board.product.outputCount
+          && board.amps + controllerAmps <= board.inputLimitAmps + POWER_CAPACITY_EPSILON
+          && controllerAmps <= board.product.outputMaxAmps + POWER_CAPACITY_EPSILON
+          && board.product.supportedVoltages.includes(boardVoltage)
+          && controllerProduct.outputVoltages.includes(boardVoltage)
+          && !board.mixedVoltage
+          && (board.voltage === undefined || board.voltage === boardVoltage);
+      };
+      const candidates = collectedBoards.filter(fits);
+      if (candidates.length === 0) continue;
+      const patched = patchedRootsByController.get(pending.controllerId);
+      const boardDataCount = (board: (typeof collectedBoards)[number]) => patched
+        ? board.runIds.filter((runId) => patched.has(rootOf(runId))).length
+        : 0;
+      const dataBoards = candidates.filter((board) => boardDataCount(board) > 0);
+      const pool = dataBoards.length > 0 ? dataBoards : candidates;
+      const chosen = pool.find((board) => board.associatedControllerId === pending.controllerId)
+        ?? (dataBoards.length > 0
+          ? [...pool].sort((a, b) => boardDataCount(b) - boardDataCount(a))[0]
+          : undefined)
+        ?? pool.find((board) => board.ordinal === pending.ordinal)
+        ?? pool[0];
+      chosen.usedOutputs += 1;
+      chosen.amps += controllerAmps;
+      result.controllerDistroFeeds.push({ controllerId: pending.controllerId, distroId: chosen.distroId });
+      // The controller draw now flows through the feeding board's supply. Move its watts to
+      // the target circuit honestly (almost always zero — logic draw is not modeled) and drop
+      // the direct-feed entry from the origin group.
+      const origin = groupByOrdinal.get(pending.ordinal);
+      const target = groupByOrdinal.get(chosen.ordinal);
+      if (origin) origin.group.poweredControllerIds = origin.group.poweredControllerIds.filter((id) => id !== pending.controllerId);
+      if (origin && target && origin !== target && pending.watts !== 0) {
+        for (const [entry, delta] of [[origin, -pending.watts], [target, pending.watts]] as const) {
+          entry.group.groupWatts += delta;
+          entry.group.loadPercent = entry.group.powerSupply ? entry.group.groupWatts / entry.group.powerSupply.wattage * 100 : 0;
+          entry.group.overloaded = entry.group.groupWatts > entry.limitWatts + POWER_CAPACITY_EPSILON;
+        }
+      }
     }
   }
   return result;
