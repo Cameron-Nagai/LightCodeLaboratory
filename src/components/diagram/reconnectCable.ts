@@ -297,6 +297,7 @@ function oldEndpointDetached(edges: CableEdge[], moved: CableEdge, original: Cab
     if (changedEnd === 'source') {
       return candidate.source === original.source
         && candidate.target === original.target
+        && candidate.targetHandle === original.targetHandle
         && (original.data.kind === 'ac' || candidate.sourceHandle === original.sourceHandle);
     }
     return candidate.source === original.source

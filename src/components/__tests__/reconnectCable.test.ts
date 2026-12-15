@@ -429,7 +429,11 @@ describe('direct socket cable grabs', () => {
       source: edge.source, sourceHandle: 'power:3',
       target: edge.target, targetHandle: edge.targetHandle ?? null,
     });
-    expect(validateCableReconnect(inputFor(project, edge, moved!))).toBe(true);
+    const input = inputFor(project, edge, moved!);
+    expect(validateCableReconnect(input)).toBe(true);
+    const result = reconnectCable(input);
+    expect(result).toBeDefined();
+    expect(patched(project, result!.patch).runs.find(run => run.id === 'run-a')?.psuOutput).toBe(3);
   });
 
   it('prefers the positive feed when its negative return shares a socket', () => {

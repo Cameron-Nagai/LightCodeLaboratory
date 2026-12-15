@@ -148,7 +148,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       return <Socket key={i} id={`${socketRole}:${i + 1}`} type="source" side={horizontal ? Position.Right : Position.Bottom}
         index={horizontal || !data.showPorts ? undefined : i + 1} unused={!used}
         left={horizontal ? undefined : `${(i + 0.5) * 92 / outputs + 4}%`}
-        fixed={kind === 'dedicated' || (kind !== 'group' && role !== 'data' && used)} />;
+        fixed={kind === 'dedicated'} />;
     })}
     {kind === 'controller' && ((data.controllerPowerCount ?? 0) > 0 || data.controllerLocalPorts !== undefined) && (() => {
       // Powered controllers interleave physical fused PWR connectors with the DATA
