@@ -537,23 +537,54 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
       notes: 'Private import edited before the public seed existed',
     });
     expect(migrated.distros.find((product) => product.id === 'custom-distro-din-rail-fused-12')).toMatchObject({
-      outputMaxAmps: 3,
+      outputMaxAmps: 10,
       inputMaxAmps: 30,
       isCustom: false,
     });
     expect(migrated.distros.find((product) => product.id === 'custom-distro-din-rail-fused-18')).toMatchObject({
-      outputMaxAmps: 3,
+      outputMaxAmps: 10,
       inputMaxAmps: 30,
       isCustom: false,
     });
     expect(migrated.distros.some((product) => product.id === 'distro-quinled-dig-octa-power-7')).toBe(false);
-    expect(storage.get('led-install-planner:library-migration-version')).toBe('13');
+    expect(storage.get('led-install-planner:library-migration-version')).toBe('14');
 
     repository.saveLibraries({
       ...migrated,
       distros: migrated.distros.filter((product) => product.id !== 'custom-distro-din-rail-fused-12'),
     });
     expect(repository.loadLibraries().distros.some((product) => product.id === 'custom-distro-din-rail-fused-12')).toBe(false);
+  });
+
+  it('migration v14 updates only unedited seed-owned DIN-rail distros to the 10 A replacement-fuse rating', () => {
+    const v13Notes = 'Listing: 0-32 V DC, 30 A maximum total input. One feed modeled; input terminals support expansion to other modules. Input: 7.62 mm pitch, 30 A per position, 26-10 AWG, 8 mm strip, M3 slotted screw. Output: 5.0 mm pitch, 26-12 AWG, 7 mm strip, M2.5 slotted screw. Factory-installed 3 A fuse per output; listing states up to 10 A with a replacement fuse. Planner uses the factory 3 A rating; verify the datasheet and exact variant before use.';
+    const libraries = createSeedLibraries();
+    libraries.distros = libraries.distros.map((distro) => {
+      if (!distro.id.startsWith('custom-distro-din-rail-fused-')) return distro;
+      return { ...distro, outputMaxAmps: 3, notes: v13Notes };
+    });
+    const customAmpLimit = { ...libraries.distros.find((distro) => distro.id === 'custom-distro-din-rail-fused-12')!, outputMaxAmps: 3, isCustom: true };
+    const customNotes = { ...libraries.distros.find((distro) => distro.id === 'custom-distro-din-rail-fused-18')!, outputMaxAmps: 3, notes: 'User notes explaining a smaller fuse' };
+    libraries.distros = libraries.distros.map((distro) => distro.id === customAmpLimit.id ? customAmpLimit : distro.id === customNotes.id ? customNotes : distro);
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(libraries),
+      'led-install-planner:library-migration-version': '13',
+    });
+
+    const migrated = new LocalStorageRepository().loadLibraries();
+    expect(migrated.distros.find((distro) => distro.id === 'custom-distro-din-rail-fused-6')).toMatchObject({
+      outputMaxAmps: 10,
+      isCustom: false,
+      notes: SEED_DIN_RAIL_DISTROS[0].notes,
+    });
+    expect(migrated.distros.find((distro) => distro.id === 'custom-distro-din-rail-fused-12')).toMatchObject({
+      outputMaxAmps: 3,
+      isCustom: true,
+    });
+    expect(migrated.distros.find((distro) => distro.id === 'custom-distro-din-rail-fused-18')).toMatchObject({
+      outputMaxAmps: 3,
+      notes: 'User notes explaining a smaller fuse',
+    });
   });
 
   it('memory snapshots and imported backups backfill absent public DIN-rail models without overwriting or cloning shared voltage arrays', () => {

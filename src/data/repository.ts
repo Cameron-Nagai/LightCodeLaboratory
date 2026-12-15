@@ -25,7 +25,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 13;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 14;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -74,6 +74,21 @@ export function withDinRailFusedDistros(libraries: Libraries): Libraries {
   const seeds = SEED_DIN_RAIL_DISTROS.map((seed) => ({ ...seed, supportedVoltages: [...seed.supportedVoltages] }));
   const distros = mergeMissingSeedItems(libraries.distros, seeds);
   return distros === libraries.distros ? libraries : { ...libraries, distros };
+}
+
+const DIN_RAIL_3A_NOTES = 'Listing: 0-32 V DC, 30 A maximum total input. One feed modeled; input terminals support expansion to other modules. Input: 7.62 mm pitch, 30 A per position, 26-10 AWG, 8 mm strip, M3 slotted screw. Output: 5.0 mm pitch, 26-12 AWG, 7 mm strip, M2.5 slotted screw. Factory-installed 3 A fuse per output; listing states up to 10 A with a replacement fuse. Planner uses the factory 3 A rating; verify the datasheet and exact variant before use.';
+
+/** Updates only seed-owned DIN-rail boards from v13's conservative factory-fuse setting, preserving custom or edited boards. */
+export function withDinRailReplacementFuseRating(libraries: Libraries): Libraries {
+  const seedById = new Map(SEED_DIN_RAIL_DISTROS.map((seed) => [seed.id, seed]));
+  let changed = false;
+  const distros = libraries.distros.map((distro) => {
+    const seed = seedById.get(distro.id);
+    if (!seed || distro.isCustom || distro.outputMaxAmps !== 3 || (distro.notes !== undefined && distro.notes !== DIN_RAIL_3A_NOTES)) return distro;
+    changed = true;
+    return { ...distro, outputMaxAmps: seed.outputMaxAmps, notes: seed.notes };
+  });
+  return changed ? { ...libraries, distros } : libraries;
 }
 
 /**
@@ -346,6 +361,7 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
   }
   if (fromVersion < 12) migrated = withF16v4ExpansionNotes(migrated);
   if (fromVersion < 13) migrated = withDinRailFusedDistros(migrated);
+  if (fromVersion < 14) migrated = withDinRailReplacementFuseRating(migrated);
   return migrated;
 }
 
@@ -395,7 +411,7 @@ function patchOutdatedNotes<T extends { id: string; notes?: string }>(item: T, s
 
 /** Normalizes libraries imported from older backups: merges missing seed receivers and patches built-in long-range capability fields. */
 export function normalizeImportedLibraries(libraries: Libraries): Libraries {
-  libraries = withDinRailFusedDistros(refreshAuditedControllerSpecs(libraries));
+  libraries = withDinRailReplacementFuseRating(withDinRailFusedDistros(refreshAuditedControllerSpecs(libraries)));
   const patchedLongRange = patchLongRangeCapabilities(libraries.controllers);
   return {
     ...libraries,
@@ -408,7 +424,7 @@ export function memoryRepository(snapshot?: { projects?: Project[]; libraries?: 
   return {
     loadProjects: () => (snapshot?.projects ?? []).map((project) => withLegacyControllerModes(project, snapshot?.libraries ?? createSeedLibraries())),
     saveProjects: () => undefined,
-    loadLibraries: () => withDinRailFusedDistros(withMk2Receiver(refreshAuditedControllerSpecs(snapshot?.libraries ?? createSeedLibraries()))),
+    loadLibraries: () => withDinRailReplacementFuseRating(withDinRailFusedDistros(withMk2Receiver(refreshAuditedControllerSpecs(snapshot?.libraries ?? createSeedLibraries())))),
     saveLibraries: () => undefined,
     loadUiPrefs: () => snapshot?.prefs ?? { theme: 'dark', unitSystem: 'imperial' },
     saveUiPrefs: () => undefined,

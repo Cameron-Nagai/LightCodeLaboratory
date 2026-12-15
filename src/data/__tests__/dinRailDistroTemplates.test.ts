@@ -3,7 +3,7 @@ import { distroProductSchema } from '../../types/schemas';
 import { createSeedLibraries, SEED_DISTROS } from '../seedLibraries';
 import { SEED_DIN_RAIL_DISTROS } from '../dinRailDistroTemplates';
 
-const expectedNotes = 'Listing: 0-32 V DC, 30 A maximum total input. One feed modeled; input terminals support expansion to other modules. Input: 7.62 mm pitch, 30 A per position, 26-10 AWG, 8 mm strip, M3 slotted screw. Output: 5.0 mm pitch, 26-12 AWG, 7 mm strip, M2.5 slotted screw. Factory-installed 3 A fuse per output; listing states up to 10 A with a replacement fuse. Planner uses the factory 3 A rating; verify the datasheet and exact variant before use.';
+const expectedNotes = 'Listing: 0-32 V DC, 30 A maximum total input. One feed modeled; input terminals support expansion to other modules. Input: 7.62 mm pitch, 30 A per position, 26-10 AWG, 8 mm strip, M3 slotted screw. Output: 5.0 mm pitch, 26-12 AWG, 7 mm strip, M2.5 slotted screw. Factory-installed 3 A fuse per output; listing states up to 10 A with a replacement fuse. Planner uses the 10 A replacement-fuse rating, so verify the datasheet, exact variant, and fuse installed in each output before use.';
 const supplierUrl = 'https://www.amazon.com/dp/B08PT3PXSB';
 
 describe('seed DIN-rail fused distros', () => {
@@ -19,7 +19,7 @@ describe('seed DIN-rail fused distros', () => {
         inputCount: 1,
         inputMaxAmps: 30,
         outputCount: size,
-        outputMaxAmps: 3,
+        outputMaxAmps: 10,
         price: 0,
         supplierLink: supplierUrl,
         notes: expectedNotes,
@@ -35,7 +35,7 @@ describe('seed DIN-rail fused distros', () => {
       for (const product of SEED_DIN_RAIL_DISTROS) {
         const matches = distros.filter((candidate) => candidate.id === product.id);
         expect(matches).toHaveLength(1);
-        expect(matches[0]).toMatchObject({ outputMaxAmps: 3, inputMaxAmps: 30, supplierLink: supplierUrl, isCustom: false });
+        expect(matches[0]).toMatchObject({ outputMaxAmps: 10, inputMaxAmps: 30, supplierLink: supplierUrl, isCustom: false });
         expect(matches[0].supportedVoltages).toEqual([5, 12, 24]);
       }
     }
