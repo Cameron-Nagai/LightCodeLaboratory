@@ -1,4 +1,5 @@
 import type { Libraries, Project, ValidationIssue, Voltage } from '../types/models';
+import { autoPsuScope } from './autoPsu';
 import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
@@ -371,7 +372,14 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
   }
 
+  const preferredPsu = autoPsuScope(project) === 'global' && project.assumptions.preferredPsuId
+    ? libraries.powerSupplies.find((psu) => psu.id === project.assumptions.preferredPsuId)
+    : undefined;
+  const fallbackModels = new Set<string>();
   for (const group of plan.powerPlan.psuGroups) {
+    if (preferredPsu && group.powerSupply && group.powerSupply.voltage !== preferredPsu.voltage) {
+      fallbackModels.add(`${group.powerSupply.modelNumber} (${group.powerSupply.voltage} V)`);
+    }
     if (group.mixedVoltage) {
       issues.push(issue('error', 'mixed-voltage-psu-group', `PSU group ${group.groupId} contains mixed DC voltages.`, 'Split the manual PSU group by voltage.', { psuId: group.powerSupply?.id }));
     }
@@ -382,6 +390,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
   }
 
+  if (preferredPsu && fallbackModels.size > 0) {
+    issues.push(issue('warning', 'preferred-psu-voltage-mismatch', `The project-wide ${preferredPsu.modelNumber} is ${preferredPsu.voltage} V. Automatic loads at other voltages use ${[...fallbackModels].join(', ')} instead.`, 'Keep a voltage-matched supply for each load. To choose another automatic model, use per-run preferences.'));
+  }
   for (const distroPlan of plan.powerPlan.distroPlans) {
     const { distro } = distroPlan;
     const label = distro.label || distroPlan.product?.name || distro.id;

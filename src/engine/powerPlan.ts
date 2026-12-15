@@ -674,6 +674,9 @@ export function planAutomaticPower(
   const runById = new Map(runs.map((run) => [run.id, run]));
   const rootOf = (runId: string) => context?.rootByRun?.get(runId) ?? chainRoot(runs, runId, 'powerFromRunId')?.id ?? runId;
   const scope = assumptions.autoPsuScope ?? (context ? autoPsuScope(context.project) : 'perRun');
+  const globalProduct = scope === 'global' && assumptions.preferredPsuId
+    ? libraries.powerSupplies.find((psu) => psu.id === assumptions.preferredPsuId)
+    : undefined;
   interface GroupBucket {
     plans: RunPowerPlan[];
     controllers: ProjectController[];
@@ -781,16 +784,19 @@ export function planAutomaticPower(
       const product = controllerProducts.get(controller.controllerLibraryId);
       if (!product?.outputVoltages.length) continue;
       const supportedVoltages: Voltage[] = product.outputVoltages;
+      // Flexible controllers can use the project preference without changing any pixel load voltage.
+      const preferredVoltage = globalProduct?.voltage;
+      const controllerVoltage = preferredVoltage !== undefined && supportedVoltages.includes(preferredVoltage) ? preferredVoltage : undefined;
       const patchedRunIds = new Set(context.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).map((patch) => patch.runId));
       const entries = [...groups.entries()];
       const compatible = ([key, bucket]: [string, GroupBucket]) => {
         const voltage = voltageOfBucket(key, bucket);
-        return voltage !== undefined && supportedVoltages.includes(voltage);
+        return voltage !== undefined && supportedVoltages.includes(voltage) && (controllerVoltage === undefined || voltage === controllerVoltage);
       };
       let chosen = entries.find(([key, bucket]) => compatible([key, bucket]) && (bucket.plans.some((plan) => patchedRunIds.has(plan.runId)) || bucket.distros.some((distro) => distro.runIds.some((runId) => patchedRunIds.has(runId)))));
       if (!chosen) chosen = entries.find(([key, bucket]) => key.startsWith('voltage:') && compatible([key, bucket]));
       if (!chosen && supportedVoltages.length > 0) {
-        const voltage = supportedVoltages.find((candidate) => matchingSupplies(candidate).length > 0) ?? supportedVoltages[0];
+        const voltage = controllerVoltage ?? supportedVoltages.find((candidate) => matchingSupplies(candidate).length > 0) ?? supportedVoltages[0];
         const key = `voltage:${voltage}`;
         chosen = [key, bucketFor(key, voltage)];
       }
@@ -829,7 +835,6 @@ export function planAutomaticPower(
     } else if (scope === 'global') {
       // Global scope: the project-wide model applies to groups matching its voltage;
       // per-run and legacy per-group choices are retained but ignored.
-      const globalProduct = assumptions.preferredPsuId ? libraries.powerSupplies.find((psu) => psu.id === assumptions.preferredPsuId) : undefined;
       if (globalProduct && voltage !== undefined && globalProduct.voltage === voltage) preferredPsuId = globalProduct.id;
     } else if (key.startsWith('manual:')) {
       const prefs = new Set(plans.map((plan) => runById.get(plan.runId)?.preferredPsuId).filter((id): id is string => Boolean(id)));

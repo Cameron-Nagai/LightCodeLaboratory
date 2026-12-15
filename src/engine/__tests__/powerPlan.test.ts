@@ -481,6 +481,52 @@ describe('automatic controller and distro supply grouping', () => {
     expect(plan.powerPlan.psuGroups[0].powerSupply?.id).toBe('psu-100-12');
   });
 
+  const preferredPsu = psuProduct({ id: 'psu-drj-300-12', modelNumber: 'LED-DRJ-300-12', voltage: 12, wattage: 300, series: 'Custom' });
+  const otherPsu = psuProduct();
+  const globalPreference = { ...DEFAULT_ASSUMPTIONS, autoPsuScope: 'global' as const, preferredPsuId: preferredPsu.id };
+
+  it.each([false, true])('uses the preferred voltage for a flexible controller (5 V data-only run: %s)', (withRun) => {
+    const libraries = testLibraries({ powerSupplies: [otherPsu, preferredPsu] });
+    const controller = testProject().controllers[0];
+    const project = testProject({
+      assumptions: globalPreference,
+      runs: withRun ? [testRun({ lengthMeters: 1, controllerInstanceId: controller.id, controllerPort: 1 })] : [],
+    });
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.psuGroups).toHaveLength(withRun ? 2 : 1);
+    expect(plan.powerPlan.psuGroups.find((group) => group.poweredControllerIds.includes(controller.id))).toMatchObject({
+      groupId: 'voltage:12', voltage: 12, powerSupply: { id: preferredPsu.id }, runIds: [],
+    });
+    expect(plan.powerPlan.mains.feeds).toContainEqual(expect.objectContaining({ key: 'voltage:12', model: preferredPsu.modelNumber }));
+    expect(plan.bom.lines).toContainEqual(expect.objectContaining({ id: `psu:${preferredPsu.id}`, quantity: 1 }));
+    const fallback = plan.validationIssues.find(({ code }) => code === 'preferred-psu-voltage-mismatch');
+    if (withRun) {
+      expect(plan.powerPlan.psuGroups.find((group) => group.groupId === 'voltage:5')).toMatchObject({
+        powerSupply: { id: otherPsu.id }, runIds: [project.runs[0].id], poweredControllerIds: [],
+      });
+      expect(fallback).toMatchObject({ severity: 'warning', message: expect.stringContaining(`${otherPsu.modelNumber} (5 V)`) });
+    } else {
+      expect(fallback).toBeUndefined();
+    }
+  });
+
+  it.each([false, true])('keeps the controller at 5 V when its power voltage is fixed (explicit feed: %s)', (explicit) => {
+    const libraries = testLibraries({
+      controllers: [controllerProduct({ outputVoltages: explicit ? [5, 12, 24] : [5] })],
+      powerSupplies: [otherPsu, preferredPsu],
+    });
+    const controller = testProject().controllers[0];
+    const project = testProject({
+      assumptions: globalPreference,
+      controllers: explicit ? [{ ...controller, autoSupply: { groupId: 'voltage:5', voltage: 5 } }] : [controller],
+      runs: [],
+    });
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.psuGroups).toMatchObject([{
+      groupId: 'voltage:5', voltage: 5, powerSupply: { id: otherPsu.id }, poweredControllerIds: [controller.id],
+    }]);
+  });
+
   it('does not create a default automatic group for a controller with unknown input voltages', () => {
     const libraries = testLibraries({ controllers: [controllerProduct({ outputVoltages: [] })] });
     const project = testProject({ runs: [] });
