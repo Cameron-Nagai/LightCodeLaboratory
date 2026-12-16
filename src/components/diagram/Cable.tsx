@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react';
 import { Trash2, X } from 'lucide-react';
 import { WIRE_SPECS } from '../../engine/constants';
@@ -7,9 +7,38 @@ import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
 import { canDisconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
 import { returnKey, returnSourceKinds } from './dcReturns';
+import { routeCable, ROUTING_BLOCKED_MESSAGE, RoutingSceneContext } from './wireRouting';
 
 export function CablePath(props: EdgeProps<CableEdge>) {
-  const { sourceX, targetX, sourceY, targetY, targetPosition, label, style, selected, data } = props;
+  const { sourceX, targetX, sourceY, targetY, sourcePosition, targetPosition, label, style, selected, data } = props;
+  const routing = useContext(RoutingSceneContext);
+  const negative = data.kind === 'negative';
+  const top = targetPosition === Position.Top;
+  const gndSource = props.sourceHandleId === 'gnd' || props.sourceHandleId?.startsWith('gnd:');
+  const shift = negative && !gndSource ? 9 : 0;
+  const shiftX = top ? shift : 0;
+  const shiftY = top ? 0 : shift;
+  const routed = routing.mode === 'classic' ? undefined : routeCable({
+    sourceX: sourceX + shiftX,
+    sourceY: sourceY + shiftY,
+    targetX: targetX + shiftX,
+    targetY: targetY + shiftY,
+    sourcePosition,
+    targetPosition,
+    sourceId: props.source,
+    targetId: props.target,
+    obstacles: routing.obstacles,
+    edgeId: props.id,
+    laneBias: negative && (data.pairedSource || data.pairedStepDown) ? 1 : data.dcGroundBond ? 2 : 0,
+    mode: routing.mode,
+  });
+  if (routed?.broken) {
+    return <g role="img" aria-label={ROUTING_BLOCKED_MESSAGE}>
+      <title>{ROUTING_BLOCKED_MESSAGE}</title>
+      <BaseEdge id={props.id} path={routed.path} style={{ ...style, strokeDasharray: '6 4' }} interactionWidth={props.interactionWidth} />
+    </g>;
+  }
+  if (routed && data.dcGroundBond) return <BaseEdge id={props.id} path={routed.path} style={style} interactionWidth={props.interactionWidth} />;
   if (data.dcGroundBond) {
     // Nearby spans curve to different depths so overlapping bonds stay distinct;
     // cross-tier routes detour around the lower card on a trunk left of both ends.
@@ -23,17 +52,9 @@ export function CablePath(props: EdgeProps<CableEdge>) {
       : `M${upper[0]},${upper[1]} v14 H${trunkX} V${busY} H${lower[0]} V${lower[1]}`;
     return <BaseEdge id={props.id} path={path} style={style} interactionWidth={props.interactionWidth} />;
   }
-  const negative = data.kind === 'negative';
   // A short straight tail keeps gauge badges aligned at the destination, away from crossings.
-  const top = targetPosition === Position.Top;
   const right = targetPosition === Position.Right;
   const tail = top ? 32 : Math.abs(sourceY - targetY) < 10 && sourceX < targetX ? (targetX - sourceX) / 2 : 32;
-  // Negative returns run parallel to their positive feed, offset towards the card edge.
-  // GND-sourced returns (alternates, signal bonds, and pixel grounds) attach exactly at their sockets instead.
-  const gndSource = props.sourceHandleId === 'gnd' || props.sourceHandleId?.startsWith('gnd:');
-  const shift = negative && !gndSource ? 9 : 0;
-  const shiftX = top ? shift : 0;
-  const shiftY = top ? 0 : shift;
   const x = targetX + (top ? 0 : right ? tail : -tail) + shiftX;
   const y = targetY - (top ? tail : 0) + shiftY;
   const [curve] = getBezierPath({ ...props, sourceX: sourceX + shiftX, sourceY: sourceY + shiftY, targetX: x, targetY: y });
@@ -43,8 +64,11 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const height = lines.length === 2 ? 26 : 15;
   const endX = targetX + shiftX;
   const endY = targetY + shiftY;
+  const path = routed?.path ?? `${curve} L${endX},${endY}`;
+  const badgeX = routed?.badge.x ?? x;
+  const badgeY = routed ? routed.badge.y : y + (top ? 5 : 0);
   return <>
-    <BaseEdge path={`${curve} L${endX},${endY}`} style={style} interactionWidth={props.interactionWidth} />
+    <BaseEdge path={path} style={style} interactionWidth={props.interactionWidth} />
     {negative && <>
       <text x={sourceX + shiftX + (top ? 3 : 4)} y={sourceY + shiftY + (top ? 12 : -4)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
       <text x={endX + (top ? 3 : -4)} y={endY + (top ? -5 : 10)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
@@ -57,7 +81,7 @@ export function CablePath(props: EdgeProps<CableEdge>) {
       <circle r="6" fill="#f59e0b" />
       <text y="3" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="#fff">−</text>
     </g>}
-    {lines.length > 0 && <g className="cable-badge" transform={`translate(${x},${y + (top ? 5 : 0)})`}>
+    {lines.length > 0 && <g className="cable-badge" transform={`translate(${badgeX},${badgeY})`}>
       <rect x={-width / 2} y={-height / 2} width={width} height={height} rx="5" stroke={color} strokeOpacity={selected ? 1 : 0.45} />
       {lines.map((text, i) => <text key={i} y={3.2 + (i - (lines.length - 1) / 2) * 11} textAnchor="middle"
         fontFamily="monospace" fontSize="9.5" fontWeight={i ? '400' : '600'}

@@ -21,6 +21,8 @@ import {
 } from '../diagram/editorGraph';
 import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
+import { DEFAULT_ROUTING, RoutingSceneContext, type DiagramRouting } from '../diagram/wireRouting';
+import { arrangeDiagram, type DiagramLayout } from '../diagram/arrangeDiagram';
 import { trackToolbarDrag } from '../diagram/toolbarDrag';
 import { addDiagramHardware } from '../diagram/addHardware';
 import { hardwareRemoval, isRemovableHardware } from '../diagram/deleteHardware';
@@ -32,6 +34,7 @@ const icons = { mains: PlugZap, psu: Zap, dedicated: Zap, group: Zap, controller
 const addKinds = ['mains', 'psu', 'stepDown', 'distro', 'controller', 'run'] as const;
 type AddKind = typeof addKinds[number];
 const fitOptions = { padding: 0.16, maxZoom: 1.1 };
+const layoutNames: Record<DiagramLayout, string> = { classic: 'Classic', circuit: 'Circuit banks', controller: 'Controller stacks' };
 const fallbackCardHeight = (kind: Kind) => kind === 'run' ? 124 : 142;
 const estimatedDropSize = (kind: Kind): Dimensions => ({ width: 244, height: fallbackCardHeight(kind) });
 
@@ -329,6 +332,10 @@ function Editor(props: DiagramProps) {
   const [returnViewport, setReturnViewport] = useState<Viewport>();
   const [injectionFocusRequest, setInjectionFocusRequest] = useState<{ runId: string; count: number }>();
   const clearInjectionFocusRequest = useCallback(() => setInjectionFocusRequest(undefined), []);
+  const [pendingLayout, setPendingLayout] = useState<DiagramLayout>();
+  const layoutSelect = useRef<HTMLSelectElement>(null);
+  const layoutDialog = useRef<HTMLDialogElement>(null);
+  const layoutNoButton = useRef<HTMLButtonElement>(null);
   const initialFitPending = useRef(true);
   const graph = useMemo(() => editorGraph(props), [props]);
   const boxSelectionCount = boxSelection ? graph.nodes.filter(node => boxSelection.has(node.id)).length : 0;
@@ -363,6 +370,28 @@ function Editor(props: DiagramProps) {
     ariaLabel: `${titles[n.data.kind]}: ${n.data.label}`,
   }));
   const nodePresence = graph.nodes.map(node => node.id).join('|');
+  const routingMode = project.diagramRouting ?? DEFAULT_ROUTING;
+  const layoutMode = project.diagramLayout ?? 'classic';
+  const routingScene = useMemo(() => ({
+    mode: routingMode,
+    obstacles: graph.nodes.map(node => {
+      const dimensions = sizes[node.id] ?? { width: cardWidth(node.data), height: fallbackCardHeight(node.data.kind) };
+      const position = drag[node.id] ?? node.position;
+      return { id: node.id, x: position.x, y: position.y, width: dimensions.width, height: dimensions.height };
+    }),
+  }), [routingMode, graph.nodes, sizes, drag]);
+
+  useEffect(() => {
+    setPendingLayout(undefined);
+    if (layoutDialog.current?.open) layoutDialog.current.close();
+  }, [project.id]);
+
+  useEffect(() => {
+    if (!pendingLayout) return;
+    const dialog = layoutDialog.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    requestAnimationFrame(() => layoutNoButton.current?.focus());
+  }, [pendingLayout]);
 
   useEffect(() => () => window.clearTimeout(dropNoticeTimer.current), []);
 
@@ -551,6 +580,30 @@ function Editor(props: DiagramProps) {
     setDrag({});
   }
 
+  const storedLayout = (mode: DiagramLayout) => mode === 'classic' ? undefined : mode;
+
+  function applyArrangement(mode: DiagramLayout, preference?: { diagramLayout?: DiagramLayout }) {
+    setDrag({});
+    store.updateProject(project.id, {
+      ...preference,
+      diagramPositions: mode === 'classic'
+        ? undefined
+        : arrangeDiagram(graph.nodes, graph.edges, sizes, mode),
+    });
+    requestAnimationFrame(() => void flow.fitView({ ...fitOptions, duration: 250 }));
+  }
+
+  function settlePendingLayout(arrangeNow: boolean) {
+    const mode = pendingLayout;
+    if (layoutDialog.current?.open) layoutDialog.current.close();
+    setPendingLayout(undefined);
+    if (mode) {
+      if (arrangeNow) applyArrangement(mode, { diagramLayout: storedLayout(mode) });
+      else store.updateProject(project.id, { diagramLayout: storedLayout(mode) });
+    }
+    layoutSelect.current?.focus({ preventScroll: true });
+  }
+
   function focusCanvas() {
     if (!canvas.current?.contains(document.activeElement)) canvas.current?.focus({ preventScroll: true });
   }
@@ -672,10 +725,33 @@ function Editor(props: DiagramProps) {
         </label>
         <button type="button" aria-pressed={selected==='auto-supply'} onClick={()=>inspect(selected==='auto-supply'?undefined:'auto-supply')}><Zap size={15}/>Auto supply</button>
         <DiagramDetails project={project} />
-        <button title="Reset saved positions and fit diagram" onClick={() => {
-          store.updateProject(project.id, { diagramPositions: undefined });
-          requestAnimationFrame(() => void flow.fitView({ ...fitOptions, duration: 250 }));
-        }}><LayoutGrid size={15}/>Arrange</button>
+        <label className="flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+          Routing
+          <select aria-label="Wire routing" className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+            value={routingMode}
+            onChange={event => {
+              const value = event.target.value as DiagramRouting;
+              store.updateProject(project.id, { diagramRouting: value === DEFAULT_ROUTING ? undefined : value });
+            }}>
+            <option value="orthogonal">Orthogonal</option>
+            <option value="rounded">Rounded</option>
+            <option value="classic">Classic</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+          Layout
+          <select ref={layoutSelect} aria-label="Arrange layout" className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+            value={pendingLayout ?? layoutMode}
+            onChange={event => {
+              const value = event.target.value as DiagramLayout;
+              if (value !== layoutMode) setPendingLayout(value);
+            }}>
+            <option value="circuit">Circuit banks</option>
+            <option value="controller">Controller stacks</option>
+            <option value="classic">Classic</option>
+          </select>
+        </label>
+        <button title="Apply the selected layout and fit diagram" onClick={() => applyArrangement(layoutMode)}><LayoutGrid size={15}/>Arrange</button>
         <DiagramDownloads projectName={project.name} getSource={() => canvas.current?.querySelector<HTMLElement>('.react-flow__viewport')} />
       </>}
       <button className={preview ? 'ml-auto' : ''} aria-label={expanded ? 'Exit full screen' : 'Full screen'} onClick={() => setExpanded(!expanded)}>
@@ -693,6 +769,7 @@ function Editor(props: DiagramProps) {
             {boxSelectionCount} selected. Drag to move; Esc to clear.
           </div>}
           {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} remove={deleteSelected} close={() => setCableId(undefined)} />}
+          <RoutingSceneContext.Provider value={routingScene}>
           <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
             defaultViewport={returnViewport} fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={2} autoPanOnNodeDrag autoPanSpeed={8}
@@ -839,6 +916,7 @@ function Editor(props: DiagramProps) {
             <Background gap={20} size={1.2} color={theme === 'dark' ? '#33465c' : '#c0cfdf'} />
             <Controls showInteractive={false} fitViewOptions={fitOptions} />
           </ReactFlow>
+          </RoutingSceneContext.Provider>
         </div>
         {selected==='auto-supply' && <AutoSupplyInspector {...props} close={()=>inspect()} />}
         {active && <HardwareInspector key={active.id} {...props} item={active.data} nodes={graph.nodes} close={() => inspect()} remove={canRemoveActive ? deleteSelected : undefined}
@@ -859,6 +937,26 @@ function Editor(props: DiagramProps) {
         <span className="ml-auto hidden text-slate-500 xl:block">Layout saves with project</span>
       </footer>
     </>}
+    <dialog ref={layoutDialog} className="w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-slate-300 bg-white p-0 text-slate-800 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+      aria-labelledby="layout-switch-title" onCancel={event => {
+        event.preventDefault();
+        settlePendingLayout(false);
+      }}>
+      <div className="p-5">
+        <h2 id="layout-switch-title" className="text-base font-semibold">
+          Switch to {pendingLayout ? layoutNames[pendingLayout] : ''} now?
+        </h2>
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+          You can auto arrange the circuit diagram at any time by pressing Arrange
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button ref={layoutNoButton} type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
+            onClick={() => settlePendingLayout(false)}>No</button>
+          <button type="button" className="rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-500"
+            onClick={() => settlePendingLayout(true)}>Yes</button>
+        </div>
+      </div>
+    </dialog>
   </div>;
 }
 

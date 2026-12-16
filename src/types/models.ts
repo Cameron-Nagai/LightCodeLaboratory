@@ -433,6 +433,8 @@ export type DcGroundPair = [DcGroundNodeId, DcGroundNodeId];
 
 export interface Project {
   id: string;
+  diagramRouting?: 'classic' | 'orthogonal' | 'rounded';
+  diagramLayout?: 'classic' | 'circuit' | 'controller';
   schemaVersion: number;
   userId?: string;
   orgId?: string;

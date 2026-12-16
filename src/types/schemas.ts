@@ -310,6 +310,8 @@ export const acMainsSchema = z.array(acMainSchema).min(1).refine((mains) => new 
 });
 
 export const projectSchema = z.object({
+  diagramRouting: z.enum(['classic', 'orthogonal', 'rounded']).optional(),
+  diagramLayout: z.enum(['classic', 'circuit', 'controller']).optional(),
   diagramPositions: z.record(z.object({ x: z.number().finite(), y: z.number().finite() })).optional(),
   cableGauges: z.record(z.number().int().positive()).optional(),
   cableLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
