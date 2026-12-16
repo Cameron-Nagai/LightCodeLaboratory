@@ -687,7 +687,7 @@ function Editor(props: DiagramProps) {
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
             defaultViewport={returnViewport} fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={2} autoPanOnNodeDrag autoPanSpeed={8}
             selectionKeyCode="Shift" selectionMode={SelectionMode.Partial}
-            multiSelectionKeyCode={null} deleteKeyCode={null}
+            multiSelectionKeyCode="Shift" deleteKeyCode={null}
             nodesConnectable={!selectingModules} autoPanOnNodeFocus={false} connectOnClick={!selectingModules}
             edgesReconnectable={false}
             onMouseDownCapture={event => {
@@ -709,6 +709,10 @@ function Editor(props: DiagramProps) {
               const measurements: Record<string, Dimensions> = {};
               const box = boxSelectionRef.current;
               const nextBox = drawingBox.current && box ? new Set(box) : null;
+              const additive = flowState.getState().multiSelectionActive && !drawingBox.current
+                ? new Set(box ?? nodes.filter(node => node.selected).map(node => node.id))
+                : null;
+              let additiveChanged = false;
               let moving = false;
               for (const change of changes) {
                 if (change.type === 'dimensions' && change.dimensions) measurements[change.id] = change.dimensions;
@@ -719,10 +723,19 @@ function Editor(props: DiagramProps) {
                 if (change.type === 'select' && nextBox) {
                   if (change.selected) nextBox.add(change.id);
                   else nextBox.delete(change.id);
-                }
-                if (change.type === 'select' && !box && !drawingBox.current && change.selected) inspect(change.id);
+                } else if (change.type === 'select' && additive) {
+                  if (change.selected) additive.add(change.id);
+                  else additive.delete(change.id);
+                  additiveChanged = true;
+                } else if (change.type === 'select' && !box && !drawingBox.current && change.selected) inspect(change.id);
               }
               if (nextBox) updateBoxSelection(nextBox);
+              if (additiveChanged) {
+                select(undefined);
+                setCableId(undefined);
+                setInjectionFocusRequest(undefined);
+                updateBoxSelection(additive?.size ? additive : null);
+              }
               if (Object.keys(measurements).length) setSizes(current => ({ ...current, ...measurements }));
               if (Object.keys(updates).length) {
                 if (moving) setDrag(updates);
@@ -736,8 +749,8 @@ function Editor(props: DiagramProps) {
               }
             }}
             selectNodesOnDrag={false}
-            onNodeClick={(_, node) => {
-              if (!drawingBox.current && !boxSelectionRef.current) inspect(node.id);
+            onNodeClick={(event, node) => {
+              if (!event.shiftKey && !drawingBox.current && !boxSelectionRef.current) inspect(node.id);
               focusCanvas();
             }}
             onPaneClick={() => { inspect(); focusCanvas(); }}
@@ -823,7 +836,7 @@ function Editor(props: DiagramProps) {
           onInjectionFocusHandled={clearInjectionFocusRequest} />}
       </div>
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-        <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-drag to select modules · Backspace/Delete to remove</span>
+        <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-click or shift-drag to select modules · Backspace/Delete to remove</span>
         {canReconnectSelected && <span className="font-medium text-sky-700 dark:text-sky-300">Drag either end grip of the selected cable to a compatible socket.</span>}
         <span className="flex items-center gap-2">Connect matching dots · drag a connected dot to move its cable
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>DC +
