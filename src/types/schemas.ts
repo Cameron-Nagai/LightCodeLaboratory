@@ -261,6 +261,10 @@ export const runSchema = z.object({
   receiverPowerOutput: z.number().int().positive().optional(),
   powerControllerId: z.string().optional(),
   controllerPowerOutput: z.number().int().positive().optional(),
+  pixelSignalGround: z.object({
+    controllerId: z.string().min(1),
+    port: z.number().int().positive(),
+  }).optional(),
   powerStepDownId: z.string().min(1).optional(),
   dataFromRunId: z.string().optional(),
   distroOutput: z.number().int().positive().optional(),

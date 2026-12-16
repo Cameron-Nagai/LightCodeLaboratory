@@ -29,8 +29,9 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const right = targetPosition === Position.Right;
   const tail = top ? 32 : Math.abs(sourceY - targetY) < 10 && sourceX < targetX ? (targetX - sourceX) / 2 : 32;
   // Negative returns run parallel to their positive feed, offset towards the card edge.
-  // GND-sourced returns (alternates and signal bonds) attach exactly at their sockets instead.
-  const shift = negative && props.sourceHandleId !== 'gnd' ? 9 : 0;
+  // GND-sourced returns (alternates, signal bonds, and pixel grounds) attach exactly at their sockets instead.
+  const gndSource = props.sourceHandleId === 'gnd' || props.sourceHandleId?.startsWith('gnd:');
+  const shift = negative && !gndSource ? 9 : 0;
   const shiftX = top ? shift : 0;
   const shiftY = top ? 0 : shift;
   const x = targetX + (top ? 0 : right ? tail : -tail) + shiftX;
@@ -122,7 +123,8 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   const tap = target.injectionTaps?.find((candidate) => candidate.key === cable.injectionKey);
   const injectionLocation = tap ? `${tap.distance} from strip start` : `pixel ${cable.injectionPixel}`;
   const description = negative
-    ? cable.dcGroundBond ? (cable.dcGroundBond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond')
+    ? cable.pixelSignalGround ? 'Pixel signal ground'
+    : cable.dcGroundBond ? (cable.dcGroundBond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond')
     : cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : cable.primaryInjection ? 'Negative return · primary end injection' : 'Negative return'
     : cable.injectionKey !== undefined ? `Injection at ${injectionLocation}`
     : cable.primaryInjection ? `Power input via end injection · Output ${cable.output}`

@@ -377,6 +377,8 @@ export interface Run {
   /** Explicit fixed 12V feed from a project step-down converter. */
   powerStepDownId?: string;
   controllerPowerOutput?: number;
+  /** Explicit pixel-port signal-ground lead from a supported controller to this run's GND terminal. */
+  pixelSignalGround?: { controllerId: string; port: number };
   dataFromRunId?: string;
   distroOutput?: number;
   psuOutput?: number;

@@ -10,6 +10,7 @@ import type { InjectionPointKey, PsuGroupPlan } from '../../engine/powerPlan';
 import { metersToFeet } from '../../engine/units';
 import type { DcGroundNodeId, Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
 import { returnKey } from './dcReturns';
+import { resolvePixelSignalGround } from './pixelSignalGround';
 
 interface WiringDiagramSvgProps {
   project: Project;
@@ -1894,6 +1895,24 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
               {terminalBadge(left, stripY, 'DIN', hasPhysicalDataIn ? terminalDataColor : '#94a3b8', 28, 14)}
               {terminalBadge(right, stripY, 'DOUT', hasPhysicalDataOut ? terminalDataColor : '#e2e8f0', 32, 14, hasPhysicalDataOut ? terminalDataColor : '#cbd5e1', hasPhysicalDataOut ? '#ffffff' : colors.muted)}
             </g>
+          </g>
+        );
+      })}
+
+      {/* Explicit pixel-port signal grounds: reference-only dashed stubs at run GND. */}
+      {laidOutRuns.map((run) => {
+        const binding = resolvePixelSignalGround(run, project.controllers, libraries.controllers);
+        const pos = runPositions.get(run.id);
+        if (!binding || !pos) return null;
+        const controller = projectControllerById.get(binding.controllerId);
+        const x = pos.x - RUN_W / 2;
+        const y = RUN_Y + 72;
+        const source = truncate(controller?.label || 'controller', 14);
+        return (
+          <g key={`${run.id}-pixel-signal-ground`} data-pixel-signal-ground={run.id}>
+            <path d={pathFrom([[x, y], [x, y + 18], [x - 30, y + 18]])} fill="none" stroke={dcReturnColor} strokeWidth="1.8" strokeDasharray="4 3" strokeLinejoin="round" />
+            {centeredPill(x - 34, y + 18, `SIG GND ← ${source} GND ${binding.port}`, dcReturnColor, 7, 116)}
+            <title>{`Pixel signal ground — reference only from ${source} GND ${binding.port}; does not replace a power return.`}</title>
           </g>
         );
       })}

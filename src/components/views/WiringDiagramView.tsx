@@ -107,7 +107,7 @@ function Socket({ type, side, id, left, fixed, index, unused, label, title }: {
   type: 'source' | 'target'; side: Position; id: string; left?: string; fixed?: boolean; index?: number; unused?: boolean; label?: string; title?: string;
 }) {
   const injection = id.startsWith('injection:');
-  const role = id === 'gnd' || id === 'dc-in-negative' ? 'negative' : injection ? 'power' : id.split(':')[0] as WireKind;
+  const role = id === 'gnd' || id.startsWith('gnd:') || id === 'dc-in-negative' ? 'negative' : injection ? 'power' : id.split(':')[0] as WireKind;
   const color = injection ? injectionColor : wireColors[role];
   const nodesConnectable = useStore(state => state.nodesConnectable);
   return <Handle id={id} type={type} position={side} isConnectable={nodesConnectable && !fixed}
@@ -123,13 +123,13 @@ function Socket({ type, side, id, left, fixed, index, unused, label, title }: {
 function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
-  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.controllerPowerCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
+  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.controllerPowerCount, data.pixelGroundPortCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
   const outputs = data.outputCount ?? 0;
   const horizontal = kind === 'mains' && !data.verticalAc;
-  const bottomSockets = outputs + (kind === 'receiver' ? (data.receiverPowerCount ?? 0) + (data.chainOut ? 1 : 0) : 0) + (kind === 'controller' ? (data.controllerPowerCount ?? 0) : 0);
+  const bottomSockets = outputs + (kind === 'receiver' ? (data.receiverPowerCount ?? 0) + (data.chainOut ? 1 : 0) : 0) + (kind === 'controller' ? (data.controllerPowerCount ?? 0) + (data.pixelGroundPortCount ?? 0) : 0);
   const addInjectionDragBlocked = !data.newInjection || data.newInjection.spareOutput === false;
   const addInjectionHint = !data.newInjection
     ? 'Drag unavailable'
@@ -151,7 +151,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     <h3 title={label} className="mt-1.5 truncate text-base font-semibold tracking-tight">{label || 'Untitled'}</h3>
     {caption && <p title={caption} className="text-xs text-slate-500 dark:text-slate-400">{caption}</p>}
     {stats && <div className="mt-2.5 border-t border-slate-200 pt-2 font-mono text-[11px] font-medium dark:border-slate-700">{stats}</div>}
-    {Array.from({ length: kind === 'run' || kind === 'receiver' || kind === 'stepDown' || (kind === 'controller' && ((data.controllerPowerCount ?? 0) > 0 || data.controllerLocalPorts !== undefined)) ? 0 : outputs }, (_, i) => {
+    {Array.from({ length: kind === 'run' || kind === 'receiver' || kind === 'stepDown' || (kind === 'controller' && ((data.controllerPowerCount ?? 0) > 0 || (data.pixelGroundPortCount ?? 0) > 0 || data.controllerLocalPorts !== undefined)) ? 0 : outputs }, (_, i) => {
       const used = data.usedOutputs?.includes(i + 1);
       // Hybrid chain senders socket their direct local outputs first (plain data), then
       // the RJ45 chain ports — matching the logical address space the data plan uses.
@@ -161,7 +161,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
         left={horizontal ? undefined : `${(i + 0.5) * 92 / outputs + 4}%`}
         fixed={kind === 'dedicated'} />;
     })}
-    {kind === 'controller' && ((data.controllerPowerCount ?? 0) > 0 || data.controllerLocalPorts !== undefined) && (() => {
+    {kind === 'controller' && ((data.controllerPowerCount ?? 0) > 0 || (data.pixelGroundPortCount ?? 0) > 0 || data.controllerLocalPorts !== undefined) && (() => {
       // Powered controllers interleave physical fused PWR connectors with the DATA
       // outputs they feed. Expanded DATA mode increases only DATA slots; RJ45 chain
       // sockets on hybrid controllers remain after the local slot block.
@@ -169,12 +169,18 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       // rows, then render any active expansion locals by their sparse firmware port
       // numbers and the active SmartReceiver jacks with their physical short labels.
       const powerCount = data.controllerPowerCount ?? 0;
+      const groundCount = data.pixelGroundPortCount ?? 0;
       const f16 = data.controllerLocalPorts !== undefined;
       const localDataCount = f16 ? 0 : data.chainSender ? (data.localOutputCount ?? 0) : outputs - (data.isSender ? (data.outputCount ?? 0) - (data.localOutputCount ?? 0) : 0);
       const slots = f16
         ? [...receiverSocketSlots(16, powerCount),
           ...(data.controllerLocalPorts ?? []).filter(port => port > 16).map(port => ({ role: 'data' as const, n: port }))]
-        : receiverSocketSlots(localDataCount, powerCount);
+        : receiverSocketSlots(localDataCount, groundCount || powerCount).flatMap((slot) => slot.role === 'power'
+          ? [
+            ...(powerCount > 0 ? [{ role: 'power' as const, n: slot.n }] : []),
+            ...(groundCount > 0 ? [{ role: 'gnd' as const, n: slot.n }] : []),
+          ]
+          : [slot]);
       const chainSockets = data.controllerChainSockets
         ?? Array.from({ length: data.chainSender ? (data.outputCount ?? 0) - (data.localOutputCount ?? 0) : 0 }, (_, index) => ({
           pin: (data.localOutputCount ?? 0) + index + 1,
@@ -183,9 +189,12 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       const total = slots.length + chainSockets.length || 1;
       return <>
         {slots.map((slot, index) => {
-          const used = slot.role === 'data' ? data.usedOutputs?.includes(slot.n) : data.usedPowerOutputs?.includes(slot.n);
+          const used = slot.role === 'data' ? data.usedOutputs?.includes(slot.n)
+            : slot.role === 'gnd' ? data.usedPixelGroundOutputs?.includes(slot.n)
+            : data.usedPowerOutputs?.includes(slot.n);
+          const label = slot.role === 'data' ? 'DATA' : slot.role === 'gnd' ? 'GND' : 'PWR';
           return <Socket key={`${slot.role}${slot.n}`} id={`${slot.role}:${slot.n}`} type="source" side={Position.Bottom}
-            label={`${slot.role === 'data' ? 'DATA' : 'PWR'} ${slot.n}`} unused={!used}
+            label={`${label} ${slot.n}`} unused={!used}
             left={`${(index + 0.5) * 92 / total + 4}%`} />;
         })}
         {chainSockets.map((socket, index) => {
@@ -242,7 +251,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       title="DC negative — connect to another power device's negative terminal" />
     : (kind === 'psu' || kind === 'dedicated' || kind === 'group' || kind === 'distro' || kind === 'run' || kind === 'controller') && <>
       {(kind !== 'controller' || data.signalGroundEnabled) && <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−" />}
-      <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" />
+      <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" title={kind === 'run' ? 'Run GND — DC return / pixel signal reference' : undefined} />
     </>}
     {kind === 'run' && <>
       <Socket id="power" side={Position.Top} type="target" unused={data.powerDisconnected || !!data.primaryInjection} label="PWR IN" left="26.5%" />

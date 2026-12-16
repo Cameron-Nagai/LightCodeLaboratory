@@ -71,7 +71,10 @@ export function prepareCableReconnect(edges: CableEdge[], edgeId: string, connec
   const targetHandle = handle(applyConnection.targetHandle);
 
   if (edge.data.kind === 'negative') {
-    if (independentGround(edge)) {
+    if (edge.data.pixelSignalGround) {
+      // Pixel signal grounds move only between real numbered controller GND pins and run GND sockets.
+      if (!/^gnd:\d+$/.test(sourceHandle) || targetHandle !== 'gnd') return undefined;
+    } else if (independentGround(edge)) {
       if (sourceHandle !== 'gnd' || targetHandle !== 'gnd') return undefined;
     } else {
       // Follow-the-positive returns are rendered from the positive output for routing,
@@ -120,7 +123,10 @@ export function cableGrabAtSocket(edges: CableEdge[], nodeId: string | null, han
   const matches = edges.filter(edge => handleType === 'source'
     ? edge.source === nodeId && handle(edge.sourceHandle) === handle(handleId)
     : edge.target === nodeId && handle(edge.targetHandle) === handle(handleId));
-  const edge = [...matches].sort((a, b) => Number(a.data.kind === 'negative') - Number(b.data.kind === 'negative'))[0];
+  const edge = [...matches].sort((a, b) => (
+    Number(b.data.pixelSignalGround === true) - Number(a.data.pixelSignalGround === true)
+    || Number(a.data.kind === 'negative') - Number(b.data.kind === 'negative')
+  ))[0];
   return edge ? { edgeId: edge.id, nodeId, handleId, handleType } : undefined;
 }
 
@@ -200,8 +206,10 @@ function destinationInputOccupied(edges: CableEdge[], edge: CableEdge, connectio
     return targetHandle === 'injection:primary' ? 'power' : targetHandle;
   };
   const targetHandle = logicalHandle(connection.targetHandle);
+  const pixelGround = Boolean(edge.data.pixelSignalGround);
   return edges.some(candidate => candidate.id !== edge.id
     && candidate.data.kind === edge.data.kind
+    && Boolean(candidate.data.pixelSignalGround) === pixelGround
     && candidate.target === connection.target
     && logicalHandle(candidate.targetHandle) === targetHandle);
 }

@@ -17,6 +17,7 @@ import type { AppState } from '../../store/useAppStore';
 import type { DcGroundNodeId, DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
 import { bondTargetKinds, returnKey, returnSourceKinds } from './dcReturns';
+import { pixelGroundPortCount, resolvePixelSignalGround } from './pixelSignalGround';
 
 export interface DiagramProps {
   project: Project;
@@ -71,6 +72,10 @@ export type HardwareNode = Node<{
   controllerPowerCount?: number;
   /** Occupied physical power-output pins on a receiver board (independent of data pins). */
   usedPowerOutputs?: number[];
+  /** Physical numbered pixel-port GND terminals on supported controller boards. */
+  pixelGroundPortCount?: number;
+  /** Physical pixel GND terminals with at least one explicit signal-ground lead. */
+  usedPixelGroundOutputs?: number[];
   /** True for long-range sender controllers whose outputs are RJ45 transmitter ports. */
   isSender?: boolean;
   /** True for Falcon-style chain senders; local output sockets render as data outputs before the chain RJ45 sockets. */
@@ -123,6 +128,7 @@ export type Cable = {
   pairedStepDown?: boolean;
   groundControllerId?: string;
   dcGroundBond?: DcGroundBond;
+  pixelSignalGround?: true;
   openReturn?: boolean;
 };
 export type CableEdge = Edge<Cable> & { data: Cable };
@@ -193,7 +199,7 @@ export function droppedRunSettings(project: Project, libraries: Libraries, sourc
   return { ...powerSettings(), ...dataSettings() };
 }
 export interface ReceiverSocketSlot {
-  role: 'data' | 'power';
+  role: 'data' | 'power' | 'gnd';
   n: number;
 }
 
@@ -220,10 +226,10 @@ export function receiverSocketSlots(outputs: number, powerCount: number): Receiv
 }
 
 export const cardWidth = (data: HardwareNode['data']) => {
-  const sockets = (data.outputCount ?? 0) + (data.receiverPowerCount ?? 0) + (data.controllerPowerCount ?? 0);
+  const sockets = (data.outputCount ?? 0) + (data.receiverPowerCount ?? 0) + (data.controllerPowerCount ?? 0) + (data.pixelGroundPortCount ?? 0);
   // Receiver bottom rows carry spelled-out DATA n / PWR n labels (~38px each); other
-  // cards use compact index numbers.
-  const perSocket = data.kind === 'receiver' || data.controllerPowerCount ? 40 : 18;
+  // cards use compact index numbers. Pixel GND labels need the wider receiver-style socket.
+  const perSocket = data.kind === 'receiver' || data.controllerPowerCount || data.pixelGroundPortCount ? 40 : 18;
   return Math.max(244, 24 + sockets * perSocket);
 };
 
@@ -545,6 +551,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       signalGroundEnabled: c.signalGround !== undefined || undefined,
       mainsKey: product?.acInput ? `controller:${c.id}` : undefined,
       controllerPowerCount: product?.pixelPower?.outputs || undefined,
+      pixelGroundPortCount: pixelGroundPortCount(product) || undefined,
       outputCount: sender ? (chainedSender ? localOutputs + chainPorts : product?.longRange?.maxReceivers) : controllerPortCount(product, c),
       supportedVoltages: product?.outputVoltages,
       isSender: sender || undefined,
@@ -818,6 +825,24 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       interactionWidth: 8,
     });
   }
+  // Explicit PixLite pixel-port GND leads are reference-only wiring, distinct from power returns.
+  for (const run of project.runs) {
+    const binding = resolvePixelSignalGround(run, project.controllers, libraries.controllers);
+    if (!binding) continue;
+    const source = nodeId('controller', binding.controllerId);
+    const target = nodeId('run', run.id);
+    if (!nodeIds.has(source) || !nodeIds.has(target)) continue;
+    const sourceData = byId.get(source)?.data;
+    if (sourceData) sourceData.usedPixelGroundOutputs = [...new Set([...(sourceData.usedPixelGroundOutputs ?? []), binding.port])].sort((a, b) => a - b);
+    negatives.push({
+      id: JSON.stringify([source, target, 'negative', 'pixel-signal-ground']),
+      source, target, type: 'cable',
+      sourceHandle: `gnd:${binding.port}`, targetHandle: 'gnd',
+      data: { kind: 'negative', output: binding.port, pixelSignalGround: true },
+      style: { stroke: wireColors.negative, strokeWidth: 1.75, strokeDasharray: '4 3' },
+      interactionWidth: 8,
+    });
+  }
   edges.push(...negatives);
   for (const bond of plan.commonGround.bonds) {
     const [first, second] = bond.terminals;
@@ -843,6 +868,18 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if (!fromData || !toData || connection.source === connection.target) return;
   const sourceHandle = connection.sourceHandle ?? '';
   const targetHandle = connection.targetHandle ?? '';
+  const pixelGroundMatch = /^gnd:(\d+)$/.exec(sourceHandle);
+  if (pixelGroundMatch) {
+    const port = Number(pixelGroundMatch[1]);
+    const run = toData.kind === 'run' ? project.runs.find((candidate) => candidate.id === toData.key) : undefined;
+    if (fromData.kind !== 'controller' || toData.kind !== 'run' || targetHandle !== 'gnd' || !run) return;
+    const projectController = project.controllers.find((candidate) => candidate.id === fromData.key);
+    if (!projectController || port < 1 || port > (fromData.pixelGroundPortCount ?? 0)) return;
+    if (run.pixelSignalGround?.controllerId === fromData.key && run.pixelSignalGround.port === port) return;
+    return (store: AppState) => store.updateRun(project.id, toData.key, {
+      pixelSignalGround: { controllerId: fromData.key, port },
+    });
+  }
   // Loose mode exists for two-way ground sockets, not input-to-input or output-to-output wiring.
   if (sourceHandle !== 'gnd' && !/^(?:ac|power|data|rj45):\d+$/.test(sourceHandle)) return;
   if (targetHandle !== 'gnd' && targetHandle !== 'ac' && targetHandle !== 'power'
@@ -1112,7 +1149,9 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
     if (changed) store.updateProject(id, { dcReturns });
   };
   if (cable.kind === 'negative') {
-    if (cable.dcGroundBond) {
+    if (cable.pixelSignalGround) {
+      if (target.kind === 'run') store.updateRun(id, key, { pixelSignalGround: undefined });
+    } else if (cable.dcGroundBond) {
       const pairId = dcGroundPairId(cable.dcGroundBond.terminals);
       const bonds = project.dcGroundBonds?.filter(pair => dcGroundPairId(pair) !== pairId);
       store.updateProject(id, { dcGroundBonds: bonds?.length ? bonds : undefined });

@@ -918,6 +918,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             powerInputAtInjection: undefined,
             powerFromRunId: undefined,
             dataFromRunId: undefined,
+            pixelSignalGround: undefined,
           };
           return withAutoControllers(withDefaultDistroForNewRun(project, [...project.runs, copy], copyId, get().libraries), get().libraries);
         });
@@ -1090,6 +1091,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               if (next.controllerInstanceId === controllerId) next = { ...next, controllerInstanceId: undefined, controllerPort: undefined };
               if (next.powerReceiverId && receiverIds.has(next.powerReceiverId)) next = { ...next, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true };
               if (next.powerControllerId === controllerId) next = { ...next, powerControllerId: undefined, controllerPowerOutput: undefined, powerDisconnected: true };
+              if (next.pixelSignalGround?.controllerId === controllerId) next = { ...next, pixelSignalGround: undefined };
               return next;
             }),
           };
