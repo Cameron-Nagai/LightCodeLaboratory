@@ -77,7 +77,7 @@ describe('step-down diagram hardware', () => {
     const outputPositive = graph.edges.find(edge => edge.source === stepDown && edge.target === nodeId('run', 'run-12') && edge.data.kind === 'power');
     const outputNegative = graph.edges.find(edge => edge.source === stepDown && edge.target === nodeId('run', 'run-12') && edge.data.kind === 'negative');
     expect(outputPositive).toMatchObject({ sourceHandle: 'power:1', targetHandle: 'power' });
-    expect(outputNegative).toMatchObject({ sourceHandle: 'gnd', targetHandle: 'gnd' });
+    expect(outputNegative).toMatchObject({ sourceHandle: 'gnd', targetHandle: 'gnd-in' });
     expect(outputNegative?.data.pairedStepDown).toBe(true);
     expect(graph.nodes.find(node => node.id === stepDown)?.data.usedOutputs).toEqual([1]);
     expect(graph.edges.some(edge => edge.source === nodeId('psu', 'psu-good') && edge.target === nodeId('run', 'run-12'))).toBe(false);

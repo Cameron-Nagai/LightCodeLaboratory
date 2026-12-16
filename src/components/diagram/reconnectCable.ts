@@ -8,7 +8,7 @@ import {
   canDisconnectCable, connectionAction, disconnectCable, editorGraph,
   type CableEdge, type HardwareNode,
 } from './editorGraph';
-import { returnKey } from './dcReturns';
+import { returnKey, RUN_GROUND_INPUT } from './dcReturns';
 
 export interface CableReconnectInput {
   project: Project;
@@ -73,9 +73,10 @@ export function prepareCableReconnect(edges: CableEdge[], edgeId: string, connec
   if (edge.data.kind === 'negative') {
     if (edge.data.pixelSignalGround) {
       // Pixel signal grounds move only between real numbered controller GND pins and run GND sockets.
-      if (!/^gnd:\d+$/.test(sourceHandle) || targetHandle !== 'gnd') return undefined;
+      if (!/^gnd:\d+$/.test(sourceHandle) || targetHandle !== RUN_GROUND_INPUT) return undefined;
     } else if (independentGround(edge)) {
-      if (sourceHandle !== 'gnd' || targetHandle !== 'gnd') return undefined;
+      const expectedTargetHandle = connection.target.startsWith('run:') ? RUN_GROUND_INPUT : 'gnd';
+      if (sourceHandle !== 'gnd' || targetHandle !== expectedTargetHandle) return undefined;
     } else {
       // Follow-the-positive returns are rendered from the positive output for routing,
       // but electrically their movable end belongs on a GND terminal.
@@ -292,7 +293,8 @@ function endpointsMatch(edge: CableEdge, source: string, target: string, sourceH
   if (unorderedGround) {
     const forward = edge.source === source && edge.target === target;
     const reverse = edge.source === target && edge.target === source;
-    return (forward || reverse) && edge.sourceHandle === 'gnd' && edge.targetHandle === 'gnd';
+    const edgeTargetHandle = edge.target.startsWith('run:') ? RUN_GROUND_INPUT : 'gnd';
+    return (forward || reverse) && edge.sourceHandle === 'gnd' && edge.targetHandle === edgeTargetHandle;
   }
   return edge.source === source && edge.target === target
     && edge.sourceHandle === sourceHandle

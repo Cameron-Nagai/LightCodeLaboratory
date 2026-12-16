@@ -19,6 +19,7 @@ import {
   canDisconnectCable, cardWidth, connectionAction, disconnectCable, editorGraph, injectionColor, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
   type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
+import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
 import { trackToolbarDrag } from '../diagram/toolbarDrag';
 import { addDiagramHardware } from '../diagram/addHardware';
@@ -107,7 +108,7 @@ function Socket({ type, side, id, left, fixed, index, unused, label, title }: {
   type: 'source' | 'target'; side: Position; id: string; left?: string; fixed?: boolean; index?: number; unused?: boolean; label?: string; title?: string;
 }) {
   const injection = id.startsWith('injection:');
-  const role = id === 'gnd' || id.startsWith('gnd:') || id === 'dc-in-negative' ? 'negative' : injection ? 'power' : id.split(':')[0] as WireKind;
+  const role = id === 'gnd' || id === RUN_GROUND_INPUT || id.startsWith('gnd:') || id === 'dc-in-negative' ? 'negative' : injection ? 'power' : id.split(':')[0] as WireKind;
   const color = injection ? injectionColor : wireColors[role];
   const nodesConnectable = useStore(state => state.nodesConnectable);
   return <Handle id={id} type={type} position={side} isConnectable={nodesConnectable && !fixed}
@@ -251,7 +252,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       title="DC negative — connect to another power device's negative terminal" />
     : (kind === 'psu' || kind === 'dedicated' || kind === 'group' || kind === 'distro' || kind === 'run' || kind === 'controller') && <>
       {(kind !== 'controller' || data.signalGroundEnabled) && <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−" />}
-      <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" title={kind === 'run' ? 'Run GND — DC return / pixel signal reference' : undefined} />
+      <Socket id={kind === 'run' ? RUN_GROUND_INPUT : 'gnd'} side={Position.Top} type="target" left="97%" label="−" title={kind === 'run' ? 'Run GND — DC return / pixel signal reference' : undefined} />
     </>}
     {kind === 'run' && <>
       <Socket id="power" side={Position.Top} type="target" unused={data.powerDisconnected || !!data.primaryInjection} label="PWR IN" left="26.5%" />

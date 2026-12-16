@@ -16,7 +16,7 @@ import { metersToFeet } from '../../engine/units';
 import type { AppState } from '../../store/useAppStore';
 import type { DcGroundNodeId, DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
-import { bondTargetKinds, returnKey, returnSourceKinds } from './dcReturns';
+import { bondTargetKinds, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
 import { pixelGroundPortCount, resolvePixelSignalGround } from './pixelSignalGround';
 
 export interface DiagramProps {
@@ -803,7 +803,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       source, target: edge.target, type: 'cable',
       sourceHandle: pairedStepDown ? 'gnd' : override === undefined ? edge.sourceHandle : 'gnd',
       targetHandle: pairedStepDown
-        ? edge.target.startsWith('stepDown:') ? 'dc-in-negative' : edge.data.injectionKey === undefined ? 'gnd' : edge.targetHandle
+        ? edge.target.startsWith('stepDown:') ? 'dc-in-negative' : edge.data.injectionKey === undefined && edge.target.startsWith('run:') ? RUN_GROUND_INPUT : edge.targetHandle
         : edge.targetHandle,
       data: { kind: 'negative', output: edge.data.output, injectionPixel: edge.data.injectionPixel, injectionKey: edge.data.injectionKey, injectionPositionMeters: edge.data.injectionPositionMeters, primaryInjection: edge.data.primaryInjection, returnKey: pairedStepDown ? undefined : key, pairedSource: edge.source, pairedStepDown, runFeed: edge.data.runFeed },
       style: { stroke: wireColors.negative, strokeWidth: 1.75 },
@@ -819,7 +819,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     negatives.push({
       id: JSON.stringify([source, bonded, 'negative', 'signal']),
       source, target: bonded, type: 'cable',
-      sourceHandle: 'gnd', targetHandle: 'gnd',
+      sourceHandle: 'gnd', targetHandle: bonded.startsWith('run:') ? RUN_GROUND_INPUT : 'gnd',
       data: { kind: 'negative', output: 0, groundControllerId: c.id },
       style: { stroke: wireColors.negative, strokeWidth: 1.75, strokeDasharray: '3 3' },
       interactionWidth: 8,
@@ -837,7 +837,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     negatives.push({
       id: JSON.stringify([source, target, 'negative', 'pixel-signal-ground']),
       source, target, type: 'cable',
-      sourceHandle: `gnd:${binding.port}`, targetHandle: 'gnd',
+      sourceHandle: `gnd:${binding.port}`, targetHandle: RUN_GROUND_INPUT,
       data: { kind: 'negative', output: binding.port, pixelSignalGround: true },
       style: { stroke: wireColors.negative, strokeWidth: 1.75, strokeDasharray: '4 3' },
       interactionWidth: 8,
@@ -867,12 +867,12 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   const toData = nodes.find(n => n.id === connection.target)?.data;
   if (!fromData || !toData || connection.source === connection.target) return;
   const sourceHandle = connection.sourceHandle ?? '';
-  const targetHandle = connection.targetHandle ?? '';
+  let targetHandle = connection.targetHandle ?? '';
   const pixelGroundMatch = /^gnd:(\d+)$/.exec(sourceHandle);
   if (pixelGroundMatch) {
     const port = Number(pixelGroundMatch[1]);
     const run = toData.kind === 'run' ? project.runs.find((candidate) => candidate.id === toData.key) : undefined;
-    if (fromData.kind !== 'controller' || toData.kind !== 'run' || targetHandle !== 'gnd' || !run) return;
+    if (fromData.kind !== 'controller' || toData.kind !== 'run' || targetHandle !== RUN_GROUND_INPUT || !run) return;
     const projectController = project.controllers.find((candidate) => candidate.id === fromData.key);
     if (!projectController || port < 1 || port > (fromData.pixelGroundPortCount ?? 0)) return;
     if (run.pixelSignalGround?.controllerId === fromData.key && run.pixelSignalGround.port === port) return;
@@ -880,6 +880,8 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
       pixelSignalGround: { controllerId: fromData.key, port },
     });
   }
+  if (toData.kind === 'run' && targetHandle === 'gnd') return;
+  if (toData.kind === 'run' && targetHandle === RUN_GROUND_INPUT) targetHandle = 'gnd';
   // Loose mode exists for two-way ground sockets, not input-to-input or output-to-output wiring.
   if (sourceHandle !== 'gnd' && !/^(?:ac|power|data|rj45):\d+$/.test(sourceHandle)) return;
   if (targetHandle !== 'gnd' && targetHandle !== 'ac' && targetHandle !== 'power'

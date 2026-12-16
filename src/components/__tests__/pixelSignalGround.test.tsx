@@ -8,6 +8,7 @@ import { connectionAction, disconnectCable, editorGraph } from '../diagram/edito
 import { cableGrabAtSocket, reconnectCable } from '../diagram/reconnectCable';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 import { pixelGroundPortCount, resolvePixelSignalGround } from '../diagram/pixelSignalGround';
+import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { testProject, testRun } from '../../engine/__tests__/helpers';
 import { projectSchema, runSchema } from '../../types/schemas';
 import type { Project } from '../../types/models';
@@ -126,7 +127,7 @@ describe('pixel signal ground', () => {
       source: 'controller:ctrl-1',
       target: 'run:run-1',
       sourceHandle: 'gnd:2',
-      targetHandle: 'gnd',
+      targetHandle: RUN_GROUND_INPUT,
       data: { kind: 'negative', output: 2, pixelSignalGround: true },
     });
     expect(edge.style?.strokeDasharray).toBeDefined();
@@ -134,13 +135,13 @@ describe('pixel signal ground', () => {
     expect(edges.some((candidate) => candidate.data.kind === 'power' && candidate.source === 'psu:psu-1' && candidate.target === 'run:run-1')).toBe(true);
     expect(edges.some((candidate) => candidate.data.kind === 'negative' && candidate.source === 'psu:psu-1' && candidate.target === 'run:run-1' && candidate.data.pairedSource === 'psu:psu-1')).toBe(true);
     expect(graph(current).nodes.find((node) => node.id === 'controller:ctrl-1')?.data.usedPixelGroundOutputs).toEqual([2]);
-    expect(cableGrabAtSocket(edges, 'run:run-1', 'gnd', 'target')?.edgeId).toBe(edge.id);
+    expect(cableGrabAtSocket(edges, 'run:run-1', RUN_GROUND_INPUT, 'target')?.edgeId).toBe(edge.id);
   });
 
   it('connects a valid E4 GND socket and rejects spoofed or incompatible drops', () => {
     const current = project();
     const nodes = graph(current).nodes;
-    const connection = { source: 'controller:ctrl-1', target: 'run:run-1', sourceHandle: 'gnd:3', targetHandle: 'gnd' };
+    const connection = { source: 'controller:ctrl-1', target: 'run:run-1', sourceHandle: 'gnd:3', targetHandle: RUN_GROUND_INPUT };
     const action = connectionAction(current, nodes, connection);
     expect(action).toBeDefined();
     const store = createAppStore();
@@ -150,6 +151,7 @@ describe('pixel signal ground', () => {
 
     expect(connectionAction(current, nodes, { ...connection, sourceHandle: 'gnd:5' })).toBeUndefined();
     expect(connectionAction(current, nodes, { ...connection, targetHandle: 'power' })).toBeUndefined();
+    expect(connectionAction(current, nodes, { ...connection, targetHandle: 'gnd' })).toBeUndefined();
     expect(connectionAction(current, nodes, { ...connection, source: 'controller:fake' })).toBeUndefined();
 
     const bound = boundProject(3);
@@ -186,7 +188,7 @@ describe('pixel signal ground', () => {
       source: 'controller:ctrl-1',
       target: 'run:run-1',
       sourceHandle: 'gnd:4',
-      targetHandle: 'gnd',
+      targetHandle: RUN_GROUND_INPUT,
     }));
     expect(sourceMove).toBeDefined();
     const movedSource = { ...current, ...sourceMove!.patch };
@@ -197,7 +199,7 @@ describe('pixel signal ground', () => {
       source: 'controller:ctrl-1',
       target: 'run:run-2',
       sourceHandle: 'gnd:2',
-      targetHandle: 'gnd',
+      targetHandle: RUN_GROUND_INPUT,
     });
     targetInput.edges.push({
       id: JSON.stringify(['stepDown:step-1', 'run:run-2', 'negative', null]),
@@ -205,7 +207,7 @@ describe('pixel signal ground', () => {
       target: 'run:run-2',
       type: 'cable',
       sourceHandle: 'gnd',
-      targetHandle: 'gnd',
+      targetHandle: RUN_GROUND_INPUT,
       data: { kind: 'negative', output: 1, pairedStepDown: true },
     });
     const targetMove = reconnectCable(targetInput);

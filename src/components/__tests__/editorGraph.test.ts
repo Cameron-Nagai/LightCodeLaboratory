@@ -9,6 +9,7 @@ import type { Project } from '../../types/models';
 import { projectSchema } from '../../types/schemas';
 import { connectionAction, disconnectCable, droppedRunSettings, editorGraph, nodeId, recordDrop, type HardwareNode } from '../diagram/editorGraph';
 import { addDiagramHardware } from '../diagram/addHardware';
+import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from '../../engine/__tests__/helpers';
 
 const libraries = createSeedLibraries();
@@ -1331,8 +1332,14 @@ describe('DC negative returns', () => {
     expect(bond).toBeDefined();
     bond!(store.getState());
     expect(current().controllers[0].signalGround).toBe(psu.id);
-    // Even when enabled, a controller GND can never land on a power or injection input.
     const runTarget = nodes.find(n => n.data.kind === 'run')!;
+    const runGround = connectionAction(current(), nodes, { source: ctrlNode, target: runTarget.id, sourceHandle: 'gnd', targetHandle: RUN_GROUND_INPUT });
+    expect(runGround).toBeDefined();
+    runGround!(store.getState());
+    expect(current().controllers[0].signalGround).toBe(runTarget.id);
+    expect(connectionAction(current(), nodes, { source: ctrlNode, target: runTarget.id, sourceHandle: 'gnd', targetHandle: 'gnd' })).toBeUndefined();
+    store.getState().updateProjectController(id, controller.id, { signalGround: psu.id });
+    // Even when enabled, a controller GND can never land on a power or injection input.
     expect(connectionAction(current(), nodes, { source: ctrlNode, target: runTarget.id, sourceHandle: 'gnd', targetHandle: 'power' })).toBeUndefined();
     expect(current().dcReturns ?? {}).not.toHaveProperty(JSON.stringify([runTarget.id, null]));
     // And it cannot bond to itself or to a receiver/mains node.

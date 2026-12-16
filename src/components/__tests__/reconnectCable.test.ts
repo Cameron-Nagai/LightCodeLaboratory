@@ -7,6 +7,7 @@ import { testLibraries, testProject, testRun } from '../../engine/__tests__/help
 import { createAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, ProjectController } from '../../types/models';
 import { editorGraph, nodeId, type CableEdge } from '../diagram/editorGraph';
+import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect } from '../diagram/reconnectCable';
 
 const libraries = testLibraries();
@@ -591,6 +592,38 @@ describe('reconnectCable data, RJ45, and negative returns', () => {
     expect(graph(next).edges.find(candidate => candidate.id === result!.edgeId)).toMatchObject({
       source: nodeId('psu', 'psu-a'), sourceHandle: 'gnd', target: nodeId('run', 'run-c'), targetHandle: 'power',
     });
+  });
+
+  it('moves a controller signal ground between PSU and run GND handles', () => {
+    const project = powerProject({
+      controllers: [{
+        id: 'controller-instance-1', controllerLibraryId: 'controller-1', label: 'Controller A',
+        protocol: 'Art-Net', ipAddress: '', startUniverse: 0, signalGround: nodeId('psu', 'psu-a'),
+      }],
+    });
+    const signalEdge = (current: Project) => graph(current).edges.find(candidate => candidate.data.groundControllerId === 'controller-instance-1')!;
+
+    const toRun = reconnectCable(inputFor(project, signalEdge(project), {
+      source: nodeId('controller', 'controller-instance-1'),
+      target: nodeId('run', 'run-b'),
+      sourceHandle: 'gnd',
+      targetHandle: RUN_GROUND_INPUT,
+    }));
+    expect(toRun).toBeDefined();
+    const onRun = patched(project, toRun!.patch);
+    expect(onRun.controllers[0].signalGround).toBe(nodeId('run', 'run-b'));
+    expect(signalEdge(onRun).targetHandle).toBe(RUN_GROUND_INPUT);
+
+    const toPsu = reconnectCable(inputFor(onRun, signalEdge(onRun), {
+      source: nodeId('controller', 'controller-instance-1'),
+      target: nodeId('psu', 'psu-b'),
+      sourceHandle: 'gnd',
+      targetHandle: 'gnd',
+    }));
+    expect(toPsu).toBeDefined();
+    const onPsu = patched(onRun, toPsu!.patch);
+    expect(onPsu.controllers[0].signalGround).toBe(nodeId('psu', 'psu-b'));
+    expect(signalEdge(onPsu)).toMatchObject({ target: nodeId('psu', 'psu-b'), targetHandle: 'gnd' });
   });
 });
 
