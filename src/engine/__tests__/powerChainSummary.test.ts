@@ -12,6 +12,29 @@ function chainPlan(project: Project) {
 }
 
 describe('buildPowerChainGroups', () => {
+  it('protects the 10.21 A chain input with 15 A wire but calculates drop at load current', () => {
+    const project = testProject({
+      runs: [1, 2, 3].map(i => testRun({
+        id: `ring-${i}`, powerFromRunId: i > 1 ? `ring-${i - 1}` : undefined,
+        ledProductId: 'led-12v', inputMode: 'pixels', pixelCount: 100,
+        wattageMode: 'custom', customWattsPerPixel: 0.4084, feedWireLengthMeters: 3.048,
+        injectionModeOverride: 'manual',
+      })),
+    });
+    project.assumptions.voltageDropLimitPercent = 10;
+    project.assumptions.feedDropBudgetRatio = 0.75;
+    const { plan, groups } = chainPlan(project);
+    expect(groups[0].summary!.inputAmps).toBeCloseTo(10.21);
+    expect(groups[0].summary).toMatchObject({ feedWireAwg: 14, fuse: { recommendedAmps: 15, exceedsWireAmpacity: false } });
+    expect(plan.powerPlan.runPowerPlans[0].voltageDrop.feedDropVolts).toBeCloseTo(0.516, 3);
+    expect(plan.validationIssues.some(issue => issue.code === 'fuse-exceeds-wire-ampacity')).toBe(false);
+
+    project.runs[0].feedWireGaugeAwg = 16;
+    const manual = chainPlan(project);
+    expect(manual.groups[0].summary!.feedWireAwg).toBe(16);
+    expect(manual.plan.validationIssues).toContainEqual(expect.objectContaining({ code: 'fuse-exceeds-wire-ampacity', runId: 'ring-1' }));
+  });
+
   it('groups a shuffled same-voltage chain in upstream order at its first occurrence', () => {
     const project = testProject({
       runs: [

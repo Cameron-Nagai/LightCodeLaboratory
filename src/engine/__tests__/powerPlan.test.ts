@@ -49,6 +49,18 @@ describe('calculateVoltageDrop', () => {
 });
 
 describe('recommendWireGauge and recommendFuse', () => {
+  it('sizes a standalone feed for the configured fuse and flags fuses beyond the wire table', () => {
+    const project = testProject({ runs: [testRun({
+      inputMode: 'pixels', pixelCount: 100, wattageMode: 'custom', customWattsPerPixel: 0.84, feedWireLengthMeters: 0.1,
+    })] });
+    const libraries = testLibraries({ leds: [ledProduct({ voltage: 12 })] });
+    const feed = () => calculateProjectPlan(project, libraries).powerPlan.runPowerPlans[0];
+    project.assumptions.fuseMultiplier = 1.5;
+    expect(feed()).toMatchObject({ recommendedWire: { awg: 14 }, fuse: { recommendedAmps: 15, exceedsWireAmpacity: false } });
+    project.runs[0].pixelCount = 400;
+    expect(feed()).toMatchObject({ recommendedWire: { awg: 8, exceedsMaxGauge: true }, fuse: { recommendedAmps: 50, exceedsWireAmpacity: true } });
+  });
+
   it('selects the smallest conductor satisfying both ampacity and drop', () => {
     const result = recommendWireGauge(4, 1, 12, 0.25);
     expect(result.awg).toBe(18);

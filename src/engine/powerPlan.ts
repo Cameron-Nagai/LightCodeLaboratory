@@ -200,11 +200,14 @@ export function recommendWireGauge(
   feedWireLengthMeters: number,
   _nominalVoltage: Voltage,
   feedDropBudgetVolts: number,
+  fuseAmps = 0,
 ): WireRecommendation {
+  // The conductor must carry the load and be protected by the fuse; only load causes drop.
+  const requiredAmpacity = Math.max(amps, fuseAmps);
   const candidates = [...WIRE_SPECS].sort((a, b) => b.awg - a.awg);
   for (const spec of candidates) {
     const drop = amps * 2 * feedWireLengthMeters * spec.ohmsPerMeter;
-    if (spec.ampacityAmps >= amps && drop <= feedDropBudgetVolts) {
+    if (spec.ampacityAmps >= requiredAmpacity && drop <= feedDropBudgetVolts) {
       return { awg: spec.awg, feedDropVolts: drop, ampacityAmps: spec.ampacityAmps, exceedsMaxGauge: false };
     }
   }
@@ -217,17 +220,17 @@ export function recommendWireGauge(
   };
 }
 
-/** Sizes a fuse at fuseMultiplier times load, choosing the next standard rating; flags ratings above wire ampacity. */
-export function recommendFuse(amps: number, fuseMultiplier: number, feedWireAwg: number): FuseRecommendation {
+function fuseRating(amps: number, fuseMultiplier: number) {
   const exactRequiredAmps = amps * fuseMultiplier;
   const standard = STANDARD_FUSE_RATINGS.find((rating) => rating >= exactRequiredAmps);
-  const recommendedAmps = standard ?? exactRequiredAmps;
+  return { exactRequiredAmps, recommendedAmps: standard ?? exactRequiredAmps };
+}
+
+/** Sizes a fuse at fuseMultiplier times load, choosing the next standard rating; flags ratings above wire ampacity. */
+export function recommendFuse(amps: number, fuseMultiplier: number, feedWireAwg: number): FuseRecommendation {
+  const rating = fuseRating(amps, fuseMultiplier);
   const ampacity = wireSpec(feedWireAwg)?.ampacityAmps ?? 0;
-  return {
-    recommendedAmps,
-    exactRequiredAmps,
-    exceedsWireAmpacity: recommendedAmps > ampacity,
-  };
+  return { ...rating, exceedsWireAmpacity: rating.recommendedAmps > ampacity };
 }
 
 /** Maps a measured position to a pixel using the actual length and pixel count of this run. */
@@ -332,23 +335,22 @@ export function calculateInjectionPoints(
   };
 }
 
+function sizeRunFeed(run: Run, amps: number, voltage: Voltage, assumptions: CalculationAssumptions) {
+  const totalBudget = voltageDropLimitVolts(voltage, assumptions);
+  const rating = fuseRating(amps, assumptions.fuseMultiplier);
+  const { feedWireGaugeAwg: awg, feedWireLengthMeters: length } = run;
+  const spec = wireSpec(awg);
+  const recommended = awg === undefined
+    ? recommendWireGauge(amps, length, voltage, totalBudget * assumptions.feedDropBudgetRatio, rating.recommendedAmps)
+    : { awg, feedDropVolts: ampsDrop(amps, length, spec), ampacityAmps: spec?.ampacityAmps ?? 0, exceedsMaxGauge: !spec };
+  const fuse = { ...rating, exceedsWireAmpacity: rating.recommendedAmps > recommended.ampacityAmps };
+  return { recommended, fuse, totalBudget };
+}
+
 /** Builds per-run power plans using an explicitly selected or recommended feed-wire gauge. */
 export function calculateRunPowerPlan(run: Run, baseProduct: LedProduct, load: RunLoad, assumptions: CalculationAssumptions): RunPowerPlan {
   const product = resolveEffectiveLedProduct(run, baseProduct);
-  const totalBudget = voltageDropLimitVolts(product.voltage, assumptions);
-  const feedBudget = totalBudget * assumptions.feedDropBudgetRatio;
-  const recommended = run.feedWireGaugeAwg !== undefined
-    ? (() => {
-        const spec = wireSpec(run.feedWireGaugeAwg);
-        const drop = ampsDrop(load.amps, run.feedWireLengthMeters, spec);
-        return {
-          awg: run.feedWireGaugeAwg,
-          feedDropVolts: drop,
-          ampacityAmps: spec?.ampacityAmps ?? 0,
-          exceedsMaxGauge: spec === undefined,
-        };
-      })()
-    : recommendWireGauge(load.amps, run.feedWireLengthMeters, product.voltage, feedBudget);
+  const { recommended, fuse, totalBudget } = sizeRunFeed(run, load.amps, product.voltage, assumptions);
   const voltageDrop = calculateVoltageDrop(
     load.amps,
     run.feedWireLengthMeters,
@@ -360,7 +362,6 @@ export function calculateRunPowerPlan(run: Run, baseProduct: LedProduct, load: R
   );
   voltageDrop.limitVolts = totalBudget;
   voltageDrop.exceedsLimit = voltageDrop.totalDropVolts > totalBudget;
-  const fuse = recommendFuse(load.amps, assumptions.fuseMultiplier, recommended.awg);
   const injection = calculateInjectionPoints(run, product, load, assumptions, voltageDrop.feedDropVolts);
   return { runId: run.id, voltage: product.voltage, watts: load.watts, amps: load.amps, voltageDrop, recommendedWire: recommended, fuse, injection };
 }
@@ -423,21 +424,8 @@ export function applyPowerChainSizing(
     }
     const primaryAmps = primaryOf(run);
     const chainInputAmps = primaryAmps + downstreamAmps;
-    const totalBudget = voltageDropLimitVolts(product.voltage, assumptions);
-    const feedBudget = totalBudget * assumptions.feedDropBudgetRatio;
-    const recommended = run.feedWireGaugeAwg !== undefined
-      ? (() => {
-          const spec = wireSpec(run.feedWireGaugeAwg);
-          const drop = ampsDrop(chainInputAmps, run.feedWireLengthMeters, spec);
-          return {
-            awg: run.feedWireGaugeAwg,
-            feedDropVolts: drop,
-            ampacityAmps: spec?.ampacityAmps ?? 0,
-            exceedsMaxGauge: spec === undefined,
-          };
-        })()
-      : recommendWireGauge(chainInputAmps, run.feedWireLengthMeters, product.voltage, feedBudget);
-    const feedDropVolts = chainInputAmps * 2 * run.feedWireLengthMeters * (wireSpec(recommended.awg)?.ohmsPerMeter ?? Number.POSITIVE_INFINITY);
+    const { recommended, fuse, totalBudget } = sizeRunFeed(run, chainInputAmps, product.voltage, assumptions);
+    const { feedDropVolts } = recommended;
     const stripDropVolts = plan.voltageDrop.stripDropVolts;
     const totalDropVolts = feedDropVolts + stripDropVolts;
     replacements.set(run.id, {
@@ -451,7 +439,7 @@ export function applyPowerChainSizing(
         exceedsLimit: totalDropVolts > totalBudget,
       },
       recommendedWire: recommended,
-      fuse: recommendFuse(chainInputAmps, assumptions.fuseMultiplier, recommended.awg),
+      fuse,
       primaryAmps,
       chainInputAmps,
     });
