@@ -33,6 +33,34 @@ function pct(value: number): string {
   return `${(value * 100).toFixed(0)}%`;
 }
 
+function EditableLengthInput({ id, ariaLabel, meters, length, onInputLength }: {
+  id: string;
+  ariaLabel: string;
+  meters: number;
+  length: (meters: number) => number;
+  onInputLength: (inputLength: number) => void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  return (
+    <input
+      id={id}
+      aria-label={ariaLabel}
+      type="number"
+      min="0"
+      step="any"
+      className={`${inputClass} w-20 px-1.5 py-1 text-xs`}
+      value={draft ?? Number(length(meters).toFixed(2))}
+      onClick={(event) => event.stopPropagation()}
+      onChange={(event) => {
+        setDraft(event.target.value);
+        if (Number.isFinite(event.target.valueAsNumber) && event.target.valueAsNumber >= 0) onInputLength(event.target.valueAsNumber);
+      }}
+      onBlur={() => setDraft(undefined)}
+      onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+    />
+  );
+}
+
 function ChainTotalRow({ summary, length, lengthUnit }: { summary: PowerChainSummary; length: (meters: number) => number; lengthUnit: string }) {
   const inputDiffers = Math.abs(summary.inputAmps - summary.amps) > 0.005;
   return (
@@ -41,7 +69,8 @@ function ChainTotalRow({ summary, length, lengthUnit }: { summary: PowerChainSum
       <td className="px-3 py-2">{summary.voltage}V</td>
       <td className="px-3 py-2">{summary.watts.toFixed(1)} W</td>
       <td className="px-3 py-2">{summary.amps.toFixed(2)} A{inputDiffers && <div className="text-xs text-slate-500">input {summary.inputAmps.toFixed(2)} A</div>}</td>
-      <td className="px-3 py-2"><span className={summary.feedWireExceedsMaxGauge ? 'font-semibold text-red-500' : ''}>{length(summary.feedWireLengthMeters).toFixed(1)} {lengthUnit} · {summary.feedWireAwg} AWG{summary.feedWireManual ? ' manual' : ' auto'} input</span></td>
+      <td className="px-3 py-2">{length(summary.feedWireLengthMeters).toFixed(1)} {lengthUnit} <span className="text-xs text-slate-500">input</span></td>
+      <td className="px-3 py-2"><span className={summary.feedWireExceedsMaxGauge ? 'font-semibold text-red-500' : ''}>{summary.feedWireAwg} AWG{summary.feedWireManual ? ' manual' : ' auto'}</span></td>
       <td className="px-3 py-2">{summary.feedDropVolts.toFixed(2)}V ({(summary.feedDropVolts / summary.voltage * 100).toFixed(1)}%)</td>
       <td className="px-3 py-2">{summary.seriesStripDropVolts.toFixed(2)}V ({(summary.seriesStripDropVolts / summary.voltage * 100).toFixed(1)}%)</td>
       <td className="px-3 py-2"><span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${summary.exceedsLimit ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{summary.totalDropVolts.toFixed(2)}V ({(summary.totalDropVolts / summary.voltage * 100).toFixed(1)}%)</span></td>
@@ -55,11 +84,13 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
   const autoOff = project.assumptions.autoPsuEnabled === false;
   const store = useWorkspaceStore();
   const updateProject = useAppStore((state) => state.updateProject);
+  const updateRun = useAppStore((state) => state.updateRun);
   const selectedRunId = useAppStore((state) => state.selectedRunId);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
   const [assumptionsOpen, setAssumptionsOpen] = useState(false);
   const lengthUnit = unitSystem === 'imperial' ? 'ft' : 'm';
   const length = (meters: number) => unitSystem === 'imperial' ? metersToFeet(meters) : meters;
+  const fromInputLength = (value: number) => unitSystem === 'imperial' ? feetToMeters(value) : value;
   const updateAssumptions = (updates: Partial<CalculationAssumptions>) => updateProject(project.id, { assumptions: { ...project.assumptions, ...updates } });
 
   const wattsByVoltage = new Map<number, { watts: number; amps: number }>();
@@ -146,8 +177,8 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
           {hasPowerChains && <p className="mt-1 text-xs text-slate-500">Chain total rows estimate the continuous series drop including downstream current carried through upstream strips; they do not model voltage recovery from injection taps. Feed wire and fuse refer to the chain input (most upstream run).</p>}
         </header>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1450px] text-left text-sm tabular-nums">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Run</th><th className="px-3 py-2">Voltage</th><th className="px-3 py-2">Watts</th><th className="px-3 py-2">Amps</th><th className="px-3 py-2">Feed Wire</th><th className="px-3 py-2">Feed Wire Drop</th><th className="px-3 py-2">Strip Drop</th><th className="px-3 py-2">Total Voltage Drop</th><th className="px-3 py-2">Fuse</th><th className="px-3 py-2">Injection Points</th></tr></thead>
+          <table className="w-full min-w-[1580px] text-left text-sm tabular-nums">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Run</th><th className="px-3 py-2">Voltage</th><th className="px-3 py-2">Watts</th><th className="px-3 py-2">Amps</th><th className="px-3 py-2">Feed Length</th><th className="px-3 py-2">Wire Gauge</th><th className="px-3 py-2">Feed Wire Drop</th><th className="px-3 py-2">Strip Drop</th><th className="px-3 py-2">Total Voltage Drop</th><th className="px-3 py-2">Fuse</th><th className="px-3 py-2">Injection Points</th></tr></thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {runPowerGroups.map((group) => (
                 <Fragment key={group.members[0].run.id}>
@@ -156,11 +187,31 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                 const injection = power.injection;
                 return (
                   <tr key={power.runId} className={`cursor-pointer align-top ${selectedRunId === power.runId ? 'bg-sky-50 dark:bg-sky-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'}`} onClick={() => setSelectedRunId(power.runId)}>
-                    <td className="px-3 py-2 font-medium">{run.name}</td>
+                    <td className="px-3 py-2 font-medium">
+                      <input
+                        aria-label={`${run.name} run name`}
+                        className={`${inputClass} w-44 px-1.5 py-1 text-xs font-medium`}
+                        value={run.name}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => updateRun(project.id, run.id, { name: event.target.value })}
+                      />
+                    </td>
                     <td className="px-3 py-2">{power.voltage}V</td>
                     <td className="px-3 py-2">{power.watts.toFixed(1)} W</td>
                     <td className="px-3 py-2">{power.amps.toFixed(2)} A</td>
-                    <td className="px-3 py-2"><span className={power.recommendedWire.exceedsMaxGauge ? 'font-semibold text-red-500' : ''}>{length(run.feedWireLengthMeters).toFixed(1)} {lengthUnit} · {power.recommendedWire.awg} AWG{run.feedWireGaugeAwg ? ' manual' : ' auto'}</span></td>
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-1">
+                        <EditableLengthInput
+                          id={`power-plan-feed-length-${run.id}`}
+                          ariaLabel={`${run.name} feed wire length`}
+                          meters={run.feedWireLengthMeters}
+                          length={length}
+                          onInputLength={(inputLength) => updateRun(project.id, run.id, { feedWireLengthMeters: fromInputLength(inputLength) })}
+                        />
+                        <span className="text-xs text-slate-500">{lengthUnit}</span>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2"><span className={power.recommendedWire.exceedsMaxGauge ? 'font-semibold text-red-500' : ''}>{power.recommendedWire.awg} AWG{run.feedWireGaugeAwg ? ' manual' : ' auto'}</span></td>
                     <td className="px-3 py-2">{drop.feedDropVolts.toFixed(2)}V ({(drop.feedDropVolts / power.voltage * 100).toFixed(1)}%)</td>
                     <td className="px-3 py-2">{drop.stripDropVolts.toFixed(2)}V ({(drop.stripDropVolts / power.voltage * 100).toFixed(1)}%)</td>
                     <td className="px-3 py-2"><span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${drop.exceedsLimit ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{drop.totalDropVolts.toFixed(2)}V ({drop.dropPercent.toFixed(1)}%)</span></td>

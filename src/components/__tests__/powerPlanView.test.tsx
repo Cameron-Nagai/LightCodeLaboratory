@@ -104,6 +104,19 @@ describe('PowerPlanView voltage-drop breakdown', () => {
     expect(markup).toContain(`>${drop.totalDropVolts.toFixed(2)}V (${drop.dropPercent.toFixed(1)}%)<`);
     expect(markup).not.toContain(`${drop.feedDropVolts.toFixed(2)}V + ${drop.stripDropVolts.toFixed(2)}V`);
   });
+
+  it('separates feed length from wire gauge and renders persistent run edit fields', () => {
+    const project = createExampleProject();
+    const run = project.runs[0];
+    const markup = renderPowerPlan(project);
+
+    expect(markup).toContain('Feed Length');
+    expect(markup).toContain('Wire Gauge');
+    expect(markup).toContain(`aria-label="${run.name} run name"`);
+    expect(markup).toContain(`id="power-plan-feed-length-${run.id}"`);
+    expect(markup).toContain(`aria-label="${run.name} feed wire length"`);
+    expect(markup).toContain('value="14.76"');
+  });
 });
 
 describe('PowerPlanView chain totals', () => {
