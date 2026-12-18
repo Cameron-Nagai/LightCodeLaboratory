@@ -626,6 +626,46 @@ describe('data vs power separation', () => {
     }
   }
 
+  it.each(['orthogonal', 'rounded'] as const)('keeps long data fan-outs ordered below a power bundle in both directions (%s)', (mode) => {
+    for (const sign of [-1, 1]) {
+      const controller = { id: 'controller:1', x: -300, y: 0, width: 600, height: 100 };
+      const data = Array.from({ length: 8 }, (_, i) => ({
+        sourceId: controller.id, sourceX: sign * (250 - i * 24), sourceY: 100,
+        targetX: sign * (2400 - i * 260), targetY: 460 - i % 2 * 12,
+        obstacles: [controller], isData: true, edgeId: `port-${i}`,
+      }));
+      const power = [0, 1, 2].map(i => ({
+        sourceX: sign * (420 + i * 30), sourceY: 110, targetX: sign * (2800 - i * 30),
+        targetY: 460, obstacles: [controller], edgeId: `power-${i}`,
+      }));
+      const requests = [...power, ...data];
+      const routes = routeCables(requests, mode);
+      const reversed = routeCables([...requests].reverse(), mode);
+      const trunks = power.map(({ edgeId }) => routes.get(edgeId)!.points);
+      let previous = Math.max(...trunks.map(points => points[1].y));
+      for (const { edgeId, targetY } of data) {
+        const route = routes.get(edgeId)!;
+        expect(route.path).toBe(reversed.get(edgeId)!.path);
+        expect(route.points).toHaveLength(4);
+        expect(route.points[1].y - previous).toBeGreaterThanOrEqual(12);
+        expect(targetY - route.points[1].y).toBeGreaterThanOrEqual(48);
+        expectDataSeparated(route.points, ...trunks);
+        previous = route.points[1].y;
+      }
+    }
+  });
+
+  it('marks an unavoidable data crossing on just one of the two cables', () => {
+    const shared = { sourceId: 'controller', sourceY: 100, targetY: 400, obstacles: [], isData: true };
+    const routes = routeCables([
+      { ...shared, edgeId: 'outer', sourceX: 160, targetX: 320 },
+      { ...shared, edgeId: 'inner', sourceX: 120, targetX: 460 },
+    ], 'orthogonal');
+    expect(routes.get('outer')!.crossings).toBeUndefined();
+    const inner = routes.get('inner')!;
+    expect(inner.crossings).toEqual([{ x: 320, y: inner.points[1].y }]);
+  });
+
   it.each(['orthogonal', 'rounded'] as const)('doglegs a data cable pinned parallel to a straight power trunk (%s)', (mode) => {
     const vertical = {
       sourceX: 200, sourceY: 0, targetX: 200, targetY: 500,

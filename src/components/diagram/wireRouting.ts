@@ -47,7 +47,7 @@ export interface RoutedCable {
   path: string;
   badge: { x: number; y: number };
   broken?: boolean;
-  /** Interior points where this cable crosses a power cable (small visual breaks). */
+  /** Interior crossings with previously routed cables (small visual breaks). */
   crossings?: { x: number; y: number }[];
 }
 
@@ -835,9 +835,9 @@ function rerouteData(request: RouteRequest, reserved: ReservedSegment[], powerRe
   return undefined;
 }
 
-// Proper interior intersections between a data polyline and power lanes —
+// Proper interior intersections between a data polyline and earlier lanes —
 // strict interiors only so breaks land away from corners, stubs, and endpoints.
-function powerCrossings(points: Point[], powerReserved: ReservedSegment[]) {
+function cableCrossings(points: Point[], reserved: ReservedSegment[]) {
   const crossings: Point[] = [];
   const inside = (v: number, a: number, b: number) => v > Math.min(a, b) && v < Math.max(a, b);
   for (let index = 0; index < points.length - 1; index += 1) {
@@ -845,15 +845,64 @@ function powerCrossings(points: Point[], powerReserved: ReservedSegment[]) {
     const b = points[index + 1];
     const axis = segmentAxis(a, b);
     if (!axis) continue;
-    for (const other of powerReserved) {
+    for (const other of reserved) {
       if (other.axis === axis) continue;
       const crossing = axis === 'h' ? { x: other.a.x, y: a.y } : { x: a.x, y: other.a.y };
       const dataInside = axis === 'h' ? inside(crossing.x, a.x, b.x) : inside(crossing.y, a.y, b.y);
-      const powerInside = axis === 'h' ? inside(crossing.y, other.a.y, other.b.y) : inside(crossing.x, other.a.x, other.b.x);
-      if (dataInside && powerInside) crossings.push(crossing);
+      const otherInside = axis === 'h' ? inside(crossing.y, other.a.y, other.b.y) : inside(crossing.x, other.a.x, other.b.x);
+      if (dataInside && otherInside) crossings.push(crossing);
     }
   }
   return crossings;
+}
+
+// Ports are already sorted outside-in. Give each side of a device its own
+// staircase, leaving the last 48 units for the cable badge and input socket.
+function dataFanLanes(requests: (RouteRequest & { edgeId: string })[], power: ReservedSegment[]) {
+  type Fan = { next: number; preferred: number; bottom: number; count: number };
+  const fans = new Map<string, Fan>();
+  const byEdge = new Map<string, Fan>();
+  for (const request of requests) {
+    const { sourceId, sourceX, sourceY, targetX, targetY } = request;
+    if (!sourceId || sourceX === targetX || targetY - sourceY < FANOUT_STUB + 48
+      || (request.sourcePosition ?? Position.Bottom) !== Position.Bottom
+      || (request.targetPosition ?? Position.Top) !== Position.Top) continue;
+    const key = `${sourceId}:${sourceY}:${targetX > sourceX}`;
+    const top = sourceY + FANOUT_STUB;
+    const fan = fans.get(key) ?? { next: top, preferred: top, bottom: targetY - 48, count: 0 };
+    fan.count++;
+    fan.bottom = Math.min(fan.bottom, targetY - 48);
+    for (const lane of power) {
+      if (lane.axis === 'h' && lane.a.y < fan.bottom && spansOverlap(sourceX, targetX, lane.a.x, lane.b.x)) {
+        fan.preferred = Math.max(fan.preferred, lane.a.y + LANE_GAP * 2);
+      }
+    }
+    fans.set(key, fan);
+    byEdge.set(request.edgeId, fan);
+  }
+  for (const fan of fans.values()) {
+    if (fan.preferred + (fan.count - 1) * LANE_GAP <= fan.bottom) fan.next = fan.preferred;
+  }
+  return (request: RouteRequest & { edgeId: string }, reserved: ReservedSegment[]) => {
+    const fan = byEdge.get(request.edgeId);
+    if (!fan || fan.count < 2) return;
+    const source = { x: request.sourceX, y: request.sourceY };
+    const target = { x: request.targetX, y: request.targetY };
+    const obstacles = request.obstacles.map(rect => inflate(rect, 6));
+    // Bound the search even when cards are dragged very far apart.
+    for (let i = 0; i < 32; i++) {
+      const y = fan.next + i * LANE_GAP;
+      if (y > target.y - 48) break;
+      const a = { x: source.x, y };
+      const b = { x: target.x, y };
+      const points = [source, a, b, target];
+      if (segmentBlocked(a, b, obstacles) || !validEndStubs(source, a, b, target, request)
+        || powerLaneConflict(points, power) || reserved.some(lane => laneConflict(a, b, lane)
+          || (lane.axis === 'v' && lane.a.x === target.x && laneConflict(b, target, lane, target)))) continue;
+      fan.next = y + LANE_GAP;
+      return points;
+    }
+  };
 }
 
 export function routeCables(requests: (RouteRequest & { edgeId: string })[], mode: DiagramRouting): Map<string, RoutedCable> {
@@ -963,14 +1012,15 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
   }
   // Power reservations are final — data cables never push them around.
   const powerReserved = reserved.slice();
+  const fanRoute = dataFanLanes(dataEntries.map(entry => entry.request), powerReserved);
   for (const { request, points: base } of dataEntries) {
-    let points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    let points = fanRoute(request, reserved) ?? spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
     if (powerLaneConflict(points, powerReserved)) {
       points = rerouteData(request, reserved, powerReserved) ?? points;
     }
-    reserve(points);
     const routed = renderRouted(points, { ...request, mode });
-    const crossings = powerCrossings(points, powerReserved);
+    const crossings = cableCrossings(points, reserved);
+    reserve(points);
     result.set(request.edgeId, crossings.length ? { ...routed, crossings } : routed);
   }
   for (const request of requests) {
