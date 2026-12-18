@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { calculateProjectPlan } from '../index';
 import { DEFAULT_ASSUMPTIONS } from '../constants';
 import type { Run } from '../../types/models';
-import { distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
+import { controllerProduct, distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
 
 const psu = psuProduct({ id: 'psu-300-12', voltage: 12, wattage: 300 });
 const model = distroProduct({ id: 'two-fuse', outputCount: 2 });
@@ -168,5 +168,51 @@ describe('automatic distros', () => {
     expect(boards).toHaveLength(1);
     expect(boards[0].runIds).toEqual(['plain']);
     expect(plan.powerPlan.psuGroups[0].runIds).toEqual(['override']);
+  });
+
+  it('does not backfill an earlier board after moving to the next board for an injection feed', () => {
+    const plan = planFor([
+      run('first'),
+      run('with-injection', 40, { manualInjectionPositionsMeters: [0.5] }),
+      run('last'),
+    ]);
+    const { psuGroups, distroPlans } = plan.powerPlan;
+    expect(psuGroups).toHaveLength(1);
+    expect(distroPlans.map(({ runIds }) => runIds)).toEqual([['first'], ['with-injection'], ['last']]);
+    expect(distroPlans.map(({ outputAssignments }) => outputAssignments.map(({ output }) => output))).toEqual([[1], [1, 2], [1]]);
+  });
+
+  it('keeps an oversized run on one flagged PSU even with a zero-draw controller', () => {
+    const known = { ...libraries, powerSupplies: [{ ...psu, wattage: 100 }] };
+    const project = testProject({ assumptions, runs: [run('oversized', 90)] });
+    const { psuGroups, distroPlans } = calculateProjectPlan(project, known).powerPlan;
+    expect(distroPlans.map(({ runIds }) => runIds)).toEqual([['oversized']]);
+    expect(psuGroups).toHaveLength(1);
+    expect(psuGroups[0]).toMatchObject({ overloaded: true, fedDistroIds: [distroPlans[0].distro.id] });
+  });
+
+  it('does not move controller pixel power onto a data distro without PSU headroom', () => {
+    const [controller] = testProject().controllers;
+    const known = {
+      ...libraries,
+      powerSupplies: [{ ...psu, wattage: 100 }],
+      distros: [distroProduct({ ...model, outputCount: 3 })],
+      controllers: [controllerProduct({ pixelPower: { outputs: 4, maxAmpsPerOutput: 5 } })],
+    };
+    const project = testProject({ assumptions, runs: [
+      run('unrelated-a', 20, { dataDisconnected: true }),
+      run('unrelated-b', 10, { dataDisconnected: true }),
+      run('data-run', 40, { controllerInstanceId: controller.id, controllerPort: 1 }),
+      run('rest-a', 31, { dataDisconnected: true }),
+      run('rest-b', 49, { dataDisconnected: true }),
+      run('controller-load', 15, { powerControllerId: controller.id, controllerPowerOutput: 2, dataDisconnected: true }),
+    ] });
+    const { controllerPlans, distroPlans, psuGroups } = calculateProjectPlan(project, known).powerPlan;
+    expect(controllerPlans[0]).toMatchObject({ powered: true, totalWatts: 15 });
+    const dataBoard = distroPlans.find(({ runIds }) => runIds.includes('data-run'))!;
+    expect(dataBoard.runIds).toEqual(['data-run', 'rest-a']);
+    expect(dataBoard.poweredControllerIds).not.toContain(controller.id);
+    expect(dataBoard.autoPsu?.groupWatts).toBeCloseTo(71);
+    expect(psuGroups.every(({ overloaded }) => !overloaded)).toBe(true);
   });
 });

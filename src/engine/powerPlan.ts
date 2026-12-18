@@ -4,7 +4,7 @@ import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
 import { chainRoot, structuralUpstreamId, validDownstreamRun, validUpstreamId } from './runChains';
-import { allocateAutoPsuCircuits, distroInputLimitAmps, distroRunFeeds, explicitPowerNodes, packAutoDistros, POWER_CAPACITY_EPSILON, usesAutomaticDistros, type AutoDistroFallback } from './autoPowerAllocation';
+import { allocateAutoPsuCircuits, distroInputLimitAmps, distroRunFeeds, explicitPowerNodes, packAutoDistros, planAutoDistroLoads, POWER_CAPACITY_EPSILON, usesAutomaticDistros, type AutoDistroFallback } from './autoPowerAllocation';
 import { autoPsuScope, parsePreferredGroupKey, preferredGroupKey, selectedPsuSeries } from './autoPsu';
 import type { ReceiverPowerPlan } from './receiverPower';
 import type { ControllerPowerPlan } from './controllerPower';
@@ -930,6 +930,13 @@ export function planAutomaticPower(
       }
     }
     const candidates = voltage !== undefined && !conflictReason ? matchingSupplies(voltage, preferredPsuId) : [];
+    const generateDistros = useAutoDistros && !key.startsWith('manual:') && candidates.length > 0;
+    const distroProduct = !generateDistros || voltage === undefined ? undefined
+      : preferredDistro?.supportedVoltages.includes(voltage) ? preferredDistro
+        : libraries.distros.find((candidate) => candidate.supportedVoltages.includes(voltage));
+    const distroLoads = generateDistros ? planAutoDistroLoads(plans, distroProduct, rootOf, fixedRunIds) : undefined;
+    const distroLoadByRun = new Map(distroLoads?.loads.map((load) => [load.runIds[0], load] as const));
+    const orderedRunStarts = new Set(distroLoadByRun.keys());
 
     let best: { psu: PowerSupplyProduct; allocation: ReturnType<typeof allocateAutoPsuCircuits>; cost: number; limitWatts: number } | undefined;
     for (const psu of candidates) {
@@ -941,6 +948,7 @@ export function planAutomaticPower(
         distros: bucket.distros,
         controllers: bucket.controllers.map((controller) => ({ id: controller.id, watts: controllerPlanById.get(controller.id)?.totalWatts ?? 0 })),
         powerByRun, runById, rootOf,
+        orderedRunStarts,
         pins: context?.project.autoSupplyPins?.[key],
       });
       const cost = allocation.circuits.length * psu.price + allocation.extraBoardCost;
@@ -967,6 +975,7 @@ export function planAutomaticPower(
       continue;
     }
     const { psu, allocation, limitWatts } = best;
+    if (distroLoads) result.autoDistroFallbacks.push(...distroLoads.fallbacks);
     for (const [i, circuit] of allocation.circuits.entries()) {
       const groupId = i === 0 ? key : claimId(supplyIds, `auto-unit:${encodeURIComponent(key)}:${i + 1}`);
       const fedDistroIds: string[] = [];
@@ -986,26 +995,23 @@ export function planAutomaticPower(
       }
       const circuitRunIds = new Set(circuit.loads.flatMap((load) => load.runIds ?? []));
       const generatedBoards: { distroId: string; runIds: string[]; usedOutputs: number; amps: number; product: DistroProduct }[] = [];
-      if (useAutoDistros && !key.startsWith('manual:') && circuitRunIds.size > 0) {
-        const product = preferredDistro?.supportedVoltages.includes(psu.voltage) ? preferredDistro
-          : libraries.distros.find((candidate) => candidate.supportedVoltages.includes(psu.voltage));
-        const circuitPlans = plans.filter((plan) => circuitRunIds.has(plan.runId));
-        const { boards, fallbacks } = packAutoDistros(circuitPlans, product, rootOf, fixedRunIds);
-        result.autoDistroFallbacks.push(...fallbacks);
-        if (product) {
-          for (const [index, board] of boards.entries()) {
-            const id = claimId(distroIds, `auto-distro:${encodeURIComponent(groupId)}:${index + 1}`);
-            const distro = {
-              id,
-              distroLibraryId: product.id,
-              label: `Auto distro ${result.generatedDistros.length + 1}`,
-              autoSupply: { groupId, voltage: psu.voltage },
-            };
-            result.generatedDistros.push({ distro, runIds: board.runIds });
-            generatedBoards.push({ distroId: id, runIds: board.runIds, usedOutputs: board.feeds, amps: board.amps, product });
-            fedDistroIds.push(id);
-            for (const runId of board.runIds) circuitRunIds.delete(runId);
-          }
+      if (distroProduct && circuitRunIds.size > 0) {
+        const circuitDistroLoads = circuit.loads.flatMap(({ runIds }) => {
+          const load = runIds ? distroLoadByRun.get(runIds[0]) : undefined;
+          return load ? [load] : [];
+        });
+        for (const [index, board] of packAutoDistros(circuitDistroLoads, distroProduct).entries()) {
+          const id = claimId(distroIds, `auto-distro:${encodeURIComponent(groupId)}:${index + 1}`);
+          const distro = {
+            id,
+            distroLibraryId: distroProduct.id,
+            label: `Auto distro ${result.generatedDistros.length + 1}`,
+            autoSupply: { groupId, voltage: psu.voltage },
+          };
+          result.generatedDistros.push({ distro, runIds: board.runIds });
+          generatedBoards.push({ distroId: id, runIds: board.runIds, usedOutputs: board.feeds, amps: board.amps, product: distroProduct });
+          fedDistroIds.push(id);
+          for (const runId of board.runIds) circuitRunIds.delete(runId);
         }
       }
       // Automatically powered controllers belong behind one fused output of a distro board —
@@ -1093,8 +1099,8 @@ export function planAutomaticPower(
   // Global controller feed assignment: a controller belongs on the distro board that powers
   // the runs its data lines drive — the same physical enclosure — even when watt bin-packing
   // placed the controller in a different supply circuit. Whenever any compatible board carries
-  // the controller's patched data runs, the choice is restricted to those boards alone; only
-  // controllers whose runs are not board-powered at all fall back to proximity ordering.
+  // the controller's patched data runs and has room for its load, prefer those boards;
+  // otherwise fall back to proximity ordering among boards with sufficient capacity.
   // Explicit physical association (distro mounted with a controller) still outranks affinity.
   if (context) {
     const controllerPlanById = new Map((context.controllerPlans ?? []).map((plan) => [plan.controller.id, plan]));
@@ -1117,13 +1123,17 @@ export function planAutomaticPower(
       if (!controllerProduct) continue;
       const controllerAmps = controllerPlan.totalAmps;
       const fits = (board: (typeof collectedBoards)[number]) => {
-        const boardVoltage = groupByOrdinal.get(board.ordinal)?.group.voltage;
-        return boardVoltage !== undefined
+        const target = groupByOrdinal.get(board.ordinal);
+        const boardVoltage = target?.group.voltage;
+        if (!target || boardVoltage === undefined) return false;
+        return (board.ordinal === pending.ordinal || pending.watts === 0
+          || target.group.groupWatts + pending.watts <= target.limitWatts + POWER_CAPACITY_EPSILON)
           && board.usedOutputs + 1 <= board.product.outputCount
           && board.amps + controllerAmps <= board.inputLimitAmps + POWER_CAPACITY_EPSILON
           && controllerAmps <= board.product.outputMaxAmps + POWER_CAPACITY_EPSILON
           && board.product.supportedVoltages.includes(boardVoltage)
           && controllerProduct.outputVoltages.includes(boardVoltage)
+          && (controllerPlan.voltage === undefined || controllerPlan.voltage === boardVoltage)
           && !board.mixedVoltage
           && (board.voltage === undefined || board.voltage === boardVoltage);
       };
