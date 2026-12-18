@@ -7,6 +7,13 @@ import './cableSchedule.css';
 
 const field = 'min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 const muted = 'text-xs text-slate-500 dark:text-slate-400';
+function voltageBadge(percent?: number, limit?: number) {
+  if (percent === undefined || limit === undefined) return undefined;
+  return `inline-block rounded px-1.5 py-0.5 text-xs font-semibold ${percent > limit
+    ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200'
+    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`;
+}
+
 const tones: Record<CableType, string> = {
   Power: 'text-red-600 dark:text-red-400',
   Injection: 'text-violet-600 dark:text-violet-400',
@@ -68,6 +75,7 @@ export function CableSchedule(props: DiagramProps) {
               const { edge, from, to, type, run, voltage, amps, drop, percent, warning } = row;
               const name = `${from} to ${to}, ${type} ${row.detail}`;
               const end = voltage !== undefined && drop !== undefined ? voltage - drop : undefined;
+              const badge = voltageBadge(percent, row.limit);
               return <tr key={edge.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                 <td className="px-3 py-2">
                   <div className="break-words font-medium [overflow-wrap:anywhere]">{from} <span className="text-slate-400">&rarr;</span> {to}</div>
@@ -87,12 +95,12 @@ export function CableSchedule(props: DiagramProps) {
                     <CableGauge edge={edge} run={run} project={project} ariaLabel={`${name} gauge`} className={`${field} w-32`} />}
                 </td>
                 <td data-label="Wire drop" className="px-3 py-2">
-                  {drop !== undefined && percent !== undefined ? <>
-                    <span className={row.limit !== undefined && percent > row.limit ? 'font-semibold text-red-500' : ''}>{drop.toFixed(3)} V</span>
-                    <div className={`${muted} whitespace-nowrap`}>{percent.toFixed(2)}%{row.limit !== undefined && ` / ${Number(row.limit.toFixed(2))}%`}</div>
-                  </> : <span className={muted}>{row.note ?? (!voltage || warning ? '—' : row.length === undefined ? 'Set length' : !row.gauge ? 'Set AWG' : '—')}</span>}
+                  {drop !== undefined && percent !== undefined ? <span className={badge}>
+                    {drop.toFixed(3)} V
+                    <span className={`block ${badge ? '' : muted}`}>{percent.toFixed(2)}%{row.limit !== undefined && ` / ${Number(row.limit.toFixed(2))}%`}</span>
+                  </span> : <span className={muted}>{row.note ?? (!voltage || warning ? '—' : row.length === undefined ? 'Set length' : !row.gauge ? 'Set AWG' : '—')}</span>}
                 </td>
-                <td data-label="At end" className="whitespace-nowrap px-3 py-2">{end !== undefined && end >= 0 ? `${end.toFixed(2)} V` : '—'}</td>
+                <td data-label="At end" className="whitespace-nowrap px-3 py-2">{end !== undefined && end >= 0 ? <span className={badge}>{end.toFixed(2)} V</span> : '—'}</td>
               </tr>;
             })}
           </tbody>
