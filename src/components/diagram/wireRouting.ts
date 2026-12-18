@@ -35,6 +35,9 @@ export interface RouteRequest {
   obstacles: RoutingObstacle[];
   edgeId?: string;
   laneBias?: number;
+  /** Shared identifier joining a power injection cable with its paired negative return. */
+  injectionPairKey?: string;
+  injectionPairRole?: 'positive' | 'negative';
 }
 
 export interface RoutedCable {
@@ -397,6 +400,19 @@ export function routeCable(request: RouteRequest & { mode: DiagramRouting }): Ro
 
 const LANE_GAP = 12;
 const FANOUT_STUB = 20;
+export const PAIR_GAP = 9;
+
+// The negative return of an injection pair rides 9 units to the right of the positive
+// cable's travel direction: perpendicular (dy,-dx) of the outgoing source direction at
+// the source socket and of the incoming direction at the target socket.
+export function injectionPairOffsets(sourcePosition?: Position, targetPosition?: Position) {
+  const source = OUTWARD[sourcePosition ?? Position.Bottom];
+  const target = OUTWARD[targetPosition ?? Position.Top];
+  return {
+    source: { x: source.y * PAIR_GAP, y: -source.x * PAIR_GAP },
+    target: { x: -target.y * PAIR_GAP, y: target.x * PAIR_GAP },
+  };
+}
 
 interface ReservedSegment {
   a: Point;
@@ -435,7 +451,97 @@ function keepsDirection(fixed: Point, original: Point, moved: Point) {
     && Math.sign(moved.y - fixed.y) === Math.sign(original.y - fixed.y);
 }
 
-function shiftedLane(points: Point[], index: number, delta: number, request: RouteRequest, reserved: ReservedSegment[]) {
+// Derives the paired negative polyline by shifting every segment along its right
+// normal (dy,-dx)*sign*PAIR_GAP; interior vertices are the intersections of the two
+// adjacent offset lines. Returns undefined when the offset collapses or reverses a segment.
+function offsetPairPath(points: Point[], sign: 1 | -1): Point[] | undefined {
+  const count = points.length;
+  if (count < 2) return undefined;
+  const normals: Point[] = [];
+  for (let index = 0; index < count - 1; index += 1) {
+    const dx = Math.sign(points[index + 1].x - points[index].x);
+    const dy = Math.sign(points[index + 1].y - points[index].y);
+    if ((!dx && !dy) || (dx && dy)) return undefined;
+    normals.push({ x: dy * PAIR_GAP * sign, y: -dx * PAIR_GAP * sign });
+  }
+  const result: Point[] = [{ x: points[0].x + normals[0].x, y: points[0].y + normals[0].y }];
+  // For orthogonal corners the intersection of the two offset lines is simply the
+  // corner pushed by both adjacent normals.
+  for (let index = 1; index < count - 1; index += 1) {
+    result.push({
+      x: points[index].x + normals[index - 1].x + normals[index].x,
+      y: points[index].y + normals[index - 1].y + normals[index].y,
+    });
+  }
+  result.push({ x: points[count - 1].x + normals[count - 2].x, y: points[count - 1].y + normals[count - 2].y });
+  for (let index = 0; index < count - 1; index += 1) {
+    const dx = Math.sign(result[index + 1].x - result[index].x);
+    const dy = Math.sign(result[index + 1].y - result[index].y);
+    if ((!dx && !dy) || dx !== Math.sign(points[index + 1].x - points[index].x) || dy !== Math.sign(points[index + 1].y - points[index].y)) return undefined;
+  }
+  return result;
+}
+
+// Inclusive bounding-box intersection: counts perpendicular touching/crossing and
+// same-lane parallel overlap alike — only strictly separated segments don't meet.
+function segmentsCross(a1: Point, a2: Point, b1: Point, b2: Point) {
+  return Math.max(Math.min(a1.x, a2.x), Math.min(b1.x, b2.x)) <= Math.min(Math.max(a1.x, a2.x), Math.max(b1.x, b2.x))
+    && Math.max(Math.min(a1.y, a2.y), Math.min(b1.y, b2.y)) <= Math.min(Math.max(a1.y, a2.y), Math.max(b1.y, b2.y));
+}
+
+function polylinesCross(first: Point[], second: Point[]) {
+  for (let a = 0; a < first.length - 1; a += 1) {
+    for (let b = 0; b < second.length - 1; b += 1) {
+      if (segmentsCross(first[a], first[a + 1], second[b], second[b + 1])) return true;
+    }
+  }
+  return false;
+}
+
+// A derived pair member must anchor on its own sockets, keep its shape (no collapsed
+// or reversed segments), not cross the base polyline, and stay clear of cards except
+// its own at the corresponding stub.
+function validPairPath(derived: Point[] | undefined, base: Point[], request: RouteRequest): derived is Point[] {
+  if (!derived || derived.length !== base.length) return false;
+  if (!same(derived[0], { x: request.sourceX, y: request.sourceY })) return false;
+  if (!same(derived[derived.length - 1], { x: request.targetX, y: request.targetY })) return false;
+  if (polylinesCross(derived, base)) return false;
+  const sourceObstacles = request.obstacles.filter((obstacle) => obstacle.id !== request.sourceId);
+  const targetObstacles = request.obstacles.filter((obstacle) => obstacle.id !== request.targetId);
+  for (let index = 0; index < derived.length - 1; index += 1) {
+    const obstacles = index === 0 ? sourceObstacles : index === derived.length - 2 ? targetObstacles : request.obstacles;
+    if (segmentBlocked(derived[index], derived[index + 1], obstacles)) return false;
+  }
+  return true;
+}
+
+interface PairCompanion {
+  sign: 1 | -1;
+  request: RouteRequest;
+}
+
+// The companion derived from `moved` must stay anchored/orthogonal/clear. On top of
+// that, only conflicts the shift *introduces* relative to the previously derived
+// companion count — pinned pre-existing conflicts (e.g. 9-apart tight-pitch stubs)
+// must not veto every lane shift.
+function companionClear(moved: Point[], original: Point[], index: number, pair: PairCompanion, reserved: ReservedSegment[]) {
+  const derived = offsetPairPath(moved, pair.sign);
+  if (!validPairPath(derived, moved, pair.request)) return false;
+  // The shifted companion segment itself must land fully clear — a pre-existing
+  // conflict there must still be resolved, not accepted.
+  if (reserved.some((other) => laneConflict(derived[index], derived[index + 1], other))) return false;
+  const prior = offsetPairPath(original, pair.sign);
+  if (!prior || prior.length !== derived.length) return true;
+  for (let i = 0; i < derived.length - 1; i += 1) {
+    if (i === index || (same(derived[i], prior[i]) && same(derived[i + 1], prior[i + 1]))) continue;
+    for (const other of reserved) {
+      if (laneConflict(derived[i], derived[i + 1], other) && !laneConflict(prior[i], prior[i + 1], other)) return false;
+    }
+  }
+  return true;
+}
+
+function shiftedLane(points: Point[], index: number, delta: number, request: RouteRequest, reserved: ReservedSegment[], pair?: PairCompanion) {
   const axis = segmentAxis(points[index], points[index + 1]);
   if (!axis) return undefined;
   const moved = points.map((point) => ({ ...point }));
@@ -475,10 +581,11 @@ function shiftedLane(points: Point[], index: number, delta: number, request: Rou
     }
   }
   if (reserved.some((other) => laneConflict(moved[index], moved[index + 1], other))) return undefined;
+  if (pair && !companionClear(moved, points, index, pair, reserved)) return undefined;
   return moved;
 }
 
-function laneCandidates(a: Point, b: Point, axis: Axis, request: RouteRequest, reserved: ReservedSegment[]) {
+function laneCandidates(a: Point, b: Point, axis: Axis, request: RouteRequest, reserved: ReservedSegment[], pairOffset = 0) {
   const coord = axis === 'v' ? a.x : a.y;
   const mid = axis === 'v' ? (request.sourceX + request.targetX) / 2 : (request.sourceY + request.targetY) / 2;
   const candidates = new Set<number>();
@@ -491,6 +598,11 @@ function laneCandidates(a: Point, b: Point, axis: Axis, request: RouteRequest, r
     const lane = axis === 'v' ? other.a.x : other.a.y;
     candidates.add(lane + LANE_GAP);
     candidates.add(lane - LANE_GAP);
+    // Lanes where the pair companion (offset by pairOffset) would also clear this lane.
+    if (pairOffset) {
+      candidates.add(lane + LANE_GAP - pairOffset);
+      candidates.add(lane - LANE_GAP - pairOffset);
+    }
   }
   // Nearest clear lane first; on ties prefer the side farther from the endpoint corridor.
   return [...candidates].sort((first, second) =>
@@ -498,19 +610,26 @@ function laneCandidates(a: Point, b: Point, axis: Axis, request: RouteRequest, r
     || Math.abs(second - mid) - Math.abs(first - mid));
 }
 
-function spaceRoute(points: Point[], request: RouteRequest, reserved: ReservedSegment[]) {
+function spaceRoute(points: Point[], request: RouteRequest, reserved: ReservedSegment[], pair?: PairCompanion) {
   let current = points;
   for (let pass = 0; pass < 4; pass += 1) {
     let moved = false;
     for (let index = 1; index <= current.length - 3; index += 1) {
       const axis = segmentAxis(current[index], current[index + 1]);
       if (!axis) continue;
-      if (!reserved.some((other) => laneConflict(current[index], current[index + 1], other))) continue;
-      const candidates = laneCandidates(current[index], current[index + 1], axis, request, reserved);
+      // Both pair members must stay clear of reserved lanes: a conflict on either
+      // the segment or its companion forces a move.
+      if (!reserved.some((other) => laneConflict(current[index], current[index + 1], other))
+        && !(pair && companionSegmentConflict(current, index, pair, reserved))) continue;
+      const segment = current[index + 1];
+      const dx = Math.sign(segment.x - current[index].x);
+      const dy = Math.sign(segment.y - current[index].y);
+      const pairOffset = pair ? pair.sign * PAIR_GAP * (axis === 'v' ? dy : -dx) : 0;
+      const candidates = laneCandidates(current[index], current[index + 1], axis, request, reserved, pairOffset);
       if (!candidates.length) continue;
       for (const lane of candidates) {
         const coord = axis === 'v' ? current[index].x : current[index].y;
-        const candidate = shiftedLane(current, index, lane - coord, request, reserved);
+        const candidate = shiftedLane(current, index, lane - coord, request, reserved, pair);
         if (candidate) {
           current = candidate;
           moved = true;
@@ -521,6 +640,16 @@ function spaceRoute(points: Point[], request: RouteRequest, reserved: ReservedSe
     if (!moved) break;
   }
   return current;
+}
+
+// The companion segment corresponding to segment `index` conflicts with a reserved lane.
+function companionSegmentConflict(points: Point[], index: number, pair: PairCompanion, reserved: ReservedSegment[]) {
+  const a = points[index];
+  const b = points[index + 1];
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  if (!length) return false;
+  const n = { x: (b.y - a.y) / length * PAIR_GAP * pair.sign, y: -(b.x - a.x) / length * PAIR_GAP * pair.sign };
+  return reserved.some((other) => laneConflict({ x: a.x + n.x, y: a.y + n.y }, { x: b.x + n.x, y: b.y + n.y }, other));
 }
 
 // A simple four-point route keeps a shared ~20 unit starting stub by nudging its single
@@ -549,15 +678,72 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
     .sort((a, b) => b.request.sourceX - a.request.sourceX || a.request.edgeId.localeCompare(b.request.edgeId));
   const leftgoing = routed.filter((entry) => entry.request.targetX - entry.request.sourceX < 0)
     .sort((a, b) => a.request.sourceX - b.request.sourceX || a.request.edgeId.localeCompare(b.request.edgeId));
-  const reserved: ReservedSegment[] = [];
-  for (const { request, points: base } of [...rightgoing, ...leftgoing]) {
-    const points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+  // Paired injection cables (a power edge and its tagged negative return) are routed
+  // as one unit at the positive's sort slot: the negative path is the positive
+  // polyline offset by PAIR_GAP along each segment's right normal.
+  type Entry = { request: RouteRequest & { edgeId: string }; points: Point[] };
+  const pairGroups = new Map<string, Entry[]>();
+  for (const entry of routed) {
+    const key = entry.request.injectionPairKey;
+    if (!key) continue;
+    const list = pairGroups.get(key) ?? [];
+    list.push(entry);
+    pairGroups.set(key, list);
+  }
+  const pairs = new Map<string, { positive: Entry; negative: Entry }>();
+  const pairedNegative = new Set<string>();
+  for (const list of pairGroups.values()) {
+    if (list.length !== 2) continue;
+    const positive = list.find((entry) => entry.request.injectionPairRole === 'positive');
+    const negative = list.find((entry) => entry.request.injectionPairRole === 'negative');
+    if (!positive || !negative) continue;
+    pairs.set(positive.request.edgeId, { positive, negative });
+    pairedNegative.add(negative.request.edgeId);
+  }
+  const reserve = (points: Point[]) => {
     for (let index = 0; index < points.length - 1; index += 1) {
       const axis = segmentAxis(points[index], points[index + 1]);
       if (!axis) continue;
       const anchor = index === 0 ? points[0] : index === points.length - 2 ? points[points.length - 1] : undefined;
       reserved.push({ a: points[index], b: points[index + 1], axis, anchor });
     }
+  };
+  const reserved: ReservedSegment[] = [];
+  for (const { request, points: base } of [...rightgoing, ...leftgoing].filter((entry) => !pairedNegative.has(entry.request.edgeId))) {
+    const pair = pairs.get(request.edgeId);
+    if (pair) {
+      const positiveBase = commonSourceStub(pair.positive.points, pair.positive.request, reserved);
+      const negativeBase = commonSourceStub(pair.negative.points, pair.negative.request, reserved);
+      let positive = spaceRoute(positiveBase, pair.positive.request, reserved, { sign: 1, request: pair.negative.request });
+      let negative = offsetPairPath(positive, 1);
+      if (!validPairPath(negative, positive, pair.negative.request)) {
+        // Deriving from the negative's own spaced route instead: the inverse offset
+        // is a valid positive path only when the pair stays coherent that way.
+        const negativeSpaced = spaceRoute(negativeBase, pair.negative.request, reserved, { sign: -1, request: pair.positive.request });
+        const inverse = offsetPairPath(negativeSpaced, -1);
+        if (validPairPath(inverse, negativeSpaced, pair.positive.request)) {
+          positive = inverse;
+          negative = negativeSpaced;
+        } else {
+          // Independent fallback: reserve the positive before spacing the negative
+          // so the two can't collapse onto the same lane.
+          positive = spaceRoute(positiveBase, pair.positive.request, reserved);
+          reserve(positive);
+          negative = spaceRoute(negativeBase, pair.negative.request, reserved);
+          reserve(negative);
+          result.set(pair.positive.request.edgeId, renderRouted(positive, { ...pair.positive.request, mode }));
+          result.set(pair.negative.request.edgeId, renderRouted(negative, { ...pair.negative.request, mode }));
+          continue;
+        }
+      }
+      reserve(positive);
+      reserve(negative);
+      result.set(pair.positive.request.edgeId, renderRouted(positive, { ...pair.positive.request, mode }));
+      result.set(pair.negative.request.edgeId, renderRouted(negative, { ...pair.negative.request, mode }));
+      continue;
+    }
+    const points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    reserve(points);
     result.set(request.edgeId, renderRouted(points, { ...request, mode }));
   }
   for (const request of requests) {

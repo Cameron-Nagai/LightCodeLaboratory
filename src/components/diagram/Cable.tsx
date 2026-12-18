@@ -7,7 +7,7 @@ import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
 import { canDisconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
 import { returnKey, returnSourceKinds } from './dcReturns';
-import { routeCable, ROUTING_BLOCKED_MESSAGE, RoutingSceneContext } from './wireRouting';
+import { injectionPairOffsets, routeCable, ROUTING_BLOCKED_MESSAGE, RoutingSceneContext } from './wireRouting';
 
 export function CablePath(props: EdgeProps<CableEdge>) {
   const { sourceX, targetX, sourceY, targetY, sourcePosition, targetPosition, label, style, selected, data } = props;
@@ -19,11 +19,24 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const shiftX = top ? shift : 0;
   const shiftY = top ? 0 : shift;
   const laneBias = negative && (data.pairedSource || data.pairedStepDown) ? 1 : data.dcGroundBond ? 2 : 0;
+  // A true injection pair: the positive lead (injection or primary injection) and its
+  // negative return sharing the same source socket — not grounds, step-down pairs, or
+  // custom returns (openReturn / different source).
+  const pairRole = negative && !gndSource && data.pairedSource === props.source && !data.pairedStepDown && !data.openReturn && (data.injectionKey !== undefined || data.primaryInjection)
+    ? 'negative' as const
+    : data.kind === 'power' && (data.injectionKey !== undefined || data.primaryInjection) ? 'positive' as const : undefined;
+  const pairReturnKey = pairRole ? data.returnKey ?? (!negative ? returnKey(props.target, data.injectionKey) : undefined) : undefined;
+  const injectionPairKey = pairRole ? JSON.stringify([props.source, props.target, props.sourceHandleId ?? null, props.targetHandleId ?? null, pairReturnKey ?? null]) : undefined;
+  // Paired negatives ride the right-side perpendicular of each stub direction; other
+  // cables keep the legacy axis-aligned shift (and classic mode stays unchanged).
+  const pairOffsets = pairRole === 'negative' && routing.mode !== 'classic' ? injectionPairOffsets(sourcePosition, targetPosition) : undefined;
+  const srcOff = pairOffsets?.source ?? { x: shiftX, y: shiftY };
+  const tgtOff = pairOffsets?.target ?? { x: shiftX, y: shiftY };
   const request = useMemo(() => ({
-    sourceX: sourceX + shiftX,
-    sourceY: sourceY + shiftY,
-    targetX: targetX + shiftX,
-    targetY: targetY + shiftY,
+    sourceX: sourceX + srcOff.x,
+    sourceY: sourceY + srcOff.y,
+    targetX: targetX + tgtOff.x,
+    targetY: targetY + tgtOff.y,
     sourcePosition,
     targetPosition,
     sourceId: props.source,
@@ -31,7 +44,9 @@ export function CablePath(props: EdgeProps<CableEdge>) {
     obstacles: routing.obstacles,
     edgeId: props.id,
     laneBias,
-  }), [sourceX, sourceY, targetX, targetY, shiftX, shiftY, sourcePosition, targetPosition, props.source, props.target, props.id, routing.obstacles, laneBias]);
+    injectionPairKey,
+    injectionPairRole: pairRole,
+  }), [sourceX, sourceY, targetX, targetY, srcOff.x, srcOff.y, tgtOff.x, tgtOff.y, sourcePosition, targetPosition, props.source, props.target, props.id, routing.obstacles, laneBias, injectionPairKey, pairRole]);
   useLayoutEffect(() => routing.mode === 'classic' ? undefined : routing.register?.(request), [routing.mode, routing.register, request]);
   const routed = routing.mode === 'classic' ? undefined : routing.routes?.get(props.id) ?? routeCable({ ...request, mode: routing.mode });
   if (routed?.broken) {
@@ -57,22 +72,22 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   // A short straight tail keeps gauge badges aligned at the destination, away from crossings.
   const right = targetPosition === Position.Right;
   const tail = top ? 32 : Math.abs(sourceY - targetY) < 10 && sourceX < targetX ? (targetX - sourceX) / 2 : 32;
-  const x = targetX + (top ? 0 : right ? tail : -tail) + shiftX;
-  const y = targetY - (top ? tail : 0) + shiftY;
-  const [curve] = getBezierPath({ ...props, sourceX: sourceX + shiftX, sourceY: sourceY + shiftY, targetX: x, targetY: y });
+  const x = targetX + (top ? 0 : right ? tail : -tail) + tgtOff.x;
+  const y = targetY - (top ? tail : 0) + tgtOff.y;
+  const [curve] = getBezierPath({ ...props, sourceX: sourceX + srcOff.x, sourceY: sourceY + srcOff.y, targetX: x, targetY: y });
   const color = data.kind === 'power' && (data.injectionKey !== undefined || data.primaryInjection) ? injectionColor : wireColors[data.kind];
   const lines = negative ? [] : [label, data.lengthLabel].filter(Boolean);
   const width = 46;
   const height = lines.length === 2 ? 26 : 15;
-  const endX = targetX + shiftX;
-  const endY = targetY + shiftY;
+  const endX = targetX + tgtOff.x;
+  const endY = targetY + tgtOff.y;
   const path = routed?.path ?? `${curve} L${endX},${endY}`;
   const badgeX = routed?.badge.x ?? x;
   const badgeY = routed ? routed.badge.y : y + (top ? 5 : 0);
   return <>
     <BaseEdge path={path} style={style} interactionWidth={props.interactionWidth} />
     {negative && <>
-      <text x={sourceX + shiftX + (top ? 3 : 4)} y={sourceY + shiftY + (top ? 12 : -4)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
+      <text x={sourceX + srcOff.x + (top ? 3 : 4)} y={sourceY + srcOff.y + (top ? 12 : -4)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
       <text x={endX + (top ? 3 : -4)} y={endY + (top ? -5 : 10)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
     </>}
     {data.kind === 'power' && <>
