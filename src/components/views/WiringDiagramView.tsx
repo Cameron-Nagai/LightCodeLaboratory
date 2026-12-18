@@ -21,7 +21,7 @@ import {
 } from '../diagram/editorGraph';
 import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
-import { DEFAULT_ROUTING, RoutingSceneContext, type DiagramRouting } from '../diagram/wireRouting';
+import { DEFAULT_ROUTING, routeCables, RoutingSceneContext, type DiagramRouting, type RouteRequest, type RoutingScene } from '../diagram/wireRouting';
 import { arrangeDiagram, type DiagramLayout } from '../diagram/arrangeDiagram';
 import { trackToolbarDrag } from '../diagram/toolbarDrag';
 import { addDiagramHardware } from '../diagram/addHardware';
@@ -37,6 +37,32 @@ const fitOptions = { padding: 0.16, maxZoom: 1.1 };
 const layoutNames: Record<DiagramLayout, string> = { classic: 'Classic', circuit: 'Circuit banks', controller: 'Controller stacks' };
 const fallbackCardHeight = (kind: Kind) => kind === 'run' ? 124 : 142;
 const estimatedDropSize = (kind: Kind): Dimensions => ({ width: 244, height: fallbackCardHeight(kind) });
+
+// Collects measured edge endpoints after layout, then spaces overlapping cables in one batch.
+// Requests carry their own obstacles, so a single useMemo recomputes once per geometry change.
+function CableRoutingProvider({ scene, children }: { scene: RoutingScene; children: React.ReactNode }) {
+  const [requests, setRequests] = useState<Map<string, RouteRequest & { edgeId: string }>>(() => new Map());
+  const register = useCallback((request: RouteRequest & { edgeId: string }) => {
+    setRequests(current => {
+      if (current.get(request.edgeId) === request) return current;
+      const next = new Map(current);
+      next.set(request.edgeId, request);
+      return next;
+    });
+    return () => setRequests(current => {
+      if (current.get(request.edgeId) !== request) return current;
+      const next = new Map(current);
+      next.delete(request.edgeId);
+      return next;
+    });
+  }, []);
+  const routes = useMemo(
+    () => scene.mode === 'classic' ? undefined : routeCables([...requests.values()], scene.mode),
+    [requests, scene.mode],
+  );
+  const value = useMemo<RoutingScene>(() => ({ ...scene, routes, register }), [scene, routes, register]);
+  return <RoutingSceneContext.Provider value={value}>{children}</RoutingSceneContext.Provider>;
+}
 
 function AddButton({ kind, disabled, add, canvas }: {
   kind: AddKind;
@@ -769,7 +795,7 @@ function Editor(props: DiagramProps) {
             {boxSelectionCount} selected. Drag to move; Esc to clear.
           </div>}
           {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} remove={deleteSelected} close={() => setCableId(undefined)} />}
-          <RoutingSceneContext.Provider value={routingScene}>
+          <CableRoutingProvider scene={routingScene}>
           <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
             defaultViewport={returnViewport} fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={2} autoPanOnNodeDrag autoPanSpeed={8}
@@ -916,7 +942,7 @@ function Editor(props: DiagramProps) {
             <Background gap={20} size={1.2} color={theme === 'dark' ? '#33465c' : '#c0cfdf'} />
             <Controls showInteractive={false} fitViewOptions={fitOptions} />
           </ReactFlow>
-          </RoutingSceneContext.Provider>
+          </CableRoutingProvider>
         </div>
         {selected==='auto-supply' && <AutoSupplyInspector {...props} close={()=>inspect()} />}
         {active && <HardwareInspector key={active.id} {...props} item={active.data} nodes={graph.nodes} close={() => inspect()} remove={canRemoveActive ? deleteSelected : undefined}

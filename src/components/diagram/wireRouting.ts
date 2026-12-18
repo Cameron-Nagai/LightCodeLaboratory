@@ -16,6 +16,8 @@ export interface RoutingObstacle {
 export interface RoutingScene {
   mode: DiagramRouting;
   obstacles: RoutingObstacle[];
+  routes?: Map<string, RoutedCable>;
+  register?: (request: RouteRequest & { edgeId: string }) => () => void;
 }
 
 export const RoutingSceneContext = createContext<RoutingScene>({ mode: DEFAULT_ROUTING, obstacles: [] });
@@ -380,11 +382,186 @@ function brokenRoute(request: RouteRequest): RoutedCable {
   };
 }
 
-export function routeCable(request: RouteRequest & { mode: DiagramRouting }): RoutedCable {
-  const points = orthogonalPoints(request);
-  if (!points) return brokenRoute(request);
+function renderRouted(points: Point[], request: RouteRequest & { mode: DiagramRouting }): RoutedCable {
   const path = request.mode === 'rounded'
     ? roundedPath(points, request.obstacles.map((obstacle) => inflate(obstacle, 4)))
     : points.map((point, index) => `${index ? 'L' : 'M'}${fmt(point.x)},${fmt(point.y)}`).join(' ');
   return { points, path, badge: badgePoint(points, request.obstacles) };
+}
+
+export function routeCable(request: RouteRequest & { mode: DiagramRouting }): RoutedCable {
+  const points = orthogonalPoints(request);
+  if (!points) return brokenRoute(request);
+  return renderRouted(points, request);
+}
+
+const LANE_GAP = 12;
+const FANOUT_STUB = 20;
+
+interface ReservedSegment {
+  a: Point;
+  b: Point;
+  axis: Axis;
+  anchor?: Point;
+}
+
+function segmentAxis(a: Point, b: Point): Axis | undefined {
+  if (a.y === b.y && a.x !== b.x) return 'h';
+  if (a.x === b.x && a.y !== b.y) return 'v';
+  return undefined;
+}
+
+function spansOverlap(a1: number, a2: number, b1: number, b2: number) {
+  return Math.max(Math.min(a1, a2), Math.min(b1, b2)) < Math.min(Math.max(a1, a2), Math.max(b1, b2));
+}
+
+// Parallel segments sharing a socket anchor (common fan-out stub) cannot be separated,
+// so they are exempt; every other overlapping pair needs at least LANE_GAP between lanes.
+function laneConflict(a: Point, b: Point, other: ReservedSegment, anchor?: Point) {
+  const axis = segmentAxis(a, b);
+  if (!axis || axis !== other.axis) return false;
+  if (anchor && other.anchor && same(anchor, other.anchor)) return false;
+  if (axis === 'h') {
+    if (Math.abs(a.y - other.a.y) >= LANE_GAP) return false;
+    return spansOverlap(a.x, b.x, other.a.x, other.b.x);
+  }
+  if (Math.abs(a.x - other.a.x) >= LANE_GAP) return false;
+  return spansOverlap(a.y, b.y, other.a.y, other.b.y);
+}
+
+// A shifted corner must not pass its fixed neighbor, or the segment doubles back.
+function keepsDirection(fixed: Point, original: Point, moved: Point) {
+  return Math.sign(moved.x - fixed.x) === Math.sign(original.x - fixed.x)
+    && Math.sign(moved.y - fixed.y) === Math.sign(original.y - fixed.y);
+}
+
+function shiftedLane(points: Point[], index: number, delta: number, request: RouteRequest, reserved: ReservedSegment[]) {
+  const axis = segmentAxis(points[index], points[index + 1]);
+  if (!axis) return undefined;
+  const moved = points.map((point) => ({ ...point }));
+  if (axis === 'v') {
+    moved[index] = { ...moved[index], x: moved[index].x + delta };
+    moved[index + 1] = { ...moved[index + 1], x: moved[index + 1].x + delta };
+  } else {
+    moved[index] = { ...moved[index], y: moved[index].y + delta };
+    moved[index + 1] = { ...moved[index + 1], y: moved[index + 1].y + delta };
+  }
+  if (pointInside(moved[index], request.obstacles) || pointInside(moved[index + 1], request.obstacles)) return undefined;
+  const before = moved[index - 1];
+  const after = moved[index + 2];
+  if (!keepsDirection(before, points[index], moved[index])) return undefined;
+  if (!keepsDirection(after, points[index + 1], moved[index + 1])) return undefined;
+  // Terminal stubs keep a usable tail; interior neighbors may shrink but not reverse.
+  if (index - 1 === 0 && Math.hypot(moved[1].x - moved[0].x, moved[1].y - moved[0].y) < 8) return undefined;
+  if (index + 2 === moved.length - 1 && Math.hypot(moved[moved.length - 1].x - moved[moved.length - 2].x, moved[moved.length - 1].y - moved[moved.length - 2].y) < 8) return undefined;
+  const sourceObstacles = request.obstacles.filter((obstacle) => obstacle.id !== request.sourceId);
+  const targetObstacles = request.obstacles.filter((obstacle) => obstacle.id !== request.targetId);
+  const checks: [Point, Point, RoutingObstacle[]][] = [
+    [before, moved[index], index - 1 === 0 ? sourceObstacles : request.obstacles],
+    [moved[index], moved[index + 1], request.obstacles],
+    [moved[index + 1], after, index + 2 === moved.length - 1 ? targetObstacles : request.obstacles],
+  ];
+  if (checks.some(([a, b, obstacles]) => segmentBlocked(a, b, obstacles))) return undefined;
+  // The shifted segment itself must land fully clear; its stretched neighbors only
+  // rule a lane out when they introduce a conflict the pinned original did not have
+  // (e.g. negative-cable stubs already sit ~9 units apart and can never satisfy the gap).
+  const neighbors: [Point, Point, Point, Point, Point?][] = [
+    [points[index - 1], points[index], moved[index - 1], moved[index], index - 1 === 0 ? moved[0] : undefined],
+    [points[index + 1], points[index + 2], moved[index + 1], moved[index + 2], index + 2 === moved.length - 1 ? moved[moved.length - 1] : undefined],
+  ];
+  for (const [originalA, originalB, movedA, movedB, anchor] of neighbors) {
+    for (const other of reserved) {
+      if (laneConflict(movedA, movedB, other, anchor) && !laneConflict(originalA, originalB, other, anchor)) return undefined;
+    }
+  }
+  if (reserved.some((other) => laneConflict(moved[index], moved[index + 1], other))) return undefined;
+  return moved;
+}
+
+function laneCandidates(a: Point, b: Point, axis: Axis, request: RouteRequest, reserved: ReservedSegment[]) {
+  const coord = axis === 'v' ? a.x : a.y;
+  const mid = axis === 'v' ? (request.sourceX + request.targetX) / 2 : (request.sourceY + request.targetY) / 2;
+  const candidates = new Set<number>();
+  for (const other of reserved) {
+    if (other.axis !== axis) continue;
+    const overlapsSpan = axis === 'h'
+      ? spansOverlap(a.x, b.x, other.a.x, other.b.x)
+      : spansOverlap(a.y, b.y, other.a.y, other.b.y);
+    if (!overlapsSpan) continue;
+    const lane = axis === 'v' ? other.a.x : other.a.y;
+    candidates.add(lane + LANE_GAP);
+    candidates.add(lane - LANE_GAP);
+  }
+  // Nearest clear lane first; on ties prefer the side farther from the endpoint corridor.
+  return [...candidates].sort((first, second) =>
+    Math.abs(first - coord) - Math.abs(second - coord)
+    || Math.abs(second - mid) - Math.abs(first - mid));
+}
+
+function spaceRoute(points: Point[], request: RouteRequest, reserved: ReservedSegment[]) {
+  let current = points;
+  for (let pass = 0; pass < 4; pass += 1) {
+    let moved = false;
+    for (let index = 1; index <= current.length - 3; index += 1) {
+      const axis = segmentAxis(current[index], current[index + 1]);
+      if (!axis) continue;
+      if (!reserved.some((other) => laneConflict(current[index], current[index + 1], other))) continue;
+      const candidates = laneCandidates(current[index], current[index + 1], axis, request, reserved);
+      if (!candidates.length) continue;
+      for (const lane of candidates) {
+        const coord = axis === 'v' ? current[index].x : current[index].y;
+        const candidate = shiftedLane(current, index, lane - coord, request, reserved);
+        if (candidate) {
+          current = candidate;
+          moved = true;
+          break;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  return current;
+}
+
+// A simple four-point route keeps a shared ~20 unit starting stub by nudging its single
+// interior segment, but only when the original bend already sits close to the source.
+function commonSourceStub(points: Point[], request: RouteRequest, reserved: ReservedSegment[]) {
+  if (points.length !== 4) return points;
+  const stubLength = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
+  if (stubLength > 40) return points;
+  const direction = OUTWARD[request.sourcePosition ?? Position.Bottom];
+  const axis = segmentAxis(points[1], points[2]);
+  if (!axis) return points;
+  const lane = axis === 'v' ? points[0].x + direction.x * FANOUT_STUB : points[0].y + direction.y * FANOUT_STUB;
+  const coord = axis === 'v' ? points[1].x : points[1].y;
+  if (lane === coord) return points;
+  return shiftedLane(points, 1, lane - coord, request, reserved) ?? points;
+}
+
+export function routeCables(requests: (RouteRequest & { edgeId: string })[], mode: DiagramRouting): Map<string, RoutedCable> {
+  const result = new Map<string, RoutedCable>();
+  const routed = requests
+    .map((request) => ({ request, points: orthogonalPoints(request) }))
+    .filter((entry): entry is { request: RouteRequest & { edgeId: string }; points: Point[] } => !!entry.points);
+  // Right-going fan-outs claim lanes rightmost-source first so outer cables stay short;
+  // left-going mirrors that; edge IDs keep the order deterministic on ties.
+  const rightgoing = routed.filter((entry) => entry.request.targetX - entry.request.sourceX >= 0)
+    .sort((a, b) => b.request.sourceX - a.request.sourceX || a.request.edgeId.localeCompare(b.request.edgeId));
+  const leftgoing = routed.filter((entry) => entry.request.targetX - entry.request.sourceX < 0)
+    .sort((a, b) => a.request.sourceX - b.request.sourceX || a.request.edgeId.localeCompare(b.request.edgeId));
+  const reserved: ReservedSegment[] = [];
+  for (const { request, points: base } of [...rightgoing, ...leftgoing]) {
+    const points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const axis = segmentAxis(points[index], points[index + 1]);
+      if (!axis) continue;
+      const anchor = index === 0 ? points[0] : index === points.length - 2 ? points[points.length - 1] : undefined;
+      reserved.push({ a: points[index], b: points[index + 1], axis, anchor });
+    }
+    result.set(request.edgeId, renderRouted(points, { ...request, mode }));
+  }
+  for (const request of requests) {
+    if (!result.has(request.edgeId)) result.set(request.edgeId, brokenRoute(request));
+  }
+  return result;
 }

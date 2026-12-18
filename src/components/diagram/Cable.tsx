@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react';
 import { Trash2, X } from 'lucide-react';
 import { WIRE_SPECS } from '../../engine/constants';
@@ -18,7 +18,8 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const shift = negative && !gndSource ? 9 : 0;
   const shiftX = top ? shift : 0;
   const shiftY = top ? 0 : shift;
-  const routed = routing.mode === 'classic' ? undefined : routeCable({
+  const laneBias = negative && (data.pairedSource || data.pairedStepDown) ? 1 : data.dcGroundBond ? 2 : 0;
+  const request = useMemo(() => ({
     sourceX: sourceX + shiftX,
     sourceY: sourceY + shiftY,
     targetX: targetX + shiftX,
@@ -29,9 +30,10 @@ export function CablePath(props: EdgeProps<CableEdge>) {
     targetId: props.target,
     obstacles: routing.obstacles,
     edgeId: props.id,
-    laneBias: negative && (data.pairedSource || data.pairedStepDown) ? 1 : data.dcGroundBond ? 2 : 0,
-    mode: routing.mode,
-  });
+    laneBias,
+  }), [sourceX, sourceY, targetX, targetY, shiftX, shiftY, sourcePosition, targetPosition, props.source, props.target, props.id, routing.obstacles, laneBias]);
+  useLayoutEffect(() => routing.mode === 'classic' ? undefined : routing.register?.(request), [routing.mode, routing.register, request]);
+  const routed = routing.mode === 'classic' ? undefined : routing.routes?.get(props.id) ?? routeCable({ ...request, mode: routing.mode });
   if (routed?.broken) {
     return <g role="img" aria-label={ROUTING_BLOCKED_MESSAGE}>
       <title>{ROUTING_BLOCKED_MESSAGE}</title>
