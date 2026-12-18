@@ -106,6 +106,27 @@ describe('PowerPlanView voltage-drop breakdown', () => {
   });
 });
 
+describe('PowerPlanView chain totals', () => {
+  it('renders a nonclickable chain subtotal row and the series-estimate note for linked runs', () => {
+    const example = createExampleProject();
+    const [runA, runB] = example.runs;
+    const project: Project = {
+      ...example,
+      runs: [
+        { ...runA, distroInstanceId: undefined, psuInstanceId: undefined },
+        { ...runB, distroInstanceId: undefined, psuInstanceId: undefined, powerFromRunId: runA.id },
+        ...example.runs.slice(2),
+      ],
+    };
+    const markup = renderPowerPlan(project);
+    expect(markup).toContain('Chain total');
+    expect(markup).toContain('2 strips');
+    expect(markup).toContain('do not model voltage recovery from injection');
+    const plain = renderPowerPlan(example);
+    expect(plain).not.toContain('Chain total');
+  });
+});
+
 describe('PowerPlanView common DC grounding', () => {
   it('renders the topology selector and neutral single-supply status', () => {
     const example = createExampleProject();
