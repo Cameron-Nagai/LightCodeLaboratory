@@ -151,7 +151,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
       </button>
 
       {open && (
-        <div className={`absolute z-50 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900 ${compact ? 'right-0 top-full w-full max-w-[42rem]' : 'left-0 w-[min(42rem,calc(100vw-2rem))]'}`}>
+        <div className={`absolute z-50 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl [container-type:inline-size] dark:border-slate-700 dark:bg-slate-900 ${compact ? 'right-0 top-full w-full max-w-[42rem]' : 'left-0 w-[min(42rem,calc(100vw-2rem))] [.diagram-run-editor_&]:w-full'}`}>
           <div className="border-b border-slate-200 p-2 dark:border-slate-800">
             <label className="relative block">
               <span className="sr-only">Search LED products</span>
@@ -178,7 +178,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
             </div>
           ) : (
             <>
-              <div className="max-h-72 overflow-y-auto sm:hidden">
+              <div className="max-h-72 overflow-y-auto [@container(min-width:30rem)]:hidden">
                 {groups.map((group) => {
                   const expanded = group.id === activeGroup?.id;
                   return (
@@ -194,7 +194,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
                 })}
               </div>
 
-              <div className="hidden sm:grid sm:grid-cols-[190px_minmax(0,1fr)]">
+              <div className="hidden grid-cols-[190px_minmax(0,1fr)] [@container(min-width:30rem)]:grid">
                 <nav aria-label="LED categories" className="max-h-72 overflow-y-auto border-r border-slate-200 p-1.5 dark:border-slate-800">
                   {groups.map((group) => (
                     <button

@@ -5,6 +5,7 @@ import { AutoPsuPreferences, PreferredPsuSelect } from '../power/AutoPsuPreferen
 import { AutoDistroSettings } from '../power/AutoDistroSettings';
 import type { CalculationAssumptions, Libraries, MeanWellSeries, Project } from '../../types/models';
 import type { DiagramProps } from './editorGraph';
+import { InspectorPanel } from './InspectorPanel';
 
 const inputClass = 'mt-1 block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -126,7 +127,7 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
   const store = useWorkspaceStore();
   const disconnected = project.runs.filter((run) => run.powerDisconnected);
   const disconnectedControllers = project.controllers.filter((controller) => controller.powerDisconnected);
-  return <aside aria-label="Auto supply settings" className="flex max-h-[48%] shrink-0 flex-col border-t border-slate-200 bg-white shadow-lg md:max-h-full md:w-72 md:border-l md:border-t-0 dark:border-slate-700 dark:bg-slate-900">
+  return <InspectorPanel label="Auto supply settings">
     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
       <h3 className="font-semibold">Auto supply</h3>
       <button aria-label="Close properties" className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close}><X size={16}/></button>
@@ -156,5 +157,5 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
         </div>
       </section>}
     </div>
-  </aside>;
+  </InspectorPanel>;
 }

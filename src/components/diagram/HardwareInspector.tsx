@@ -13,6 +13,7 @@ import { AutoControllerPreferences } from '../controllers/AutoControllerPreferen
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
 import { bondTargetKinds } from './dcReturns';
 import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
+import { InspectorPanel } from './InspectorPanel';
 import { autoPsuGroupLabel, autoPsuModuleLabel } from '../../engine/autoPsu';
 import { MainFields, MainsSourceSelect } from '../MainsSettings';
 import { DistroModelSelect } from '../power/DistroModelSelect';
@@ -50,7 +51,7 @@ export function HardwareInspector(props: Props) {
   const stepDown = kind === 'stepDown' ? project.stepDowns?.find(candidate => candidate.id === key) : undefined;
   const stepDownPlan = stepDown ? plan.powerPlan.stepDownPlans.find(candidate => candidate.stepDown.id === key) : undefined;
   const updateCtrl = (patch: Partial<ProjectController>) => store.updateProjectController(id, key, patch);
-  return <aside aria-label="Component properties" className={`flex max-h-[48%] shrink-0 flex-col border-t border-slate-200 bg-white shadow-lg md:max-h-full ${run ? 'md:w-[22rem]' : 'md:w-72'} md:border-l md:border-t-0 dark:border-slate-700 dark:bg-slate-900`}>
+  return <InspectorPanel label="Component properties">
     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
       <h3 className="font-semibold">{titles[kind]}</h3>
       <button aria-label="Close properties" className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close}><X size={16}/></button>
@@ -276,5 +277,5 @@ export function HardwareInspector(props: Props) {
           });
         },
       }} />}
-  </aside>;
+  </InspectorPanel>;
 }
