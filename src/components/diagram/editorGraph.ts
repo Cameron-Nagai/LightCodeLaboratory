@@ -242,7 +242,7 @@ export const cardWidth = (data: HardwareNode['data']) => {
   return Math.max(244, 24 + sockets * perSocket);
 };
 
-export function editorGraph({ project, plan, libraries, unitSystem }: DiagramProps) {
+export function editorGraph({ project, plan, libraries, unitSystem }: DiagramProps, { connectionsOnly = false } = {}) {
   const { powerPlan: power, dataPlan } = plan;
   const rows: HardwareNode[][] = [[], [], [], []];
   const edges: CableEdge[] = [];
@@ -716,6 +716,10 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const led = libraries.leds.find(l => l.id === run.ledProductId);
     let newInjection: { key?: InjectionPointKey; positionMeters: number; distance: string; firstFeed?: true } | undefined;
     const unpowered = !incomingPowerRunIds.has(run.id);
+    if (connectionsOnly) {
+      add(3, { kind: 'run', key: run.id, label: run.name, voltage: load?.voltage, model: {}, detail: {} });
+      continue;
+    }
     if (unpowered && load && manualInjectionPixel(load.lengthMeters, load) !== undefined) {
       newInjection = { firstFeed: true, positionMeters: load.lengthMeters, distance: length(load.lengthMeters) };
     } else if (incomingPowerRunIds.has(run.id) && injectionSourceByRun.has(run.id) && load && wire) {
@@ -787,7 +791,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   }
   const saved = project.diagramPositions ?? {};
   const placed = nodes.flatMap(n => saved[n.id] ? [{ ...saved[n.id], width: cardWidth(n.data) }] : []);
-  const layoutRows = rows.filter(row => row.length > 0);
+  const layoutRows = connectionsOnly ? [] : rows.filter(row => row.length > 0);
   layoutRows.forEach((row, y) => {
     let x = 122 - row.reduce((sum, node) => sum + cardWidth(node.data) + 64, 0) / 2 + 32;
     for (const node of row) {

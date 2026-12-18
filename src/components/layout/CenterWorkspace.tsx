@@ -42,7 +42,7 @@ export function CenterWorkspace({ project, plan, libraries, unitSystem }: Center
             : <WiringDiagramView project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} />;
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col bg-slate-50 dark:bg-slate-950">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-slate-50 dark:bg-slate-950">
       <nav aria-label="Workspace views" className="flex overflow-x-auto border-b border-slate-200 bg-white px-2 dark:border-slate-800 dark:bg-slate-900">
         {tabs.map((tab) => {
           const Icon = tab.icon;

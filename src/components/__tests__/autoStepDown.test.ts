@@ -11,6 +11,7 @@ import { duplicateDiagramHardware } from '../diagram/duplicateHardware';
 import { HardwareInspector } from '../diagram/HardwareInspector';
 import { CableInspector } from '../diagram/Cable';
 import { AutoStepDownSection } from '../power/AutoDistroSettings';
+import { buildCableSchedule } from '../power/buildCableSchedule';
 import { ProjectPowerSupplies } from '../ProjectPowerSupplies';
 import { connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
 import { cableGrabAtSocket } from '../diagram/reconnectCable';
@@ -51,11 +52,16 @@ describe('automatic controller step downs', () => {
     expect(feed().data.stepDownWire?.amps).toBeCloseTo(5.71);
     expect(feed().label).toBe('14 AWG');
     expect(feed().data.stepDownWire?.drop).toBeCloseTo(1.154, 3);
+    const inputRow = () => buildCableSchedule({ project, libraries, plan: plan(), unitSystem: 'imperial' }).find(row => row.edge.id === id)!;
+    expect(inputRow()).toMatchObject({ voltage: 48, gauge: 14, limit: 3, length: 12.192 });
+    expect(inputRow().drop).toBeCloseTo(1.154, 3);
+    expect(inputRow().percent).toBeCloseTo(2.40, 2);
     project.assumptions.autoStepDown!.inputMaxVoltageDropPercent = 2;
     expect(projectSchema.parse(project).assumptions.autoStepDown?.inputMaxVoltageDropPercent).toBe(2);
     expect(feed().label).toBe('12 AWG');
     project.cableGauges = { [id]: 16 };
     expect(feed().label).toBe('16 AWG');
+    expect(inputRow().warning).toMatch(/drop/i);
     expect(plan().validationIssues.some(issue => issue.code === 'step-down-input-wire')).toBe(true);
   });
 
@@ -106,6 +112,9 @@ describe('automatic controller step downs', () => {
     project.cableLengthsMeters = { [id]: 12.192 };
     expect(feed().label).toBe('8 AWG');
     expect(feed().data.stepDownWire?.drop).toBeCloseTo(0.25824, 4);
+    const schedule = buildCableSchedule({ project, libraries, plan: calculateProjectPlan(project, libraries), unitSystem: 'metric' });
+    expect(schedule.find(row => row.edge.id === id)?.amps).toBeCloseTo(5.14);
+    expect(schedule.filter(row => row.type === 'RJ45')).toHaveLength(2);
     project.assumptions.autoStepDown!.maxVoltageDropPercent = 4;
     expect(projectSchema.parse(project).assumptions.autoStepDown?.maxVoltageDropPercent).toBe(4);
     expect(feed().label).toBe('10 AWG');

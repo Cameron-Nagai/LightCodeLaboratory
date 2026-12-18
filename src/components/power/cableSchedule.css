@@ -1,0 +1,46 @@
+.cable-schedule {
+  container-type: inline-size;
+}
+
+@container (max-width: 750px) {
+  .cable-schedule thead {
+    display: none;
+  }
+
+  .cable-schedule :is(table, tbody) {
+    display: block;
+  }
+
+  .cable-schedule tbody tr {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    padding: 0.375rem;
+  }
+
+  .cable-schedule td {
+    grid-column: span 2;
+    padding: 0.375rem;
+  }
+
+  .cable-schedule td:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .cable-schedule td:nth-child(3),
+  .cable-schedule td:nth-child(4) {
+    grid-row: 2;
+    grid-column: span 3;
+  }
+
+  .cable-schedule td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.75rem;
+    opacity: 0.75;
+    margin-bottom: 0.25rem;
+  }
+
+  .cable-schedule td :is(input, select) {
+    width: 100%;
+  }
+}

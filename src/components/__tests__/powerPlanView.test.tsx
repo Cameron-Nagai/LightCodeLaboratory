@@ -4,6 +4,8 @@ import { calculateProjectPlan } from '../../engine';
 import { createExampleProject } from '../../data/exampleProject';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { PowerPlanView } from '../views/PowerPlanView';
+import { buildCableSchedule } from '../power/buildCableSchedule';
+import { editorGraph } from '../diagram/editorGraph';
 import type { Project } from '../../types/models';
 
 function renderPowerPlan(project: Project): string {
@@ -11,6 +13,45 @@ function renderPowerPlan(project: Project): string {
   const plan = calculateProjectPlan(project, libraries);
   return renderToStaticMarkup(<PowerPlanView project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
 }
+
+describe('Power Plan cable schedule', () => {
+  const libraries = createSeedLibraries();
+  const props = (project: Project) => ({ project, libraries, plan: calculateProjectPlan(project, libraries), unitSystem: 'imperial' as const });
+
+  it('lists diagram cables once per pair, with actual distro branch loads and independent tap lengths', () => {
+    const project = createExampleProject();
+    const graph = editorGraph(props(project));
+    const tap = graph.edges.find(e => e.data.kind === 'power' && e.data.injectionKey !== undefined)!;
+    const run = project.runs.find(r => r.id === tap.data.runFeed)!;
+    run.injectionLengthsMeters = { [tap.data.injectionKey!]: 3.048 };
+    run.feedWireGaugeAwg = 12;
+    const current = props(project);
+    const schedule = buildCableSchedule(current);
+    const actual = editorGraph(current).edges.filter(e => e.data.pairedSource !== e.source || e.data.kind !== 'negative');
+    expect(schedule.map(r => r.edge.id).sort()).toEqual(actual.map(e => e.id).sort());
+    const row = schedule.find(r => r.edge.id === tap.id)!;
+    const assignment = current.plan.powerPlan.distroPlans[0].outputAssignments.find(a => a.output === tap.data.output)!;
+    expect(row.amps).toBeCloseTo(assignment.amps);
+    expect(row.drop).toBeCloseTo(assignment.amps * 20 * 1.588 / 1000, 5);
+    expect(schedule.find(r => r.run === run && r.type === 'Power')?.length).toBe(run.feedWireLengthMeters);
+    expect(schedule.find(r => r.type === 'Data')?.drop).toBeUndefined();
+  });
+
+  it('calculates PSU load on each mains feed and omits an open DC return from drop estimates', () => {
+    const project = createExampleProject();
+    const original = buildCableSchedule(props(project));
+    const ac = original.find(r => r.type === 'AC' && r.amps)!;
+    const power = original.find(r => r.type === 'Power' && r.run)!;
+    project.cableLengthsMeters = { [ac.edge.id]: 3.048 };
+    project.cableGauges = { [ac.edge.id]: 14 };
+    project.dcReturns = { [power.edge.data.returnKey!]: null };
+    const updated = buildCableSchedule(props(project));
+    const feed = updated.find(r => r.edge.id === ac.edge.id)!;
+    expect(feed.amps).toBeCloseTo(205.2 / project.assumptions.psuEfficiency / 120);
+    expect(feed.drop).toBeCloseTo(feed.amps! * 20 * 2.525 / 1000, 5);
+    expect(updated.find(r => r.edge.id === power.edge.id)).toMatchObject({ drop: undefined, warning: 'Open return' });
+  });
+});
 
 describe('PowerPlanView distro section', () => {
   it('renders distro cards with PSU/controller assignment controls and run chips', () => {

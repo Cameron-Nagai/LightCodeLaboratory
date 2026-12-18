@@ -1,8 +1,7 @@
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react';
+import { useContext, useId, useLayoutEffect, useMemo } from 'react';
 import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react';
 import { Trash2, X } from 'lucide-react';
-import { WIRE_SPECS } from '../../engine/constants';
-import { feetToMeters, metersToFeet } from '../../engine/units';
+import { CableGauge, CableLength } from './CableFields';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
 import { canDisconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
@@ -134,46 +133,10 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   const store = useWorkspaceStore().getState();
   const cable = edge.data;
   const wire = cable.stepDownWire;
-  const run = cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
-  const imperial = unitSystem === 'imperial';
-  const display = (meters: number) => Number((imperial ? metersToFeet(meters) : meters).toFixed(3));
-  const lengthInput = useRef<HTMLInputElement>(null);
-  const displayedLength = cable.explicitMeters === undefined ? '' : String(display(cable.explicitMeters));
-  useEffect(() => {
-    const input = lengthInput.current;
-    if (input && document.activeElement !== input) input.value = displayedLength;
-  }, [displayedLength]);
-  function setLength(value: string) {
-    const meters = value === '' ? undefined : imperial ? feetToMeters(Number(value)) : Number(value);
-    if (meters !== undefined && (!Number.isFinite(meters) || meters < 0)) return;
-    if (cable.kind === 'data') {
-      store.updateRun(project.id, target.key, { dataWireLengthMeters: meters });
-    } else if (run && cable.injectionKey !== undefined) {
-      const injectionLengthsMeters = { ...run.injectionLengthsMeters };
-      if (meters === undefined) delete injectionLengthsMeters[cable.injectionKey];
-      else injectionLengthsMeters[cable.injectionKey] = meters;
-      store.updateRun(project.id, run.id, { injectionLengthsMeters });
-    } else if (run) {
-      store.updateRun(project.id, run.id, { feedWireLengthMeters: meters ?? 0 });
-    } else {
-      const cableLengthsMeters = { ...project.cableLengthsMeters };
-      if (meters === undefined) delete cableLengthsMeters[edge.id];
-      else cableLengthsMeters[edge.id] = meters;
-      store.updateProject(project.id, { cableLengthsMeters });
-    }
-  }
+  const run = cable.kind === 'power' && cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
   const canRemove = canDisconnectCable(target, cable);
-  function setGauge(value: string) {
-    if (run) {
-      store.updateRun(project.id, run.id, { feedWireGaugeAwg: Number(value) || undefined });
-    } else {
-      const cableGauges = { ...project.cableGauges };
-      if (value) cableGauges[edge.id] = Number(value);
-      else delete cableGauges[edge.id];
-      store.updateProject(project.id, { cableGauges });
-    }
-  }
   const negative = cable.kind === 'negative';
+  const editable = !negative || cable.pairedSource !== edge.source;
   const tap = target.injectionTaps?.find((candidate) => candidate.key === cable.injectionKey);
   const injectionLocation = tap ? `${tap.distance} from strip start` : `pixel ${cable.injectionPixel}`;
   const description = negative
@@ -215,20 +178,13 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
       </select>
     </label>}
     {retKey && retValue !== 'follow' && <div className="max-w-52 text-[10px] text-slate-500">Custom returns are diagram-only — verify a common DC reference in the actual install.</div>}
-    {!negative && <label className="flex flex-col gap-1 font-medium">
-      Cable length ({imperial ? 'ft' : 'm'})
-      <input type="number" step="any" min="0" className="w-32 rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
-        ref={lengthInput}
-        defaultValue={displayedLength}
-        placeholder={cable.inheritedMeters === undefined ? 'Not set' : `Feed: ${display(cable.inheritedMeters)}`}
-        onChange={event => setLength(event.target.value)}
-        onBlur={event => { event.target.value = displayedLength; }} />
+    {editable && <label className="flex flex-col gap-1 font-medium">
+      Cable length ({unitSystem === 'imperial' ? 'ft' : 'm'})
+      <CableLength edge={edge} project={project} run={run} unitSystem={unitSystem}
+        className="w-32 rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800" />
     </label>}
-    {!negative && cable.kind !== 'rj45' && <select aria-label="Cable gauge" className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
-      value={(run ? run.feedWireGaugeAwg : project.cableGauges?.[edge.id]) ?? ''} onChange={event => setGauge(event.target.value)}>
-      <option value="">{wire ? wire.autoAwg ? `Auto · ${wire.autoAwg} AWG` : 'Auto' : run ? `Auto · ${cable.gauge} AWG` : 'Set AWG'}</option>
-      {(run ? WIRE_SPECS.map(w => w.awg) : Array.from({ length: 32 }, (_, i) => i + 1)).map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}
-    </select>}
+    {editable && cable.kind !== 'rj45' && <CableGauge edge={edge} project={project} run={run}
+      className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800" />}
     {wire && <div className="max-w-52 text-[11px] tabular-nums">
       <div>{wire.amps.toFixed(2)} A · {wire.limitPercent}% max drop</div>
       {wire.drop !== undefined && <div>{wire.drop.toFixed(3)} V drop ({wire.dropPercent?.toFixed(2)}%)</div>}

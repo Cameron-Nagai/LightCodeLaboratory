@@ -11,6 +11,7 @@ import { MainsSettings } from '../MainsSettings';
 import { DistroSection } from '../power/DistroSection';
 import { AutoStepDownSection } from '../power/AutoDistroSettings';
 import { LoadBar } from '../power/LoadBar';
+import { CableSchedule } from '../power/CableSchedule';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -171,6 +172,8 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
       </section>
 
       <MainsSettings project={project} mains={mains} />
+
+      <CableSchedule key={project.id} project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} />
 
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <header className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
