@@ -223,6 +223,44 @@ describe('automatic controller instance creation', () => {
     expect(plan().dataPlan.unassignedRunIds).toHaveLength(0);
   });
 
+  it.each([false, true])('fills all eight T8-S jacks before adding another sender (expanded: %s)', expanded => {
+    const sender = 'ctrl-advatek-pixlite-t8-s-mk3';
+    const receiver = expanded ? 'rcvr-advatek-pixlite-r2f-s' : 'rcvr-advatek-pixlite-r1f-s';
+    const assumptions = { ...autoAssumptions, preferredControllerId: sender, autoControllerPortMode: 'onePerOutput' as const,
+      autoControllerExpandedMode: expanded, preferredReceiverBySender: { [sender]: receiver } };
+    const { store, id, project, add, plan } = setup({ assumptions }, createSeedLibraries());
+    const first = add();
+    const capacity = expanded ? 32 : 16;
+    for (let i = 1; i < capacity; i++) store.getState().duplicateRun(id, first);
+    expect(project().controllers).toHaveLength(1);
+    const [original] = project().controllers;
+    expect(original.receivers?.map(board => board.senderPort)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(original.receivers?.every(board => board.receiverProductId === receiver)).toBe(true);
+    expect(plan().dataPlan.assignments.map(a => a.port)).toEqual(Array.from({ length: capacity }, (_, i) => i + 1));
+    add();
+    expect(project().controllers).toHaveLength(2);
+    expect(project().controllers[0]).toEqual(original);
+    expect(project().controllers[1].receivers).toMatchObject([{ senderPort: 1, receiverProductId: receiver }]);
+    expect(plan().dataPlan.unassignedRunIds).toEqual([]);
+  });
+
+  it('fills a gap between wired PixLite jacks and does not add boards for oversized runs', () => {
+    const sender = 'ctrl-advatek-pixlite-t8-s-mk3';
+    const boards = [1, 3].map(senderPort => ({ id: `board-${senderPort}`, label: `Receiver ${senderPort}`,
+      receiverProductId: 'rcvr-advatek-pixlite-r2f-s', senderPort }));
+    const { store, id, project, add, plan } = setup({
+      assumptions: { ...autoAssumptions, preferredControllerId: sender },
+    }, createSeedLibraries());
+    const controllerInstanceId = store.getState().addProjectController(id, { controllerLibraryId: sender, receivers: boards });
+    for (const controllerPort of [1, 2, 5, 6]) add(strip(1020, { controllerInstanceId, controllerPort }));
+    add();
+    expect(plan().dataPlan.assignments.map(a => a.port)).toEqual([1, 2, 5, 6, 3]);
+    const oversized = add(strip(1021));
+    expect(plan().dataPlan.unassignedRunIds).toEqual([oversized]);
+    expect(project().controllers).toHaveLength(1);
+    expect(project().controllers[0].receivers).toEqual([...boards, expect.objectContaining({ senderPort: 2, label: 'Receiver 2' })]);
+  });
+
   it('uses the preferred receiver on new senders without replacing existing boards when the mode changes', () => {
     const sender = 'ctrl-advatek-pixlite-t8-s-mk3';
     const receiver = 'rcvr-advatek-pixlite-r1f-s';

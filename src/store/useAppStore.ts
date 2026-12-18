@@ -446,19 +446,43 @@ function createInitialReceivers(controller: ProjectController, product: Controll
  */
 function withAutoControllers(project: Project, libraries: Libraries): Project {
   if (project.assumptions.autoControllerEnabled === false) return project;
-  const runLoadsFor = (proj: Project) => proj.runs.flatMap((run) => {
+  const runLoads = project.runs.flatMap((run) => {
     const led = libraries.leds.find((product) => product.id === run.ledProductId);
     return led ? [calculateRunLoad(run, led)] : [];
   });
   let next = project;
-  for (let iteration = 0; iteration < 200; iteration += 1) {
-    const assignments = resolvePortAssignments(next, libraries, runLoadsFor(next));
+  let assignments = resolvePortAssignments(next, libraries, runLoads);
+  allocate: for (let iteration = 0; iteration < 200; iteration += 1) {
     const failing = assignments.find((assignment) => !assignment.assigned && !assignment.manual);
     if (!failing) return next;
     const root = chainRoot(next.runs, failing.runId, 'dataFromRunId') ?? next.runs.find((run) => run.id === failing.runId);
     const modelId = (root ? preferredControllerId(next, root) : undefined) ?? next.assumptions.preferredControllerId;
     const product = modelId ? libraries.controllers.find((candidate) => candidate.id === modelId) : undefined;
     if (!product) return next;
+    const expanded = Boolean(product.supportsExpandedMode && next.assumptions.autoControllerExpandedMode);
+    const preferredReceiver = next.assumptions.preferredReceiverBySender?.[product.id];
+    // Point-to-point senders expose ports only for installed receivers. Try the
+    // next empty jack before buying another sender, without moving existing boards.
+    if (product.longRange && !isChainSender(product) && !localOutputCount(product)) {
+      for (const sender of next.controllers) {
+        if (sender.controllerLibraryId !== product.id || Boolean(sender.expandedMode) !== expanded) continue;
+        const boards = sender.receivers ?? [];
+        const compatible = compatibleReceivers(product, sender, libraries);
+        const receiver = compatible.find(board => board.id === preferredReceiver) ?? compatible[0];
+        if (!receiver) continue;
+        const senderPort = firstChainPortWithCapacity(sender, product, receiver, libraries);
+        if (senderPort === undefined) continue;
+        const board = { id: id(), label: nextReceiverLabel(boards), receiverProductId: receiver.id, senderPort };
+        const updated = { ...sender, receivers: [...boards, board] };
+        const candidate = { ...next, controllers: next.controllers.map(c => c === sender ? updated : c) };
+        const proposed = resolvePortAssignments(candidate, libraries, runLoads);
+        // A free jack cannot bypass the sender pixel limit or clock requirements.
+        if (!proposed.some(a => a.runId === failing.runId && a.assigned)) continue;
+        next = candidate;
+        assignments = proposed;
+        continue allocate;
+      }
+    }
     const sameModel = next.controllers.filter((controller) => controller.controllerLibraryId === product.id).length;
     const instance: ProjectController = {
       id: id(),
@@ -467,16 +491,16 @@ function withAutoControllers(project: Project, libraries: Libraries): Project {
       protocol: product.protocolsSupported[0] ?? 'Art-Net',
       ipAddress: '',
       startUniverse: next.assumptions.defaultStartUniverse,
-      ...(product.supportsExpandedMode && next.assumptions.autoControllerExpandedMode ? { expandedMode: true } : {}),
+      ...(expanded ? { expandedMode: true } : {}),
     };
     const longRange = longRangeProductOf(instance, libraries);
     if (longRange) {
-      const receivers = createInitialReceivers(instance, longRange, libraries, next, next.assumptions.preferredReceiverBySender?.[product.id]);
+      const receivers = createInitialReceivers(instance, longRange, libraries, next, preferredReceiver);
       if (receivers.length > 0) instance.receivers = receivers;
     }
     const candidate = { ...next, controllers: [...next.controllers, instance] };
-    const absorbed = resolvePortAssignments(candidate, libraries, runLoadsFor(candidate))
-      .some((assignment) => assignment.assigned && assignment.controllerId === instance.id);
+    assignments = resolvePortAssignments(candidate, libraries, runLoads);
+    const absorbed = assignments.some((assignment) => assignment.assigned && assignment.controllerId === instance.id);
     if (!absorbed) return next;
     next = candidate;
   }

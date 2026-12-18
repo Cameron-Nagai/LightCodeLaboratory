@@ -1,6 +1,6 @@
 import type { ProjectPlan } from '../../engine';
 import { autoControllerEnabled, autoControllerScope } from '../../engine/autoController';
-import { compatibleReceivers, localOutputCount } from '../../engine/receivers';
+import { compatibleReceivers, isChainSender, localOutputCount } from '../../engine/receivers';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Libraries, Project, Run } from '../../types/models';
 import { validUpstreamId } from '../../engine/runChains';
@@ -127,7 +127,11 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
                   {options.map(receiver => <option key={receiver.id} value={receiver.id}>{receiver.name}</option>)}
                 </select>
               </label>
-              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Applies to the first receiver on new senders. Existing receivers stay as wired.</p>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                {isChainSender(sender) || localOutputCount(sender)
+                  ? 'Applies to the first receiver on new senders.'
+                  : 'Adds receivers to free RJ45 jacks in order before adding another sender.'} Existing receivers stay as wired.
+              </p>
               {unavailable && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Saved receiver unavailable. Using Automatic: {fallback}.</p>}
             </div>;
           })}
