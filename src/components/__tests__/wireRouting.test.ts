@@ -701,6 +701,27 @@ describe('data vs power separation', () => {
     }
   });
 
+  it.each(['orthogonal', 'rounded'] as const)('separates long neighboring data drops even when their sockets almost align (%s)', mode => {
+    const shared = { sourceId: 'controller:pixlite', sourceY: 100, isData: true, obstacles: [] };
+    const requests = [
+      { ...shared, edgeId: 'data-13', sourceX: 260, targetX: 200, targetY: 1100 },
+      { ...shared, edgeId: 'data-14', sourceX: 320, targetX: 206, targetY: 900 },
+    ];
+    const routes = routeCables(requests, mode);
+    const reversed = routeCables([...requests].reverse(), mode);
+    const first = routes.get('data-13')!;
+    const second = routes.get('data-14')!;
+    expectDataSeparated(second.points, first.points);
+    expect(second.crossings).toBeUndefined();
+    for (const request of requests) {
+      const route = routes.get(request.edgeId)!;
+      expect(route.path).toBe(reversed.get(request.edgeId)!.path);
+      expect(route.points[0]).toEqual({ x: request.sourceX, y: request.sourceY });
+      expect(route.points.at(-1)).toEqual({ x: request.targetX, y: request.targetY });
+      expect(orthogonal(route.points)).toBe(true);
+    }
+  });
+
   it('marks an unavoidable data crossing on just one of the two cables', () => {
     const shared = { sourceId: 'controller', sourceY: 100, targetY: 400, obstacles: [], isData: true };
     const routes = routeCables([
@@ -869,5 +890,13 @@ describe('data vs power separation', () => {
     const interiorTrunks = segments(dat.points).filter(([a, b]) => a.x === b.x && Math.max(a.y, b.y) > 100 && Math.min(a.y, b.y) < 400);
     expect(interiorTrunks.length).toBeGreaterThan(0);
     expect(interiorTrunks.every(([a]) => Math.abs(a.x - 200) >= 5)).toBe(true);
+
+    // A second signal sharing the same narrow channel should also get its own lane.
+    const signals = routeCables([{ ...power, edgeId: 'data-1', isData: true }, { ...data, edgeId: 'data-2' }], mode);
+    const detour = signals.get('data-2')!;
+    expect(detour.broken).not.toBe(true);
+    expect(clearRoute(detour.points, obstacles)).toBe(true);
+    const middle = segments(detour.points).find(([a, b]) => a.x === b.x && a.y < 250 && b.y > 250);
+    expect(Math.abs(middle![0].x - 200)).toBeGreaterThanOrEqual(5);
   });
 });

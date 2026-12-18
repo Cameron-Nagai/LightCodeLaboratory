@@ -754,10 +754,10 @@ function commonSourceStub(points: Point[], request: RouteRequest, reserved: Rese
   return shiftedLane(points, 1, lane - coord, request, reserved) ?? points;
 }
 
-// A data route conflicts with power when a segment runs parallel to a power lane
+// A data route conflicts with an earlier cable when a segment runs parallel to it
 // inside `gap` — except overlap confined to the first/last ~8 units, which is
 // unavoidable socket proximity.
-function powerLaneConflict(points: Point[], powerReserved: ReservedSegment[], gap = LANE_GAP) {
+function parallelLaneConflict(points: Point[], reservations: ReservedSegment[], gap = LANE_GAP) {
   for (let index = 0; index < points.length - 1; index += 1) {
     const a = points[index];
     const b = points[index + 1];
@@ -765,7 +765,7 @@ function powerLaneConflict(points: Point[], powerReserved: ReservedSegment[], ga
     if (!axis) continue;
     const lo = axis === 'h' ? Math.min(a.x, b.x) : Math.min(a.y, b.y);
     const hi = axis === 'h' ? Math.max(a.x, b.x) : Math.max(a.y, b.y);
-    for (const other of powerReserved) {
+    for (const other of reservations) {
       if (other.axis !== axis) continue;
       const distance = axis === 'h' ? Math.abs(a.y - other.a.y) : Math.abs(a.x - other.a.x);
       if (distance >= gap) continue;
@@ -795,20 +795,27 @@ function stubsOutward(points: Point[], sourceDirection: Point, targetDirection: 
 
 // Re-searches a data route with parallel-only lane constraints: fixed outward
 // stubs, card-safe padding, and lane boundary/span-end coordinates added to the
-// search axes. Prefers the 12-unit gap against all reservations, then power-only
-// at 12, then reduced 5 and 3 gaps with a final looser card padding/stub.
-function rerouteData(request: RouteRequest, reserved: ReservedSegment[], powerReserved: ReservedSegment[], padded: ReturnType<typeof createPaddingCache>) {
+// search axes. Prefer full spacing, then try narrower lanes in tight corridors.
+function rerouteData(request: RouteRequest, original: Point[], reserved: ReservedSegment[], powerReserved: ReservedSegment[], padded: ReturnType<typeof createPaddingCache>) {
   const sourceDirection = OUTWARD[request.sourcePosition ?? Position.Bottom];
   const targetDirection = OUTWARD[request.targetPosition ?? Position.Top];
   const source = { x: request.sourceX, y: request.sourceY };
   const target = { x: request.targetX, y: request.targetY };
   const stubAxis = axisOf(sourceDirection);
-  const attempts = [
-    { reservations: reserved, gap: LANE_GAP, padding: 4, stub: 8 },
-    { reservations: powerReserved, gap: LANE_GAP, padding: 4, stub: 8 },
-    { reservations: powerReserved, gap: 5, padding: 4, stub: 8 },
-    { reservations: powerReserved, gap: 3, padding: 1, stub: 4 },
-  ];
+  const attempts = [{ reservations: reserved, gap: LANE_GAP, padding: 4, stub: 8 }];
+  const powerConflict = parallelLaneConflict(original, powerReserved);
+  if (reserved.length > powerReserved.length) {
+    for (const gap of [8, 5]) {
+      if (parallelLaneConflict(original, reserved, gap)) attempts.push({ reservations: reserved, gap, padding: 4, stub: 8 });
+    }
+  }
+  if (powerConflict) {
+    attempts.push(
+      { reservations: powerReserved, gap: LANE_GAP, padding: 4, stub: 8 },
+      { reservations: powerReserved, gap: 5, padding: 4, stub: 8 },
+      { reservations: powerReserved, gap: 3, padding: 1, stub: 4 },
+    );
+  }
   for (const attempt of attempts) {
     const { reservations, gap, padding, stub } = attempt;
     const sourceStub = { x: source.x + sourceDirection.x * stub, y: source.y + sourceDirection.y * stub };
@@ -818,7 +825,9 @@ function rerouteData(request: RouteRequest, reserved: ReservedSegment[], powerRe
     const lanes: LaneConstraints = { ...lanesByAxis, gap };
     const obstacles = padded(request.obstacles, padding);
     const clear = (points: Point[] | undefined): points is Point[] =>
-      !!points && stubsOutward(points, sourceDirection, targetDirection) && !powerLaneConflict(points, reservations, gap);
+      !!points && stubsOutward(points, sourceDirection, targetDirection) && !parallelLaneConflict(points, reservations, gap)
+      // Reduced data spacing must not bring the cable closer to a power bundle.
+      && (gap === LANE_GAP || reservations === powerReserved || !parallelLaneConflict(points, powerReserved));
     // Cheap V-H-V / H-V-H doglegs: shift the interior trunk to a lane boundary of
     // reserved segments that actually conflict with the direct route — same axis,
     // overlapping the stub-to-stub span, within `gap` of either stub coord —
@@ -840,12 +849,19 @@ function rerouteData(request: RouteRequest, reserved: ReservedSegment[], powerRe
     const candidates = [...coords].sort((first, second) =>
       Math.abs(first - stubCoord) + Math.abs(first - targetCoord)
       - Math.abs(second - stubCoord) - Math.abs(second - targetCoord));
-    for (const coord of candidates) {
-      const shape = stubAxis === 'v'
-        ? [source, sourceStub, { x: coord, y: sourceStub.y }, { x: coord, y: targetStub.y }, targetStub, target]
-        : [source, sourceStub, { x: sourceStub.x, y: coord }, { x: targetStub.x, y: coord }, targetStub, target];
-      const points = direct(shape, obstacles);
-      if (clear(points)) return points;
+    // Keep the ordered fan-out bend and jog back to the socket only at the end.
+    // Restarting every detour at the minimum stub would cut across earlier ports.
+    const keepBend = original.length === 4 && segmentAxis(original[1], original[2]) !== stubAxis
+      && axisOf(targetDirection) === stubAxis;
+    for (const bend of keepBend ? [original[1], sourceStub] : [sourceStub]) {
+      for (const coord of candidates) {
+        if (bend !== sourceStub && (coord - targetCoord) * (coord - stubCoord) > 0) continue;
+        const shape = stubAxis === 'v'
+          ? [source, bend, { x: coord, y: bend.y }, { x: coord, y: targetStub.y }, targetStub, target]
+          : [source, bend, { x: bend.x, y: coord }, { x: targetStub.x, y: coord }, targetStub, target];
+        const points = direct(shape, obstacles);
+        if (clear(points)) return points;
+      }
     }
     // Search axes are restricted to local reservations near the endpoint corridor,
     // while collision checks still consider every reservation.
@@ -937,7 +953,7 @@ function dataFanLanes(requests: (RouteRequest & { edgeId: string })[], power: Re
       const b = { x: target.x, y };
       const points = [source, a, b, target];
       if (segmentBlocked(a, b, obstacles) || !validEndStubs(source, a, b, target, request)
-        || powerLaneConflict(points, power) || reserved.some(lane => laneConflict(a, b, lane)
+        || parallelLaneConflict(points, power) || reserved.some(lane => laneConflict(a, b, lane)
           || (lane.axis === 'v' && lane.a.x === target.x && laneConflict(b, target, lane, target)))) continue;
       fan.next = y + LANE_GAP;
       return points;
@@ -1022,8 +1038,7 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
     }
     if (lanes.size === fan.length) lanes.forEach((lane, id) => receiverLanes.set(id, lane));
   }
-  // Power/AC runs (and intact injection pairs) claim their lanes first; data cables
-  // follow and are nudged off any remaining parallel power span afterwards.
+  // Power/AC and intact injection pairs claim their lanes before data cables.
   const powerEntries = ordered.filter((entry) => !entry.request.isData);
   const dataEntries = ordered.filter((entry) => entry.request.isData);
   const nextBend = new Map<string, number>();
@@ -1105,8 +1120,8 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
     const nested = lane === undefined ? undefined : shiftedLane(base, 1, lane - base[1].y, request, reserved);
     const clearNested = nested && !cableCrossings(nested, reserved.all).length ? nested : undefined;
     let points = clearNested ?? fanRoute(request, reserved.all) ?? spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
-    if (powerLaneConflict(points, powerReserved)) {
-      points = rerouteData(request, reserved.all, powerReserved, padded) ?? points;
+    if (parallelLaneConflict(points, reserved.all)) {
+      points = rerouteData(request, points, reserved.all, powerReserved, padded) ?? points;
     }
     const routed = renderRouted(points, request, mode, padded);
     const crossings = points === clearNested ? [] : cableCrossings(points, reserved.all);
