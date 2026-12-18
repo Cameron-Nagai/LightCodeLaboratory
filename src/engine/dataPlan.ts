@@ -50,6 +50,8 @@ export interface PatchEntry {
 
 export interface PortUsage {
   controllerId: string;
+  /** Physical board driving the pixels, absent for local controller outputs. */
+  receiverId?: string;
   port: number;
   pixelCount: number;
   maxPixelsPerPort: number;
@@ -485,6 +487,7 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
     const usageMax = portOutput?.maxPixelsPerPort ?? controllerMaxPixelsPerPort(product, controller);
     portUsage.push({
       controllerId: controller.id,
+      receiverId: portOutput?.receiver?.id,
       port: first.port ?? 0,
       pixelCount: portPixels,
       maxPixelsPerPort: usageMax,

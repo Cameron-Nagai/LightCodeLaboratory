@@ -85,6 +85,66 @@ function poweredProject(runOverrides: Partial<Run>[] = [{}], boardOverrides: Rec
   return project;
 }
 
+describe('long-range common DC grounding', () => {
+  function separateFeeds() {
+    const project = ledProject([
+      { controllerPort: 1, psuInstanceId: 'a' },
+      { controllerPort: 3, psuInstanceId: 'b' },
+    ], { receiverProductId: R2F, powerPsuInstanceId: 'a' });
+    project.psus = ['a', 'b', 'c'].map(id => ({ id, label: id, psuProductId: 'psu-hlg-240h-12' }));
+    project.controllers[0].receivers!.push(board({
+      id: 'board-2', label: 'Receiver 2', senderPort: 2, receiverProductId: R2F, powerPsuInstanceId: 'b',
+    }));
+    return project;
+  }
+
+  it('does not combine two independently powered PixLite receivers at their T8-S', () => {
+    const plan = calculateProjectPlan(separateFeeds(), libraries);
+    expect(plan.dataPlan.portUsage.map(port => port.receiverId)).toEqual(['board-1', 'board-2']);
+    expect(plan.commonGround.required).toBe(false);
+    expect(plan.validationIssues.some(issue => issue.code === 'missing-common-dc-ground')).toBe(false);
+  });
+
+  it('checks the receiver input against pixel power and clears the warning after bonding only those supplies', () => {
+    const project = separateFeeds();
+    project.runs[1].psuInstanceId = 'c';
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.commonGround.unbondedGroups).toMatchObject([{ receiverId: 'board-2', psuSourceIds: ['instance:b', 'instance:c'] }]);
+    const warnings = plan.validationIssues.filter(issue => issue.code === 'missing-common-dc-ground');
+    expect(warnings.map(issue => issue.message)).toEqual([expect.stringContaining('Receiver 2')]);
+    project.dcGroundBonds = [['psu:b', 'psu:c']];
+    expect(calculateProjectPlan(project, libraries).commonGround.unbondedGroups).toEqual([]);
+  });
+
+  it('warns when two outputs of the same receiver use different PSUs', () => {
+    const project = separateFeeds();
+    project.runs[1].controllerPort = 2;
+    expect(calculateProjectPlan(project, libraries).commonGround.unbondedGroups).toMatchObject([
+      { receiverId: 'board-1', psuSourceIds: ['instance:a', 'instance:b'] },
+    ]);
+  });
+
+  it('keeps local Falcon outputs separate from each receiver on the same chain', () => {
+    const project = separateFeeds();
+    const controller = project.controllers[0];
+    controller.controllerLibraryId = 'ctrl-falcon-f16v5';
+    controller.powerPsuInstanceId = 'c';
+    for (const receiver of controller.receivers!) {
+      receiver.receiverProductId = 'rcvr-falcon-srx1-v5';
+      receiver.senderPort = 1;
+    }
+    project.runs[0].controllerPort = 17;
+    project.runs[1].controllerPort = 21;
+    const remote = calculateProjectPlan(project, libraries);
+    expect(remote.dataPlan.portUsage.map(port => port.receiverId)).toEqual(['board-1', 'board-2']);
+    expect(remote.commonGround.required).toBe(false);
+    project.runs[0].controllerPort = 1;
+    expect(calculateProjectPlan(project, libraries).commonGround.unbondedGroups).toMatchObject([
+      { controllerLabel: 'Sender', psuSourceIds: ['instance:a', 'instance:c'] },
+    ]);
+  });
+});
+
 describe('receiverPowerSpec', () => {
   it('documents exact physical output counts, continuous limits, and voltages per model', () => {
     expect(receiverPowerSpec(R4D)).toEqual({ outputs: 4, maxAmpsPerOutput: 6, maxAmps: 24, voltages: [5, 12, 24] });

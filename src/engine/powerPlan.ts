@@ -7,6 +7,7 @@ import { chainRoot, structuralUpstreamId, validDownstreamRun, validUpstreamId } 
 import { allocateAutoPsuCircuits, distroInputLimitAmps, distroRunFeeds, explicitPowerNodes, packAutoDistros, planAutoDistroLoads, POWER_CAPACITY_EPSILON, usesAutomaticDistros, type AutoDistroFallback } from './autoPowerAllocation';
 import { autoPsuScope, parsePreferredGroupKey, preferredGroupKey, selectedPsuSeries } from './autoPsu';
 import type { ReceiverPowerPlan } from './receiverPower';
+import { localOutputCount } from './receivers';
 import type { ControllerPowerPlan } from './controllerPower';
 import type { StepDownPlan } from './stepDown';
 
@@ -1180,6 +1181,8 @@ export function sizePowerSupplies(...args: Parameters<typeof planAutomaticPower>
 export interface CommonGroundGroup {
   controllerId: string;
   controllerLabel: string;
+  receiverId?: string;
+  receiverLabel?: string;
   psuSourceIds: string[];
   distroIds: string[];
 }
@@ -1205,7 +1208,7 @@ interface PowerPlanForGrounding {
   psuInstancePlans: PsuInstancePlan[];
 }
 
-/** Analyzes whether any controller's data outputs span multiple DC supply domains. */
+/** Check the DC reference at each board that drives a local pixel signal. */
 export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlanForGrounding, dataPlan: DataPlan, libraries?: Libraries): CommonGroundPlan {
   const stageSources = new Map(powerPlan.stepDownPlans?.flatMap(stage => stage.controllerIds.map(id => [id, `stepDown:${stage.stepDown.id}`] as const)));
   const receiverStageSources = new Map(powerPlan.stepDownPlans?.flatMap(stage => stage.receiverIds.map(id => [id, `stepDown:${stage.stepDown.id}`] as const)));
@@ -1221,7 +1224,15 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
     if (autoGroup) return { sourceId: autoGroup.powerSupply ? autoGroup.groupId : undefined, distroId: distro.id };
     return distro.psuProductId ? { sourceId: `distro:${distro.id}`, distroId: distro.id } : { distroId: distro.id };
   };
-  const receiverOwnerById = new Map(project.controllers.flatMap((controller) => (controller.receivers ?? []).map((receiver) => [receiver.id, receiver])));
+  const receiverById = new Map(project.controllers.flatMap((controller) => (controller.receivers ?? []).map((receiver) => [receiver.id, receiver])));
+  const resolveReceiverSource = (id: string): { sourceId?: string; distroId?: string } => {
+    if (receiverStageSources.has(id)) return { sourceId: receiverStageSources.get(id) };
+    const board = receiverById.get(id);
+    const distro = board?.powerDistroInstanceId && distroById.get(board.powerDistroInstanceId);
+    if (distro) return resolveDistroSource(distro);
+    if (board?.powerPsuInstanceId && psuIds.has(board.powerPsuInstanceId)) return { sourceId: `instance:${board.powerPsuInstanceId}` };
+    return {};
+  };
   const resolveRunSource = (runId: string): { sourceId?: string; distroId?: string } => {
     const run = project.runs.find((candidate) => candidate.id === runId);
     if (!run) return {};
@@ -1246,16 +1257,7 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
       return {};
     }
     // Receiver-fed runs share the DC domain of the board's own upstream supply.
-    if (run.powerReceiverId) {
-      if (receiverStageSources.has(run.powerReceiverId)) return { sourceId: receiverStageSources.get(run.powerReceiverId) };
-      const board = receiverOwnerById.get(run.powerReceiverId);
-      if (board?.powerDistroInstanceId) {
-        const boardDistro = distroById.get(board.powerDistroInstanceId);
-        if (boardDistro) return resolveDistroSource(boardDistro);
-      }
-      if (board?.powerPsuInstanceId && psuIds.has(board.powerPsuInstanceId)) return { sourceId: `instance:${board.powerPsuInstanceId}` };
-      return {};
-    }
+    if (run.powerReceiverId) return resolveReceiverSource(run.powerReceiverId);
     const distro = run.distroInstanceId ? distroById.get(run.distroInstanceId) : undefined;
     if (distro) return resolveDistroSource(distro);
     if (run.psuInstanceId && psuIds.has(run.psuInstanceId)) return { sourceId: `instance:${run.psuInstanceId}` };
@@ -1263,45 +1265,43 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
     return { sourceId: group?.groupId };
   };
 
-  const controllerIds = new Set<string>([
-    ...project.controllers.map((controller) => controller.id),
-    ...dataPlan.portUsage.map((usage) => usage.controllerId),
-  ]);
+  // A differential link does not put all receivers on the sender's pixel ground.
+  // Even boards sharing one daisy-chain jack drive separate local outputs.
+  const domains = new Map<string, { controllerId: string; receiverId?: string; runIds: string[] }>();
+  for (const { controllerId, receiverId, runIds } of dataPlan.portUsage) {
+    const key = receiverId ? `receiver:${receiverId}` : `controller:${controllerId}`;
+    const domain = domains.get(key) ?? { controllerId, receiverId, runIds: [] };
+    domain.runIds.push(...runIds);
+    domains.set(key, domain);
+  }
   const groups: CommonGroundGroup[] = [];
-  for (const controllerId of controllerIds) {
-    const sourceIds = new Set<string>();
-    const distroIds = new Set<string>();
-    for (const usage of dataPlan.portUsage.filter((candidate) => candidate.controllerId === controllerId)) {
-      for (const runId of usage.runIds) {
-        const resolved = resolveRunSource(runId);
-        if (resolved.sourceId) sourceIds.add(resolved.sourceId);
-        if (resolved.distroId) distroIds.add(resolved.distroId);
-      }
-    }
+  for (const { controllerId, receiverId, runIds } of domains.values()) {
     const controller = projectControllerById.get(controllerId);
     const controllerProduct = controller ? libraries?.controllers.find((product) => product.id === controller.controllerLibraryId) : undefined;
-    const acPowered = Boolean(controllerProduct?.acInput);
-    // Obsolete DC bindings on AC-powered controllers are ignored by sizing and validation;
-    // they must not create phantom grounding domains either.
-    if (!acPowered && controller?.powerPsuInstanceId && psuIds.has(controller.powerPsuInstanceId)) {
-      sourceIds.add(`instance:${controller.powerPsuInstanceId}`);
+    if (!receiverId && controllerProduct?.longRange && !localOutputCount(controllerProduct, controller)) continue;
+    const sourceIds = new Set<string>();
+    const distroIds = new Set<string>();
+    const include = ({ sourceId, distroId }: { sourceId?: string; distroId?: string }) => {
+      if (sourceId) sourceIds.add(sourceId);
+      if (distroId) distroIds.add(distroId);
+    };
+    for (const runId of runIds) include(resolveRunSource(runId));
+    if (receiverId) {
+      include(resolveReceiverSource(receiverId));
+    } else if (!controllerProduct?.acInput) {
+      if (controller?.powerPsuInstanceId && psuIds.has(controller.powerPsuInstanceId)) sourceIds.add(`instance:${controller.powerPsuInstanceId}`);
+      const distro = controller?.powerDistroInstanceId && distroById.get(controller.powerDistroInstanceId);
+      if (distro) include(resolveDistroSource(distro));
+      const autoGroup = powerPlan.psuGroups.find(candidate => candidate.powerSupply && candidate.poweredControllerIds.includes(controllerId));
+      const stageSource = stageSources.get(controllerId);
+      if (stageSource) sourceIds.add(stageSource);
+      if (autoGroup) sourceIds.add(autoGroup.groupId);
     }
-    if (!acPowered && controller?.powerDistroInstanceId) {
-      const distro = distroById.get(controller.powerDistroInstanceId);
-      if (distro) {
-        const resolved = resolveDistroSource(distro);
-        if (resolved.sourceId) sourceIds.add(resolved.sourceId);
-        distroIds.add(distro.id);
-      }
-    }
-    const autoGroup = powerPlan.psuGroups.find((candidate) => candidate.powerSupply && candidate.poweredControllerIds.includes(controllerId));
-    const stageSource = stageSources.get(controllerId);
-    if (stageSource) sourceIds.add(stageSource);
-    if (!acPowered && autoGroup) sourceIds.add(autoGroup.groupId);
     if (sourceIds.size >= 2) {
       groups.push({
         controllerId,
         controllerLabel: controller?.label ?? patchLabelByController.get(controllerId) ?? controllerId,
+        ...(receiverId ? { receiverId, receiverLabel: receiverById.get(receiverId)?.label || receiverId } : {}),
         psuSourceIds: [...sourceIds].sort(),
         distroIds: [...distroIds].sort(),
       });

@@ -245,7 +245,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         <div className="flex flex-wrap items-end gap-3">
           <div className="mr-auto">
             <h2 className="font-semibold">Common DC Grounding</h2>
-            <p className="text-sm text-slate-500">Bond DC negative terminals when controller data crosses multiple supply domains. For custom wiring, connect the blue negative terminals in the Wiring Diagram.</p>
+            <p className="text-sm text-slate-500">Check each controller or receiver and its local pixel outputs together. For custom wiring, connect the blue negative terminals in the Wiring Diagram.</p>
           </div>
           <label className="text-xs font-medium text-slate-500">Topology
             <select aria-label="Common DC ground topology" className={`${inputClass} mt-1 block w-80`} value={plan.commonGround.topology} onChange={(event) => updateProject(project.id, { dcGroundTopology: event.target.value as DcGroundTopology })}>
@@ -261,7 +261,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
           {ground.unbondedGroups.length > 0 && (ground.insufficientDistros || ground.insufficientPsus) ? (
             <p className="rounded bg-amber-100 px-3 py-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Warning: selected grounding topology does not have at least 2 target devices to bond.</p>
           ) : ground.unbondedGroups.length > 0 ? (
-            <p className="rounded bg-amber-100 px-3 py-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Warning: {ground.unbondedGroups.map((group) => group.controllerLabel).join(', ')} spans multiple power supplies without a common DC ground.</p>
+            <p className="rounded bg-amber-100 px-3 py-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Warning: {ground.unbondedGroups.map(group => group.receiverLabel ?? group.controllerLabel).join(', ')} {ground.unbondedGroups.length === 1 ? 'spans' : 'span'} multiple power supplies without a common DC ground.</p>
           ) : manualGroundBonds > 0 ? (
             <p className="rounded bg-emerald-100 px-3 py-2 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Common DC grounding includes {manualGroundBonds} manual bond{manualGroundBonds === 1 ? '' : 's'}.</p>
           ) : ground.bonds.length > 0 || busbarParticipants >= 2 ? (
@@ -269,7 +269,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
           ) : (ground.insufficientDistros || ground.insufficientPsus) ? (
             <p className="rounded bg-amber-100 px-3 py-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Add at least two eligible devices for the selected grounding topology.</p>
           ) : (
-            <p className="rounded bg-slate-100 px-3 py-2 text-slate-600 dark:bg-slate-800 dark:text-slate-300">All current controller data runs share a single supply domain. You may still pre-select a grounding topology.</p>
+            <p className="rounded bg-slate-100 px-3 py-2 text-slate-600 dark:bg-slate-800 dark:text-slate-300">Each board and its local pixel outputs share a single supply domain. You may still pre-select a grounding topology.</p>
           )}
         </div>
       </section>

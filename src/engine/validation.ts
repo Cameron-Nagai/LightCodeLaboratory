@@ -642,7 +642,8 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     issues.push(issue('warning', 'incomplete-common-dc-ground', 'The selected common DC ground topology does not have at least 2 target devices to bond.', 'Choose a different grounding topology or connect the negative terminals in the Wiring Diagram.'));
   } else {
     for (const group of unbondedGroups) {
-      issues.push(issue('warning', 'missing-common-dc-ground', `Controller "${group.controllerLabel}" sends data to strips across ${group.psuSourceIds.length} power supplies without a common DC ground.`, 'Select a common DC ground topology in the Power Plan or bond the negative terminals in the Wiring Diagram.', { controllerId: group.controllerId }));
+      const device = group.receiverId ? `Receiver "${group.receiverLabel}"` : `Controller "${group.controllerLabel}"`;
+      issues.push(issue('warning', 'missing-common-dc-ground', `${device} sends data to strips across ${group.psuSourceIds.length} power supplies without a common DC ground.`, 'Select a common DC ground topology in the Power Plan or bond the negative terminals in the Wiring Diagram.', { controllerId: group.controllerId }));
     }
   }
 
