@@ -322,6 +322,8 @@ export interface ProjectPsu {
 export interface ProjectStepDown {
   id: string;
   label: string;
+  inputVoltage?: 24 | 48;
+  outputVoltage?: 5 | 12 | 24;
   ratedOutputWatts: number;
   efficiencyPercent: number;
   psuInstanceId?: string;
@@ -386,7 +388,7 @@ export interface Run {
   receiverPowerOutput?: number;
   /** Explicit power feed from a controller board's physical fused output (PWR n). */
   powerControllerId?: string;
-  /** Explicit fixed 12V feed from a project step-down converter. */
+  /** Explicit feed from a manual or automatically planned step-down converter. */
   powerStepDownId?: string;
   controllerPowerOutput?: number;
   /** Explicit pixel-port signal-ground lead from a supported controller to this run's GND terminal. */

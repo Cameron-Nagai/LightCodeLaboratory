@@ -1501,7 +1501,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <rect x={left} y={DISTRO_Y} width="296" height={DISTRO_H} rx="9" fill="none" stroke={accent} strokeWidth="2" />
             <text x={left + 14} y={DISTRO_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="700">Step Down · {truncate(stage.stepDown.label, 19)}</text>
             <text x={left + 14} y={DISTRO_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN</text>
-            <text x={left + 14} y={DISTRO_Y + 54} fill={colors.muted} fontFamily="sans-serif" fontSize="10">{stage.sourceVoltage ?? '24/48'} V IN → {stage.outputVoltage} V OUT</text>
+            <text x={left + 14} y={DISTRO_Y + 54} fill={colors.muted} fontFamily="sans-serif" fontSize="10">{stage.sourceVoltage ?? stage.stepDown.inputVoltage ?? '24/48'} V IN → {stage.outputVoltage} V OUT</text>
             <text x={left + 14} y={DISTRO_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{stage.outputWatts.toFixed(1)} / {stage.stepDown.ratedOutputWatts} W out · {stage.outputAmps.toFixed(2)} A</text>
             <text x={left + 14} y={DISTRO_Y + 88} fill={colors.muted} fontFamily="monospace" fontSize="9.5">estimated {stage.inputWatts.toFixed(1)} W in</text>
             {terminalBadge(x - 18, DISTRO_Y, '-', colors.dcGround)}

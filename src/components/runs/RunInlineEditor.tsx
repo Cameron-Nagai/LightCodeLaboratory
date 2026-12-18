@@ -4,6 +4,7 @@ import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import type { PatchEntry } from '../../engine/dataPlan';
 import { controllerOutputs } from '../../engine/receivers';
+import { stepDownDescription } from '../../engine/stepDown';
 import { RunControllerPreference } from '../controllers/AutoControllerPreferences';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
@@ -127,7 +128,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
       : patch?.controllerLabel && patch.port ? `Auto (${patch.controllerLabel} P${patch.port})` : autoControllersOff ? 'Unassigned (manual only)' : 'Auto-assign';
   const psuLabel = powerSource ? `Power from ${powerSource.name}` : run.powerDisconnected ? 'Power disconnected' : run.psuInstanceId ? project.psus.find((psu) => psu.id === run.psuInstanceId)?.label : undefined;
   const distroLabel = run.distroInstanceId ? project.distros.find((distro) => distro.id === run.distroInstanceId)?.label : undefined;
-  const stepDownLabel = run.powerStepDownId ? project.stepDowns?.find(({ id }) => id === run.powerStepDownId)?.label ?? 'Missing Step Down' : undefined;
+  const stepDownLabel = run.powerStepDownId ? stepDownDescription(project, run.powerStepDownId) : undefined;
   const receiverPowerLabel = run.powerReceiverId
     ? (() => {
         const owner = project.controllers.find((controller) => (controller.receivers ?? []).some((receiver) => receiver.id === run.powerReceiverId));
@@ -372,7 +373,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
         </div>
       </Section>
 
-      <Section id={`run-${run.id}-assignment`} title="Controller & Power" summary={`${assignmentSummary}${psuLabel ? ` · ${psuLabel}` : ''}${distroLabel ? ` · ${distroLabel}` : ''}${stepDownLabel ? ` · Power: ${stepDownLabel} (12 V output)` : ''}${receiverPowerLabel ? ` · ${receiverPowerLabel}` : ''}${controllerPowerLabel ? ` · ${controllerPowerLabel}` : ''}`} open={openSections.assignment} onToggle={() => toggleSection('assignment')}>
+      <Section id={`run-${run.id}-assignment`} title="Controller & Power" summary={`${assignmentSummary}${psuLabel ? ` · ${psuLabel}` : ''}${distroLabel ? ` · ${distroLabel}` : ''}${stepDownLabel ? ` · Power: ${stepDownLabel}` : ''}${receiverPowerLabel ? ` · ${receiverPowerLabel}` : ''}${controllerPowerLabel ? ` · ${controllerPowerLabel}` : ''}`} open={openSections.assignment} onToggle={() => toggleSection('assignment')}>
         <div className="grid gap-2 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <Field label="Controller & port" htmlFor={`assignment-${run.id}`}>
@@ -403,7 +404,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
               <RunControllerPreference id={`controller-pref-${run.id}`} project={project} libraries={libraries} run={run} chained={Boolean(run.dataFromRunId)} onChange={(preferredControllerId) => update({ preferredControllerId })} />
             </Field>
           </div>
-          {stepDownLabel && <div className="sm:col-span-2 rounded bg-teal-50 px-2.5 py-2 text-xs font-medium text-teal-800 dark:bg-teal-950 dark:text-teal-200">Power: {stepDownLabel} (12 V output)</div>}
+          {stepDownLabel && <div className="sm:col-span-2 rounded bg-teal-50 px-2.5 py-2 text-xs font-medium text-teal-800 dark:bg-teal-950 dark:text-teal-200">Power: {stepDownLabel}</div>}
           <Field label="Power supply (direct feed)" htmlFor={`psu-instance-${run.id}`}>
             <select id={`psu-instance-${run.id}`} className={inputClass} value={run.powerDisconnected ? 'off' : run.psuInstanceId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ powerDisconnected: undefined, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : run.distroInstanceId })}>
               {run.powerDisconnected && <option disabled value="off">Disconnected</option>}

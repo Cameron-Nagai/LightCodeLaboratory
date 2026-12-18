@@ -6,6 +6,14 @@ import type { ReceiverPowerPlan } from './receiverPower';
 import type { RunPowerPlan } from './powerPlan';
 
 export const STEP_DOWN_OUTPUT_VOLTAGE = 12;
+const AUTO_PREFIX = 'auto-step-down-';
+
+export function stepDownDescription(project: Project, id: string) {
+  const manual = project.stepDowns?.find(stage => stage.id === id);
+  if (manual) return `${manual.label} (${manual.outputVoltage ?? STEP_DOWN_OUTPUT_VOLTAGE} V output)`;
+  const settings = project.assumptions.autoStepDown;
+  return id.startsWith(AUTO_PREFIX) && settings?.enabled ? `Automatic Step Down (${settings.outputVoltage} V output)` : 'Missing Step Down';
+}
 export const DEFAULT_AUTO_STEP_DOWN: NonNullable<CalculationAssumptions['autoStepDown']> = {
   enabled: false, inputVoltage: 48, outputVoltage: 12, shareControllers: false,
   ratedOutputWatts: 120, efficiencyPercent: 90,
@@ -46,6 +54,7 @@ export function calculateStepDownPlans(project: Project, libraries: Libraries, r
   }
 
   return (project.stepDowns ?? []).map((stepDown) => {
+    const outputVoltage = stepDown.outputVoltage ?? STEP_DOWN_OUTPUT_VOLTAGE;
     const psu = stepDown.psuInstanceId ? psuById.get(stepDown.psuInstanceId) : undefined;
     const sourceVoltage = psu ? productById.get(psu.psuProductId)?.voltage : undefined;
     const runIds = runsByStepDown.get(stepDown.id) ?? [];
@@ -54,14 +63,14 @@ export function calculateStepDownPlans(project: Project, libraries: Libraries, r
     for (const runId of runIds) {
       const load = powerByRun.get(runId);
       if (!load) continue;
-      if (load.voltage === STEP_DOWN_OUTPUT_VOLTAGE) outputWatts += load.watts;
+      if (load.voltage === outputVoltage) outputWatts += load.watts;
       else incompatibleRunIds.push(runId);
     }
     const inputWatts = outputWatts / (stepDown.efficiencyPercent / 100);
     return {
-      stepDown, sourceVoltage, outputVoltage: STEP_DOWN_OUTPUT_VOLTAGE, controllerIds: [], receiverIds: [], deviceRunIds: [], deviceLabels: [], automatic: false,
+      stepDown, sourceVoltage, outputVoltage, controllerIds: [], receiverIds: [], deviceRunIds: [], deviceLabels: [], automatic: false,
       runIds, incompatibleRunIds, outputWatts, inputWatts,
-      outputAmps: outputWatts / STEP_DOWN_OUTPUT_VOLTAGE,
+      outputAmps: outputWatts / outputVoltage,
       inputAmps: isStepDownInputVoltage(sourceVoltage) ? inputWatts / sourceVoltage : undefined,
       overloaded: outputWatts > stepDown.ratedOutputWatts + POWER_CAPACITY_EPSILON,
     };
@@ -69,7 +78,7 @@ export function calculateStepDownPlans(project: Project, libraries: Libraries, r
 }
 
 /** Virtual hardware, rebuilt from unpinned DC inputs on each planning pass. */
-export function automaticStepDowns(project: Project, libraries: Libraries, loads: ControllerPowerPlan[], receivers: ReceiverPowerPlan[], branches: ReadonlyMap<string, RunPowerPlan[][]> = new Map()) {
+export function automaticStepDowns(project: Project, libraries: Libraries, loads: ControllerPowerPlan[], receivers: ReceiverPowerPlan[], branches: ReadonlyMap<string, RunPowerPlan[][]>, runPlans: RunPowerPlan[]) {
   const a = project.assumptions;
   const settings = a.autoStepDown;
   const psus: ProjectPsu[] = [];
@@ -88,16 +97,35 @@ export function automaticStepDowns(project: Project, libraries: Libraries, loads
   const largest = supplies[supplies.length - 1];
   const limit = (largest?.wattage ?? 0) * Math.min(1, a.psuMaxLoadFactor) * efficiencyPercent / 100;
   const pinned = explicitPowerNodes(project);
+  const explicit = new Map<string, RunPowerPlan[]>();
+  const powerById = new Map(runPlans.map(load => [load.runId, load]));
+  for (const run of project.runs) {
+    const id = run.powerStepDownId;
+    const load = powerById.get(run.id);
+    if (!id?.startsWith(AUTO_PREFIX) || !load || run.powerDisconnected) continue;
+    const feeds = explicit.get(id) ?? [];
+    feeds.push(load);
+    explicit.set(id, feeds);
+  }
   const byId = new Map(loads.map(load => [load.controller.id, load]));
   const attach = (key: string, label: string, watts: number, runIds: string[]) => {
-    let stage = shareControllers ? stages.find(s => s.outputWatts + watts <= Math.min(limit, ratedOutputWatts) + POWER_CAPACITY_EPSILON) : undefined;
+    const id = `${AUTO_PREFIX}${key}`;
+    const feeds = explicit.get(id);
+    // A manually wired output must keep its identity when automatic groups repack.
+    let stage = shareControllers && !feeds ? stages.find(s => s.outputWatts + watts <= Math.min(limit, ratedOutputWatts) + POWER_CAPACITY_EPSILON) : undefined;
     if (!stage) {
       stage = {
-        stepDown: { id: `auto-step-down-${key}`, label: `Auto ${stages.length + 1}`, ratedOutputWatts, efficiencyPercent },
+        stepDown: { id, label: `Auto ${stages.length + 1}`, inputVoltage, outputVoltage, ratedOutputWatts, efficiencyPercent },
         outputVoltage, controllerIds: [], receiverIds: [], deviceRunIds: [], deviceLabels: [], automatic: true,
         runIds: [], incompatibleRunIds: [], outputWatts: 0, outputAmps: 0, inputWatts: 0, overloaded: false,
       };
       stages.push(stage);
+      for (const feed of feeds ?? []) {
+        stage.runIds.push(feed.runId);
+        if (feed.voltage === outputVoltage) stage.outputWatts += feed.watts;
+        else stage.incompatibleRunIds.push(feed.runId);
+      }
+      explicit.delete(id);
     }
     stage.deviceLabels.push(label);
     stage.deviceRunIds.push(...runIds);
@@ -135,6 +163,11 @@ export function automaticStepDowns(project: Project, libraries: Libraries, loads
       }
       stage.runIds.push(...chain.map(run => run.runId));
     }
+  }
+  // A strip can itself be the anchor of an overflow converter. Pinning that
+  // strip removes it from automatic branch allocation, but not its converter.
+  for (const id of explicit.keys()) {
+    if (id.startsWith(`${AUTO_PREFIX}branch:`)) attach(id.slice(AUTO_PREFIX.length), 'Strip feeds', 0, []);
   }
   for (const stage of stages) {
     stage.outputAmps = stage.outputWatts / outputVoltage;

@@ -130,7 +130,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('error', 'conflicting-power-assignment', `Run "${run.name}" is assigned to both a power supply and a power distro.`, 'Power the run either directly from the supply or through the distro, not both.', { runId: run.id, psuId: run.psuInstanceId, distroId: run.distroInstanceId }));
     }
     if (run.powerStepDownId) {
-      if (!(project.stepDowns ?? []).some((stepDown) => stepDown.id === run.powerStepDownId)) {
+      if (!plan.powerPlan.stepDownPlans.some(stage => stage.stepDown.id === run.powerStepDownId)) {
         issues.push(issue('error', 'missing-step-down', `Run "${run.name}" references a missing step-down converter.`, 'Reassign the run to an existing converter or choose another power source.', { runId: run.id, stepDownId: run.powerStepDownId }));
       }
       if (run.powerFromRunId || run.psuInstanceId || run.distroInstanceId || run.powerReceiverId || run.powerControllerId || run.powerDisconnected) {
@@ -186,7 +186,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     } else if (stepDownPlan.sourceVoltage === undefined && (stepDown.psuInstanceId || hasLoad)) {
       issues.push(issue('error', 'step-down-input-missing', `Step Down "${stepDown.label}" has no connected input power supply.`, 'Connect exactly one 24V or 48V project power supply to the converter input.', { stepDownId: stepDown.id }));
     }
-    if (stepDownPlan.sourceVoltage !== undefined && stepDownPlan.sourceVoltage !== 24 && stepDownPlan.sourceVoltage !== 48) {
+    if (stepDownPlan.sourceVoltage !== undefined && stepDown.inputVoltage && stepDown.inputVoltage !== stepDownPlan.sourceVoltage) {
+      issues.push(issue('error', 'step-down-input-voltage', `Step Down "${stepDown.label}" requires ${stepDown.inputVoltage}V input.`, 'Select a matching power supply.', { stepDownId: stepDown.id }));
+    } else if (stepDownPlan.sourceVoltage !== undefined && stepDownPlan.sourceVoltage !== 24 && stepDownPlan.sourceVoltage !== 48) {
       issues.push(issue('error', 'step-down-input-voltage', `Step Down "${stepDown.label}" is connected to a ${stepDownPlan.sourceVoltage}V supply; its input must be 24V or 48V.`, 'Use one 24V or 48V project supply for the converter input.', { stepDownId: stepDown.id, psuId: stepDown.psuInstanceId }));
     }
     if (stepDownPlan.inputAmps !== undefined && hasLoad) {
@@ -197,7 +199,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
     for (const runId of stepDownPlan.incompatibleRunIds) {
       const run = project.runs.find((candidate) => candidate.id === runId);
-      issues.push(issue('error', 'step-down-output-voltage', `Run "${run?.name ?? runId}" is not a 12V run; Step Down "${stepDown.label}" provides a fixed 12V output.`, 'Use 12V runs on the converter output or power this run from a matching-voltage source.', { runId, stepDownId: stepDown.id }));
+      issues.push(issue('error', 'step-down-output-voltage', `Run "${run?.name ?? runId}" does not match the ${stepDownPlan.outputVoltage}V output of Step Down "${stepDown.label}".`, 'Use a matching-voltage source.', { runId, stepDownId: stepDown.id }));
     }
     if (stepDownPlan.overloaded) {
       issues.push(issue('error', 'step-down-overload', `Step Down "${stepDown.label}" output demand is ${stepDownPlan.outputWatts.toFixed(1)}W, above its ${stepDown.ratedOutputWatts}W continuous rating.`, 'Split the output load across more converters or select an appropriately rated converter using the datasheet continuous rating.', { stepDownId: stepDown.id }));

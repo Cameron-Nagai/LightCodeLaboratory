@@ -49,7 +49,7 @@ export function HardwareInspector(props: Props) {
   const group = kind === 'group' && plan.powerPlan.psuGroups.find(g => g.groupId === key);
   const mainsCircuit = kind === 'mains' && plan.powerPlan.mains.circuits.find(main => main.id === key);
   const stepDown = kind === 'stepDown' ? project.stepDowns?.find(candidate => candidate.id === key) : undefined;
-  const stepDownPlan = stepDown ? plan.powerPlan.stepDownPlans.find(candidate => candidate.stepDown.id === key) : undefined;
+  const stepDownPlan = kind === 'stepDown' ? plan.powerPlan.stepDownPlans.find(candidate => candidate.stepDown.id === key) : undefined;
   const updateCtrl = (patch: Partial<ProjectController>) => store.updateProjectController(id, key, patch);
   return <InspectorPanel label="Component properties">
     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
@@ -69,7 +69,7 @@ export function HardwareInspector(props: Props) {
           : <p>This separate board has its own supply. Add project supplies and boards to fix the wiring manually.</p>}
         <p className="mt-1">Runs: {distroPlan.runIds.map((id) => project.runs.find((run) => run.id === id)?.name ?? id).join(', ')}</p>
       </div>}
-      {item.autoStepDownHardware && <p className="text-xs">Automatically planned. Change Automatic Step Downs under Power Distribution Boards in Project Setup.</p>}
+      {item.autoStepDownHardware && <p className="text-xs">Automatically planned in Project Setup. Alt/Option-drag to make a manual copy without wiring.</p>}
       {item.mainsKey && kind !== 'controller' && <Field name="AC mains"><MainsSourceSelect project={project} mains={plan.powerPlan.mains} supplyKey={item.mainsKey} /></Field>}
       {mainsCircuit && <>
         <MainFields project={project} mains={plan.powerPlan.mains} main={mainsCircuit} showAdd />
@@ -156,12 +156,30 @@ export function HardwareInspector(props: Props) {
           {project.runs.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
         </select></Field>
       </>}
+      {stepDownPlan && (() => {
+        const connected = project.runs.filter(run => stepDownPlan.runIds.includes(run.id) && !run.powerFromRunId);
+        const available = plan.runLoads.filter(load => load.voltage === stepDownPlan.outputVoltage && !stepDownPlan.runIds.includes(load.runId));
+        return <div className="space-y-2">
+          <Field name={`Feed a ${stepDownPlan.outputVoltage} V run`}><select value="" onChange={e => {
+            if (e.target.value) store.updateRun(id, e.target.value, { powerStepDownId: key });
+          }}>
+            <option value="">Add another strip...</option>
+            {available.map(load => <option key={load.runId} value={load.runId}>{project.runs.find(r => r.id === load.runId)?.name} · {load.watts.toFixed(1)} W</option>)}
+          </select></Field>
+          {connected.map(r => <div key={r.id} className="flex items-center justify-between gap-2 text-xs">
+            <span>{r.name}</span>
+            <button className="text-red-500 hover:underline" onClick={() => store.updateRun(id, r.id, { powerStepDownId: undefined, powerDisconnected: true })}>Disconnect</button>
+          </div>)}
+          <p className="text-xs text-slate-500">Parallel feeds share the output rating. Fuse each branch separately.</p>
+          {stepDownPlan.automatic && plan.validationIssues.filter(issue => issue.stepDownId === key).map(issue => <p key={issue.message} className="text-xs text-red-500">{issue.message}</p>)}
+        </div>;
+      })()}
       {stepDown && stepDownPlan && (() => {
         const sourcePsu = stepDown.psuInstanceId ? project.psus.find(candidate => candidate.id === stepDown.psuInstanceId) : undefined;
         const sourceProduct = sourcePsu ? libraries.powerSupplies.find(candidate => candidate.id === sourcePsu.psuProductId) : undefined;
         const compatiblePsus = project.psus.filter(candidate => {
           const product = libraries.powerSupplies.find(item => item.id === candidate.psuProductId);
-          return product?.voltage === 24 || product?.voltage === 48;
+          return stepDown.inputVoltage ? product?.voltage === stepDown.inputVoltage : product?.voltage === 24 || product?.voltage === 48;
         });
         const numericCommit = (field: 'ratedOutputWatts' | 'efficiencyPercent', input: HTMLInputElement) => {
           const value = input.valueAsNumber;
@@ -169,7 +187,6 @@ export function HardwareInspector(props: Props) {
           if (valid) store.updateProjectStepDown(id, key, { [field]: value });
           else input.value = String(stepDown[field]);
         };
-        const compatibleRuns = plan.runLoads.filter(load => load.voltage === 12).map(load => project.runs.find(run => run.id === load.runId)).filter((run): run is Project['runs'][number] => Boolean(run));
         const warnings = plan.validationIssues.filter(issue => issue.stepDownId === key);
         return <>
           <Field name="Label"><input value={stepDown.label} onChange={e => store.updateProjectStepDown(id, key, { label: e.target.value })} /></Field>
@@ -185,14 +202,6 @@ export function HardwareInspector(props: Props) {
             })}
             {sourcePsu && !compatiblePsus.some(candidate => candidate.id === sourcePsu.id) && <option value={sourcePsu.id} disabled>{sourcePsu.label} · incompatible {sourceProduct?.voltage ?? '?'} V</option>}
           </select></Field>
-          <Field name="Feed a 12 V run"><select value="" onChange={e => {
-            if (!e.target.value) return;
-            store.updateRun(id, e.target.value, { powerStepDownId: key });
-            e.target.value = '';
-          }}>
-            <option value="">Choose run...</option>
-            {compatibleRuns.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.name}{candidate.powerStepDownId === key ? ' — connected' : ''}</option>)}
-          </select></Field>
           <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 p-2.5 text-xs tabular-nums dark:border-slate-700">
             <div><span className="text-slate-500">Input</span><div>{sourcePsu ? `${sourcePsu.label} · ${sourceProduct?.voltage ?? '?'} V` : 'Not connected'}</div></div>
             <div><span className="text-slate-500">Output</span><div>{stepDownPlan.outputWatts.toFixed(1)} / {stepDown.ratedOutputWatts} W</div></div>
@@ -201,7 +210,7 @@ export function HardwareInspector(props: Props) {
           </div>
           {warnings.map(issue => <p key={issue.code} className={`rounded p-2 text-xs font-medium ${issue.severity === 'error' ? 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}>{issue.message} {issue.suggestedFix}</p>)}
           <div className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-            Positive and negative input/output leads are wired as pairs. Use one 24 V or 48 V input PSU and a datasheet continuous output rating at the actual input voltage and operating temperature. Confirm output-return isolation and bond the signal ground only when required.
+            Positive and negative leads are wired as pairs. Use one {stepDown.inputVoltage ?? '24 or 48'} V input PSU. Verify the continuous rating at the actual voltage and temperature, and check output-return isolation before bonding grounds.
           </div>
         </>;
       })()}

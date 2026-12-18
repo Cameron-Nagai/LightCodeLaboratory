@@ -126,10 +126,11 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const { project: powerProject, branches } = withReceiverFeeds(withInheritedPowerChains(project, rootByRun), libraries, dataPlan, baseRunPowerPlans, rootByRun);
   const distroIds = new Set(project.distros.map((distro) => distro.id));
   const psuInstanceIds = new Set(project.psus.map((psu) => psu.id));
-  const stepDownIds = new Set((project.stepDowns ?? []).map((stepDown) => stepDown.id));
+  const stepDownVoltages = new Map(project.stepDowns?.map(stage => [stage.id, stage.outputVoltage ?? STEP_DOWN_OUTPUT_VOLTAGE]));
   const injectionFeedRunIds = new Set(powerProject.runs.filter((run) => {
     if (run.powerStepDownId) {
-      return !run.powerDisconnected && stepDownIds.has(run.powerStepDownId) && voltageByRun.get(run.id) === STEP_DOWN_OUTPUT_VOLTAGE;
+      const voltage = stepDownVoltages.get(run.powerStepDownId) ?? (project.assumptions.autoStepDown?.enabled && run.powerStepDownId.startsWith('auto-step-down-') ? project.assumptions.autoStepDown.outputVoltage : undefined);
+      return !run.powerDisconnected && voltage !== undefined && voltageByRun.get(run.id) === voltage;
     }
     return !run.powerDisconnected && !run.powerControllerId && !run.powerReceiverId && (
       distroIds.has(run.distroInstanceId ?? '') || psuInstanceIds.has(run.psuInstanceId ?? '') || project.assumptions.autoPsuEnabled !== false
@@ -144,7 +145,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   );
   const receiverPlans = calculateReceiverPowerPlans(powerProject, libraries, runPowerPlans);
   const controllerPlans = calculateControllerPowerPlans(powerProject, libraries, runPowerPlans);
-  const automatic = automaticStepDowns(powerProject, libraries, controllerPlans, receiverPlans, branches);
+  const automatic = automaticStepDowns(powerProject, libraries, controllerPlans, receiverPlans, branches, runPowerPlans);
   const stageByReceiver = new Map(automatic.stages.flatMap(stage => stage.receiverIds.map(id => [id, stage] as const)));
   const stageByController = new Map(automatic.stages.flatMap(stage => stage.controllerIds.map(id => [id, stage] as const)));
   const supplyProject = automatic.stages.length ? {

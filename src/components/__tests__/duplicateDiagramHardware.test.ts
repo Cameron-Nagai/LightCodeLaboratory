@@ -4,7 +4,7 @@ import { calculateProjectPlan } from '../../engine';
 import { projectMains } from '../../engine/mains';
 import { createAppStore } from '../../store/useAppStore';
 import { beginCopyDrag, duplicateDiagramHardware, settleCopyDrag } from '../diagram/duplicateHardware';
-import { editorGraph, nodeId, recordDrop, type DiagramProps, type DropSources, type HardwareNode, type Kind } from '../diagram/editorGraph';
+import { editorGraph, nodeId, type DiagramProps, type HardwareNode, type Kind } from '../diagram/editorGraph';
 
 function setup() {
   const store = createAppStore(memoryRepository());
@@ -22,13 +22,13 @@ function setup() {
     expect(node, `node ${kind}:${key}`).toBeDefined();
     return node!;
   };
-  const duplicate = (kind: Kind, key: string, position = { x: 40, y: 60 }, sources?: DropSources) =>
-    duplicateDiagramHardware(store.getState(), props(), nodeOf(kind, key), position, nodes(), sources);
+  const duplicate = (kind: Kind, key: string, position = { x: 40, y: 60 }) =>
+    duplicateDiagramHardware(store.getState(), props(), nodeOf(kind, key), position, nodes());
   return { store, projectId, current, props, nodes, nodeOf, duplicate };
 }
 
 describe('duplicateDiagramHardware', () => {
-  it('copies a run with config but no wiring, keeps the original wired, and undoes in one step', () => {
+  it('keeps the original wired and undoes the copy and its placement in one step', () => {
     const { store, current, duplicate } = setup();
     const before = current();
     const source = before.runs[0];
@@ -41,17 +41,15 @@ describe('duplicateDiagramHardware', () => {
     // Original wiring untouched.
     expect(after.runs.find(run => run.id === source.id)).toEqual(source);
     const copy = after.runs.find(run => run.id === addedKey)!;
-    expect(copy.name).toBe(`${source.name} copy`);
+    expect(copy.name).not.toBe(source.name);
     expect(copy.ledProductId).toBe(source.ledProductId);
     expect(copy.pixelCount).toBe(source.pixelCount);
     expect(copy.group).toBe(source.group);
     expect(copy.feedWireLengthMeters).toBe(source.feedWireLengthMeters);
-    expect(copy.powerDisconnected).toBe(true);
-    expect(copy.dataDisconnected).toBe(true);
-    expect(copy.controllerInstanceId).toBeUndefined();
-    expect(copy.controllerPort).toBeUndefined();
-    expect(copy.distroInstanceId).toBeUndefined();
-    expect(copy.psuInstanceId).toBeUndefined();
+    expect(copy.powerFromRunId).toBeUndefined();
+    expect(copy.dataFromRunId).toBeUndefined();
+    expect(copy.distroOutput).toBeUndefined();
+    expect(copy.psuOutput).toBeUndefined();
     expect(copy.injectionOutputs).toBeUndefined();
     // Position snapshot covers the copy and keeps visible modules placed.
     expect(after.diagramPositions?.[addedId!]).toEqual({ x: 40, y: 60 });
@@ -180,69 +178,23 @@ describe('copy drag gesture helpers', () => {
 });
 
 describe('run copy auto-connect parity', () => {
-  it('chains power off the last run like a drop, and recordDrop sources chain repeated copies', () => {
-    const { store, projectId, current, duplicate } = setup();
-    store.getState().updateProject(projectId, { autoConnectDroppedRuns: true });
+  it.each([true, false])('matches Project Setup for repeated copies with drop auto-connect %s', autoConnectDroppedRuns => {
+    const { store, projectId, current, duplicate, props } = setup();
+    store.getState().updateProject(projectId, { autoConnectDroppedRuns });
     const source = current().runs[0];
-    const last = current().runs.at(-1)!;
-    const firstId = duplicate('run', source.id, { x: 10, y: 10 })!;
-    const first = current().runs.find(run => run.id === firstId.split(':')[1])!;
-    expect(first.powerFromRunId).toBe(last.id);
-    expect(first.powerDisconnected).toBeUndefined();
-    // recordDrop treats the copy as the most recent drop: next copy chains from it.
-    const sources = recordDrop({}, 'run', first.id);
-    const secondId = duplicate('run', source.id, { x: 20, y: 20 }, sources)!;
-    const second = current().runs.find(run => run.id === secondId.split(':')[1])!;
-    expect(second.powerFromRunId).toBe(first.id);
-    expect(second.dataFromRunId).toBe(first.id);
-  });
-
-  it('wires explicit PSU/controller drop sources with compatible voltage and never copies pins', () => {
-    const { store, projectId, current, duplicate } = setup();
-    store.getState().updateProject(projectId, { autoConnectDroppedRuns: true });
-    const source = current().runs[0];
-    const sources: DropSources = {
-      power: { kind: 'psu', id: current().psus[0].id },
-      data: { kind: 'controller', id: current().controllers[0].id },
+    const snapshot = (id: string) => {
+      const run = current().runs.find(r => r.id === id)!;
+      const feeds = editorGraph(props()).edges.filter(edge => edge.target === nodeId('run', id))
+        .map(edge => [
+          current().runs.find(r => nodeId('run', r.id) === edge.source)?.name ?? edge.source,
+          edge.sourceHandle, edge.targetHandle,
+        ]);
+      return { run: { ...run, id: undefined }, feeds };
     };
-    const addedId = duplicate('run', source.id, { x: 10, y: 10 }, sources)!;
-    const copy = current().runs.find(run => run.id === addedId.split(':')[1])!;
-    expect(copy.psuInstanceId).toBe(sources.power!.id);
-    expect(copy.controllerInstanceId).toBe(sources.data!.id);
-    expect(copy.powerDisconnected).toBeUndefined();
-    expect(copy.dataDisconnected).toBeUndefined();
-    // Pins/ports are never carried over or assigned by the copy.
-    expect(copy.psuOutput).toBeUndefined();
-    expect(copy.distroOutput).toBeUndefined();
-    expect(copy.controllerPort).toBeUndefined();
-    expect(copy.distroInstanceId).toBeUndefined();
-  });
-
-  it('keeps data wiring on a power voltage mismatch and stays disconnected when auto-connect is off', () => {
-    const { store, projectId, current, duplicate } = setup();
-    store.getState().updateProject(projectId, { autoConnectDroppedRuns: true });
-    const source = current().runs[0];
-    store.getState().updateRun(projectId, source.id, { voltageOverride: 5 });
-    const sources: DropSources = {
-      power: { kind: 'psu', id: current().psus[0].id },
-      data: { kind: 'controller', id: current().controllers[0].id },
-    };
-    const addedId = duplicate('run', source.id, { x: 10, y: 10 }, sources)!;
-    const copy = current().runs.find(run => run.id === addedId.split(':')[1])!;
-    expect(copy.voltageOverride).toBe(5);
-    // 5V copy vs 12V PSU: power disconnects, data still wires like a drop.
-    expect(copy.powerDisconnected).toBe(true);
-    expect(copy.psuInstanceId).toBeUndefined();
-    expect(copy.controllerInstanceId).toBe(sources.data!.id);
-
-    store.getState().updateProject(projectId, { autoConnectDroppedRuns: false });
-    const before = current();
-    const offId = duplicate('run', source.id, { x: 20, y: 20 }, sources)!;
-    const off = current().runs.find(run => run.id === offId.split(':')[1])!;
-    expect(off.powerDisconnected).toBe(true);
-    expect(off.dataDisconnected).toBe(true);
-    expect(off.controllerInstanceId).toBeUndefined();
-    expect(store.getState().undo()).toBe(true);
-    expect(current()).toEqual(before);
+    const expected = [1, 2].map(() => snapshot(store.getState().duplicateRun(projectId, source.id)!));
+    store.getState().undo();
+    store.getState().undo();
+    const actual = [1, 2].map(() => snapshot(duplicate('run', source.id)!.slice(4)));
+    expect(actual).toEqual(expected);
   });
 });

@@ -129,6 +129,9 @@ export function canReconnectCable(edge: CableEdge, nodes: HardwareNode[]): boole
 
 export function cableGrabAtSocket(edges: CableEdge[], nodeId: string | null, handleId: string | null, handleType: 'source' | 'target' | null): CableSocketGrab | undefined {
   if (!nodeId || !handleType) return undefined;
+  // A converter output is a shared bus. Drag its socket to add a branch;
+  // drag a specific cable endpoint to move an existing branch.
+  if (handleType === 'source' && nodeId.startsWith('stepDown:') && handleId === 'power:1') return undefined;
   const matches = edges.filter(edge => handleType === 'source'
     ? edge.source === nodeId && handle(edge.sourceHandle) === handle(handleId)
     : edge.target === nodeId && handle(edge.targetHandle) === handle(handleId));

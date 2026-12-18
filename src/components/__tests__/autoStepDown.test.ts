@@ -2,10 +2,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createSeedLibraries } from '../../data/seedLibraries';
+import { memoryRepository } from '../../data/repository';
 import { calculateProjectPlan, DEFAULT_AUTO_STEP_DOWN } from '../../engine';
 import { testProject, testRun } from '../../engine/__tests__/helpers';
-import { calculationAssumptionsSchema } from '../../types/schemas';
-import { editorGraph } from '../diagram/editorGraph';
+import { createAppStore } from '../../store/useAppStore';
+import { calculationAssumptionsSchema, projectSchema } from '../../types/schemas';
+import { duplicateDiagramHardware } from '../diagram/duplicateHardware';
+import { connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
+import { cableGrabAtSocket } from '../diagram/reconnectCable';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 
 const libraries = createSeedLibraries();
@@ -26,6 +30,47 @@ function fixture() {
 }
 
 describe('automatic controller step downs', () => {
+  it('copies planned hardware without wiring and adds independent branches to either output', () => {
+    const project = fixture();
+    project.controllers = project.controllers.slice(0, 1);
+    project.assumptions.autoStepDown = { ...DEFAULT_AUTO_STEP_DOWN, enabled: true, inputVoltage: 24, outputVoltage: 5, ratedOutputWatts: 80, efficiencyPercent: 95 };
+    project.runs = project.runs.map(run => ({ ...run, voltageOverride: 5, powerControllerId: undefined, controllerPowerOutput: undefined, powerDisconnected: true }));
+    const store = createAppStore(memoryRepository({ projects: [project], libraries }));
+    const current = () => store.getState().projects.find(p => p.id === project.id)!;
+    const props = () => ({ project: current(), plan: calculateProjectPlan(current(), libraries), libraries, unitSystem: 'metric' as const });
+    const graph = () => editorGraph(props());
+    const original = graph().nodes.find(n => n.data.kind === 'stepDown')!;
+    const supply = graph().nodes.find(n => n.data.kind === 'psu')!;
+    const copy = (node: typeof original) => duplicateDiagramHardware(store.getState(), props(), node, { x: 30, y: 50 }, graph().nodes);
+    expect(copy(supply)).toMatch(/^psu:/);
+    expect(current().psus[0].psuProductId).toBe(props().plan.powerPlan.psuInstancePlans.find(p => p.psu.id === supply.data.key)?.psu.psuProductId);
+    expect(store.getState().undo()).toBe(true);
+    expect(current().psus).toHaveLength(0);
+    const manual = copy(original)!;
+    expect(manual).toMatch(/^stepDown:/);
+    const saved = projectSchema.parse(current()).stepDowns![0];
+    expect(saved).toMatchObject({ inputVoltage: 24, outputVoltage: 5, ratedOutputWatts: 80, efficiencyPercent: 95 });
+    expect(saved.psuInstanceId).toBeUndefined();
+    for (const source of [original.id, manual]) {
+      for (const run of project.runs) {
+        const { nodes, edges } = graph();
+        expect(cableGrabAtSocket(edges, source, 'power:1', 'source')).toBeUndefined();
+        const connect = connectionAction(current(), nodes, { source, sourceHandle: 'power:1', target: `run:${run.id}`, targetHandle: 'power' });
+        expect(connect).toBeDefined();
+        connect!(store.getState());
+      }
+      const stage = props().plan.powerPlan.stepDownPlans.find(s => `stepDown:${s.stepDown.id}` === source)!;
+      expect(stage).toMatchObject({ outputWatts: 90, overloaded: true, runIds: ['run-a', 'run-b'] });
+      expect(props().plan.validationIssues.some(issue => issue.code === 'missing-step-down')).toBe(false);
+      const { nodes, edges } = graph();
+      const primary = edges.filter(e => e.source === source && e.target.startsWith('run:') && e.data.kind === 'power' && e.data.injectionKey === undefined);
+      expect(edges.some(e => e.source === original.id && e.target === 'controller:a' && e.data.kind === 'power')).toBe(true);
+      expect(primary).toHaveLength(2);
+      disconnectCable(store.getState(), current(), nodes.find(n => n.id === primary[0].target)!.data, primary[0].data);
+      expect(props().plan.powerPlan.stepDownPlans.find(s => `stepDown:${s.stepDown.id}` === source)).toMatchObject({ outputWatts: 45, overloaded: false });
+    }
+  });
+
   it('keeps six 90 W strips and their injection taps on two 400 W step downs without overloading 6 A receiver outputs', () => {
     const project = fixture();
     project.controllers = [{ ...project.controllers[2], expandedMode: true, receivers: [1, 2].map(senderPort => ({

@@ -3,6 +3,7 @@ import { RotateCcw, X } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { calculateRunLoad, resolveEffectiveLedProduct } from '../../engine/load';
 import { controllerOutputs } from '../../engine/receivers';
+import { stepDownDescription } from '../../engine/stepDown';
 import { RunControllerPreference } from '../controllers/AutoControllerPreferences';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { FeedPosition, RunInjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
@@ -282,7 +283,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
             <Field label="Preferred PSU override" htmlFor="preferred-psu">
               <RunPreferredPsuControl id="preferred-psu" project={project} libraries={libraries} voltage={effectiveLed?.voltage} value={draft.preferredPsuId} chained={Boolean(draft.powerFromRunId)} direct={Boolean(draft.psuInstanceId || draft.powerStepDownId)} distroFed={Boolean(draft.distroInstanceId)} receiverFed={Boolean(draft.powerReceiverId || draft.powerControllerId)} disconnected={Boolean(draft.powerDisconnected)} onChange={(preferredPsuId) => set('preferredPsuId', preferredPsuId)} />
             </Field>
-            {draft.powerStepDownId && <div className="rounded bg-teal-50 px-2.5 py-2 text-xs font-medium text-teal-800 dark:bg-teal-950 dark:text-teal-200">Power: {project.stepDowns?.find(({ id }) => id === draft.powerStepDownId)?.label ?? 'Missing Step Down'} (12 V output)</div>}
+            {draft.powerStepDownId && <div className="rounded bg-teal-50 px-2.5 py-2 text-xs font-medium text-teal-800 dark:bg-teal-950 dark:text-teal-200">Power: {stepDownDescription(project, draft.powerStepDownId)}</div>}
             <Field label="Power supply (direct feed)" htmlFor="psu-instance-assignment">
               <select id="psu-instance-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.psuInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, powerReceiverId: event.target.value ? undefined : current.powerReceiverId, receiverPowerOutput: event.target.value ? undefined : current.receiverPowerOutput, powerControllerId: event.target.value ? undefined : current.powerControllerId, controllerPowerOutput: event.target.value ? undefined : current.controllerPowerOutput, powerFromRunId: event.target.value ? undefined : current.powerFromRunId, powerStepDownId: event.target.value ? undefined : current.powerStepDownId, psuInstanceId: event.target.value || undefined, distroInstanceId: event.target.value ? undefined : current.distroInstanceId }))}>
                 {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}

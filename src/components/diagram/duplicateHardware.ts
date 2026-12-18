@@ -1,10 +1,7 @@
 import type { XYPosition } from '@xyflow/react';
-import { resolveEffectiveLedProduct } from '../../engine/load';
 import { appendAcMain, projectMains, setMainSource } from '../../engine/mains';
-import { runConfiguration } from '../../engine/runConfiguration';
 import type { AppState } from '../../store/useAppStore';
-import type { Run } from '../../types/models';
-import { droppedRunSettings, nodeId, type DiagramProps, type DropSources, type HardwareNode, type Kind } from './editorGraph';
+import { nodeId, type DiagramProps, type HardwareNode, type Kind } from './editorGraph';
 
 /** Latched at drag start: only the grabbed module is ever duplicated, even in a group drag. */
 export interface CopyDragState {
@@ -36,54 +33,15 @@ function copyLabel(base: string, taken: Iterable<string>) {
   return label;
 }
 
-// Clone the source run's configuration only: no feed, port, injection, chain or
-// supply-group wiring is carried over. Disconnect flags come from
-// droppedRunSettings so the copy wires exactly like a fresh drop would.
-function runCopySettings(source: Run): Partial<Run> {
-  return {
-    group: source.group,
-    ...runConfiguration(source),
-    preferredPsuId: source.preferredPsuId,
-    preferredControllerId: source.preferredControllerId,
-    notes: source.notes,
-    controllerInstanceId: undefined,
-    controllerPort: undefined,
-    powerInputAtInjection: undefined,
-    powerFromRunId: undefined,
-    powerReceiverId: undefined,
-    receiverPowerOutput: undefined,
-    powerControllerId: undefined,
-    controllerPowerOutput: undefined,
-    powerStepDownId: undefined,
-    dataFromRunId: undefined,
-    distroInstanceId: undefined,
-    distroOutput: undefined,
-    psuInstanceId: undefined,
-    psuOutput: undefined,
-    psuGroupId: undefined,
-    injectionOutputs: undefined,
-    injectionLengthsMeters: undefined,
-    omittedInjectionPixels: undefined,
-    pixelSignalGround: undefined,
-  };
-}
-
-function addCopy(store: AppState, { project, libraries, plan }: DiagramProps, node: HardwareNode, sources?: DropSources): { kind: Kind; key: string } | undefined {
+function addCopy(store: AppState, { project, libraries, plan }: DiagramProps, node: HardwareNode): { kind: Kind; key: string } | undefined {
   const { kind, key } = node.data;
   if (kind === 'run') {
-    const source = project.runs.find(run => run.id === key);
-    if (!source) return undefined;
-    const product = libraries.leds.find(candidate => candidate.id === source.ledProductId);
-    const voltage = product ? resolveEffectiveLedProduct(source, product).voltage : source.voltageOverride;
-    const created = store.addRun(project.id, {
-      name: copyLabel(source.name, project.runs.map(run => run.name)),
-      ...runCopySettings(source),
-      ...droppedRunSettings(project, libraries, sources, voltage),
-    });
-    return { kind, key: created };
+    const created = store.duplicateRun(project.id, key);
+    return created ? { kind, key: created } : undefined;
   }
   if (kind === 'psu') {
-    const source = project.psus.find(psu => psu.id === key);
+    const source = project.psus.find(psu => psu.id === key)
+      ?? plan.powerPlan.psuInstancePlans.find(instance => instance.psu.id === key)?.psu;
     if (!source) return undefined;
     const created = store.addProjectPsu(project.id, {
       psuProductId: source.psuProductId,
@@ -106,11 +64,14 @@ function addCopy(store: AppState, { project, libraries, plan }: DiagramProps, no
     return { kind, key: created };
   }
   if (kind === 'stepDown') {
-    const source = project.stepDowns?.find(stepDown => stepDown.id === key);
+    const source = project.stepDowns?.find(stepDown => stepDown.id === key)
+      ?? plan.powerPlan.stepDownPlans.find(stage => stage.stepDown.id === key)?.stepDown;
     if (!source) return undefined;
     const created = store.addProjectStepDown(project.id);
     store.updateProjectStepDown(project.id, created, {
       label: copyLabel(source.label, (project.stepDowns ?? []).map(stepDown => stepDown.label)),
+      inputVoltage: source.inputVoltage,
+      outputVoltage: source.outputVoltage,
       ratedOutputWatts: source.ratedOutputWatts,
       efficiencyPercent: source.efficiencyPercent,
     });
@@ -177,7 +138,7 @@ function addCopy(store: AppState, { project, libraries, plan }: DiagramProps, no
 }
 
 /**
- * Duplicates a single diagram module from its source configuration without cloning any wiring.
+ * Runs follow Project Setup duplication; other hardware copies start unwired.
  * Returns the new diagram node id (`kind:key`), or undefined when the module cannot be copied.
  * Runs inside one batchEdits so undo restores the project and layout together.
  */
@@ -187,11 +148,10 @@ export function duplicateDiagramHardware(
   node: HardwareNode,
   position: XYPosition,
   nodes: HardwareNode[],
-  sources?: DropSources,
 ): string | undefined {
   let addedId: string | undefined;
   store.batchEdits(() => {
-    const added = addCopy(store, props, node, sources);
+    const added = addCopy(store, props, node);
     if (!added) return;
     addedId = nodeId(added.kind, added.key);
     const diagramPositions = {

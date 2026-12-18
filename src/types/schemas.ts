@@ -212,6 +212,8 @@ export const projectPsuSchema = z.object({
 export const projectStepDownSchema = z.object({
   id: z.string().min(1),
   label: z.string(),
+  inputVoltage: z.union([z.literal(24), z.literal(48)]).optional(),
+  outputVoltage: z.union([z.literal(5), z.literal(12), z.literal(24)]).optional(),
   ratedOutputWatts: z.number().finite().positive(),
   efficiencyPercent: z.number().finite().min(1).max(100),
   psuInstanceId: z.string().min(1).optional(),

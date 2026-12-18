@@ -348,19 +348,18 @@ describe('automatic controller instance creation', () => {
     const copyId = duplicateDiagramHardware(store.getState(), props(), nodes().find((node) => node.id === nodeId('run', first))!, { x: 0, y: 0 }, nodes())!.split(':')[1];
     const copy = project().runs.find((run) => run.id === copyId)!;
     expect(copy.dataDisconnected).toBeUndefined();
-    // Power wires like a drop: chained off the last run; data keeps its own output.
-    expect(copy.powerFromRunId).toBe(dropped);
+    expect(copy.powerFromRunId).toBeUndefined();
     expect(copy.powerDisconnected).toBeUndefined();
     expect(pair(copyId)).not.toBe(pair(first));
     expect(pair(copyId)).not.toBe(pair(dropped));
 
-    // With auto-connect off the Alt copy stays fully disconnected as before.
+    // Drop preferences do not override the project's duplicate allocator.
     store.getState().updateProject(id, { autoConnectDroppedRuns: false });
     const offCopyId = duplicateDiagramHardware(store.getState(), props(), nodes().find((node) => node.id === nodeId('run', first))!, { x: 10, y: 10 }, nodes())!.split(':')[1];
     const offCopy = project().runs.find((run) => run.id === offCopyId)!;
-    expect(offCopy.dataDisconnected).toBe(true);
-    expect(offCopy.powerDisconnected).toBe(true);
-    expect(patches().find((entry) => entry.runId === offCopyId)).toBeUndefined();
+    expect(offCopy.dataDisconnected).toBeUndefined();
+    expect(offCopy.powerDisconnected).toBeUndefined();
+    expect(new Set([first, dropped, copyId, offCopyId].map(pair)).size).toBe(4);
   });
 
   it('manual assignments are never rewritten and disconnected runs spawn nothing', () => {
