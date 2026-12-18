@@ -19,7 +19,7 @@ import {
   canDisconnectCable, cardWidth, connectionAction, disconnectCable, editorGraph, injectionColor, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
   type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
-import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
+import { commonGroundColor, RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
 import { DEFAULT_ROUTING, routeCables, RoutingSceneContext, type DiagramRouting, type RouteRequest, type RoutingScene } from '../diagram/wireRouting';
 import { arrangeDiagram, type DiagramLayout } from '../diagram/arrangeDiagram';
@@ -1002,6 +1002,7 @@ function Editor(props: DiagramProps) {
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>DC +
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.data }}/>Data
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.negative }}/>DC −
+          <i className="h-2 w-2 rounded-full" style={{ background: commonGroundColor }}/>Common GND
           <i className="h-2 w-2 rounded-full" style={{ background: injectionColor }}/>Injection
         </span>
         <span>Drag between blue − terminals to bond supplies or distros.</span>

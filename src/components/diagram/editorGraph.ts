@@ -16,7 +16,7 @@ import { metersToFeet } from '../../engine/units';
 import type { AppState } from '../../store/useAppStore';
 import type { DcGroundNodeId, DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
-import { bondTargetKinds, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
+import { bondTargetKinds, commonGroundColor, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
 import { pixelGroundPortCount, resolvePixelSignalGround } from './pixelSignalGround';
 
 export interface DiagramProps {
@@ -855,7 +855,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       source, target, type: 'cable', sourceHandle: 'gnd', targetHandle: 'gnd',
       data: { kind: 'negative', output: 0, dcGroundBond: bond },
       ariaLabel: bond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond',
-      style: { stroke: wireColors.negative, strokeWidth: 2.6, strokeDasharray: bond.automatic ? '6 3' : undefined },
+      style: { stroke: commonGroundColor, strokeWidth: 2.6, strokeDasharray: bond.automatic ? '6 3' : undefined },
       interactionWidth: 16,
     });
   }

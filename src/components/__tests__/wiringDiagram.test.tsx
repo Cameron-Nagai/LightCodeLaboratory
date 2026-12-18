@@ -414,6 +414,20 @@ describe('WiringDiagramSvg controller power and common DC grounding', () => {
     expect(markup).toContain('data-dc-ground-to="psu:psu-b-test"');
   });
 
+  it('strokes common ground bond wires neon blue while terminals stay dark', () => {
+    const auto = renderDiagram(createMultiPsuDirectProject('bridge_psu'));
+    // Bond wire is neon common-ground blue and still dashed for automatic bridges.
+    expect(auto).toMatch(/data-dc-ground-from="psu:[^"]+"[^>]*><path d="[^"]*" fill="none" stroke="#00bfff" stroke-width="2.4" stroke-dasharray="6 3"/);
+    // GND badges and ordinary DC− wiring keep the dark slate tone.
+    expect(auto).toContain('stroke="#334155"');
+    const base = createMultiDistroProject('none');
+    const distroB = base.distros[1];
+    const manual = renderDiagram({ ...base, dcGroundBonds: [[`psu:${base.psus[0].id}`, `distro:${distroB.id}`]] });
+    // Explicit manual bonds use the same blue but stay solid.
+    expect(manual).toContain('stroke="#00bfff"');
+    expect(manual).not.toMatch(/stroke="#00bfff"[^>]*stroke-dasharray/);
+  });
+
   it('renders busbar_psu with a spiderweb ground bus bar', () => {
     const markup = renderDiagram(createMultiPsuDirectProject('busbar_psu'));
     expect(markup).toContain('data-common-ground="busbar_psu"');
