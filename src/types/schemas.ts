@@ -47,6 +47,7 @@ export const calculationAssumptionsSchema = z.object({
   autoMainsVoltage: z.union([z.literal(120), z.literal(240)]).optional(),
   autoMainsBreakerAmps: z.union([z.literal(15), z.literal(20)]).optional(),
   preferredControllerId: z.string().optional(),
+  preferredReceiverBySender: z.record(z.string().min(1)).optional(),
   preferredPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
   preferredPsuIpRating: z.union([ipRatingSchema, z.literal('any')]).optional(),
 });

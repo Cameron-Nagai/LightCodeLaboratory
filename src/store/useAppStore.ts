@@ -404,13 +404,16 @@ function nextReceiverLabel(boards: ProjectReceiver[]): string {
 }
 
 /**
- * Builds initial receiver boards for a receiver-only sender that has no receivers array yet.
+ * Builds starter boards for receiver-only senders and explicitly opted-in hybrids.
  * Manual run ports already pointing at the sender are covered by boards at the RJ45
  * positions those ports map to; otherwise a single board on RJ45 1 is created.
  */
-function createInitialReceivers(controller: ProjectController, product: ControllerProduct, libraries: Libraries, project?: Project): ProjectReceiver[] {
-  if (!product.longRange || localOutputCount(product) > 0) return [];
-  const receiverProduct = compatibleReceivers(product, controller, libraries)[0];
+function createInitialReceivers(controller: ProjectController, product: ControllerProduct, libraries: Libraries, project?: Project, preferredId?: string): ProjectReceiver[] {
+  if (!product.longRange) return [];
+  const compatible = compatibleReceivers(product, controller, libraries);
+  const preferred = compatible.find(receiver => receiver.id === preferredId);
+  if (!preferred && localOutputCount(product) > 0) return [];
+  const receiverProduct = preferred ?? compatible[0];
   if (!receiverProduct) return [];
   const width = Math.max(1, senderWidth(product, controller));
   const needed = new Set<number>();
@@ -468,7 +471,7 @@ function withAutoControllers(project: Project, libraries: Libraries): Project {
     };
     const longRange = longRangeProductOf(instance, libraries);
     if (longRange) {
-      const receivers = createInitialReceivers(instance, longRange, libraries, next);
+      const receivers = createInitialReceivers(instance, longRange, libraries, next, next.assumptions.preferredReceiverBySender?.[product.id]);
       if (receivers.length > 0) instance.receivers = receivers;
     }
     const candidate = { ...next, controllers: [...next.controllers, instance] };
@@ -1003,7 +1006,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           };
           const product = longRangeProductOf(instance, get().libraries);
           if (product && instance.receivers === undefined) {
-            const receivers = createInitialReceivers(instance, product, get().libraries);
+            const receivers = createInitialReceivers(instance, product, get().libraries, project, project.assumptions.preferredReceiverBySender?.[product.id]);
             if (receivers.length > 0) instance.receivers = receivers;
           }
           // Manual diagram additions must not claim orphan automatic data roots; explicitly assigned runs are untouched.

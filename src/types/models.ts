@@ -95,6 +95,8 @@ export interface CalculationAssumptions {
   autoMainsBreakerAmps?: 15 | 20;
   /** Project-wide preferred controller library product id used in global scope. */
   preferredControllerId?: string;
+  /** Starter receiver model for each preferred long-range sender model. */
+  preferredReceiverBySender?: Record<string, string>;
   preferredPsuSeries?: MeanWellSeries | 'any';
   preferredPsuIpRating?: 'IP20' | 'IP65' | 'IP66' | 'IP67' | 'any';
 }

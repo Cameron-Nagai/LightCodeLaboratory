@@ -223,6 +223,23 @@ describe('automatic controller instance creation', () => {
     expect(plan().dataPlan.unassignedRunIds).toHaveLength(0);
   });
 
+  it('uses the preferred receiver on new senders without replacing existing boards when the mode changes', () => {
+    const sender = 'ctrl-advatek-pixlite-t8-s-mk3';
+    const receiver = 'rcvr-advatek-pixlite-r1f-s';
+    const assumptions = { ...autoAssumptions, preferredControllerId: sender, autoControllerPortMode: 'onePerOutput' as const,
+      preferredReceiverBySender: { [sender]: receiver } };
+    const { store, id, project, add, plan } = setup({ assumptions }, createSeedLibraries());
+    add();
+    expect(project().controllers[0].receivers?.[0].receiverProductId).toBe(receiver);
+    expect(JSON.parse(store.getState().exportProjectJson(id)!).assumptions.preferredReceiverBySender).toEqual({ [sender]: receiver });
+    store.getState().updateProject(id, { assumptions: { ...assumptions, autoControllerExpandedMode: true } });
+    add();
+    add();
+    expect(project().controllers.map(controller => controller.receivers?.[0].receiverProductId))
+      .toEqual([receiver, 'rcvr-advatek-pixlite-r4d-s']);
+    expect(plan().dataPlan.unassignedRunIds).toEqual([]);
+  });
+
   it('duplicating a manually pinned run gives every copy its own output in separate-output mode', () => {
     const { store, id, project, plan, add } = setup({ assumptions: { ...autoAssumptions, autoControllerPortMode: 'onePerOutput' as const } });
     const first = add();

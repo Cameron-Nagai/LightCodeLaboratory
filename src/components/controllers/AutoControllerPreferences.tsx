@@ -1,5 +1,6 @@
 import type { ProjectPlan } from '../../engine';
 import { autoControllerEnabled, autoControllerScope } from '../../engine/autoController';
+import { compatibleReceivers, localOutputCount } from '../../engine/receivers';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Libraries, Project, Run } from '../../types/models';
 import { validUpstreamId } from '../../engine/runChains';
@@ -50,15 +51,15 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
   const activePreferredIds = new Set<string>();
   if (globalId) activePreferredIds.add(globalId);
   if (scope === 'perRun') for (const run of eligibleRoots) if (run.preferredControllerId) activePreferredIds.add(run.preferredControllerId);
-  const missingInstances = [...activePreferredIds]
+  const preferredProducts = [...activePreferredIds]
     .map((id) => libraries.controllers.find((controller) => controller.id === id))
-    .filter((product): product is NonNullable<typeof product> => Boolean(product))
+    .filter((product): product is NonNullable<typeof product> => Boolean(product));
+  const senders = preferredProducts.filter(product => product.longRange);
+  const missingInstances = preferredProducts
     .filter((product) => !project.controllers.some((instance) => instance.controllerLibraryId === product.id));
 
   // Expanded-mode creation option: only meaningful when an active preferred model supports it.
-  const expandablePreferred = [...activePreferredIds]
-    .map((id) => libraries.controllers.find((controller) => controller.id === id))
-    .filter((product): product is NonNullable<typeof product> => Boolean(product?.supportsExpandedMode));
+  const expandablePreferred = preferredProducts.filter(product => product.supportsExpandedMode);
   const showExpandedOption = expandablePreferred.length > 0;
 
   const unassignedCount = plan ? plan.dataPlan.assignments.filter((assignment) => !assignment.assigned && assignment.reason !== 'Data cable disconnected').length : 0;
@@ -107,6 +108,29 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
               </span>
             </label>
           )}
+          {senders.map(sender => {
+            const options = compatibleReceivers(sender, { expandedMode: project.assumptions.autoControllerExpandedMode }, libraries);
+            const saved = project.assumptions.preferredReceiverBySender?.[sender.id];
+            const unavailable = saved && !options.some(receiver => receiver.id === saved);
+            const label = senders.length === 1 ? 'Preferred receiver' : `Preferred receiver for ${sender.name}`;
+            const fallback = localOutputCount(sender) ? 'Local outputs only' : options[0]?.name ?? 'No compatible receiver';
+            return <div key={sender.id} className="mt-2">
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">{label}
+                <select aria-label={label} className={inputClass} value={saved ?? ''} onChange={event => {
+                  const preferences = { ...project.assumptions.preferredReceiverBySender };
+                  if (event.target.value) preferences[sender.id] = event.target.value;
+                  else delete preferences[sender.id];
+                  update({ preferredReceiverBySender: Object.keys(preferences).length ? preferences : undefined });
+                }}>
+                  <option value="">Automatic ({fallback})</option>
+                  {unavailable && <option value={saved} disabled>Unavailable in this mode</option>}
+                  {options.map(receiver => <option key={receiver.id} value={receiver.id}>{receiver.name}</option>)}
+                </select>
+              </label>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Applies to the first receiver on new senders. Existing receivers stay as wired.</p>
+              {unavailable && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Saved receiver unavailable. Using Automatic: {fallback}.</p>}
+            </div>;
+          })}
         </div>
         {scope === 'auto' && (
           <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatic uses the first compatible controller in the project with free capacity. Exact manual ports are always reserved first.{globalProduct ? ' New instances of the preferred model are created when capacity runs out — switch to project-wide to restrict assignment to that model only.' : ' New instances are never guessed in this mode — set a preferred controller above to have them added automatically, or switch to per-run mode for per-strip preferences.'}</p>
@@ -140,7 +164,10 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
               <div key={product.id} className="flex flex-wrap items-center gap-2 rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-300">
                 <span>No <strong>{product.name}</strong> controller in this project yet — one is added automatically when a run needs it. Add it now to configure network settings in advance.</span>
                 <button type="button" className="rounded bg-sky-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-500" onClick={() => {
-                  store.getState().addProjectController(project.id, { controllerLibraryId: product.id, label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net' });
+                  store.getState().addProjectController(project.id, {
+                    controllerLibraryId: product.id, label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net',
+                    ...(product.longRange && product.supportsExpandedMode && project.assumptions.autoControllerExpandedMode ? { expandedMode: true } : {}),
+                  });
                 }}>+ Add {product.name}</button>
               </div>
             ))}

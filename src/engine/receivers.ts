@@ -224,7 +224,7 @@ export function receiverIdsForMode(product: ControllerProduct, expanded: boolean
 }
 
 /** Receiver library products compatible with this sender in its current (expanded or normal) mode. */
-export function compatibleReceivers(product: ControllerProduct, ctrl: ProjectController, libraries: Libraries): ReceiverProduct[] {
+export function compatibleReceivers(product: ControllerProduct, ctrl: Pick<ProjectController, 'expandedMode'>, libraries: Libraries): ReceiverProduct[] {
   if (!product.longRange) return [];
   const expanded = Boolean(product.supportsExpandedMode && ctrl.expandedMode);
   return receiverIdsForMode(product, expanded)

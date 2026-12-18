@@ -78,6 +78,18 @@ function renderPanel(project: Project) {
 }
 
 describe('AutoControllerPreferences panel', () => {
+  it('offers only receivers for the preferred sender and current output mode', () => {
+    const sender = 'ctrl-advatek-pixlite-t8-s-mk3';
+    const normal = renderPanel(fixtureProject({ preferredControllerId: sender }));
+    expect(normal).toContain('aria-label="Preferred receiver"');
+    expect(normal).toContain('rcvr-advatek-pixlite-r1f-s');
+    expect(normal).not.toContain('rcvr-advatek-pixlite-r4d-s');
+    const expanded = renderPanel(fixtureProject({ preferredControllerId: sender, autoControllerExpandedMode: true }));
+    expect(expanded).toContain('rcvr-advatek-pixlite-r4d-s');
+    expect(expanded).not.toContain('rcvr-advatek-pixlite-r1f-s');
+    expect(renderPanel(fixtureProject({ preferredControllerId: DIG_QUAD }))).not.toContain('Preferred receiver');
+  });
+
   it('renders on/off and the three scope buttons pressed-state for legacy defaults', () => {
     const html = renderPanel(fixtureProject());
     expect(html).toContain('Automatic controller assignment');
