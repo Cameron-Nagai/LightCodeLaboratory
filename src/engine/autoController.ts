@@ -24,3 +24,12 @@ export function autoControllerScope(project: Project): 'auto' | 'global' | 'perR
 export function autoControllerPortMode(project: Project): AutoControllerPortMode {
   return project.assumptions.autoControllerPortMode ?? 'daisyChain';
 }
+
+/**
+ * True when automatic assignment gives every strip its own controller output
+ * ('Assign each strip to its own output'): copies and drops must never carry or
+ * force a shared manual pin in this mode.
+ */
+export function usesSeparateAutoOutputs(project: Project): boolean {
+  return autoControllerEnabled(project) && autoControllerPortMode(project) === 'onePerOutput';
+}

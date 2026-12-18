@@ -8,7 +8,7 @@ import { boardFitsOnPort, chainPortCount, compatibleReceivers, controllerOutputs
 import { FALCON_F16V4_ID, falconF16v4Layout } from '../engine/falconF16v4';
 import { conversionHostFor } from '../components/controllers/receiverPick';
 import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
-import { preferredControllerId } from '../engine/autoController';
+import { preferredControllerId, usesSeparateAutoOutputs } from '../engine/autoController';
 import { resolvePortAssignments } from '../engine/dataPlan';
 import { chainRoot, sanitizeRunLinks } from '../engine/runChains';
 import { runConfiguration } from '../engine/runConfiguration';
@@ -923,6 +923,13 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             powerFromRunId: undefined,
             dataFromRunId: undefined,
             pixelSignalGround: undefined,
+            // One-strip-per-output mode: the copy must not inherit the source's manual
+            // pin or disconnect, or it would silently share/bypass the port allocator.
+            ...(usesSeparateAutoOutputs(project) ? {
+              controllerInstanceId: undefined,
+              controllerPort: undefined,
+              dataDisconnected: undefined,
+            } : {}),
           };
           return withAutoControllers(withDefaultDistroForNewRun(project, [...project.runs, copy], copyId, get().libraries), get().libraries);
         });

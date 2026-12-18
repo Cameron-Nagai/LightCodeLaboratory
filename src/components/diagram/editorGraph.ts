@@ -1,4 +1,5 @@
 import { defaultAutoDistro } from '../../engine/autoDistro';
+import { usesSeparateAutoOutputs } from '../../engine/autoController';
 import type { Connection, Edge, Node } from '@xyflow/react';
 import type { ProjectPlan } from '../../engine';
 import { controllerPortCount } from '../../engine/dataPlan';
@@ -192,6 +193,9 @@ export function droppedRunSettings(project: Project, libraries: Libraries, sourc
     return canChainPower ? { powerFromRunId: powerSource.id } : { powerDisconnected: true };
   };
   const dataSettings = (): Partial<Run> => {
+    // One-strip-per-output mode: the previous run/controller fallback must never force a
+    // chain link or pin — each dropped run takes its own automatic output.
+    if (usesSeparateAutoOutputs(project)) return {};
     if (!dataSource) return {};
     if (dataSource.kind === 'controller') return { controllerInstanceId: dataSource.id };
     return canLink(project.runs, dataSource.id, '', 'dataFromRunId') ? { dataFromRunId: dataSource.id } : { dataDisconnected: true };

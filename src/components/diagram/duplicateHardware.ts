@@ -1,4 +1,5 @@
 import type { XYPosition } from '@xyflow/react';
+import { usesSeparateAutoOutputs } from '../../engine/autoController';
 import { appendAcMain, projectMains, setMainSource } from '../../engine/mains';
 import type { AppState } from '../../store/useAppStore';
 import type { Run } from '../../types/models';
@@ -35,8 +36,10 @@ function copyLabel(base: string, taken: Iterable<string>) {
 }
 
 // Clone the source run's configuration only: no feed, port, injection, chain or
-// supply-group wiring is carried over, and the copy starts fully disconnected.
-function runCopySettings(source: Run): Partial<Run> {
+// supply-group wiring is carried over, and the copy starts fully disconnected —
+// except in one-strip-per-output mode with auto-connect on, where data stays
+// automatic so the copy takes its own controller output.
+function runCopySettings(source: Run, autoData = false): Partial<Run> {
   return {
     group: source.group,
     ledProductId: source.ledProductId,
@@ -64,7 +67,7 @@ function runCopySettings(source: Run): Partial<Run> {
     notes: source.notes,
     controllerInstanceId: undefined,
     controllerPort: undefined,
-    dataDisconnected: true,
+    dataDisconnected: autoData ? undefined : true,
     powerDisconnected: true,
     powerInputAtInjection: undefined,
     powerFromRunId: undefined,
@@ -91,9 +94,10 @@ function addCopy(store: AppState, { project, libraries, plan }: DiagramProps, no
   if (kind === 'run') {
     const source = project.runs.find(run => run.id === key);
     if (!source) return undefined;
+    const autoData = project.autoConnectDroppedRuns === true && usesSeparateAutoOutputs(project);
     const created = store.addRun(project.id, {
       name: copyLabel(source.name, project.runs.map(run => run.name)),
-      ...runCopySettings(source),
+      ...runCopySettings(source, autoData),
     });
     return { kind, key: created };
   }
