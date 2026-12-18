@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import { create, useStore } from 'zustand';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
+import { DEFAULT_AUTO_STEP_DOWN } from '../engine/stepDown';
 import { withoutDcGroundBonds } from '../engine/dcGround';
 import { calculateRunLoad, resolveEffectiveLedProduct } from '../engine/load';
 import { receiverPowerSpec } from '../engine/receiverPower';
@@ -175,7 +176,13 @@ function createBlankProject(partial: Partial<Project> = {}): Project {
     laborRate: 85,
     taxPercent: 0,
     depositPercent: 50,
-    assumptions: { ...DEFAULT_ASSUMPTIONS },
+    assumptions: {
+      ...DEFAULT_ASSUMPTIONS,
+      autoDistroEnabled: false,
+      autoControllerEnabled: false,
+      autoPsuEnabled: false,
+      autoStepDown: { ...DEFAULT_AUTO_STEP_DOWN },
+    },
     controllers: [],
     psus: [],
     distros: [],

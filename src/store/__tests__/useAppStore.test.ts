@@ -236,8 +236,13 @@ describe('useAppStore', () => {
     const projectId = store.getState().createProject();
     const project = () => store.getState().projects[0];
 
-    // New projects start from the default assumptions.
-    expect(project().assumptions).toEqual(DEFAULT_ASSUMPTIONS);
+    expect(project().assumptions).toMatchObject({
+      ...DEFAULT_ASSUMPTIONS,
+      autoDistroEnabled: false,
+      autoControllerEnabled: false,
+      autoPsuEnabled: false,
+      autoStepDown: { enabled: false },
+    });
 
     // Component-level pattern: updateProject shallow-merges the project, so the
     // assumptions object itself must be merged manually before being passed in.
