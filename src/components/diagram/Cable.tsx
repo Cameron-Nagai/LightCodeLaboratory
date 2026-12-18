@@ -1,4 +1,5 @@
-import { useContext, useId, useLayoutEffect, useMemo } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react';
 import { Trash2, X } from 'lucide-react';
 import { CableGauge, CableLength } from './CableFields';
@@ -8,9 +9,13 @@ import { canDisconnectCable, injectionColor, wireColors, type CableEdge, type Ha
 import { returnKey, returnSourceKinds } from './dcReturns';
 import { injectionPairOffsets, routeCable, ROUTING_BLOCKED_MESSAGE, RoutingSceneContext } from './wireRouting';
 
+export const CableBadgeLayerContext = createContext<SVGSVGElement | null>(null);
+
 export function CablePath(props: EdgeProps<CableEdge>) {
   const { sourceX, targetX, sourceY, targetY, sourcePosition, targetPosition, label, style, selected, data } = props;
   const routing = useContext(RoutingSceneContext);
+  const badgeLayer = useContext(CableBadgeLayerContext);
+  const [hovered, setHovered] = useState(false);
   const crossingMask = useId();
   const negative = data.kind === 'negative';
   const top = targetPosition === Position.Top;
@@ -90,7 +95,7 @@ export function CablePath(props: EdgeProps<CableEdge>) {
     width: Math.max(...routed!.points.map((point) => point.x)) - Math.min(...routed!.points.map((point) => point.x)) + 80,
     height: Math.max(...routed!.points.map((point) => point.y)) - Math.min(...routed!.points.map((point) => point.y)) + 80,
   } : undefined;
-  return <>
+  return <g onMouseEnter={lines.length ? () => setHovered(true) : undefined} onMouseLeave={() => setHovered(false)}>
     {maskBounds && <mask id={crossingMask} maskUnits="userSpaceOnUse" {...maskBounds}>
       <rect {...maskBounds} fill="white" />
       {crossings!.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={4} fill="black" />)}
@@ -109,13 +114,16 @@ export function CablePath(props: EdgeProps<CableEdge>) {
       <circle r="6" fill="#f59e0b" />
       <text y="3" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="#fff">−</text>
     </g>}
-    {lines.length > 0 && <g className="cable-badge" transform={`translate(${badgeX},${badgeY})`}>
-      <rect x={-width / 2} y={-height / 2} width={width} height={height} rx="5" stroke={color} strokeOpacity={selected ? 1 : 0.45} />
-      {lines.map((text, i) => <text key={i} y={3.2 + (i - (lines.length - 1) / 2) * 11} textAnchor="middle"
-        fontFamily="monospace" fontSize="9.5" fontWeight={i ? '400' : '600'}
-        textLength={String(text).length > 7 ? 40 : undefined} lengthAdjust="spacingAndGlyphs">{text}</text>)}
-    </g>}
-  </>;
+    {/* The portal keeps clicks on this edge while drawing the badge above every cable. */}
+    {badgeLayer && lines.length > 0 && createPortal(
+      <g className="cable-badge nodrag nopan" data-edge-id={props.id} transform={`translate(${badgeX},${badgeY})`}>
+        <rect x={-width / 2} y={-height / 2} width={width} height={height} rx="5" stroke={color} strokeOpacity={selected || hovered ? 1 : 0.45} />
+        {lines.map((text, i) => <text key={i} y={3.2 + (i - (lines.length - 1) / 2) * 11} textAnchor="middle"
+          fontFamily="monospace" fontSize="9.5" fontWeight={i ? '400' : '600'}
+          textLength={String(text).length > 7 ? 40 : undefined} lengthAdjust="spacingAndGlyphs">{text}</text>)}
+      </g>, badgeLayer,
+    )}
+  </g>;
 }
 
 interface Props {

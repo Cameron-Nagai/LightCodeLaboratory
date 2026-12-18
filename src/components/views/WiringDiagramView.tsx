@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
-  Background, ConnectionMode, Controls, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, ViewportPortal,
+  Background, ConnectionMode, Controls, EdgeLabelRenderer, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, ViewportPortal,
   type Connection, type Dimensions, type NodeProps, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
 } from '@xyflow/react';
 import {
@@ -8,7 +8,7 @@ import {
   LayoutGrid, Minimize2, Network, PlugZap, Plus, Sparkles, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
-import { CableInspector, CablePath } from '../diagram/Cable';
+import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
 import { HardwareInspector } from '../diagram/HardwareInspector';
 import { AutoSupplyInspector } from '../diagram/AutoSupplyInspector';
 import { DiagramDownloads } from '../diagram/DiagramDownloads';
@@ -45,6 +45,7 @@ const estimatedDropSize = (kind: Kind): Dimensions => ({ width: 244, height: fal
 function CableRoutingProvider({ scene, children }: { scene: RoutingScene; children: React.ReactNode }) {
   const requests = useRef(new Map<string, CableEndpoints>());
   const [revision, setRevision] = useState(0);
+  const [badgeLayer, setBadgeLayer] = useState<SVGSVGElement | null>(null);
   const register = useCallback((request: CableEndpoints) => {
     requests.current.set(request.edgeId, request);
     setRevision(value => value + 1);
@@ -69,7 +70,14 @@ function CableRoutingProvider({ scene, children }: { scene: RoutingScene; childr
     [revision, scene.mode, obstacles],
   );
   const value = useMemo<RoutingScene>(() => ({ mode: scene.mode, obstacles, routes, register }), [scene.mode, obstacles, routes, register]);
-  return <RoutingSceneContext.Provider value={value}>{children}</RoutingSceneContext.Provider>;
+  return <RoutingSceneContext.Provider value={value}>
+    <CableBadgeLayerContext.Provider value={badgeLayer}>
+      {children}
+      <EdgeLabelRenderer>
+        <svg ref={setBadgeLayer} className="cable-badge-layer" width="100%" height="100%" />
+      </EdgeLabelRenderer>
+    </CableBadgeLayerContext.Provider>
+  </RoutingSceneContext.Provider>;
 }
 
 function AddButton({ kind, disabled, add, canvas }: {

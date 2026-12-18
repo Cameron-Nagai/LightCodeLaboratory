@@ -86,12 +86,20 @@
 .wiring-canvas .react-flow__edgeupdater:active { cursor: grabbing; }
 .dark .wiring-canvas .react-flow__edgeupdater { fill: #0f172ae6; stroke: #38bdf8; }
 .dark .wiring-canvas .react-flow__edgeupdater:hover { fill: #075985; }
+/* Contain React Flow's elevated selected edges below the sibling label layer. */
+.wiring-canvas .react-flow__edges { isolation: isolate; }
+.wiring-canvas .cable-badge-layer {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
 .cable-badge { pointer-events: all; }
 .cable-badge rect { fill: #f8fafc; }
 .cable-badge text { fill: #475569; }
 .dark .cable-badge rect { fill: #152337; }
 .dark .cable-badge text { fill: #cbd5e1; }
-.wiring-canvas .react-flow__edge:hover .cable-badge rect { stroke-opacity: 1; }
+.cable-badge:hover rect { stroke-opacity: 1; }
 .diagram-run-editor .grid { grid-template-columns: minmax(0, 1fr); }
 .diagram-run-editor .grid > * { grid-column: auto; min-width: 0; }
 .hardware-fields > label > :is(input,textarea,select),

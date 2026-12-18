@@ -11,7 +11,7 @@ async function editorCanvas(viewport: HTMLElement) {
   // Measure paths too: a wire can curve outside the outermost cards.
   const origin = viewport.getBoundingClientRect();
   const zoom = new DOMMatrix(getComputedStyle(viewport).transform).a;
-  const items = viewport.querySelectorAll('.react-flow__node, .react-flow__edge');
+  const items = viewport.querySelectorAll('.react-flow__node, .react-flow__edge, .cable-badge');
   if (!items.length || !zoom) throw new Error('Diagram is not ready.');
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const item of items) {
