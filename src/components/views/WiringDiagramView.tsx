@@ -21,7 +21,7 @@ import {
 } from '../diagram/editorGraph';
 import { commonGroundColor, RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
-import { DEFAULT_ROUTING, routeCables, RoutingSceneContext, type DiagramRouting, type RouteRequest, type RoutingScene } from '../diagram/wireRouting';
+import { DEFAULT_ROUTING, routeCables, RoutingSceneContext, type CableEndpoints, type DiagramRouting, type RoutingScene } from '../diagram/wireRouting';
 import { arrangeDiagram, type DiagramLayout } from '../diagram/arrangeDiagram';
 import { beginCopyDrag, duplicateDiagramSelection, settleCopyDrag, type CopyDragState } from '../diagram/duplicateHardware';
 import { trackToolbarDrag } from '../diagram/toolbarDrag';
@@ -43,9 +43,9 @@ const estimatedDropSize = (kind: Kind): Dimensions => ({ width: 244, height: fal
 // Layout effects update one registry in place. React batches their revision bumps,
 // so we snapshot the requests once per batch instead of copying a Map per edge.
 function CableRoutingProvider({ scene, children }: { scene: RoutingScene; children: React.ReactNode }) {
-  const requests = useRef(new Map<string, RouteRequest & { edgeId: string }>());
+  const requests = useRef(new Map<string, CableEndpoints>());
   const [revision, setRevision] = useState(0);
-  const register = useCallback((request: RouteRequest & { edgeId: string }) => {
+  const register = useCallback((request: CableEndpoints) => {
     requests.current.set(request.edgeId, request);
     setRevision(value => value + 1);
     return () => {
@@ -54,11 +54,21 @@ function CableRoutingProvider({ scene, children }: { scene: RoutingScene; childr
       setRevision(value => value + 1);
     };
   }, []);
+  // Apply obstacle changes in the same layout-effect batch as moved endpoints.
+  // A drag should not unregister and re-register every stationary cable.
+  const [obstacles, setObstacles] = useState(scene.obstacles);
+  useLayoutEffect(() => {
+    if (scene.mode === 'classic') return;
+    setObstacles(previous => previous.length === scene.obstacles.length && previous.every((rect, i) => {
+      const next = scene.obstacles[i];
+      return rect.id === next.id && rect.x === next.x && rect.y === next.y && rect.width === next.width && rect.height === next.height;
+    }) ? previous : scene.obstacles);
+  }, [scene.mode, scene.obstacles]);
   const routes = useMemo(
-    () => scene.mode === 'classic' ? undefined : routeCables([...requests.current.values()], scene.mode),
-    [revision, scene.mode],
+    () => scene.mode === 'classic' ? undefined : routeCables(Array.from(requests.current.values(), request => ({ ...request, obstacles })), scene.mode),
+    [revision, scene.mode, obstacles],
   );
-  const value = useMemo<RoutingScene>(() => ({ ...scene, routes, register }), [scene, routes, register]);
+  const value = useMemo<RoutingScene>(() => ({ mode: scene.mode, obstacles, routes, register }), [scene.mode, obstacles, routes, register]);
   return <RoutingSceneContext.Provider value={value}>{children}</RoutingSceneContext.Provider>;
 }
 
@@ -387,7 +397,7 @@ function Editor(props: DiagramProps) {
     const reconnectable = !selectingModules && !followsPositive && canReconnectCable(edge, graph.nodes);
     return { ...edge, reconnectable, style: { ...edge.style, strokeWidth: 4 } };
   }), [graph, cableId, canReconnectSelected, active, selectingModules]);
-  const cards = useMemo(() => graph.nodes.map(n => ({
+  const interactiveNodes = useMemo(() => graph.nodes.map(n => ({
     ...n,
     data: n.data.kind === 'run' ? {
       ...n.data,
@@ -399,10 +409,13 @@ function Editor(props: DiagramProps) {
         }));
       },
     } : n.data,
+  })), [graph.nodes, frontId, store]);
+  const cards = useMemo(() => interactiveNodes.map(n => ({
+    ...n,
     measured: sizes[n.id], selected: boxSelection?.has(n.id) ?? (selected === n.id),
     zIndex: n.id === frontId ? 1 : 0,
     ariaLabel: `${titles[n.data.kind]}: ${n.data.label}`,
-  })), [graph.nodes, sizes, boxSelection, selected, frontId, store]);
+  })), [interactiveNodes, sizes, boxSelection, selected, frontId]);
   const nodes = useMemo(() => cards.map(node => drag[node.id] ? { ...node, position: drag[node.id] } : node), [cards, drag]);
   const nodePresence = graph.nodes.map(node => node.id).join('|');
   const routingMode = project.diagramRouting ?? DEFAULT_ROUTING;

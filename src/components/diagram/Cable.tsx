@@ -42,15 +42,14 @@ export function CablePath(props: EdgeProps<CableEdge>) {
     targetPosition,
     sourceId: props.source,
     targetId: props.target,
-    obstacles: routing.obstacles,
     edgeId: props.id,
     laneBias,
     injectionPairKey,
     injectionPairRole: pairRole,
     isData: data.kind === 'data' || data.kind === 'rj45',
-  }), [sourceX, sourceY, targetX, targetY, srcOff.x, srcOff.y, tgtOff.x, tgtOff.y, sourcePosition, targetPosition, props.source, props.target, props.id, routing.obstacles, laneBias, injectionPairKey, pairRole, data.kind]);
+  }), [sourceX, sourceY, targetX, targetY, srcOff.x, srcOff.y, tgtOff.x, tgtOff.y, sourcePosition, targetPosition, props.source, props.target, props.id, laneBias, injectionPairKey, pairRole, data.kind]);
   useLayoutEffect(() => routing.mode === 'classic' ? undefined : routing.register?.(request), [routing.mode, routing.register, request]);
-  const routed = routing.mode === 'classic' ? undefined : routing.routes?.get(props.id) ?? routeCable({ ...request, mode: routing.mode });
+  const routed = routing.mode === 'classic' ? undefined : routing.routes?.get(props.id) ?? routeCable({ ...request, obstacles: routing.obstacles, mode: routing.mode });
   if (routed?.broken) {
     return <g role="img" aria-label={ROUTING_BLOCKED_MESSAGE}>
       <title>{ROUTING_BLOCKED_MESSAGE}</title>
@@ -76,14 +75,13 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const tail = top ? 32 : Math.abs(sourceY - targetY) < 10 && sourceX < targetX ? (targetX - sourceX) / 2 : 32;
   const x = targetX + (top ? 0 : right ? tail : -tail) + tgtOff.x;
   const y = targetY - (top ? tail : 0) + tgtOff.y;
-  const [curve] = getBezierPath({ ...props, sourceX: sourceX + srcOff.x, sourceY: sourceY + srcOff.y, targetX: x, targetY: y });
   const color = data.kind === 'power' && (data.injectionKey !== undefined || data.primaryInjection) ? injectionColor : wireColors[data.kind];
   const lines = negative ? [] : [label, data.lengthLabel].filter(Boolean);
   const width = 46;
   const height = lines.length === 2 ? 26 : 15;
   const endX = targetX + tgtOff.x;
   const endY = targetY + tgtOff.y;
-  const path = routed?.path ?? `${curve} L${endX},${endY}`;
+  const path = routed?.path ?? `${getBezierPath({ ...props, sourceX: sourceX + srcOff.x, sourceY: sourceY + srcOff.y, targetX: x, targetY: y })[0]} L${endX},${endY}`;
   const badgeX = routed?.badge.x ?? x;
   const badgeY = routed ? routed.badge.y : y + (top ? 5 : 0);
   const crossings = routed?.crossings;

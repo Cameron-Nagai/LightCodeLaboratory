@@ -17,7 +17,7 @@ export interface RoutingScene {
   mode: DiagramRouting;
   obstacles: RoutingObstacle[];
   routes?: Map<string, RoutedCable>;
-  register?: (request: RouteRequest & { edgeId: string }) => () => void;
+  register?: (request: CableEndpoints) => () => void;
 }
 
 export const RoutingSceneContext = createContext<RoutingScene>({ mode: DEFAULT_ROUTING, obstacles: [] });
@@ -41,6 +41,8 @@ export interface RouteRequest {
   /** Data/RJ45 cables route after power so they can be separated or marked at crossings. */
   isData?: boolean;
 }
+
+export type CableEndpoints = Omit<RouteRequest, 'obstacles'> & { edgeId: string };
 
 export interface RoutedCable {
   points: { x: number; y: number }[];
@@ -77,12 +79,13 @@ const stableLane = (id = '') => {
   return Math.abs(hash) % 5 * 4 - 8;
 };
 
-function segmentBlocked(a: Point, b: Point, obstacles: RoutingObstacle[]) {
+function segmentBlocked(a: Point, b: Point, obstacles: RoutingObstacle[], ignoreId?: string) {
   if (same(a, b)) return false;
   const horizontal = a.y === b.y;
   const vertical = a.x === b.x;
   if (!horizontal && !vertical) return true;
   return obstacles.some((rect) => {
+    if (rect.id === ignoreId) return false;
     const left = rect.x;
     const right = rect.x + rect.width;
     const top = rect.y;
@@ -291,10 +294,8 @@ function shortestOrthogonal(start: Point, startAxis: Axis, end: Point, obstacles
 }
 
 function validEndStubs(source: Point, sourceStub: Point, targetStub: Point, target: Point, request: RouteRequest) {
-  const sourceObstacles = request.obstacles.filter((obstacle) => obstacle.id !== request.sourceId);
-  const targetObstacles = request.obstacles.filter((obstacle) => obstacle.id !== request.targetId);
-  return !segmentBlocked(source, sourceStub, sourceObstacles)
-    && !segmentBlocked(targetStub, target, targetObstacles);
+  return !segmentBlocked(source, sourceStub, request.obstacles, request.sourceId)
+    && !segmentBlocked(targetStub, target, request.obstacles, request.targetId);
 }
 
 function direct(points: Point[], obstacles: RoutingObstacle[]) {
@@ -306,7 +307,26 @@ function routeLength(points: Point[]) {
   return points.slice(1).reduce((sum, point, index) => sum + Math.abs(point.x - points[index].x) + Math.abs(point.y - points[index].y), 0);
 }
 
-function orthogonalPoints(request: RouteRequest) {
+// All cables in a scene normally share the same obstacles. Keep expanded
+// rectangles only for this routing pass so a moved card never uses stale bounds.
+function createPaddingCache() {
+  const cache = new Map<RoutingObstacle[], Map<number, RoutingObstacle[]>>();
+  return (obstacles: RoutingObstacle[], padding: number) => {
+    let sizes = cache.get(obstacles);
+    if (!sizes) {
+      sizes = new Map();
+      cache.set(obstacles, sizes);
+    }
+    let expanded = sizes.get(padding);
+    if (!expanded) {
+      expanded = obstacles.map(rect => inflate(rect, padding));
+      sizes.set(padding, expanded);
+    }
+    return expanded;
+  };
+}
+
+function orthogonalPoints(request: RouteRequest, padded: ReturnType<typeof createPaddingCache>) {
   const sourceDirection = OUTWARD[request.sourcePosition ?? Position.Bottom];
   const targetDirection = OUTWARD[request.targetPosition ?? Position.Top];
   const lane = stableLane(request.edgeId) + (request.laneBias ?? 0) * 5;
@@ -323,7 +343,7 @@ function orthogonalPoints(request: RouteRequest) {
     const targetStub = { x: target.x + targetDirection.x * stubLength, y: target.y + targetDirection.y * stubLength };
     if (!validEndStubs(source, sourceStub, targetStub, target, request)) continue;
     for (const padding of paddings) {
-      const obstacles = request.obstacles.map((obstacle) => inflate(obstacle, padding));
+      const obstacles = padded(request.obstacles, padding);
       const fast = direct([source, sourceStub, targetStub, target], obstacles)
         ?? direct([source, sourceStub, { x: targetStub.x, y: sourceStub.y }, targetStub, target], obstacles)
         ?? direct([source, sourceStub, { x: sourceStub.x, y: targetStub.y }, targetStub, target], obstacles);
@@ -432,17 +452,18 @@ function brokenRoute(request: RouteRequest): RoutedCable {
   };
 }
 
-function renderRouted(points: Point[], request: RouteRequest & { mode: DiagramRouting }): RoutedCable {
-  const path = request.mode === 'rounded'
-    ? roundedPath(points, request.obstacles.map((obstacle) => inflate(obstacle, 4)))
+function renderRouted(points: Point[], request: RouteRequest, mode: DiagramRouting, padded: ReturnType<typeof createPaddingCache>): RoutedCable {
+  const path = mode === 'rounded'
+    ? roundedPath(points, padded(request.obstacles, 4))
     : points.map((point, index) => `${index ? 'L' : 'M'}${fmt(point.x)},${fmt(point.y)}`).join(' ');
   return { points, path, badge: badgePoint(points, request.obstacles) };
 }
 
 export function routeCable(request: RouteRequest & { mode: DiagramRouting }): RoutedCable {
-  const points = orthogonalPoints(request);
+  const padded = createPaddingCache();
+  const points = orthogonalPoints(request, padded);
   if (!points) return brokenRoute(request);
-  return renderRouted(points, request);
+  return renderRouted(points, request, request.mode, padded);
 }
 
 const LANE_GAP = 12;
@@ -490,6 +511,36 @@ function laneConflict(a: Point, b: Point, other: ReservedSegment, anchor?: Point
   }
   if (Math.abs(a.x - other.a.x) >= LANE_GAP) return false;
   return spansOverlap(a.y, b.y, other.a.y, other.b.y);
+}
+
+// Parallel conflicts can only occur in the same or an adjacent clearance band.
+// Keep insertion order separately for candidate tie-breaking and crossing marks.
+class ReservedLanes {
+  readonly all: ReservedSegment[] = [];
+  private bands = { h: new Map<number, ReservedSegment[]>(), v: new Map<number, ReservedSegment[]>() };
+
+  add(segment: ReservedSegment) {
+    this.all.push(segment);
+    const { axis, a } = segment;
+    const band = Math.floor((axis === 'h' ? a.y : a.x) / LANE_GAP);
+    const lanes = this.bands[axis].get(band);
+    if (lanes) lanes.push(segment);
+    else this.bands[axis].set(band, [segment]);
+  }
+
+  conflicts(a: Point, b: Point, anchor?: Point, priorA?: Point, priorB?: Point) {
+    const axis = segmentAxis(a, b);
+    if (!axis) return false;
+    const band = Math.floor((axis === 'h' ? a.y : a.x) / LANE_GAP);
+    for (const key of [band, band - 1, band + 1]) {
+      const lanes = this.bands[axis].get(key);
+      if (!lanes) continue;
+      for (const lane of lanes) {
+        if (laneConflict(a, b, lane, anchor) && !(priorA && priorB && laneConflict(priorA, priorB, lane, anchor))) return true;
+      }
+    }
+    return false;
+  }
 }
 
 // A shifted corner must not pass its fixed neighbor, or the segment doubles back.
@@ -553,11 +604,9 @@ function validPairPath(derived: Point[] | undefined, base: Point[], request: Rou
   if (!same(derived[0], { x: request.sourceX, y: request.sourceY })) return false;
   if (!same(derived[derived.length - 1], { x: request.targetX, y: request.targetY })) return false;
   if (polylinesCross(derived, base)) return false;
-  const sourceObstacles = request.obstacles.filter((obstacle) => obstacle.id !== request.sourceId);
-  const targetObstacles = request.obstacles.filter((obstacle) => obstacle.id !== request.targetId);
   for (let index = 0; index < derived.length - 1; index += 1) {
-    const obstacles = index === 0 ? sourceObstacles : index === derived.length - 2 ? targetObstacles : request.obstacles;
-    if (segmentBlocked(derived[index], derived[index + 1], obstacles)) return false;
+    const ignore = index === 0 ? request.sourceId : index === derived.length - 2 ? request.targetId : undefined;
+    if (segmentBlocked(derived[index], derived[index + 1], request.obstacles, ignore)) return false;
   }
   return true;
 }
@@ -571,27 +620,25 @@ interface PairCompanion {
 // that, only conflicts the shift *introduces* relative to the previously derived
 // companion count — pinned pre-existing conflicts (e.g. 9-apart tight-pitch stubs)
 // must not veto every lane shift.
-function companionClear(moved: Point[], original: Point[], index: number, pair: PairCompanion, reserved: ReservedSegment[]) {
+function companionClear(moved: Point[], original: Point[], index: number, pair: PairCompanion, reserved: ReservedLanes) {
   const derived = offsetPairPath(moved, pair.sign);
   if (!validPairPath(derived, moved, pair.request)) return false;
   // The shifted companion segment itself must land fully clear — a pre-existing
   // conflict there must still be resolved, not accepted.
-  if (reserved.some((other) => laneConflict(derived[index], derived[index + 1], other))) return false;
+  if (reserved.conflicts(derived[index], derived[index + 1])) return false;
   const prior = offsetPairPath(original, pair.sign);
   if (!prior || prior.length !== derived.length) return true;
   for (let i = 0; i < derived.length - 1; i += 1) {
     if (i === index || (same(derived[i], prior[i]) && same(derived[i + 1], prior[i + 1]))) continue;
-    for (const other of reserved) {
-      if (laneConflict(derived[i], derived[i + 1], other) && !laneConflict(prior[i], prior[i + 1], other)) return false;
-    }
+    if (reserved.conflicts(derived[i], derived[i + 1], undefined, prior[i], prior[i + 1])) return false;
   }
   return true;
 }
 
-function shiftedLane(points: Point[], index: number, delta: number, request: RouteRequest, reserved: ReservedSegment[], pair?: PairCompanion) {
+function shiftedLane(points: Point[], index: number, delta: number, request: RouteRequest, reserved: ReservedLanes, pair?: PairCompanion) {
   const axis = segmentAxis(points[index], points[index + 1]);
   if (!axis) return undefined;
-  const moved = points.map((point) => ({ ...point }));
+  const moved = points.slice();
   if (axis === 'v') {
     moved[index] = { ...moved[index], x: moved[index].x + delta };
     moved[index + 1] = { ...moved[index + 1], x: moved[index + 1].x + delta };
@@ -607,14 +654,9 @@ function shiftedLane(points: Point[], index: number, delta: number, request: Rou
   // Terminal stubs keep a usable tail; interior neighbors may shrink but not reverse.
   if (index - 1 === 0 && Math.hypot(moved[1].x - moved[0].x, moved[1].y - moved[0].y) < 8) return undefined;
   if (index + 2 === moved.length - 1 && Math.hypot(moved[moved.length - 1].x - moved[moved.length - 2].x, moved[moved.length - 1].y - moved[moved.length - 2].y) < 8) return undefined;
-  const sourceObstacles = request.obstacles.filter((obstacle) => obstacle.id !== request.sourceId);
-  const targetObstacles = request.obstacles.filter((obstacle) => obstacle.id !== request.targetId);
-  const checks: [Point, Point, RoutingObstacle[]][] = [
-    [before, moved[index], index - 1 === 0 ? sourceObstacles : request.obstacles],
-    [moved[index], moved[index + 1], request.obstacles],
-    [moved[index + 1], after, index + 2 === moved.length - 1 ? targetObstacles : request.obstacles],
-  ];
-  if (checks.some(([a, b, obstacles]) => segmentBlocked(a, b, obstacles))) return undefined;
+  if (segmentBlocked(before, moved[index], request.obstacles, index === 1 ? request.sourceId : undefined)
+    || segmentBlocked(moved[index], moved[index + 1], request.obstacles)
+    || segmentBlocked(moved[index + 1], after, request.obstacles, index + 3 === moved.length ? request.targetId : undefined)) return undefined;
   // The shifted segment itself must land fully clear; its stretched neighbors only
   // rule a lane out when they introduce a conflict the pinned original did not have
   // (e.g. negative-cable stubs already sit ~9 units apart and can never satisfy the gap).
@@ -623,11 +665,9 @@ function shiftedLane(points: Point[], index: number, delta: number, request: Rou
     [points[index + 1], points[index + 2], moved[index + 1], moved[index + 2], index + 2 === moved.length - 1 ? moved[moved.length - 1] : undefined],
   ];
   for (const [originalA, originalB, movedA, movedB, anchor] of neighbors) {
-    for (const other of reserved) {
-      if (laneConflict(movedA, movedB, other, anchor) && !laneConflict(originalA, originalB, other, anchor)) return undefined;
-    }
+    if (reserved.conflicts(movedA, movedB, anchor, originalA, originalB)) return undefined;
   }
-  if (reserved.some((other) => laneConflict(moved[index], moved[index + 1], other))) return undefined;
+  if (reserved.conflicts(moved[index], moved[index + 1])) return undefined;
   if (pair && !companionClear(moved, points, index, pair, reserved)) return undefined;
   return moved;
 }
@@ -657,7 +697,7 @@ function laneCandidates(a: Point, b: Point, axis: Axis, request: RouteRequest, r
     || Math.abs(second - mid) - Math.abs(first - mid));
 }
 
-function spaceRoute(points: Point[], request: RouteRequest, reserved: ReservedSegment[], pair?: PairCompanion) {
+function spaceRoute(points: Point[], request: RouteRequest, reserved: ReservedLanes, pair?: PairCompanion) {
   let current = points;
   for (let pass = 0; pass < 4; pass += 1) {
     let moved = false;
@@ -666,13 +706,13 @@ function spaceRoute(points: Point[], request: RouteRequest, reserved: ReservedSe
       if (!axis) continue;
       // Both pair members must stay clear of reserved lanes: a conflict on either
       // the segment or its companion forces a move.
-      if (!reserved.some((other) => laneConflict(current[index], current[index + 1], other))
+      if (!reserved.conflicts(current[index], current[index + 1])
         && !(pair && companionSegmentConflict(current, index, pair, reserved))) continue;
       const segment = current[index + 1];
       const dx = Math.sign(segment.x - current[index].x);
       const dy = Math.sign(segment.y - current[index].y);
       const pairOffset = pair ? pair.sign * PAIR_GAP * (axis === 'v' ? dy : -dx) : 0;
-      const candidates = laneCandidates(current[index], current[index + 1], axis, request, reserved, pairOffset);
+      const candidates = laneCandidates(current[index], current[index + 1], axis, request, reserved.all, pairOffset);
       if (!candidates.length) continue;
       for (const lane of candidates) {
         const coord = axis === 'v' ? current[index].x : current[index].y;
@@ -690,18 +730,18 @@ function spaceRoute(points: Point[], request: RouteRequest, reserved: ReservedSe
 }
 
 // The companion segment corresponding to segment `index` conflicts with a reserved lane.
-function companionSegmentConflict(points: Point[], index: number, pair: PairCompanion, reserved: ReservedSegment[]) {
+function companionSegmentConflict(points: Point[], index: number, pair: PairCompanion, reserved: ReservedLanes) {
   const a = points[index];
   const b = points[index + 1];
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   if (!length) return false;
   const n = { x: (b.y - a.y) / length * PAIR_GAP * pair.sign, y: -(b.x - a.x) / length * PAIR_GAP * pair.sign };
-  return reserved.some((other) => laneConflict({ x: a.x + n.x, y: a.y + n.y }, { x: b.x + n.x, y: b.y + n.y }, other));
+  return reserved.conflicts({ x: a.x + n.x, y: a.y + n.y }, { x: b.x + n.x, y: b.y + n.y });
 }
 
 // A simple four-point route keeps a shared ~20 unit starting stub by nudging its single
 // interior segment, but only when the original bend already sits close to the source.
-function commonSourceStub(points: Point[], request: RouteRequest, reserved: ReservedSegment[]) {
+function commonSourceStub(points: Point[], request: RouteRequest, reserved: ReservedLanes) {
   if (points.length !== 4) return points;
   const stubLength = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
   if (stubLength > 40) return points;
@@ -757,7 +797,7 @@ function stubsOutward(points: Point[], sourceDirection: Point, targetDirection: 
 // stubs, card-safe padding, and lane boundary/span-end coordinates added to the
 // search axes. Prefers the 12-unit gap against all reservations, then power-only
 // at 12, then reduced 5 and 3 gaps with a final looser card padding/stub.
-function rerouteData(request: RouteRequest, reserved: ReservedSegment[], powerReserved: ReservedSegment[]) {
+function rerouteData(request: RouteRequest, reserved: ReservedSegment[], powerReserved: ReservedSegment[], padded: ReturnType<typeof createPaddingCache>) {
   const sourceDirection = OUTWARD[request.sourcePosition ?? Position.Bottom];
   const targetDirection = OUTWARD[request.targetPosition ?? Position.Top];
   const source = { x: request.sourceX, y: request.sourceY };
@@ -776,7 +816,7 @@ function rerouteData(request: RouteRequest, reserved: ReservedSegment[], powerRe
     if (!validEndStubs(source, sourceStub, targetStub, target, request)) continue;
     const lanesByAxis = { h: reservations.filter((other) => other.axis === 'h'), v: reservations.filter((other) => other.axis === 'v') };
     const lanes: LaneConstraints = { ...lanesByAxis, gap };
-    const obstacles = request.obstacles.map((obstacle) => inflate(obstacle, padding));
+    const obstacles = padded(request.obstacles, padding);
     const clear = (points: Point[] | undefined): points is Point[] =>
       !!points && stubsOutward(points, sourceDirection, targetDirection) && !powerLaneConflict(points, reservations, gap);
     // Cheap V-H-V / H-V-H doglegs: shift the interior trunk to a lane boundary of
@@ -858,7 +898,7 @@ function cableCrossings(points: Point[], reserved: ReservedSegment[]) {
 
 // Ports are already sorted outside-in. Give each side of a device its own
 // staircase, leaving the last 48 units for the cable badge and input socket.
-function dataFanLanes(requests: (RouteRequest & { edgeId: string })[], power: ReservedSegment[]) {
+function dataFanLanes(requests: (RouteRequest & { edgeId: string })[], power: ReservedSegment[], padded: ReturnType<typeof createPaddingCache>) {
   type Fan = { next: number; preferred: number; bottom: number; count: number };
   const fans = new Map<string, Fan>();
   const byEdge = new Map<string, Fan>();
@@ -888,7 +928,7 @@ function dataFanLanes(requests: (RouteRequest & { edgeId: string })[], power: Re
     if (!fan || fan.count < 2) return;
     const source = { x: request.sourceX, y: request.sourceY };
     const target = { x: request.targetX, y: request.targetY };
-    const obstacles = request.obstacles.map(rect => inflate(rect, 6));
+    const obstacles = padded(request.obstacles, 6);
     // Bound the search even when cards are dragged very far apart.
     for (let i = 0; i < 32; i++) {
       const y = fan.next + i * LANE_GAP;
@@ -907,8 +947,9 @@ function dataFanLanes(requests: (RouteRequest & { edgeId: string })[], power: Re
 
 export function routeCables(requests: (RouteRequest & { edgeId: string })[], mode: DiagramRouting): Map<string, RoutedCable> {
   const result = new Map<string, RoutedCable>();
+  const padded = createPaddingCache();
   const routed = requests
-    .map((request) => ({ request, points: orthogonalPoints(request) }))
+    .map((request) => ({ request, points: orthogonalPoints(request, padded) }))
     .filter((entry): entry is { request: RouteRequest & { edgeId: string }; points: Point[] } => !!entry.points);
   // Right-going fan-outs claim lanes rightmost-source first so outer cables stay short;
   // left-going mirrors that; edge IDs keep the order deterministic on ties.
@@ -943,10 +984,10 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
       const axis = segmentAxis(points[index], points[index + 1]);
       if (!axis) continue;
       const anchor = index === 0 ? points[0] : index === points.length - 2 ? points[points.length - 1] : undefined;
-      reserved.push({ a: points[index], b: points[index + 1], axis, anchor });
+      reserved.add({ a: points[index], b: points[index + 1], axis, anchor });
     }
   };
-  const reserved: ReservedSegment[] = [];
+  const reserved = new ReservedLanes();
   const ordered = [...rightgoing, ...leftgoing].filter((entry) => !pairedNegative.has(entry.request.edgeId));
   // Receiver sockets alternate PWR and DATA. When the destination sockets
   // follow that order, nest both kinds together rather than crossing every
@@ -1027,8 +1068,8 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
           reserve(positive);
           negative = spaceRoute(negativeBase, pair.negative.request, reserved);
           reserve(negative);
-          result.set(pair.positive.request.edgeId, renderRouted(positive, { ...pair.positive.request, mode }));
-          result.set(pair.negative.request.edgeId, renderRouted(negative, { ...pair.negative.request, mode }));
+          result.set(pair.positive.request.edgeId, renderRouted(positive, pair.positive.request, mode, padded));
+          result.set(pair.negative.request.edgeId, renderRouted(negative, pair.negative.request, mode, padded));
           continue;
         }
       }
@@ -1037,8 +1078,8 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
       }
       reserve(positive);
       reserve(negative);
-      result.set(pair.positive.request.edgeId, renderRouted(positive, { ...pair.positive.request, mode }));
-      result.set(pair.negative.request.edgeId, renderRouted(negative, { ...pair.negative.request, mode }));
+      result.set(pair.positive.request.edgeId, renderRouted(positive, pair.positive.request, mode, padded));
+      result.set(pair.negative.request.edgeId, renderRouted(negative, pair.negative.request, mode, padded));
       continue;
     }
     let points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
@@ -1054,21 +1095,21 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
       converterBends.set(key, points[1].y);
     }
     reserve(points);
-    result.set(request.edgeId, renderRouted(points, { ...request, mode }));
+    result.set(request.edgeId, renderRouted(points, request, mode, padded));
   }
   // Power reservations are final — data cables never push them around.
-  const powerReserved = reserved.slice();
-  const fanRoute = dataFanLanes(dataEntries.map(entry => entry.request), powerReserved);
+  const powerReserved = reserved.all.slice();
+  const fanRoute = dataFanLanes(dataEntries.map(entry => entry.request), powerReserved, padded);
   for (const { request, points: base } of dataEntries) {
     const lane = receiverLanes.get(request.edgeId);
     const nested = lane === undefined ? undefined : shiftedLane(base, 1, lane - base[1].y, request, reserved);
-    let points = nested && !cableCrossings(nested, reserved).length ? nested
-      : fanRoute(request, reserved) ?? spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    const clearNested = nested && !cableCrossings(nested, reserved.all).length ? nested : undefined;
+    let points = clearNested ?? fanRoute(request, reserved.all) ?? spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
     if (powerLaneConflict(points, powerReserved)) {
-      points = rerouteData(request, reserved, powerReserved) ?? points;
+      points = rerouteData(request, reserved.all, powerReserved, padded) ?? points;
     }
-    const routed = renderRouted(points, { ...request, mode });
-    const crossings = cableCrossings(points, reserved);
+    const routed = renderRouted(points, request, mode, padded);
+    const crossings = points === clearNested ? [] : cableCrossings(points, reserved.all);
     reserve(points);
     result.set(request.edgeId, crossings.length ? { ...routed, crossings } : routed);
   }
