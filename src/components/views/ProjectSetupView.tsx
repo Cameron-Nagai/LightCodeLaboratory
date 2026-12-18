@@ -42,6 +42,7 @@ function SummaryCard({ label, value }: { label: string; value: string | number }
 export function ProjectSetupView({ project, plan, libraries, unitSystem }: ProjectSetupViewProps) {
   const updateProject = useAppStore((state) => state.updateProject);
   const addRun = useAppStore((state) => state.addRun);
+  const duplicateRun = useAppStore((state) => state.duplicateRun);
   const addProjectController = useAppStore((state) => state.addProjectController);
   const updateProjectController = useAppStore((state) => state.updateProjectController);
   const addReceiver = useAppStore((state) => state.addReceiver);
@@ -389,6 +390,10 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                     dropBefore={dragOverIndex === index && dragIndex !== null && dragIndex > index}
                     dropAfter={dragOverIndex === index && dragIndex !== null && dragIndex < index}
                     onToggleExpanded={() => setExpandedRuns((current) => ({ ...current, [run.id]: !current[run.id] }))}
+                    onDuplicate={() => {
+                      const copyId = duplicateRun(project.id, run.id);
+                      if (copyId) setExpandedRuns((current) => ({ ...current, [copyId]: Boolean(current[run.id]) }));
+                    }}
                     onSelect={(shiftKey, mode) => handleRunSelect(run.id, shiftKey, mode)}
                     onDragStart={(event) => {
                       setDragIndex(index);

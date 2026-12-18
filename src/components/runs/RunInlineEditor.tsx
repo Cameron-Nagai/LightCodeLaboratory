@@ -293,9 +293,9 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
         <div className="grid gap-2 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label htmlFor={`brightness-${run.id}`} className={labelClass}><span className="mb-0.5 block">Brightness cap</span></label>
-            <div className="flex items-center gap-2">
-              <input id={`brightness-${run.id}`} type="range" min="1" max="100" className="min-w-0 flex-1" value={run.brightnessCapPercent} onChange={(event) => update({ brightnessCapPercent: Number(event.target.value) })} />
-              <input aria-label="Brightness percent" type="number" min="1" max="100" className={`${inputClass} w-20`} value={run.brightnessCapPercent} onChange={(event) => update({ brightnessCapPercent: Math.min(100, Math.max(1, Number(event.target.value))) })} />
+            <div className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3">
+              <input id={`brightness-${run.id}`} type="range" min="1" max="100" className="min-w-0 w-full cursor-pointer accent-sky-600 dark:accent-sky-400" value={run.brightnessCapPercent} onChange={(event) => update({ brightnessCapPercent: Number(event.target.value) })} />
+              <input aria-label="Brightness percent" type="number" min="1" max="100" className={inputClass} value={run.brightnessCapPercent} onChange={(event) => update({ brightnessCapPercent: Math.min(100, Math.max(1, Number(event.target.value))) })} />
             </div>
           </div>
           <Field label="Wattage mode" htmlFor={`wattage-mode-${run.id}`}>
