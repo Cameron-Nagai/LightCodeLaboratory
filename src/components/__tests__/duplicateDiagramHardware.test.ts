@@ -3,7 +3,7 @@ import { memoryRepository } from '../../data/repository';
 import { calculateProjectPlan } from '../../engine';
 import { projectMains } from '../../engine/mains';
 import { createAppStore } from '../../store/useAppStore';
-import { beginCopyDrag, duplicateDiagramHardware, settleCopyDrag } from '../diagram/duplicateHardware';
+import { beginCopyDrag, duplicateDiagramHardware, duplicateDiagramSelection, settleCopyDrag } from '../diagram/duplicateHardware';
 import { editorGraph, nodeId, type DiagramProps, type HardwareNode, type Kind } from '../diagram/editorGraph';
 
 function setup() {
@@ -28,6 +28,29 @@ function setup() {
 }
 
 describe('duplicateDiagramHardware', () => {
+  it('duplicates mixed selections without replacing earlier copies and undoes the group in one step', () => {
+    const { store, projectId, current, props, nodes } = setup();
+    const state = store.getState();
+    const first = projectMains(current())[0];
+    state.updateProject(projectId, { acMains: [first, { ...first, id: 'second', name: 'Second' }] });
+    const before = current();
+    const all = nodes();
+    const copies = all.filter(n => n.data.kind === 'mains' || n.data.kind === 'run').map(node => ({
+      node, position: { x: node.position.x + 400, y: node.position.y - 110 },
+    }));
+    const ids = duplicateDiagramSelection(store.getState, props(), copies, all);
+    expect(ids).toHaveLength(copies.length);
+    expect(projectMains(current())).toHaveLength(4);
+    expect(current().runs).toHaveLength(before.runs.length * 2);
+    const after = nodes();
+    for (const [index, id] of ids.entries()) {
+      expect(after.find(n => n.id === id)?.position).toEqual(copies[index].position);
+      expect(after.find(n => n.id === copies[index].node.id)?.position).toEqual(copies[index].node.position);
+    }
+    state.undo();
+    expect(current()).toEqual(before);
+  });
+
   it('keeps the original wired and undoes the copy and its placement in one step', () => {
     const { store, current, duplicate } = setup();
     const before = current();

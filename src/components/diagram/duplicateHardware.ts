@@ -3,7 +3,7 @@ import { appendAcMain, projectMains } from '../../engine/mains';
 import type { AppState } from '../../store/useAppStore';
 import { nodeId, type DiagramProps, type HardwareNode, type Kind } from './editorGraph';
 
-/** Latched at drag start: only the grabbed module is ever duplicated, even in a group drag. */
+/** The grabbed module anchors the translation for the entire selection. */
 export interface CopyDragState {
   nodeId: string;
   start: XYPosition;
@@ -33,7 +33,7 @@ function copyLabel(base: string, taken: Iterable<string>) {
   return label;
 }
 
-function addCopy(store: AppState, { project, plan }: DiagramProps, node: HardwareNode): { kind: Kind; key: string } | undefined {
+function addCopy(store: AppState, { project, plan }: DiagramProps, node: HardwareNode, copiedSenderId?: string): { kind: Kind; key: string } | undefined {
   const { kind, key } = node.data;
   if (kind === 'run') {
     const created = store.duplicateRun(project.id, key, { disconnected: project.autoConnectDroppedRuns !== true });
@@ -101,7 +101,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, node: Hardwar
     const sender = node.data.senderId ? project.controllers.find(controller => controller.id === node.data.senderId) : undefined;
     const board = sender?.receivers?.find(receiver => receiver.id === key);
     if (!sender || !board) return undefined;
-    const created = store.addReceiver(project.id, sender.id, {
+    const created = store.addReceiver(project.id, copiedSenderId ?? sender.id, {
       receiverProductId: board.receiverProductId, disconnected: project.autoConnectDroppedRuns !== true,
     });
     return created ? { kind, key: created } : undefined;
@@ -149,17 +149,37 @@ export function duplicateDiagramHardware(
   position: XYPosition,
   nodes: HardwareNode[],
 ): string | undefined {
-  let addedId: string | undefined;
-  store.batchEdits(() => {
-    const added = addCopy(store, props, node);
-    if (!added) return;
-    addedId = nodeId(added.kind, added.key);
-    const diagramPositions = {
+  return duplicateDiagramSelection(() => store, props, [{ node, position }], nodes)[0];
+}
+
+export function duplicateDiagramSelection(
+  getState: () => AppState,
+  props: DiagramProps,
+  copies: { node: HardwareNode; position: XYPosition }[],
+  nodes: HardwareNode[],
+): string[] {
+  const store = getState();
+  return store.batchEdits(() => {
+    const positions = {
       ...props.project.diagramPositions,
       ...Object.fromEntries(nodes.map(candidate => [candidate.id, candidate.position])),
-      [addedId]: { ...position },
     };
-    store.updateProject(props.project.id, { diagramPositions });
+    const addedIds: string[] = [];
+    const senders = new Map<string, string>();
+    // Copy hosts first so selected receivers belong to their new sender, not the original.
+    const ordered = [...copies].sort((a, b) => Number(a.node.data.kind === 'receiver') - Number(b.node.data.kind === 'receiver'));
+    for (const { node, position } of ordered) {
+      const project = getState().projects.find(candidate => candidate.id === props.project.id);
+      if (!project) break;
+      const senderId = node.data.senderId && senders.get(node.data.senderId);
+      const added = addCopy(store, { ...props, project }, node, senderId);
+      if (!added) continue;
+      if (added.kind === 'controller') senders.set(node.data.key, added.key);
+      const id = nodeId(added.kind, added.key);
+      positions[id] = { ...position };
+      addedIds.push(id);
+    }
+    if (addedIds.length) store.updateProject(props.project.id, { diagramPositions: positions });
+    return addedIds;
   });
-  return addedId;
 }

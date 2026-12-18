@@ -14,6 +14,11 @@
 .wiring-canvas .react-flow__controls {
   @apply overflow-hidden rounded-lg border border-slate-200 shadow-md dark:border-slate-700;
 }
+/* Shift-click must reach the card underneath an existing group drag handle. */
+.wiring-canvas .react-flow__pane.selection .react-flow__nodesselection-rect {
+  pointer-events: none;
+}
+
 .hardware-card {
   --accent: #64748b;
   position: relative;
