@@ -47,6 +47,48 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
         <span className="text-xs text-slate-500">{project.psus.length} manual</span>
       </header>
       <div className="grid gap-4 p-4">
+        <section className="rounded-lg border border-dashed border-slate-300 p-3 dark:border-slate-600" aria-label="Automatic PSU sizing">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Automatic sizing</h3>
+          <div className="mt-2"><AutoPsuPreferences project={project} libraries={libraries} /></div>
+          {autoOn && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Automatic groups contribute to the BOM without adding manual PSU cards.</p>}
+
+          {autoOn && scope === 'perRun' && (
+            <div className="mt-3">
+              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Per-run preferred models</h4>
+              {autoRoots.length === 0 && <p className="mt-1 text-[11px] text-slate-500">No automatically powered runs.</p>}
+              <ul className="mt-1 grid gap-1.5">
+                {autoRoots.map((run) => {
+                  const voltage = loadByRun.get(run.id)?.voltage;
+                  return (
+                    <li key={run.id} className="grid min-w-0 grid-cols-1 items-center gap-2 text-xs sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+                      <span className="min-w-0 truncate font-medium">{run.name}</span>
+                      <span className="min-w-0"><PreferredPsuSelect ariaLabel={`Preferred PSU for ${run.name}`} value={run.preferredPsuId} voltage={voltage} libraries={libraries} onChange={(preferredPsuId) => bulkUpdateRuns(project.id, [run.id], { preferredPsuId })} /></span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {excludedCount > 0 && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{excludedCount} run{excludedCount === 1 ? '' : 's'} excluded — chained runs inherit their root feed; direct, distro-fed, receiver-fed, controller-fed, and disconnected runs are not automatically grouped.</p>}
+            </div>
+          )}
+
+          {autoOn && plan.powerPlan.psuGroups.length > 0 && (
+            <div className="mt-3">
+              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Automatic supplies (planned)</h4>
+              <ul className="mt-1 grid gap-1">
+                {plan.powerPlan.psuGroups.map((group) => (
+                  <li key={group.groupId} className="flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums">
+                    <span className="font-medium">{autoPsuModuleLabel(group, libraries)}</span>
+                    <span className="text-slate-500">
+                      {group.powerSupply ? `${group.powerSupply.modelNumber} (${group.powerSupply.wattage} W) · load ${group.groupWatts.toFixed(1)} W · ${group.loadPercent.toFixed(0)}%` : `unresolved · load ${group.groupWatts.toFixed(1)} W`}
+                    </span>
+                    {group.reason && <span className="text-red-500">{group.reason}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-52 flex-1 text-xs font-medium text-slate-500">Library model
             <select aria-label="PSU library model" className={`${inputClass} mt-1`} value={selectedId} onChange={(event) => setQuickPsuId(event.target.value)}>
@@ -113,48 +155,6 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
             </article>
           );
         })}
-
-        <section className="rounded-lg border border-dashed border-slate-300 p-3 dark:border-slate-600" aria-label="Automatic PSU sizing">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Automatic sizing</h3>
-          <div className="mt-2"><AutoPsuPreferences project={project} libraries={libraries} /></div>
-          {autoOn && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Automatic groups contribute to the BOM without adding manual PSU cards.</p>}
-
-          {autoOn && scope === 'perRun' && (
-            <div className="mt-3">
-              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Per-run preferred models</h4>
-              {autoRoots.length === 0 && <p className="mt-1 text-[11px] text-slate-500">No automatically powered runs.</p>}
-              <ul className="mt-1 grid gap-1.5">
-                {autoRoots.map((run) => {
-                  const voltage = loadByRun.get(run.id)?.voltage;
-                  return (
-                    <li key={run.id} className="grid min-w-0 grid-cols-1 items-center gap-2 text-xs sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
-                      <span className="min-w-0 truncate font-medium">{run.name}</span>
-                      <span className="min-w-0"><PreferredPsuSelect ariaLabel={`Preferred PSU for ${run.name}`} value={run.preferredPsuId} voltage={voltage} libraries={libraries} onChange={(preferredPsuId) => bulkUpdateRuns(project.id, [run.id], { preferredPsuId })} /></span>
-                    </li>
-                  );
-                })}
-              </ul>
-              {excludedCount > 0 && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{excludedCount} run{excludedCount === 1 ? '' : 's'} excluded — chained runs inherit their root feed; direct, distro-fed, receiver-fed, controller-fed, and disconnected runs are not automatically grouped.</p>}
-            </div>
-          )}
-
-          {autoOn && plan.powerPlan.psuGroups.length > 0 && (
-            <div className="mt-3">
-              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Automatic supplies (planned)</h4>
-              <ul className="mt-1 grid gap-1">
-                {plan.powerPlan.psuGroups.map((group) => (
-                  <li key={group.groupId} className="flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums">
-                    <span className="font-medium">{autoPsuModuleLabel(group, libraries)}</span>
-                    <span className="text-slate-500">
-                      {group.powerSupply ? `${group.powerSupply.modelNumber} (${group.powerSupply.wattage} W) · load ${group.groupWatts.toFixed(1)} W · ${group.loadPercent.toFixed(0)}%` : `unresolved · load ${group.groupWatts.toFixed(1)} W`}
-                    </span>
-                    {group.reason && <span className="text-red-500">{group.reason}</span>}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
       </div>
     </section>
   );

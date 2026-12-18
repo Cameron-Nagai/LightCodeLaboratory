@@ -243,6 +243,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
               </div>
             </header>
             <div className="space-y-3 p-4">
+              <AutoControllerPreferences project={project} libraries={libraries} plan={plan} />
               <div className="flex flex-wrap gap-2">
                 <select id="quick-controller-library" aria-label="Controller or receiver library" className={`${inputClass} min-w-0 flex-1`} value={quickControllerId} onChange={(event) => setQuickControllerId(event.target.value)}>
                   <ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} />
@@ -264,7 +265,6 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
               {quickReceiverPicked && quickSenders.length === 1 && quickChosenSender && (
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Receiver will be added to {quickChosenSender.instance.label}{quickSenderFull ? ' (full — free a board slot first)' : ''}.</p>
               )}
-              <AutoControllerPreferences project={project} libraries={libraries} plan={plan} />
               {project.controllers.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">No controllers yet. Add one above.</div>
               ) : (
