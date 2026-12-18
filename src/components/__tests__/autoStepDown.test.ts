@@ -11,6 +11,7 @@ import { duplicateDiagramHardware } from '../diagram/duplicateHardware';
 import { HardwareInspector } from '../diagram/HardwareInspector';
 import { CableInspector } from '../diagram/Cable';
 import { AutoStepDownSection } from '../power/AutoDistroSettings';
+import { ProjectPowerSupplies } from '../ProjectPowerSupplies';
 import { connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
 import { cableGrabAtSocket } from '../diagram/reconnectCable';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
@@ -33,6 +34,36 @@ function fixture() {
 }
 
 describe('automatic controller step downs', () => {
+  it('updates existing converter supplies and keeps manual copies on their original model', () => {
+    const project = fixture();
+    const original = libraries.powerSupplies.find(p => p.voltage === 48)!;
+    const replacement = { ...original, id: 'replacement', modelNumber: 'Replacement-48', wattage: 500 };
+    const alternate = { ...replacement, id: 'alternate', modelNumber: 'Alternate-24', voltage: 24 as const };
+    const products = { ...libraries, powerSupplies: [original, replacement, alternate] };
+    project.controllers = project.controllers.slice(0, 2);
+    project.assumptions.preferredPsuId = original.id;
+    project.psus = [{ id: 'manual', label: 'Manual', psuProductId: original.id }];
+    const store = createAppStore(memoryRepository({ projects: [project], libraries: products }));
+    const current = () => store.getState().projects[0];
+    const plan = () => calculateProjectPlan(current(), products);
+    const automatic = () => plan().powerPlan.psuInstancePlans.filter(p => p.psu.id !== 'manual');
+    const setup = () => renderToStaticMarkup(createElement(ProjectPowerSupplies, { project: current(), libraries: products, plan: plan() }));
+    const before = automatic().map(p => p.psu.id);
+    expect(before).toHaveLength(2);
+    store.getState().updateProject(project.id, { assumptions: { ...current().assumptions, autoPsuScope: 'global', preferredPsuId: replacement.id } });
+    expect(automatic().map(p => p.psu.id)).toEqual(before);
+    expect(automatic().map(p => p.product?.id)).toEqual([replacement.id, replacement.id]);
+    expect(setup().match(/Replacement-48 \(500 W\)/g)).toHaveLength(2);
+    expect(current().psus).toEqual(project.psus);
+    store.getState().updateProject(project.id, { assumptions: { ...current().assumptions, preferredPsuId: alternate.id } });
+    expect(setup()).toContain('Switch all automatic step-down inputs to 24 V');
+    expect(automatic().every(p => p.product?.voltage === 48)).toBe(true);
+    store.getState().updateProject(project.id, { assumptions: { ...current().assumptions, autoStepDown: { ...project.assumptions.autoStepDown!, inputVoltage: 24 } } });
+    expect(automatic().map(p => p.product?.id)).toEqual([alternate.id, alternate.id]);
+    store.getState().undo();
+    expect(automatic().every(p => p.product?.voltage === 48)).toBe(true);
+  });
+
   it('sizes each receiver cable for round-trip drop, not the shared converter total', () => {
     const project = fixture();
     project.assumptions.autoStepDown!.shareControllers = true;

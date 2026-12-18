@@ -15,6 +15,8 @@ export function AutoPsuPreferences({ project, libraries }: { project: Project; l
     ? libraries.powerSupplies.find((psu) => psu.id === project.assumptions.preferredPsuId)
     : undefined;
   const missingGlobal = Boolean(project.assumptions.preferredPsuId && !globalProduct);
+  const step = project.assumptions.autoStepDown;
+  const preferredVoltage = globalProduct?.voltage;
   const scopeButton = (value: 'global' | 'perRun' | 'series', label: string) => (
     <button
       type="button"
@@ -67,14 +69,23 @@ export function AutoPsuPreferences({ project, libraries }: { project: Project; l
       {scope === 'global' && (
         <div className="mt-2">
           <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred PSU
-            <select aria-label="Preferred PSU" className={inputClass} value={project.assumptions.preferredPsuId ?? ''} onChange={(event) => update({ preferredPsuId: event.target.value || undefined })}>
+            <select aria-label="Preferred PSU" className={inputClass} value={project.assumptions.preferredPsuId ?? ''} onChange={(event) => update({ autoPsuScope: 'global', preferredPsuId: event.target.value || undefined })}>
               <option value="">Automatic (best fit)</option>
               {missingGlobal && <option value={project.assumptions.preferredPsuId}>Missing product — choose replacement</option>}
               {libraries.powerSupplies.map((psu) => <option key={psu.id} value={psu.id}>{psu.modelNumber} · {psu.voltage}V · {psu.wattage}W</option>)}
             </select>
           </label>
           {missingGlobal && <p className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">The preferred PSU is missing from the library — automatic sizing is used until you pick a replacement.</p>}
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">The preferred model supplies automatic groups matching its voltage; other voltages use automatic best-fit sizing. Per-run overrides are kept but inactive while project-wide.</p>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Changes apply to existing and new automatic supplies at the same voltage. Other voltages use automatic best-fit sizing. Manual supplies stay unchanged.</p>
+          {step?.enabled && preferredVoltage && preferredVoltage !== step.inputVoltage && (
+            <div className="mt-2 rounded bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+              Automatic step downs need {step.inputVoltage} V, so the {preferredVoltage} V model does not apply to them.
+              {(preferredVoltage === 24 || preferredVoltage === 48) && preferredVoltage > step.outputVoltage &&
+                <button type="button" className="mt-1 block font-semibold underline" onClick={() => update({
+                  autoPsuScope: 'global', autoStepDown: { ...step, inputVoltage: preferredVoltage },
+                })}>Switch all automatic step-down inputs to {preferredVoltage} V and apply preferred PSU</button>}
+            </div>
+          )}
         </div>
       )}
       </>}

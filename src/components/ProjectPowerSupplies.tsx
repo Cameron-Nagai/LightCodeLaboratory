@@ -25,6 +25,8 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const scope = autoPsuScope(project);
   const autoOn = project.assumptions.autoPsuEnabled !== false;
+  const converterSupplyIds = new Set(plan.powerPlan.stepDownPlans.filter(stage => stage.automatic).map(stage => stage.stepDown.psuInstanceId));
+  const converterSupplies = plan.powerPlan.psuInstancePlans.filter(instance => converterSupplyIds.has(instance.psu.id));
 
   const voltages = [...new Set(libraries.powerSupplies.map((psu) => psu.voltage))].sort((a, b) => a - b);
   // Validate against the live library so a refresh never adds a supply with a missing product.
@@ -71,10 +73,19 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
             </div>
           )}
 
-          {autoOn && plan.powerPlan.psuGroups.length > 0 && (
+          {autoOn && (plan.powerPlan.psuGroups.length > 0 || converterSupplies.length > 0) && (
             <div className="mt-3">
               <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Automatic supplies (planned)</h4>
               <ul className="mt-1 grid gap-1">
+                {converterSupplies.map(({ psu, product, totalWatts, loadPercent, overloaded }) => (
+                  <li key={psu.id} className="flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums">
+                    <span className="font-medium">{project.diagramLabels?.[`psu:${psu.id}`]?.trim() || psu.label}</span>
+                    <span className={overloaded ? 'text-red-500' : 'text-slate-500'}>
+                      {product ? `${product.modelNumber} (${product.wattage} W) · load ${totalWatts.toFixed(1)} W · ${loadPercent.toFixed(0)}%` : 'Missing model'}
+                      {overloaded && ' · Over capacity'}
+                    </span>
+                  </li>
+                ))}
                 {plan.powerPlan.psuGroups.map((group) => (
                   <li key={group.groupId} className="flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums">
                     <span className="font-medium">{autoPsuModuleLabel(group, libraries)}</span>
