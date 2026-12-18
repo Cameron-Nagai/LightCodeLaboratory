@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
-  Background, ConnectionMode, Controls, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals,
+  Background, ConnectionMode, Controls, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, ViewportPortal,
   type Connection, type Dimensions, type NodeProps, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
 } from '@xyflow/react';
 import {
@@ -23,6 +23,7 @@ import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
 import { DEFAULT_ROUTING, routeCables, RoutingSceneContext, type DiagramRouting, type RouteRequest, type RoutingScene } from '../diagram/wireRouting';
 import { arrangeDiagram, type DiagramLayout } from '../diagram/arrangeDiagram';
+import { beginCopyDrag, duplicateDiagramHardware, settleCopyDrag, type CopyDragState } from '../diagram/duplicateHardware';
 import { trackToolbarDrag } from '../diagram/toolbarDrag';
 import { addDiagramHardware } from '../diagram/addHardware';
 import { hardwareRemoval, isRemovableHardware } from '../diagram/deleteHardware';
@@ -353,8 +354,10 @@ function Editor(props: DiagramProps) {
   const [frontId, setFrontId] = useState<string>();
   const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number; estimated: XYPosition }>());
   const dropSources = useRef<DropSources>({});
-  const [dropNotice, setDropNotice] = useState(false);
+  const [dropNotice, setDropNotice] = useState<'placed' | 'copy-failed'>();
   const dropNoticeTimer = useRef<number>();
+  const copyDrag = useRef<CopyDragState>();
+  const [copyGhost, setCopyGhost] = useState<{ node: HardwareNode; position: XYPosition }>();
   const [returnViewport, setReturnViewport] = useState<Viewport>();
   const [injectionFocusRequest, setInjectionFocusRequest] = useState<{ runId: string; count: number }>();
   const clearInjectionFocusRequest = useCallback(() => setInjectionFocusRequest(undefined), []);
@@ -424,6 +427,10 @@ function Editor(props: DiagramProps) {
   useEffect(() => {
     const cancelReconnect = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && reconnectEdgeId.current) reconnectCancelled.current = true;
+      if (event.key === 'Escape' && copyDrag.current) {
+        copyDrag.current = { ...copyDrag.current, cancelled: true };
+        setCopyGhost(undefined);
+      }
     };
     window.addEventListener('keydown', cancelReconnect, true);
     return () => window.removeEventListener('keydown', cancelReconnect, true);
@@ -461,10 +468,10 @@ function Editor(props: DiagramProps) {
     return () => cancelAnimationFrame(frame);
   }, [flow, preview, returnViewport, graph.nodes, sizes]);
 
-  function showDropNotice() {
-    setDropNotice(true);
+  function showDropNotice(kind: 'placed' | 'copy-failed' = 'placed') {
+    setDropNotice(kind);
     window.clearTimeout(dropNoticeTimer.current);
-    dropNoticeTimer.current = window.setTimeout(() => setDropNotice(false), 2400);
+    dropNoticeTimer.current = window.setTimeout(() => setDropNotice(undefined), 2400);
   }
 
   function updateBoxSelection(next: Set<string> | null) {
@@ -790,7 +797,9 @@ function Editor(props: DiagramProps) {
             const target = e.target as HTMLElement;
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
           }}>
-          {dropNotice && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-sky-300 bg-sky-950/90 px-3 py-1.5 text-xs font-semibold text-sky-100 shadow-lg">Placed nearby to avoid overlap</div>}
+          {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice === 'copy-failed' ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
+            {dropNotice === 'copy-failed' ? "This module can't be duplicated" : 'Placed nearby to avoid overlap'}
+          </div>}
           {!dropNotice && boxSelectionCount > 0 && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 shadow dark:border-sky-700 dark:bg-slate-900 dark:text-sky-200">
             {boxSelectionCount} selected. Drag to move; Esc to clear.
           </div>}
@@ -830,8 +839,17 @@ function Editor(props: DiagramProps) {
               for (const change of changes) {
                 if (change.type === 'dimensions' && change.dimensions) measurements[change.id] = change.dimensions;
                 if (change.type === 'position' && change.position) {
-                  updates[change.id] = change.position;
-                  moving ||= !!change.dragging;
+                  // An Option/Alt-drag copies instead of moving: suppress every position
+                  // update (including the final dragging:false emitted before drag stop)
+                  // and track the snapped drop point with the ghost footprint instead.
+                  if (copyDrag.current) {
+                    if (change.id === copyDrag.current.nodeId && !copyDrag.current.cancelled) {
+                      setCopyGhost(current => current ? { ...current, position: change.position! } : current);
+                    }
+                  } else {
+                    updates[change.id] = change.position;
+                    moving ||= !!change.dragging;
+                  }
                 }
                 if (change.type === 'select' && nextBox) {
                   if (change.selected) nextBox.add(change.id);
@@ -867,13 +885,28 @@ function Editor(props: DiagramProps) {
               focusCanvas();
             }}
             onPaneClick={() => { inspect(); focusCanvas(); }}
-            onNodeDragStart={(_, node, movingNodes) => {
+            onNodeDragStart={(event, node, movingNodes) => {
               if (boxSelectionRef.current && !boxSelectionRef.current.has(node.id)) inspect();
               for (const movingNode of movingNodes) pendingDrops.current.delete(movingNode.id);
               draggingNode.current = true;
+              copyDrag.current = beginCopyDrag(event, node);
+              if (copyDrag.current) setCopyGhost({ node, position: node.position });
               setFrontId(node.id);
             }}
-            onNodeDragStop={() => { draggingNode.current = false; }}
+            onNodeDragStop={(_, node) => {
+              draggingNode.current = false;
+              const copy = copyDrag.current;
+              copyDrag.current = undefined;
+              setCopyGhost(undefined);
+              if (settleCopyDrag(copy, node) !== 'copy') return;
+              const addedId = duplicateDiagramHardware(store, props, node, node.position, nodes);
+              if (!addedId) {
+                showDropNotice('copy-failed');
+                return;
+              }
+              inspect(addedId);
+              setFrontId(addedId);
+            }}
             zoomOnDoubleClick={false}
             onEdgeClick={(_, edge) => {
               if (!drawingBox.current && !boxSelectionRef.current) inspectCable(edge.id);
@@ -941,6 +974,19 @@ function Editor(props: DiagramProps) {
           >
             <Background gap={20} size={1.2} color={theme === 'dark' ? '#33465c' : '#c0cfdf'} />
             <Controls showInteractive={false} fitViewOptions={fitOptions} />
+            {copyGhost && <ViewportPortal>
+              <div aria-hidden className="pointer-events-none absolute rounded-xl border-2 border-dashed border-sky-400 bg-sky-200/40 dark:bg-sky-800/30"
+                style={{
+                  left: copyGhost.position.x,
+                  top: copyGhost.position.y,
+                  width: sizes[copyGhost.node.id]?.width ?? cardWidth(copyGhost.node.data),
+                  height: sizes[copyGhost.node.id]?.height ?? fallbackCardHeight(copyGhost.node.data.kind),
+                }}>
+                <div className="absolute -top-6 left-0 flex items-center gap-1 whitespace-nowrap rounded-md bg-sky-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                  <Plus size={11}/>{copyGhost.node.data.label}
+                </div>
+              </div>
+            </ViewportPortal>}
           </ReactFlow>
           </CableRoutingProvider>
         </div>
@@ -950,7 +996,7 @@ function Editor(props: DiagramProps) {
           onInjectionFocusHandled={clearInjectionFocusRequest} />}
       </div>
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-        <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-click or shift-drag to select modules · Backspace/Delete to remove</span>
+        <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-click or shift-drag to select modules · Option/Alt-drag to copy · Backspace/Delete to remove</span>
         {canReconnectSelected && <span className="font-medium text-sky-700 dark:text-sky-300">Drag either end grip of the selected cable to a compatible socket.</span>}
         <span className="flex items-center gap-2">Connect matching dots · drag a connected dot to move its cable
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>DC +
