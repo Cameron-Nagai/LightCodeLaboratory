@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react';
 import { Trash2, X } from 'lucide-react';
 import { WIRE_SPECS } from '../../engine/constants';
@@ -12,6 +12,7 @@ import { injectionPairOffsets, routeCable, ROUTING_BLOCKED_MESSAGE, RoutingScene
 export function CablePath(props: EdgeProps<CableEdge>) {
   const { sourceX, targetX, sourceY, targetY, sourcePosition, targetPosition, label, style, selected, data } = props;
   const routing = useContext(RoutingSceneContext);
+  const crossingMask = useId();
   const negative = data.kind === 'negative';
   const top = targetPosition === Position.Top;
   const gndSource = props.sourceHandleId === 'gnd' || props.sourceHandleId?.startsWith('gnd:');
@@ -46,7 +47,8 @@ export function CablePath(props: EdgeProps<CableEdge>) {
     laneBias,
     injectionPairKey,
     injectionPairRole: pairRole,
-  }), [sourceX, sourceY, targetX, targetY, srcOff.x, srcOff.y, tgtOff.x, tgtOff.y, sourcePosition, targetPosition, props.source, props.target, props.id, routing.obstacles, laneBias, injectionPairKey, pairRole]);
+    isData: data.kind === 'data' || data.kind === 'rj45',
+  }), [sourceX, sourceY, targetX, targetY, srcOff.x, srcOff.y, tgtOff.x, tgtOff.y, sourcePosition, targetPosition, props.source, props.target, props.id, routing.obstacles, laneBias, injectionPairKey, pairRole, data.kind]);
   useLayoutEffect(() => routing.mode === 'classic' ? undefined : routing.register?.(request), [routing.mode, routing.register, request]);
   const routed = routing.mode === 'classic' ? undefined : routing.routes?.get(props.id) ?? routeCable({ ...request, mode: routing.mode });
   if (routed?.broken) {
@@ -84,8 +86,20 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const path = routed?.path ?? `${curve} L${endX},${endY}`;
   const badgeX = routed?.badge.x ?? x;
   const badgeY = routed ? routed.badge.y : y + (top ? 5 : 0);
+  const crossings = routed?.crossings;
+  const maskBounds = crossings?.length ? {
+    x: Math.min(...routed!.points.map((point) => point.x)) - 40,
+    y: Math.min(...routed!.points.map((point) => point.y)) - 40,
+    width: Math.max(...routed!.points.map((point) => point.x)) - Math.min(...routed!.points.map((point) => point.x)) + 80,
+    height: Math.max(...routed!.points.map((point) => point.y)) - Math.min(...routed!.points.map((point) => point.y)) + 80,
+  } : undefined;
   return <>
-    <BaseEdge path={path} style={style} interactionWidth={props.interactionWidth} />
+    {maskBounds && <mask id={crossingMask} maskUnits="userSpaceOnUse" {...maskBounds}>
+      <rect {...maskBounds} fill="white" />
+      {crossings!.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={4} fill="black" />)}
+    </mask>}
+    <BaseEdge path={path} style={style} interactionWidth={props.interactionWidth}
+      mask={maskBounds ? `url(#${crossingMask})` : undefined} />
     {negative && <>
       <text x={sourceX + srcOff.x + (top ? 3 : 4)} y={sourceY + srcOff.y + (top ? 12 : -4)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
       <text x={endX + (top ? 3 : -4)} y={endY + (top ? -5 : 10)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>

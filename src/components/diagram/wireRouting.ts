@@ -38,6 +38,8 @@ export interface RouteRequest {
   /** Shared identifier joining a power injection cable with its paired negative return. */
   injectionPairKey?: string;
   injectionPairRole?: 'positive' | 'negative';
+  /** Data/RJ45 cables route after power so they can be separated or marked at crossings. */
+  isData?: boolean;
 }
 
 export interface RoutedCable {
@@ -45,6 +47,8 @@ export interface RoutedCable {
   path: string;
   badge: { x: number; y: number };
   broken?: boolean;
+  /** Interior points where this cable crosses a power cable (small visual breaks). */
+  crossings?: { x: number; y: number }[];
 }
 
 type Point = { x: number; y: number };
@@ -198,13 +202,34 @@ class MinHeap {
   }
 }
 
-function shortestOrthogonal(start: Point, startAxis: Axis, end: Point, obstacles: RoutingObstacle[], lane: number) {
+interface LaneConstraints {
+  h: ReservedSegment[];
+  v: ReservedSegment[];
+  gap: number;
+}
+
+// A candidate move is rejected when its segment runs parallel to a reserved lane
+// within `gap`; perpendicular crossings are fine.
+function parallelBlocked(a: Point, b: Point, lanes: LaneConstraints) {
+  const axis = segmentAxis(a, b);
+  if (!axis) return true;
+  for (const other of lanes[axis]) {
+    if (axis === 'h') {
+      if (Math.abs(a.y - other.a.y) < lanes.gap && spansOverlap(a.x, b.x, other.a.x, other.b.x)) return true;
+    } else if (Math.abs(a.x - other.a.x) < lanes.gap && spansOverlap(a.y, b.y, other.a.y, other.b.y)) return true;
+  }
+  return false;
+}
+
+function shortestOrthogonal(start: Point, startAxis: Axis, end: Point, obstacles: RoutingObstacle[], lane: number, axisCoords?: { xs?: number[]; ys?: number[] }, lanes?: LaneConstraints) {
   if (pointInside(start, obstacles) || pointInside(end, obstacles)) return undefined;
   const middle: Point = {
     x: (start.x + end.x) / 2 + (startAxis === 'v' ? lane : 0),
     y: (start.y + end.y) / 2 + (startAxis === 'h' ? lane : 0),
   };
-  const { xs, ys } = axes(obstacles, [start, end, middle]);
+  const base = axes(obstacles, [start, end, middle]);
+  const xs = [...new Set([...base.xs, ...(axisCoords?.xs ?? [])])].sort((a, b) => a - b);
+  const ys = [...new Set([...base.ys, ...(axisCoords?.ys ?? [])])].sort((a, b) => a - b);
   const xIndex = new Map(xs.map((x, index) => [x, index]));
   const yIndex = new Map(ys.map((y, index) => [y, index]));
   const heuristic = (x: number, y: number) => Math.abs(end.x - x) + Math.abs(end.y - y);
@@ -224,6 +249,7 @@ function shortestOrthogonal(start: Point, startAxis: Axis, end: Point, obstacles
     const move = (x: number, y: number, axis: Axis) => {
       if (x === state.x && y === state.y) return;
       if (segmentBlocked(state, { x, y }, obstacles)) return;
+      if (lanes && parallelBlocked(state, { x, y }, lanes)) return;
       const cost = state.cost + Math.abs(x - state.x) + Math.abs(y - state.y) + (axis === state.axis ? 0 : 22);
       const key = keyOf(x, y, axis);
       if (cost >= (best.get(key) ?? Infinity)) return;
@@ -667,6 +693,148 @@ function commonSourceStub(points: Point[], request: RouteRequest, reserved: Rese
   return shiftedLane(points, 1, lane - coord, request, reserved) ?? points;
 }
 
+// A data route conflicts with power when a segment runs parallel to a power lane
+// inside `gap` — except overlap confined to the first/last ~8 units, which is
+// unavoidable socket proximity.
+function powerLaneConflict(points: Point[], powerReserved: ReservedSegment[], gap = LANE_GAP) {
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index];
+    const b = points[index + 1];
+    const axis = segmentAxis(a, b);
+    if (!axis) continue;
+    const lo = axis === 'h' ? Math.min(a.x, b.x) : Math.min(a.y, b.y);
+    const hi = axis === 'h' ? Math.max(a.x, b.x) : Math.max(a.y, b.y);
+    for (const other of powerReserved) {
+      if (other.axis !== axis) continue;
+      const distance = axis === 'h' ? Math.abs(a.y - other.a.y) : Math.abs(a.x - other.a.x);
+      if (distance >= gap) continue;
+      const oLo = axis === 'h' ? Math.min(other.a.x, other.b.x) : Math.min(other.a.y, other.b.y);
+      const oHi = axis === 'h' ? Math.max(other.a.x, other.b.x) : Math.max(other.a.y, other.b.y);
+      const overlapLo = Math.max(lo, oLo);
+      const overlapHi = Math.min(hi, oHi);
+      if (overlapLo >= overlapHi) continue;
+      const endpoint = index === 0 ? (axis === 'h' ? a.x : a.y) : index === points.length - 2 ? (axis === 'h' ? b.x : b.y) : undefined;
+      if (endpoint !== undefined && overlapLo >= endpoint - 8 && overlapHi <= endpoint + 8) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+// The simplified result must still exit the source socket along its outward
+// direction and arrive at the target opposite its outward (socket-facing) direction.
+function stubsOutward(points: Point[], sourceDirection: Point, targetDirection: Point) {
+  if (points.length < 2) return false;
+  const last = points.length - 1;
+  return Math.sign(points[1].x - points[0].x) === sourceDirection.x
+    && Math.sign(points[1].y - points[0].y) === sourceDirection.y
+    && Math.sign(points[last].x - points[last - 1].x) === -targetDirection.x
+    && Math.sign(points[last].y - points[last - 1].y) === -targetDirection.y;
+}
+
+// Re-searches a data route with parallel-only lane constraints: fixed outward
+// stubs, card-safe padding, and lane boundary/span-end coordinates added to the
+// search axes. Prefers the 12-unit gap against all reservations, then power-only
+// at 12, then reduced 5 and 3 gaps with a final looser card padding/stub.
+function rerouteData(request: RouteRequest, reserved: ReservedSegment[], powerReserved: ReservedSegment[]) {
+  const sourceDirection = OUTWARD[request.sourcePosition ?? Position.Bottom];
+  const targetDirection = OUTWARD[request.targetPosition ?? Position.Top];
+  const source = { x: request.sourceX, y: request.sourceY };
+  const target = { x: request.targetX, y: request.targetY };
+  const stubAxis = axisOf(sourceDirection);
+  const attempts = [
+    { reservations: reserved, gap: LANE_GAP, padding: 4, stub: 8 },
+    { reservations: powerReserved, gap: LANE_GAP, padding: 4, stub: 8 },
+    { reservations: powerReserved, gap: 5, padding: 4, stub: 8 },
+    { reservations: powerReserved, gap: 3, padding: 1, stub: 4 },
+  ];
+  for (const attempt of attempts) {
+    const { reservations, gap, padding, stub } = attempt;
+    const sourceStub = { x: source.x + sourceDirection.x * stub, y: source.y + sourceDirection.y * stub };
+    const targetStub = { x: target.x + targetDirection.x * stub, y: target.y + targetDirection.y * stub };
+    if (!validEndStubs(source, sourceStub, targetStub, target, request)) continue;
+    const lanesByAxis = { h: reservations.filter((other) => other.axis === 'h'), v: reservations.filter((other) => other.axis === 'v') };
+    const lanes: LaneConstraints = { ...lanesByAxis, gap };
+    const obstacles = request.obstacles.map((obstacle) => inflate(obstacle, padding));
+    const clear = (points: Point[] | undefined): points is Point[] =>
+      !!points && stubsOutward(points, sourceDirection, targetDirection) && !powerLaneConflict(points, reservations, gap);
+    // Cheap V-H-V / H-V-H doglegs: shift the interior trunk to a lane boundary of
+    // reserved segments that actually conflict with the direct route — same axis,
+    // overlapping the stub-to-stub span, within `gap` of either stub coord —
+    // deduplicated and ordered by the extra distance they add.
+    const stubCoord = stubAxis === 'v' ? sourceStub.x : sourceStub.y;
+    const targetCoord = stubAxis === 'v' ? targetStub.x : targetStub.y;
+    const spanLo = stubAxis === 'v' ? Math.min(sourceStub.y, targetStub.y) : Math.min(sourceStub.x, targetStub.x);
+    const spanHi = stubAxis === 'v' ? Math.max(sourceStub.y, targetStub.y) : Math.max(sourceStub.x, targetStub.x);
+    const coords = new Set<number>();
+    for (const other of lanesByAxis[stubAxis]) {
+      const lane = stubAxis === 'v' ? other.a.x : other.a.y;
+      if (Math.abs(lane - stubCoord) >= gap && Math.abs(lane - targetCoord) >= gap) continue;
+      const oLo = stubAxis === 'v' ? Math.min(other.a.y, other.b.y) : Math.min(other.a.x, other.b.x);
+      const oHi = stubAxis === 'v' ? Math.max(other.a.y, other.b.y) : Math.max(other.a.x, other.b.x);
+      if (oLo >= spanHi || oHi <= spanLo) continue;
+      coords.add(lane + gap);
+      coords.add(lane - gap);
+    }
+    const candidates = [...coords].sort((first, second) =>
+      Math.abs(first - stubCoord) + Math.abs(first - targetCoord)
+      - Math.abs(second - stubCoord) - Math.abs(second - targetCoord));
+    for (const coord of candidates) {
+      const shape = stubAxis === 'v'
+        ? [source, sourceStub, { x: coord, y: sourceStub.y }, { x: coord, y: targetStub.y }, targetStub, target]
+        : [source, sourceStub, { x: sourceStub.x, y: coord }, { x: targetStub.x, y: coord }, targetStub, target];
+      const points = direct(shape, obstacles);
+      if (clear(points)) return points;
+    }
+    // Search axes are restricted to local reservations near the endpoint corridor,
+    // while collision checks still consider every reservation.
+    const margin = 40;
+    const box = {
+      x1: Math.min(source.x, target.x) - margin, x2: Math.max(source.x, target.x) + margin,
+      y1: Math.min(source.y, target.y) - margin, y2: Math.max(source.y, target.y) + margin,
+    };
+    const axisCoords = { xs: [] as number[], ys: [] as number[] };
+    for (const other of reservations) {
+      const oX1 = Math.min(other.a.x, other.b.x);
+      const oX2 = Math.max(other.a.x, other.b.x);
+      const oY1 = Math.min(other.a.y, other.b.y);
+      const oY2 = Math.max(other.a.y, other.b.y);
+      if (oX1 > box.x2 || oX2 < box.x1 || oY1 > box.y2 || oY2 < box.y1) continue;
+      if (other.axis === 'h') axisCoords.ys.push(other.a.y - gap, other.a.y + gap);
+      else axisCoords.xs.push(other.a.x - gap, other.a.x + gap);
+      axisCoords.xs.push(oX1, oX2);
+      axisCoords.ys.push(oY1, oY2);
+    }
+    const middle = shortestOrthogonal(sourceStub, axisOf(sourceDirection), targetStub, obstacles, 0, axisCoords, lanes);
+    if (middle) {
+      const candidate = simplify([source, ...middle, target]);
+      if (clear(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}
+
+// Proper interior intersections between a data polyline and power lanes —
+// strict interiors only so breaks land away from corners, stubs, and endpoints.
+function powerCrossings(points: Point[], powerReserved: ReservedSegment[]) {
+  const crossings: Point[] = [];
+  const inside = (v: number, a: number, b: number) => v > Math.min(a, b) && v < Math.max(a, b);
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index];
+    const b = points[index + 1];
+    const axis = segmentAxis(a, b);
+    if (!axis) continue;
+    for (const other of powerReserved) {
+      if (other.axis === axis) continue;
+      const crossing = axis === 'h' ? { x: other.a.x, y: a.y } : { x: a.x, y: other.a.y };
+      const dataInside = axis === 'h' ? inside(crossing.x, a.x, b.x) : inside(crossing.y, a.y, b.y);
+      const powerInside = axis === 'h' ? inside(crossing.y, other.a.y, other.b.y) : inside(crossing.x, other.a.x, other.b.x);
+      if (dataInside && powerInside) crossings.push(crossing);
+    }
+  }
+  return crossings;
+}
+
 export function routeCables(requests: (RouteRequest & { edgeId: string })[], mode: DiagramRouting): Map<string, RoutedCable> {
   const result = new Map<string, RoutedCable>();
   const routed = requests
@@ -709,7 +877,12 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
     }
   };
   const reserved: ReservedSegment[] = [];
-  for (const { request, points: base } of [...rightgoing, ...leftgoing].filter((entry) => !pairedNegative.has(entry.request.edgeId))) {
+  const ordered = [...rightgoing, ...leftgoing].filter((entry) => !pairedNegative.has(entry.request.edgeId));
+  // Power/AC runs (and intact injection pairs) claim their lanes first; data cables
+  // follow and are nudged off any remaining parallel power span afterwards.
+  const powerEntries = ordered.filter((entry) => !entry.request.isData);
+  const dataEntries = ordered.filter((entry) => entry.request.isData);
+  for (const { request, points: base } of powerEntries) {
     const pair = pairs.get(request.edgeId);
     if (pair) {
       const positiveBase = commonSourceStub(pair.positive.points, pair.positive.request, reserved);
@@ -745,6 +918,18 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
     const points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
     reserve(points);
     result.set(request.edgeId, renderRouted(points, { ...request, mode }));
+  }
+  // Power reservations are final — data cables never push them around.
+  const powerReserved = reserved.slice();
+  for (const { request, points: base } of dataEntries) {
+    let points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    if (powerLaneConflict(points, powerReserved)) {
+      points = rerouteData(request, reserved, powerReserved) ?? points;
+    }
+    reserve(points);
+    const routed = renderRouted(points, { ...request, mode });
+    const crossings = powerCrossings(points, powerReserved);
+    result.set(request.edgeId, crossings.length ? { ...routed, crossings } : routed);
   }
   for (const request of requests) {
     if (!result.has(request.edgeId)) result.set(request.edgeId, brokenRoute(request));
