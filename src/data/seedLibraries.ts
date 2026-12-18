@@ -556,6 +556,30 @@ const meanWell = (series: PowerSupplyProduct['series'], modelNumber: string, vol
   notes: 'Verify against datasheet',
 });
 
+// Use the 48 V column's rated power, not the nominal wattage in the family name.
+const hlg48 = (family: number, watts: number, efficiency: number, price: number): PowerSupplyProduct => {
+  const series = `HLG-${family}H`;
+  return {
+    ...meanWell('HLG', `${series}-48`, 48, watts, efficiency, 'IP67', price),
+    supplierLink: `https://www.meanwell.com/Upload/PDF/${series}/${series}-SPEC.PDF`,
+    notes: `Fixed-output (blank suffix) CV+CC LED driver, ${Number((watts / 48).toFixed(2))} A at 48 V. Typical efficiency at 230 VAC. TRC Electronics single-unit USD estimate; confirm price before ordering.`,
+  };
+};
+
+export const SEED_HLG_48V = [
+  hlg48(40, 40.32, 0.895, 37.74),
+  hlg48(60, 62.4, 0.905, 39.15),
+  hlg48(80, 81.6, 0.91, 46.74),
+  hlg48(100, 96, 0.93, 57.47),
+  hlg48(120, 120, 0.935, 59.32),
+  hlg48(150, 153.6, 0.94, 59.97),
+  hlg48(185, 187.2, 0.94, 64.09),
+  hlg48(240, 240, 0.93, 78.80),
+  hlg48(320, 321.6, 0.95, 106.43),
+  hlg48(480, 480, 0.945, 158.46),
+  hlg48(600, 600, 0.96, 226.72),
+];
+
 const emitever = (modelNumber: string, voltage: PowerSupplyProduct['voltage'], wattage: number, ipRating: PowerSupplyProduct['ipRating'], price: number): PowerSupplyProduct => psu({
   id: `psu-${modelNumber.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
   name: `EMITEVER ${modelNumber}`,
@@ -583,6 +607,7 @@ export const SEED_POWER_SUPPLIES: PowerSupplyProduct[] = [
   meanWell('HLG', 'HLG-320H-24', 24, 320, 0.94, 'IP67', 125),
   meanWell('HLG', 'HLG-480H-24', 24, 480, 0.94, 'IP67', 185),
   meanWell('HLG', 'HLG-600H-24', 24, 600, 0.95, 'IP67', 215),
+  ...SEED_HLG_48V,
   meanWell('ELG', 'ELG-150-12', 12, 120, 0.88, 'IP67', 48),
   meanWell('ELG', 'ELG-240-24', 24, 240, 0.92, 'IP67', 68),
   meanWell('RSP', 'RSP-320-5', 5, 300, 0.83, 'IP20', 58),

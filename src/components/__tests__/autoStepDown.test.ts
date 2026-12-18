@@ -48,11 +48,14 @@ describe('automatic controller step downs', () => {
 
   it('shares within capacity and accounts for losses once at the PSU and mains', () => {
     const project = fixture();
+    project.assumptions.autoPsuScope = 'series';
+    project.assumptions.autoPsuSeries = 'HLG';
+    project.assumptions.psuMaxLoadFactor = 0.8;
     const settings = project.assumptions.autoStepDown!;
     settings.shareControllers = true;
     const power = calculateProjectPlan(project, libraries).powerPlan;
     expect(power.stepDownPlans).toMatchObject([{ sourceVoltage: 48, outputVoltage: 12, outputWatts: 90, controllerIds: ['a', 'b'] }]);
-    expect(power.psuInstancePlans).toMatchObject([{ totalWatts: 100, product: { voltage: 48 } }]);
+    expect(power.psuInstancePlans).toMatchObject([{ totalWatts: 100, product: { voltage: 48, modelNumber: 'HLG-150H-48', wattage: 153.6 } }]);
     expect(power.mains.feeds.find(feed => feed.key.startsWith('instance:'))?.dcWatts).toBeCloseTo(100);
     settings.ratedOutputWatts = 80;
     expect(calculateProjectPlan(project, libraries).powerPlan.stepDownPlans).toHaveLength(2);

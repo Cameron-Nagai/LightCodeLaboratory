@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Libraries, Project, UnitSystem } from '../types/models';
 import { librariesSchema, projectSchema } from '../types/schemas';
 import { FALCON_F16V4_ID } from '../engine/falconF16v4';
-import { createSeedLibraries, SEED_ACCESSORIES, SEED_CONTROLLERS, SEED_DISTROS, SEED_LED_PRODUCTS, SEED_POWER_SUPPLIES, SEED_RECEIVERS } from './seedLibraries';
+import { createSeedLibraries, SEED_ACCESSORIES, SEED_CONTROLLERS, SEED_DISTROS, SEED_HLG_48V, SEED_LED_PRODUCTS, SEED_POWER_SUPPLIES, SEED_RECEIVERS } from './seedLibraries';
 import { SEED_DIN_RAIL_DISTROS } from './dinRailDistroTemplates';
 
 export interface UiPrefs {
@@ -25,7 +25,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 15;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 16;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -211,6 +211,16 @@ export function withSk6809(libraries: Libraries): Libraries {
   return { ...libraries, leds: [...libraries.leds, { ...strip }] };
 }
 
+function withHlg48(libraries: Libraries): Libraries {
+  if (!libraries.powerSupplies.some(p => SEED_POWER_SUPPLIES.some(seed => seed.id === p.id))) return libraries;
+  const powerSupplies = mergeMissingSeedItems(libraries.powerSupplies, SEED_HLG_48V);
+  return powerSupplies === libraries.powerSupplies ? libraries : { ...libraries, powerSupplies };
+}
+
+export function withStockCatalogAdditions(libraries: Libraries): Libraries {
+  return withHlg48(withSk6809(libraries));
+}
+
 function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries {
   let migrated = libraries;
   if (fromVersion < 1) {
@@ -371,6 +381,7 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
   if (fromVersion < 13) migrated = withDinRailFusedDistros(migrated);
   if (fromVersion < 14) migrated = withDinRailReplacementFuseRating(migrated);
   if (fromVersion < 15) migrated = withSk6809(migrated);
+  if (fromVersion < 16) migrated = withHlg48(migrated);
   return migrated;
 }
 
@@ -420,7 +431,7 @@ function patchOutdatedNotes<T extends { id: string; notes?: string }>(item: T, s
 
 /** Normalizes libraries imported from older backups: merges missing seed receivers and patches built-in long-range capability fields. */
 export function normalizeImportedLibraries(libraries: Libraries): Libraries {
-  libraries = withSk6809(withDinRailReplacementFuseRating(withDinRailFusedDistros(refreshAuditedControllerSpecs(libraries))));
+  libraries = withStockCatalogAdditions(withDinRailReplacementFuseRating(withDinRailFusedDistros(refreshAuditedControllerSpecs(libraries))));
   const patchedLongRange = patchLongRangeCapabilities(libraries.controllers);
   return {
     ...libraries,
@@ -433,7 +444,7 @@ export function memoryRepository(snapshot?: { projects?: Project[]; libraries?: 
   return {
     loadProjects: () => (snapshot?.projects ?? []).map((project) => withLegacyControllerModes(project, snapshot?.libraries ?? createSeedLibraries())),
     saveProjects: () => undefined,
-    loadLibraries: () => withSk6809(withDinRailReplacementFuseRating(withDinRailFusedDistros(withMk2Receiver(refreshAuditedControllerSpecs(snapshot?.libraries ?? createSeedLibraries()))))),
+    loadLibraries: () => withStockCatalogAdditions(withDinRailReplacementFuseRating(withDinRailFusedDistros(withMk2Receiver(refreshAuditedControllerSpecs(snapshot?.libraries ?? createSeedLibraries()))))),
     saveLibraries: () => undefined,
     loadUiPrefs: () => snapshot?.prefs ?? { theme: 'dark', unitSystem: 'imperial' },
     saveUiPrefs: () => undefined,

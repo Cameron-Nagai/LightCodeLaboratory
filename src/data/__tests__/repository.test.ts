@@ -51,6 +51,24 @@ describe('LocalStorageRepository', () => {
     expect(repository.loadUiPrefs()).toEqual({ theme: 'light', unitSystem: 'metric', activeProjectId: 'p1' });
   });
 
+  it('adds the 48V HLG range once to v15 stock libraries and keeps edits and unrelated deletions', () => {
+    const existing = createSeedLibraries();
+    const edited = { ...existing.powerSupplies.find(p => p.modelNumber === 'HLG-600H-48')!, price: 175 };
+    existing.powerSupplies = [existing.powerSupplies[0], edited];
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '15',
+    });
+    const repository = new LocalStorageRepository();
+    for (const libraries of [repository.loadLibraries(), normalizeImportedLibraries(existing), memoryRepository({ libraries: existing }).loadLibraries()]) {
+      expect(libraries.powerSupplies).toHaveLength(12);
+      expect(libraries.powerSupplies.find(p => p.id === edited.id)).toEqual(edited);
+      expect(libraries.powerSupplies.find(p => p.modelNumber === 'HLG-100H-48')).toMatchObject({ voltage: 48, wattage: 96 });
+    }
+    repository.saveLibraries(existing);
+    expect(repository.loadLibraries().powerSupplies).toEqual(existing.powerSupplies);
+  });
+
   it('adds SK6809 to v14 libraries without restoring other deleted LED products', () => {
     const existing = createSeedLibraries();
     existing.leds = existing.leds.slice(0, 1);
@@ -563,7 +581,7 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
       isCustom: false,
     });
     expect(migrated.distros.some((product) => product.id === 'distro-quinled-dig-octa-power-7')).toBe(false);
-    expect(storage.get('led-install-planner:library-migration-version')).toBe('15');
+    expect(storage.get('led-install-planner:library-migration-version')).toBe('16');
 
     repository.saveLibraries({
       ...migrated,
