@@ -7,7 +7,7 @@ import { calculateMainsPlan, type MainsPlan } from './mains';
 import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, planAutomaticPower, type CommonGroundPlan, type DistroPlan, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
 import { POWER_CAPACITY_EPSILON, type AutoDistroFallback } from './autoPowerAllocation';
 import { calculateControllerPowerPlans, type ControllerPowerPlan } from './controllerPower';
-import { calculateReceiverPowerPlans, withReceiverFeeds, type ReceiverPowerPlan } from './receiverPower';
+import { calculateReceiverPowerPlans, sizeReceiverFeed, withReceiverFeeds, type ReceiverPowerPlan } from './receiverPower';
 import { validUpstreamId } from './runChains';
 import { automaticStepDowns, calculateStepDownPlans, STEP_DOWN_OUTPUT_VOLTAGE, type StepDownPlan } from './stepDown';
 import { validateProjectPlan } from './validation';
@@ -209,7 +209,10 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const resolveReceiver = (plan: ReceiverPowerPlan): ReceiverPowerPlan => {
     const receiver = plan.receiver;
     const stage = stageByReceiver.get(receiver.id);
-    if (stage) return { ...plan, inputVoltage: stage.outputVoltage, powered: stagePowered(stage), stepDownId: stage.stepDown.id };
+    if (stage) return {
+      ...plan, inputVoltage: stage.outputVoltage, powered: stagePowered(stage), stepDownId: stage.stepDown.id,
+      stepDownWire: sizeReceiverFeed(project, stage.stepDown.id, receiver.id, stage.outputVoltage, plan.totalAmps),
+    };
     if (receiver.powerPsuInstanceId) {
       const instance = project.psus.find((psu) => psu.id === receiver.powerPsuInstanceId);
       const product = instance ? libraries.powerSupplies.find((psuProduct) => psuProduct.id === instance.psuProductId) : undefined;

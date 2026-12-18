@@ -135,6 +135,7 @@ interface Props {
 export function CableInspector({ project, unitSystem, edge, source, target, nodes, remove, close }: Props) {
   const store = useWorkspaceStore().getState();
   const cable = edge.data;
+  const wire = cable.receiverWire;
   const run = cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
   const imperial = unitSystem === 'imperial';
   const display = (meters: number) => Number((imperial ? metersToFeet(meters) : meters).toFixed(3));
@@ -226,10 +227,17 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
         onBlur={event => { event.target.value = displayedLength; }} />
     </label>}
     {!negative && cable.kind !== 'rj45' && <select aria-label="Cable gauge" className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
-      value={(run ? run.feedWireGaugeAwg : cable.gauge) ?? ''} onChange={event => setGauge(event.target.value)}>
-      <option value="">{run ? `Auto · ${cable.gauge} AWG` : 'Set AWG'}</option>
+      value={(run ? run.feedWireGaugeAwg : project.cableGauges?.[edge.id]) ?? ''} onChange={event => setGauge(event.target.value)}>
+      <option value="">{wire ? wire.autoAwg ? `Auto · ${wire.autoAwg} AWG` : 'Auto' : run ? `Auto · ${cable.gauge} AWG` : 'Set AWG'}</option>
       {(run ? WIRE_SPECS.map(w => w.awg) : Array.from({ length: 32 }, (_, i) => i + 1)).map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}
     </select>}
+    {wire && <div className="max-w-52 text-[11px] tabular-nums">
+      <div>{wire.amps.toFixed(2)} A · {wire.limitPercent}% max drop</div>
+      {wire.drop !== undefined && <div>{wire.drop.toFixed(3)} V drop ({wire.dropPercent?.toFixed(2)}%)</div>}
+      {wire.warning ? <div className="text-amber-700 dark:text-amber-300">{wire.warning}</div>
+        : !wire.amps ? <div>No pixel load. Board logic draw is not estimated.</div>
+        : cable.explicitMeters === undefined ? <div>Enter one-way length for Auto AWG.</div> : null}
+    </div>}
     {canRemove ? <button className="flex items-center gap-1 rounded-md bg-red-50 p-2 font-semibold text-red-600 dark:bg-red-950 dark:text-red-300" onClick={remove}>
       <Trash2 size={14}/>Delete cable
     </button> : target.autoStepDownHardware || (target.kind === 'receiver' && cable.pairedStepDown)

@@ -6,6 +6,7 @@ import type { ReceiverPowerPlan } from './receiverPower';
 import type { RunPowerPlan } from './powerPlan';
 
 export const STEP_DOWN_OUTPUT_VOLTAGE = 12;
+export const DEFAULT_STEP_DOWN_DROP_PERCENT = 3;
 const AUTO_PREFIX = 'auto-step-down-';
 
 export function stepDownDescription(project: Project, id: string) {

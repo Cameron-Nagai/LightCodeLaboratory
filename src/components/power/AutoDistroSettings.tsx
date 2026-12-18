@@ -1,6 +1,6 @@
 import type { PowerPlan } from '../../engine';
 import { defaultAutoDistro } from '../../engine/autoDistro';
-import { DEFAULT_AUTO_STEP_DOWN } from '../../engine/stepDown';
+import { DEFAULT_AUTO_STEP_DOWN, DEFAULT_STEP_DOWN_DROP_PERCENT } from '../../engine/stepDown';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Libraries, Project } from '../../types/models';
 import { AutoAssignDistroButton } from './AutoAssignDistroButton';
@@ -70,6 +70,7 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
 export function AutoStepDownSection({ project, powerPlan }: { project: Project; powerPlan: PowerPlan }) {
   const store = useWorkspaceStore();
   const step = project.assumptions.autoStepDown ?? DEFAULT_AUTO_STEP_DOWN;
+  const dropLimit = step.maxVoltageDropPercent ?? DEFAULT_STEP_DOWN_DROP_PERCENT;
   const autoPsuOff = project.assumptions.autoPsuEnabled === false;
   const stages = powerPlan.stepDownPlans.filter(stage => stage.automatic);
   const setStep = (patch: Partial<typeof step>) => {
@@ -115,6 +116,14 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
                     }} />
                 </label>
               ))}
+              <label>Step-down max voltage drop (%)
+                <input key={`${project.id}:drop:${dropLimit}`} className={inputClass} type="number" min="0.01" max="99.99" step="any"
+                  defaultValue={dropLimit} onBlur={({ currentTarget }) => {
+                    if (currentTarget.validity.valid && currentTarget.valueAsNumber > 0) setStep({ maxVoltageDropPercent: currentTarget.valueAsNumber });
+                    else currentTarget.value = String(dropLimit);
+                  }} />
+              </label>
+              <p className="self-end text-slate-500 dark:text-slate-400">Auto AWG allows up to {(step.outputVoltage * dropLimit / 100).toFixed(3)} V drop from converter to receiver, including the return. Enter the one-way length on the cable.</p>
             </div>
             <label className="flex flex-wrap items-center gap-2">Share a step down across controllers and receivers?
               <select className={`${inputClass} !mt-0 !w-auto`} value={step.shareControllers ? 'yes' : 'no'} onChange={event => setStep({ shareControllers: event.target.value === 'yes' })}>

@@ -8,6 +8,9 @@ import { testProject, testRun } from '../../engine/__tests__/helpers';
 import { createAppStore } from '../../store/useAppStore';
 import { calculationAssumptionsSchema, projectSchema } from '../../types/schemas';
 import { duplicateDiagramHardware } from '../diagram/duplicateHardware';
+import { HardwareInspector } from '../diagram/HardwareInspector';
+import { CableInspector } from '../diagram/Cable';
+import { AutoStepDownSection } from '../power/AutoDistroSettings';
 import { connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
 import { cableGrabAtSocket } from '../diagram/reconnectCable';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
@@ -30,6 +33,67 @@ function fixture() {
 }
 
 describe('automatic controller step downs', () => {
+  it('sizes each receiver cable for round-trip drop, not the shared converter total', () => {
+    const project = fixture();
+    project.assumptions.autoStepDown!.shareControllers = true;
+    project.controllers = [{ ...project.controllers[2], receivers: [1, 2].map(senderPort => ({
+      id: `rx${senderPort}`, label: `Receiver ${senderPort}`, senderPort, receiverProductId: 'rcvr-advatek-pixlite-r2f-s',
+    })) }];
+    project.runs = project.runs.map((run, index) => ({
+      ...run, powerControllerId: undefined, controllerPowerOutput: undefined, powerReceiverId: `rx${index + 1}`,
+      receiverPowerOutput: 1, pixelCount: 100, customWattsPerPixel: index ? 0.3 : 0.6168,
+    }));
+    const graph = () => editorGraph({ project, libraries, plan: calculateProjectPlan(project, libraries), unitSystem: 'imperial' });
+    const feed = () => graph().edges.find(e => e.target === 'receiver:rx1' && e.data.kind === 'power')!;
+    const id = feed().id;
+    expect(feed().data.gauge).toBeUndefined();
+    project.cableLengthsMeters = { [id]: 12.192 };
+    expect(feed().label).toBe('8 AWG');
+    expect(feed().data.receiverWire?.drop).toBeCloseTo(0.25824, 4);
+    project.assumptions.autoStepDown!.maxVoltageDropPercent = 4;
+    expect(projectSchema.parse(project).assumptions.autoStepDown?.maxVoltageDropPercent).toBe(4);
+    expect(feed().label).toBe('10 AWG');
+    const { nodes } = graph();
+    const edge = feed();
+    const html = renderToStaticMarkup(createElement(CableInspector, {
+      project, edge, nodes, unitSystem: 'imperial', source: nodes.find(n => n.id === edge.source)!.data,
+      target: nodes.find(n => n.id === edge.target)!.data, close: () => undefined, remove: () => undefined,
+    }));
+    expect(html).toContain('Auto · 10 AWG');
+    expect(html).toContain('0.411 V drop');
+    project.cableGauges = { [id]: 14 };
+    const plan = calculateProjectPlan(project, libraries);
+    expect(feed().label).toBe('14 AWG');
+    expect(plan.validationIssues.some(i => i.code === 'receiver-step-down-wire')).toBe(true);
+    expect(renderToStaticMarkup(createElement(AutoStepDownSection, { project, powerPlan: plan.powerPlan }))).toContain('Step-down max voltage drop (%)');
+    project.cableGauges = {};
+    project.assumptions.autoStepDown!.maxVoltageDropPercent = 1;
+    expect(feed().data.gauge).toBeUndefined();
+    expect(feed().data.receiverWire?.warning).toContain('No listed gauge');
+    project.runs = [];
+    expect(feed().data.gauge).toBeUndefined();
+    expect(feed().data.receiverWire?.warning).toBeUndefined();
+  });
+
+  it('keeps independent generated labels through project reload without changing wiring', () => {
+    const project = fixture();
+    const props = { project, plan: calculateProjectPlan(project, libraries), libraries, unitSystem: 'metric' as const };
+    const original = editorGraph(props);
+    const converter = original.nodes.find(n => n.data.kind === 'stepDown')!;
+    const supply = original.nodes.find(n => n.data.kind === 'psu')!;
+    const saved = projectSchema.parse({ ...project, diagramLabels: { [converter.id]: 'West canopy', [supply.id]: 'Rack B' } });
+    const restored = { ...props, project: saved, plan: calculateProjectPlan(saved, libraries) };
+    const graph = editorGraph(restored);
+    const item = graph.nodes.find(n => n.id === converter.id)!.data;
+    expect(item.label).toBe('West canopy');
+    expect(graph.nodes.find(n => n.id === supply.id)?.data.label).toBe('Rack B');
+    expect(graph.edges.map(e => e.id)).toEqual(original.edges.map(e => e.id));
+    expect(renderToStaticMarkup(createElement(HardwareInspector, { ...restored, item, close: () => undefined }))).toContain('value="West canopy"');
+    const svg = renderToStaticMarkup(createElement(WiringDiagramSvg, { ...restored, forPrint: true }));
+    expect(svg).toContain('West canopy');
+    expect(svg).toContain('Rack B');
+  });
+
   it('copies planned hardware without wiring and adds independent branches to either output', () => {
     const project = fixture();
     project.controllers = project.controllers.slice(0, 1);

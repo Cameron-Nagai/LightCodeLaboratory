@@ -1087,10 +1087,11 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     const recX = receiverX.get(card.receiverId) ?? centerX;
     if (!board) return [];
     const stage = stageByReceiver.get(board.id);
+    const awg = plan.powerPlan.receiverPlans.find(p => p.receiver.id === board.id)?.stepDownWire?.awg;
     if (stage) return [{
       receiverId: board.id, sourceKey: stage.stepDown.id, sourceKind: 'stepDown',
       sourceX: stepDownX.get(stage.stepDown.id) ?? centerX, sourceY: DISTRO_BOTTOM - 40,
-      recX, laneIndex: 0, label: `${stage.outputVoltage} V RCVR PWR`,
+      recX, laneIndex: 0, label: awg ? `${stage.outputVoltage} V · ${awg} AWG` : `${stage.outputVoltage} V RCVR PWR`,
     }];
     if (board.powerPsuInstanceId && project.psus.some((psu) => psu.id === board.powerPsuInstanceId)) {
       const sourceKey = `instance:${board.powerPsuInstanceId}`;
@@ -1373,6 +1374,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       {/* Power supplies */}
       {groups.map((group) => {
         const psuX = groupX.get(group.groupId) ?? centerX;
+        const labelKey = group.groupId.startsWith('instance:') ? `psu:${group.groupId.slice(9)}`
+          : group.groupId.startsWith('distro:') ? `dedicated:${group.groupId.slice(7)}` : `group:${group.groupId}`;
+        const label = project.diagramLabels?.[labelKey]?.trim();
         const left = psuX - PSU_W / 2;
         const danger = group.mixedVoltage || group.overloaded;
         const loadWidth = Math.max(0, Math.min(120, (group.loadPercent / 100) * 120));
@@ -1384,7 +1388,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <rect x={left + 1} y={PSU_Y + 1} width={PSU_W - 2} height="26" rx="8" fill={danger ? '#fef2f2' : '#f1f5f9'} stroke="none" />
             <rect x={left + 1} y={PSU_Y + 15} width={PSU_W - 2} height="12" fill={danger ? '#fef2f2' : '#f1f5f9'} stroke="none" />
             <rect x={left} y={PSU_Y} width={PSU_W} height={PSU_H} rx="9" fill="none" stroke={danger ? colors.danger : colors.panelStroke} strokeWidth="2" />
-            <text x={left + 14} y={PSU_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="700">{group.powerSupply ? truncate(group.powerSupply.modelNumber, 28) : 'No PSU selected'}</text>
+            <text x={left + 14} y={PSU_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="700">{truncate(label || group.powerSupply?.modelNumber || 'No PSU selected', 28)}</text>
             <rect x={left + PSU_W - 58} y={PSU_Y + 5} width="44" height="16" rx="8" fill="#ffffff" stroke={colors.panelStroke} strokeWidth="1" />
             <text x={left + PSU_W - 36} y={PSU_Y + 16.5} fill={colors.muted} fontFamily="monospace" fontSize="8.5" fontWeight="700" textAnchor="middle">{group.powerSupply?.ipRating ?? '—'}</text>
             <text x={left + 14} y={PSU_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">AC IN</text>
@@ -1424,8 +1428,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const danger = distroPlan.inputOverloaded || distroPlan.outputOverloaded || distroPlan.outputCountExceeded || distroPlan.mixedVoltage || distroPlan.unsupportedVoltage || distroPlan.psuVoltageMismatch || distroPlan.psuOverloaded || plan.validationIssues.some((issue) => issue.distroId === distroPlan.distro.id && issue.code === 'multiple-distro-power-sources') || !feed;
         const accent = danger ? colors.danger : '#4f46e5';
         const headerFill = danger ? '#fef2f2' : '#eef2ff';
-        const title = distroPlan.distro.label || product?.name || 'Power Distro';
-        const showModel = Boolean(product?.name && distroPlan.distro.label && product.name !== distroPlan.distro.label);
+        const title = project.diagramLabels?.[`distro:${distroPlan.distro.id}`]?.trim() || distroPlan.distro.label || product?.name || 'Power Distro';
+        const showModel = Boolean(product?.name && product.name !== title);
         const loadWidth = Math.max(0, Math.min(120, (distroPlan.inputLoadPercent / 100) * 120));
         const sortedRuns = distroPlan.runIds
           .map((runId) => ({ runId, x: runPositions.get(runId)?.x }))
@@ -1499,7 +1503,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <rect x={left + 1} y={DISTRO_Y + 1} width="294" height="26" rx="8" fill={headerFill} stroke="none" />
             <rect x={left + 1} y={DISTRO_Y + 15} width="294" height="12" fill={headerFill} stroke="none" />
             <rect x={left} y={DISTRO_Y} width="296" height={DISTRO_H} rx="9" fill="none" stroke={accent} strokeWidth="2" />
-            <text x={left + 14} y={DISTRO_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="700">Step Down · {truncate(stage.stepDown.label, 19)}</text>
+            <text x={left + 14} y={DISTRO_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="700">Step Down · {truncate(project.diagramLabels?.[`stepDown:${stage.stepDown.id}`]?.trim() || stage.stepDown.label, 19)}</text>
             <text x={left + 14} y={DISTRO_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN</text>
             <text x={left + 14} y={DISTRO_Y + 54} fill={colors.muted} fontFamily="sans-serif" fontSize="10">{stage.sourceVoltage ?? stage.stepDown.inputVoltage ?? '24/48'} V IN → {stage.outputVoltage} V OUT</text>
             <text x={left + 14} y={DISTRO_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{stage.outputWatts.toFixed(1)} / {stage.stepDown.ratedOutputWatts} W out · {stage.outputAmps.toFixed(2)} A</text>

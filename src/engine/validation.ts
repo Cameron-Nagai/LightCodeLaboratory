@@ -427,6 +427,10 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         issues.push(issue('error', 'receiver-power-unsupported', `Receiver "${board.label}" has no published continuous power ratings, so pixel power cannot be validated.`, 'Use a receiver with documented ratings or power these runs another way.', { controllerId: instance.id }));
       }
       if (spec && receiverPlan) {
+        if (receiverPlan.stepDownWire?.warning) {
+          issues.push(issue('warning', 'receiver-step-down-wire', `Step-down feed to "${board.label}": ${receiverPlan.stepDownWire.warning}`,
+            'Check the cable length, conductor size and receiver load.', { controllerId: instance.id, stepDownId: receiverPlan.stepDownId }));
+        }
         // Supply voltage of the resolved input source (never the distro's load voltage).
         const supplyVoltage = receiverPlan.inputVoltage;
         if (receiverPlan.mixedVoltage) {

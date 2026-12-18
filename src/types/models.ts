@@ -81,6 +81,7 @@ export interface CalculationAssumptions {
     enabled: boolean;
     inputVoltage: 24 | 48;
     outputVoltage: 5 | 12 | 24;
+    maxVoltageDropPercent?: number;
     shareControllers: boolean;
     ratedOutputWatts: number;
     efficiencyPercent: number;
@@ -468,6 +469,8 @@ export interface Project {
   /** Extra DC-negative bonds between two power devices, separate from their load returns. */
   dcGroundBonds?: DcGroundPair[];
   diagramPositions?: Record<string, { x: number; y: number }>;
+  /** Custom names for virtual diagram nodes, keyed by the same IDs as positions. */
+  diagramLabels?: Record<string, string>;
   cableGauges?: Record<string, number>;
   cableLengthsMeters?: Record<string, number>;
   hiddenDiagramDetails?: DiagramDetail[];
