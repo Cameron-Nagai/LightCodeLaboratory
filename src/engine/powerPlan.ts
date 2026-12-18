@@ -1027,6 +1027,9 @@ export function planAutomaticPower(
         associatedControllerId?: string;
         ordinal: number;
       }
+      // Explicit controller feeds already pinned to a generated board occupy real fused
+      // outputs before the affinity pass below; their watts bill to this circuit once.
+      let wiredControllerWatts = 0;
       if (context) {
         const splitSourceIds = new Set(result.distroSplits.map((split) => split.fromDistroId));
         const feedBoards: FeedBoard[] = [];
@@ -1048,12 +1051,17 @@ export function planAutomaticPower(
           });
         }
         for (const board of generatedBoards) {
+          const wiredControllers = context.project.controllers.filter((controller) =>
+            controller.powerDistroInstanceId === board.distroId
+            && !controller.powerDisconnected
+            && !libraries.controllers.find((product) => product.id === controller.controllerLibraryId)?.acInput);
+          wiredControllerWatts += wiredControllers.reduce((sum, controller) => sum + (controllerPlanById.get(controller.id)?.totalWatts ?? 0), 0);
           feedBoards.push({
             distroId: board.distroId,
             runIds: board.runIds,
             product: board.product,
-            usedOutputs: board.usedOutputs,
-            amps: board.amps,
+            usedOutputs: board.usedOutputs + wiredControllers.length,
+            amps: board.amps + wiredControllers.reduce((sum, controller) => sum + (controllerPlanById.get(controller.id)?.totalAmps ?? 0), 0),
             inputLimitAmps: distroInputLimitAmps(board.product),
             voltage: psu.voltage,
             mixedVoltage: false,
@@ -1066,14 +1074,15 @@ export function planAutomaticPower(
           pendingControllers.push({ controllerId: load.controllerId, watts: load.watts, ordinal: circuitOrdinal });
         }
       }
-      const overloaded = circuit.watts > limitWatts + POWER_CAPACITY_EPSILON;
+      const circuitWatts = circuit.watts + wiredControllerWatts;
+      const overloaded = circuitWatts > limitWatts + POWER_CAPACITY_EPSILON;
       const groupPlan: PsuGroupPlan = {
         groupId, voltage, mixedVoltage, fedDistroIds, overloaded,
         ...(allocation.circuits.length > 1 ? { module: { groupId: key, index: i + 1, total: allocation.circuits.length } } : {}),
-        groupWatts: circuit.watts, powerSupply: psu, count: 1, loadPercent: circuit.watts / psu.wattage * 100,
+        groupWatts: circuitWatts, powerSupply: psu, count: 1, loadPercent: circuitWatts / psu.wattage * 100,
         runIds: plans.filter((plan) => circuitRunIds.has(plan.runId)).map((plan) => plan.runId),
         poweredControllerIds: circuit.loads.flatMap((load) => load.controllerId ? [load.controllerId] : []),
-        reason: overloaded ? `This circuit needs ${circuit.watts.toFixed(1)} W; one ${psu.modelNumber} can supply ${limitWatts.toFixed(1)} W at the configured limit.` : undefined,
+        reason: overloaded ? `This circuit needs ${circuitWatts.toFixed(1)} W; one ${psu.modelNumber} can supply ${limitWatts.toFixed(1)} W at the configured limit.` : undefined,
       };
       result.psuGroups.push(groupPlan);
       groupByOrdinal.set(circuitOrdinal, { group: groupPlan, limitWatts });
@@ -1099,6 +1108,10 @@ export function planAutomaticPower(
     for (const pending of pendingControllers) {
       const controllerPlan = controllerPlanById.get(pending.controllerId);
       if (!controllerPlan || controllerPlan.mixedVoltage) continue;
+      // A pinned automatic group feed is an explicit user choice: keep the controller on
+      // its saved supply pin instead of silently moving it behind a distro fuse.
+      const originGroupId = groupByOrdinal.get(pending.ordinal)?.group.groupId;
+      if (originGroupId && context.project.autoSupplyPins?.[originGroupId]?.[`controller:${pending.controllerId}`] !== undefined) continue;
       const instance = context.project.controllers.find((candidate) => candidate.id === pending.controllerId);
       const controllerProduct = instance ? libraries.controllers.find((candidate) => candidate.id === instance.controllerLibraryId) : undefined;
       if (!controllerProduct) continue;
