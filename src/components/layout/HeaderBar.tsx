@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Download, FileDown, FileJson, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
+import { Copy, Download, FileDown, FileJson, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
 import { calculateProjectPlan } from '../../engine';
 import { generateBomCsv, generatePatchTableCsv, downloadTextFile } from '../../export/csvExport';
 import { generatePlainTextPatchList, generateWledJsonConfig } from '../../export/configExport';
@@ -18,6 +18,7 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
   const unitSystem = useAppStore((state) => state.unitSystem);
   const setActiveProject = useAppStore((state) => state.setActiveProject);
   const createProject = useAppStore((state) => state.createProject);
+  const duplicateProject = useAppStore((state) => state.duplicateProject);
   const loadExampleProject = useAppStore((state) => state.loadExampleProject);
   const deleteProject = useAppStore((state) => state.deleteProject);
   const exportProjectJson = useAppStore((state) => state.exportProjectJson);
@@ -117,6 +118,9 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
         {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
       </select>
       <button type="button" className={buttonClass} onClick={() => createProject()}><Plus size={14} />New</button>
+      <button type="button" className={buttonClass} disabled={!activeProject} onClick={() => activeProject && duplicateProject(activeProject.id)}>
+        <Copy size={14} />Duplicate Project
+      </button>
       <button type="button" className={buttonClass} onClick={() => loadExampleProject()}>Load Example</button>
       <button type="button" className={buttonClass} disabled={!activeProject} onClick={() => {
         if (activeProject && window.confirm(`Delete project "${activeProject.name}"?`)) deleteProject(activeProject.id);

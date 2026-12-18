@@ -24,6 +24,28 @@ class MemoryRepository implements StorageRepository {
 }
 
 describe('useAppStore', () => {
+  it('opens independent numbered project copies with wiring and layout preserved', () => {
+    const repository = new MemoryRepository();
+    const store = createAppStore(repository);
+    const originalId = store.getState().loadExampleProject();
+    const run = store.getState().projects[0].runs[0];
+    const diagramPositions = { [`run:${run.id}`]: { x: 12, y: 34 } };
+    store.getState().updateProject(originalId, { name: 'Canopy', diagramPositions });
+    const copyId = store.getState().duplicateProject(originalId)!;
+    expect(copyId).not.toBe(originalId);
+    expect(store.getState().activeProjectId).toBe(copyId);
+    const copy = repository.projects[1];
+    expect(copy).toMatchObject({ name: 'Canopy (Copy)', diagramPositions });
+    expect(copy.runs).toEqual(repository.projects[0].runs.map(r => ({ ...r, projectId: copyId })));
+    store.getState().updateRun(copyId, run.id, { name: 'Changed' });
+    expect(repository.projects[0].runs[0].name).toBe(run.name);
+    store.getState().duplicateProject(copyId);
+    expect(repository.projects[2].name).toBe('Canopy (Copy 2)');
+    expect(store.getState().undo()).toBe(true);
+    expect(repository.projects).toHaveLength(2);
+    expect(store.getState().activeProjectId).toBe(copyId);
+  });
+
   it('creates projects, adds and updates runs, and autosaves mutations', () => {
     const repository = new MemoryRepository();
     const store = createAppStore(repository);

@@ -61,6 +61,7 @@ export interface AppState {
   selectedRunId?: string;
 
   createProject: (partial?: Partial<Project>) => string;
+  duplicateProject: (projectId: string) => string | undefined;
   loadExampleProject: () => string;
   updateProject: (projectId: string, updates: Partial<Project>) => void;
   deleteProject: (projectId: string) => void;
@@ -797,6 +798,27 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const project = createBlankProject(partial);
         mutate((state) => ({ projects: [...state.projects, project], activeProjectId: project.id }));
         return project.id;
+      },
+
+      duplicateProject: (projectId) => {
+        const { projects } = get();
+        const source = projects.find(project => project.id === projectId);
+        if (!source) return undefined;
+        const base = source.name.trim().replace(/ \(Copy(?: \d+)?\)$/, '') || 'Project';
+        const names = new Set(projects.map(project => project.name.trim()));
+        let name = `${base} (Copy)`;
+        for (let n = 2; names.has(name); n++) name = `${base} (Copy ${n})`;
+
+        const copy = structuredClone(source);
+        const now = timestamp();
+        copy.id = id();
+        copy.name = name;
+        copy.createdAt = now;
+        copy.updatedAt = now;
+        // Keep project-local IDs so wiring, layout and BOM references still resolve.
+        for (const run of copy.runs) run.projectId = copy.id;
+        mutate(state => ({ projects: [...state.projects, copy], activeProjectId: copy.id, selectedRunId: undefined }));
+        return copy.id;
       },
 
       loadExampleProject: () => {
