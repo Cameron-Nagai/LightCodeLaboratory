@@ -16,6 +16,17 @@ const planFor = (runs: Run[], patch: Parameters<typeof testProject>[0] = {}) =>
   calculateProjectPlan(testProject({ controllers: [], assumptions, runs, ...patch }), libraries);
 
 describe('automatic distros', () => {
+  it('sizes each automatic distro lead using only its board load and cable length', () => {
+    const runs = numberedRuns(6);
+    const [group] = planFor(runs).powerPlan.psuGroups;
+    const cableLengthsMeters = Object.fromEntries(group.fedDistroIds.map((id, i) => [
+      JSON.stringify([`group:${group.groupId}`, `distro:${id}`, 'power', null]), [1, 5, 10][i],
+    ]));
+    const boards = planFor(runs, { cableLengthsMeters }).powerPlan.distroPlans;
+    expect(boards.map(b => b.inputWire?.awg)).toEqual([20, 14, 10]);
+    for (const board of boards) expect(board.inputWire?.amps).toBeCloseTo(80 / 12);
+  });
+
   it('packs six automatic runs onto three boards sharing one PSU', () => {
     const project = testProject({ controllers: [], assumptions, runs: numberedRuns(6) });
     const plan = calculateProjectPlan(project, libraries);

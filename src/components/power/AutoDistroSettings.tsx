@@ -30,6 +30,7 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
     });
   };
   const setting = project.assumptions.autoDistroEnabled;
+  const { distroInputMaxVoltageDropPercent: inputLimit, voltageDropLimitPercent, voltageDropLimit5V } = project.assumptions;
   const legacy = defaultAutoDistro(project);
   const autoPsuOff = project.assumptions.autoPsuEnabled === false;
   const preferred = project.assumptions.preferredDistroId
@@ -62,6 +63,22 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
         <p className="text-[11px] text-slate-500 dark:text-slate-400">Other voltages use a compatible board if available.</p>
         {powerPlan.autoDistroFallbacks.length > 0 && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Some runs stay directly on the PSU because no compatible board fits. See validation for details.</p>}
       </>}
+      <div className="flex max-w-2xl flex-wrap items-end gap-2 text-xs">
+        <label className="min-w-0 flex-[1_1_14rem] font-medium text-slate-600 dark:text-slate-300">PSU to distro max voltage drop (%)
+          <input key={`${project.id}:distro-drop:${inputLimit}`} className={inputClass} type="number" min="0.01" max="99.99" step="any"
+            placeholder="Use project limits" defaultValue={inputLimit ?? ''}
+            onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+            onBlur={({ currentTarget }) => {
+              if (!currentTarget.validity.valid) {
+                currentTarget.value = String(inputLimit ?? '');
+                return;
+              }
+              const next = currentTarget.value === '' ? undefined : currentTarget.valueAsNumber;
+              if (next !== inputLimit) update({ distroInputMaxVoltageDropPercent: next });
+            }} />
+        </label>
+        <p className="flex-[1_1_16rem] text-slate-500 dark:text-slate-400">Applies to all PSU-to-distro cables, including manual boards. Leave blank to use the project limits ({voltageDropLimitPercent}% or {voltageDropLimit5V} V for 5 V systems).</p>
+      </div>
       {project.distros.length > 0 && <AutoAssignDistroButton project={project} powerPlan={powerPlan} libraries={libraries} />}
     </div>
   );

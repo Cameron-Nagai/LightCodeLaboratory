@@ -37,6 +37,7 @@ export const calculationAssumptionsSchema = z.object({
   autoPsuSeries: z.union([meanWellSeriesSchema, z.literal('any')]).optional(),
   autoPsuEnabled: z.boolean().optional(),
   autoDistroEnabled: z.boolean().optional(),
+  distroInputMaxVoltageDropPercent: z.number().positive().lt(100).optional(),
   autoStepDown: z.object({
     enabled: z.boolean(),
     inputVoltage: z.union([z.literal(24), z.literal(48)]),

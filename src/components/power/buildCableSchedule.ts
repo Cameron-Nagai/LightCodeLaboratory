@@ -57,7 +57,7 @@ export function buildCableSchedule(props: DiagramProps) {
     const run = data.kind === 'power' && data.runFeed ? runs.get(data.runFeed) : undefined;
     const load = run && runLoads.get(run.id);
     const count = run ? feedCounts.get(run.id) ?? 1 : 1;
-    const wire = data.stepDownWire;
+    const wire = data.inputWire;
     const gauge = data.gauge ?? project.cableGauges?.[edge.id];
     const length = data.kind === 'negative' ? project.cableLengthsMeters?.[edge.id] : data.lengthMeters;
     const customReturn = data.returnKey && project.dcReturns?.[data.returnKey];

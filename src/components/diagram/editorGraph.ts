@@ -5,11 +5,11 @@ import type { ProjectPlan } from '../../engine';
 import { controllerPortCount } from '../../engine/dataPlan';
 import { chainBoardsOn, chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerOutputs, isChainSender, localOutputCount, senderPortNumbers } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout, falconF16v4LocalPorts } from '../../engine/falconF16v4';
-import { receiverFedRuns as plannedReceiverRuns, receiverPowerSpec, type ReceiverPowerPlan } from '../../engine/receiverPower';
+import { receiverFedRuns as plannedReceiverRuns, receiverPowerSpec } from '../../engine/receiverPower';
 import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey } from '../../engine/autoPsu';
 import { resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import { setMainSource, type MainsFeed } from '../../engine/mains';
-import { manualInjectionPixel, type InjectionPointKey, type RunPowerPlan } from '../../engine/powerPlan';
+import { manualInjectionPixel, type InjectionPointKey, type RunPowerPlan, type sizePowerWire } from '../../engine/powerPlan';
 import { usesAutomaticDistros } from '../../engine/autoPowerAllocation';
 import { dcGroundPair, dcGroundPairId, type DcGroundBond } from '../../engine/dcGround';
 import { isStepDownInputVoltage } from '../../engine/stepDown';
@@ -123,7 +123,7 @@ export type Cable = {
   injectionPositionMeters?: number;
   primaryInjection?: boolean;
   gauge?: number;
-  stepDownWire?: ReceiverPowerPlan['stepDownWire'];
+  inputWire?: ReturnType<typeof sizePowerWire>;
   runFeed?: string;
   lengthMeters?: number;
   explicitMeters?: number;
@@ -247,8 +247,9 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   const rows: HardwareNode[][] = [[], [], [], []];
   const edges: CableEdge[] = [];
   const feeds = new Map(power.runPowerPlans.map(w => [w.runId, w]));
-  const stepDownWires = new Map(power.receiverPlans.map(p => [nodeId('receiver', p.receiver.id), p.stepDownWire]));
-  for (const stage of power.stepDownPlans) stepDownWires.set(nodeId('stepDown', stage.stepDown.id), stage.inputWire);
+  const inputWires = new Map(power.receiverPlans.map(p => [nodeId('receiver', p.receiver.id), p.stepDownWire]));
+  for (const stage of power.stepDownPlans) inputWires.set(nodeId('stepDown', stage.stepDown.id), stage.inputWire);
+  for (const board of power.distroPlans) inputWires.set(nodeId('distro', board.distro.id), board.inputWire);
   const outputs = new Map<string, number[]>();
   const runs = new Map(project.runs.map(run => [run.id, run]));
   const longRange = new Set(project.controllers.filter(c =>
@@ -287,8 +288,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     outputs.set(outputKey, used);
     const runFeed = type === 'power' && target.startsWith('run:') ? target.slice(4) : undefined;
     const id = JSON.stringify([source, target, type, injectionKey ?? null]);
-    const stepDownWire = type === 'power' ? stepDownWires.get(target) : undefined;
-    const gauge = runFeed ? feeds.get(runFeed)?.recommendedWire.awg : stepDownWire?.awg ?? project.cableGauges?.[id];
+    const inputWire = type === 'power' ? inputWires.get(target) : undefined;
+    const gauge = runFeed ? feeds.get(runFeed)?.recommendedWire.awg : inputWire?.awg ?? project.cableGauges?.[id];
     const run = targetRun;
     const injection = injectionKey === undefined ? undefined : feeds.get(target.slice(4))?.injection;
     const positionIndex = injection && injectionKey !== undefined ? injection.pointKeys.indexOf(injectionKey) : -1;
@@ -300,7 +301,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const lengthMeters = explicitMeters ?? inheritedMeters;
     edges.push({
       id, source, target, type: 'cable',
-      data: { kind: type, output, injectionPixel, injectionKey, injectionPositionMeters, primaryInjection: primaryInjection || undefined, gauge, stepDownWire, runFeed, lengthMeters, explicitMeters, inheritedMeters,
+      data: { kind: type, output, injectionPixel, injectionKey, injectionPositionMeters, primaryInjection: primaryInjection || undefined, gauge, inputWire, runFeed, lengthMeters, explicitMeters, inheritedMeters,
         lengthLabel: visible('length') && lengthMeters !== undefined ? length(lengthMeters) : undefined },
       sourceHandle: `${type}:${output}`,
       targetHandle: type === 'power' && injectionKey !== undefined ? `injection:${injectionKey}` : primaryInjection ? 'injection:primary' : type,

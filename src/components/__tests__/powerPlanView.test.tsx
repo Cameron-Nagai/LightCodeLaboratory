@@ -7,6 +7,7 @@ import { PowerPlanView } from '../views/PowerPlanView';
 import { buildCableSchedule } from '../power/buildCableSchedule';
 import { editorGraph } from '../diagram/editorGraph';
 import type { Project } from '../../types/models';
+import { projectSchema } from '../../types/schemas';
 
 function renderPowerPlan(project: Project): string {
   const libraries = createSeedLibraries();
@@ -17,6 +18,53 @@ function renderPowerPlan(project: Project): string {
 describe('Power Plan cable schedule', () => {
   const libraries = createSeedLibraries();
   const props = (project: Project) => ({ project, libraries, plan: calculateProjectPlan(project, libraries), unitSystem: 'imperial' as const });
+
+  it('saves a distro-only limit and applies it to auto sizing and manual warnings without resizing LED feeds', () => {
+    const project = createExampleProject();
+    const feed = (p: Project) => buildCableSchedule(props(p)).find(r => r.edge.target.startsWith('distro:') && r.type === 'Power')!;
+    const id = feed(project).edge.id;
+    project.cableLengthsMeters = { [id]: 3.048 };
+    const before = props(project).plan.powerPlan.runPowerPlans;
+    project.assumptions.distroInputMaxVoltageDropPercent = 3;
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(project)));
+    expect(feed(saved)).toMatchObject({ limit: 3, gauge: 10 });
+    expect(props(saved).plan.powerPlan.runPowerPlans).toEqual(before);
+    saved.cableGauges = { [id]: 12 };
+    expect(feed(saved).warning).toMatch(/drop/i);
+    delete saved.assumptions.distroInputMaxVoltageDropPercent;
+    expect(feed(saved)).toMatchObject({ limit: 5, gauge: 12, warning: undefined });
+  });
+
+  it.each(['psu', 'dedicated'])('sizes a %s distro feed and preserves manual overrides', source => {
+    const project = createExampleProject();
+    const board = project.distros[0];
+    if (source === 'dedicated') {
+      board.psuProductId = project.psus.find(p => p.id === board.psuInstanceId)!.psuProductId;
+      board.psuInstanceId = undefined;
+    }
+    const row = () => buildCableSchedule(props(project)).find(r => r.edge.target === `distro:${board.id}` && r.type === 'Power')!;
+    const { edge } = row();
+    expect(edge.source.startsWith(`${source}:`)).toBe(true);
+    expect(row().gauge).toBeUndefined();
+    project.cableLengthsMeters = { [edge.id]: 3.048 };
+    expect(row()).toMatchObject({ gauge: 12, limit: 5, warning: undefined });
+    expect(row().drop).toBeCloseTo(0.543, 3);
+    expect(renderPowerPlan(project)).toContain('Auto · 12 AWG');
+    project.cableLengthsMeters[edge.id] = 4.572;
+    expect(row().gauge).toBe(10);
+    project.assumptions.voltageDropLimitPercent = 3;
+    expect(row().gauge).toBe(8);
+    project.cableGauges = { [edge.id]: 14 };
+    expect(row()).toMatchObject({ gauge: 14, warning: expect.stringContaining('wire rating') });
+    expect(props(project).plan.validationIssues.some(i => i.code === 'distro-input-wire')).toBe(true);
+    project.cableGauges = {};
+    project.cableLengthsMeters[edge.id] = 30;
+    expect(row().gauge).toBeUndefined();
+    expect(row().warning).toContain('No listed gauge');
+    project.dcReturns = { [edge.data.returnKey!]: null };
+    expect(row()).toMatchObject({ warning: 'Open return', drop: undefined });
+    expect(row().edge.data.inputWire).toBeUndefined();
+  });
 
   it('lists diagram cables once per pair, with actual distro branch loads and independent tap lengths', () => {
     const project = createExampleProject();

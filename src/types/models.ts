@@ -77,6 +77,8 @@ export interface CalculationAssumptions {
   autoPsuEnabled?: boolean;
   /** Plan distribution boards for automatically powered LED runs; undefined leaves legacy projects unchanged. */
   autoDistroEnabled?: boolean;
+  /** PSU-to-distro feed only. Unset uses the general limit for the supply voltage. */
+  distroInputMaxVoltageDropPercent?: number;
   autoStepDown?: {
     enabled: boolean;
     inputVoltage: 24 | 48;

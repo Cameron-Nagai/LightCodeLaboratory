@@ -132,7 +132,7 @@ interface Props {
 export function CableInspector({ project, unitSystem, edge, source, target, nodes, remove, close }: Props) {
   const store = useWorkspaceStore().getState();
   const cable = edge.data;
-  const wire = cable.stepDownWire;
+  const wire = cable.inputWire;
   const run = cable.kind === 'power' && cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
   const canRemove = canDisconnectCable(target, cable);
   const negative = cable.kind === 'negative';
@@ -186,10 +186,10 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     {editable && cable.kind !== 'rj45' && <CableGauge edge={edge} project={project} run={run}
       className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800" />}
     {wire && <div className="max-w-52 text-[11px] tabular-nums">
-      <div>{wire.amps.toFixed(2)} A · {wire.limitPercent}% max drop</div>
+      <div>{wire.amps.toFixed(2)} A · {Number(wire.limitPercent.toFixed(2))}% max drop</div>
       {wire.drop !== undefined && <div>{wire.drop.toFixed(3)} V drop ({wire.dropPercent?.toFixed(2)}%)</div>}
       {wire.warning ? <div className="text-amber-700 dark:text-amber-300">{wire.warning}</div>
-        : !wire.amps ? <div>{target.kind === 'stepDown' ? 'No estimated converter load.' : 'No pixel load. Board logic draw is not estimated.'}</div>
+        : !wire.amps ? <div>{target.kind === 'stepDown' ? 'No estimated converter load.' : target.kind === 'distro' ? 'No estimated distro load.' : 'No pixel load. Board logic draw is not estimated.'}</div>
         : cable.explicitMeters === undefined ? <div>Enter one-way length for Auto AWG.</div> : null}
     </div>}
     {canRemove ? <button className="flex items-center gap-1 rounded-md bg-red-50 p-2 font-semibold text-red-600 dark:bg-red-950 dark:text-red-300" onClick={remove}>

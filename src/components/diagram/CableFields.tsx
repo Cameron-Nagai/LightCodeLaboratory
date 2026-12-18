@@ -18,7 +18,7 @@ const otherGauges = Array.from({ length: 32 }, (_, i) => i + 1).filter(awg => !r
 
 export function CableGauge({ edge, project, run, className, ariaLabel = 'Cable gauge' }: FieldProps) {
   const store = useWorkspaceStore();
-  const wire = edge.data.stepDownWire;
+  const wire = edge.data.inputWire;
   const selected = run ? run.feedWireGaugeAwg : project.cableGauges?.[edge.id];
   const auto = run && !selected ? edge.data.gauge : wire?.autoAwg;
   return <select aria-label={ariaLabel} className={className} value={selected ?? ''} onChange={event => {

@@ -49,9 +49,9 @@ describe('automatic controller step downs', () => {
     const id = feed().id;
     expect(feed().data.gauge).toBeUndefined();
     project.cableLengthsMeters = { [id]: 12.192 };
-    expect(feed().data.stepDownWire?.amps).toBeCloseTo(5.71);
+    expect(feed().data.inputWire?.amps).toBeCloseTo(5.71);
     expect(feed().label).toBe('14 AWG');
-    expect(feed().data.stepDownWire?.drop).toBeCloseTo(1.154, 3);
+    expect(feed().data.inputWire?.drop).toBeCloseTo(1.154, 3);
     const inputRow = () => buildCableSchedule({ project, libraries, plan: plan(), unitSystem: 'imperial' }).find(row => row.edge.id === id)!;
     expect(inputRow()).toMatchObject({ voltage: 48, gauge: 14, limit: 3, length: 12.192 });
     expect(inputRow().drop).toBeCloseTo(1.154, 3);
@@ -111,7 +111,7 @@ describe('automatic controller step downs', () => {
     expect(feed().data.gauge).toBeUndefined();
     project.cableLengthsMeters = { [id]: 12.192 };
     expect(feed().label).toBe('8 AWG');
-    expect(feed().data.stepDownWire?.drop).toBeCloseTo(0.25824, 4);
+    expect(feed().data.inputWire?.drop).toBeCloseTo(0.25824, 4);
     const schedule = buildCableSchedule({ project, libraries, plan: calculateProjectPlan(project, libraries), unitSystem: 'metric' });
     expect(schedule.find(row => row.edge.id === id)?.amps).toBeCloseTo(5.14);
     expect(schedule.filter(row => row.type === 'RJ45')).toHaveLength(2);
@@ -134,10 +134,10 @@ describe('automatic controller step downs', () => {
     project.cableGauges = {};
     project.assumptions.autoStepDown!.maxVoltageDropPercent = 1;
     expect(feed().data.gauge).toBeUndefined();
-    expect(feed().data.stepDownWire?.warning).toContain('No listed gauge');
+    expect(feed().data.inputWire?.warning).toContain('No listed gauge');
     project.runs = [];
     expect(feed().data.gauge).toBeUndefined();
-    expect(feed().data.stepDownWire?.warning).toBeUndefined();
+    expect(feed().data.inputWire?.warning).toBeUndefined();
   });
 
   it('keeps independent generated labels through project reload without changing wiring', () => {

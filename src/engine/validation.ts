@@ -549,6 +549,10 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   for (const distroPlan of plan.powerPlan.distroPlans) {
     const { distro } = distroPlan;
     const label = distro.label || distroPlan.product?.name || distro.id;
+    if (distroPlan.inputWire?.warning) {
+      issues.push(issue('warning', 'distro-input-wire', `PSU feed to "${label}": ${distroPlan.inputWire.warning}`,
+        'Check the cable length, conductor size and total distribution board load.', { distroId: distro.id, psuId: distro.psuInstanceId }));
+    }
     const feedingGroups = plan.powerPlan.psuGroups.filter((group) => group.fedDistroIds.includes(distro.id));
     const feedingGroup = feedingGroups[0];
     const configuredSources = Number(Boolean(distro.psuInstanceId)) + Number(Boolean(distro.psuProductId)) + Number(Boolean(distro.autoSupply));

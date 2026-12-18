@@ -3,8 +3,7 @@ import { explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocatio
 import { autoPsuScope, selectedPsuSeries } from './autoPsu';
 import type { ControllerPowerPlan } from './controllerPower';
 import type { ReceiverPowerPlan } from './receiverPower';
-import { recommendWireGauge, type RunPowerPlan } from './powerPlan';
-import { WIRE_SPECS } from './constants';
+import { sizePowerWire, type RunPowerPlan } from './powerPlan';
 
 export const STEP_DOWN_OUTPUT_VOLTAGE = 12;
 export const DEFAULT_STEP_DOWN_DROP_PERCENT = 3;
@@ -26,20 +25,7 @@ export function isStepDownInputVoltage(voltage: Voltage | undefined): voltage is
 }
 
 export function sizeStepDownWire(project: Project, source: string, target: string, voltage: Voltage, amps: number, limitPercent = DEFAULT_STEP_DOWN_DROP_PERCENT) {
-  const cableId = JSON.stringify([source, target, 'power', null]);
-  const length = project.cableLengthsMeters?.[cableId];
-  const manual = project.cableGauges?.[cableId];
-  const budget = voltage * limitPercent / 100;
-  const recommendation = length !== undefined && amps > 0 ? recommendWireGauge(amps, length, voltage, budget) : undefined;
-  const autoAwg = recommendation?.exceedsMaxGauge ? undefined : recommendation?.awg;
-  const awg = manual ?? autoAwg;
-  const spec = WIRE_SPECS.find(w => w.awg === awg);
-  const drop = spec && length !== undefined && amps > 0 ? 2 * length * amps * spec.ohmsPerMeter : undefined;
-  const warning = manual && !spec ? 'Manual gauge is outside the wire table; verify its rating.'
-    : spec && amps > spec.ampacityAmps ? 'Current exceeds the selected wire rating.'
-    : drop !== undefined && drop > budget ? 'Voltage drop exceeds the project limit.'
-    : !manual && recommendation?.exceedsMaxGauge ? 'No listed gauge meets both limits, including 8 AWG.' : undefined;
-  return { awg, autoAwg, amps, limitPercent, drop, dropPercent: drop === undefined ? undefined : drop * 100 / voltage, warning };
+  return sizePowerWire(project, source, target, voltage, amps, limitPercent);
 }
 
 export interface StepDownPlan {
