@@ -350,6 +350,7 @@ export const projectSchema = z.object({
   distros: z.array(projectDistroSchema).default([]),
   stepDowns: z.array(projectStepDownSchema).optional(),
   runs: z.array(runSchema),
+  lastConfiguredRunId: z.string().optional(),
   bomOverrides: z.record(z.string(), bomLineOverrideSchema),
   customBomLines: z.array(customBomLineSchema),
   createdAt: z.string(),

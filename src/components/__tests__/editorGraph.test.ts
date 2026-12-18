@@ -1558,11 +1558,14 @@ describe('Auto-connect off diagram additions', () => {
     const store = createAppStore();
     const id = store.getState().loadExampleProject();
     const current = () => store.getState().projects.find(p => p.id === id)!;
+    const lastRunId = current().runs[current().runs.length - 1].id;
+    store.getState().updateRun(id, lastRunId, { ledProductId: 'led-ws2812b-5v-60-ip65-strip', voltageOverride: 5 });
     const runId = addDiagramHardware(store.getState(), propsOf(store, id), 'run');
     const { nodes } = graph(current());
     const target = nodeId('run', runId);
-    // The auto-supply group matches the new run's default 5V product; grab a free pin on each source.
-    const group = nodes.find(n => n.data.kind === 'group' && n.data.voltage === 5) ?? nodes.find(n => n.data.kind === 'group')!;
+    const addedRun = current().runs.find(run => run.id === runId)!;
+    const inheritedVoltage = addedRun.voltageOverride ?? libraries.leds.find(product => product.id === addedRun.ledProductId)?.voltage;
+    const group = nodes.find(n => n.data.kind === 'group' && n.data.voltage === inheritedVoltage) ?? nodes.find(n => n.data.kind === 'group')!;
     expect(group).toBeDefined();
     const controller = nodes.find(n => n.data.kind === 'controller')!;
     const freePowerPin = Array.from({ length: 50 }, (_, i) => i + 1).find(pin => !group.data.usedOutputs?.includes(pin))!;
@@ -1617,11 +1620,22 @@ describe('Auto-connect off diagram additions', () => {
     const id = store.getState().loadExampleProject();
     const current = () => store.getState().projects.find(p => p.id === id)!;
     store.getState().updateProject(id, { autoConnectDroppedRuns: true });
-    // Drop source must be voltage-compatible with the default 5V run product; add a 5V instance.
-    const fiveVolt = libraries.powerSupplies.find(p => p.voltage === 5)!;
-    expect(fiveVolt).toBeDefined();
-    const psuId = store.getState().addProjectPsu(id, { psuProductId: fiveVolt.id, label: 'Five Volt' });
+    const templateRun = current().runs[current().runs.length - 1];
+    const inheritedVoltage = templateRun.voltageOverride ?? libraries.leds.find(product => product.id === templateRun.ledProductId)?.voltage;
+    const mismatchedPsu = libraries.powerSupplies.find(p => p.voltage !== inheritedVoltage)!;
+    const compatiblePsu = libraries.powerSupplies.find(p => p.voltage === inheritedVoltage)!;
+    expect(mismatchedPsu).toBeDefined();
+    expect(compatiblePsu).toBeDefined();
+    const mismatchedPsuId = store.getState().addProjectPsu(id, { psuProductId: mismatchedPsu.id, label: 'Wrong voltage' });
     const ctrlId = current().controllers[0].id;
+    const mismatchedRunId = addDiagramHardware(store.getState(), propsOf(store, id), 'run', { power: { kind: 'psu', id: mismatchedPsuId }, data: { kind: 'controller', id: ctrlId } });
+    const mismatchedRun = nodeId('run', mismatchedRunId);
+    const afterMismatch = graph(current());
+    expect(afterMismatch.edges.some(e => e.target === mismatchedRun && e.data.kind === 'power')).toBe(false);
+    expect(afterMismatch.edges.some(e => e.target === mismatchedRun && e.data.kind === 'data')).toBe(true);
+    expect(current().runs.find(run => run.id === mismatchedRunId)?.powerDisconnected).toBe(true);
+
+    const psuId = store.getState().addProjectPsu(id, { psuProductId: compatiblePsu.id, label: 'Matching voltage' });
     const draggedId = addDiagramHardware(store.getState(), propsOf(store, id), 'run', { power: { kind: 'psu', id: psuId }, data: { kind: 'controller', id: ctrlId } });
     const dragged = nodeId('run', draggedId);
     const afterDrop = graph(current());

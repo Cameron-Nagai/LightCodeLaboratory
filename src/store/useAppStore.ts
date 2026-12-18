@@ -11,6 +11,7 @@ import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
 import { preferredControllerId } from '../engine/autoController';
 import { resolvePortAssignments } from '../engine/dataPlan';
 import { chainRoot, sanitizeRunLinks } from '../engine/runChains';
+import { runConfiguration } from '../engine/runConfiguration';
 import { editMains, projectMains, setMainSource } from '../engine/mains';
 import { calculateProjectPlan } from '../engine';
 import { defaultAutoDistro, withDefaultDistroForNewRun } from '../engine/autoDistro';
@@ -888,6 +889,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           const before = project.runs.find((run) => run.id === runId);
           const runs = sanitizeProjectRuns(project.runs.map((run) => run.id === runId ? patchRun(run, updates) : run), get().libraries);
           const after = runs.find((run) => run.id === runId);
+          // Only actual template-field edits mark the run as the drop template —
+          // selection, name, wiring, notes, and no-ops don't count.
+          const configChanged = before && after && !sameWorkspaceValue(runConfiguration(before), runConfiguration(after));
           const powerChanged = before && after && (
             before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
             || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
@@ -897,7 +901,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             || before.psuGroupId !== after.psuGroupId
             || automaticGroupKey(before, get().libraries, project) !== automaticGroupKey(after, get().libraries, project)
           );
-          return withAutoControllers({ ...project, runs, ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) }, get().libraries);
+          return withAutoControllers({ ...project, runs, ...(configChanged ? { lastConfiguredRunId: runId } : {}), ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) }, get().libraries);
         });
       },
 
@@ -929,6 +933,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       deleteRun: (projectId, runId) => {
         mutateProject(projectId, (project) => ({
           ...project,
+          ...(project.lastConfiguredRunId === runId ? { lastConfiguredRunId: undefined } : {}),
           ...withoutAutoSupplyPins(project, [`run:${runId}`]),
           runs: project.runs.filter((run) => run.id !== runId).map((run) => ({
             ...run,
@@ -959,10 +964,13 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const ids = new Set(runIds);
         mutateProject(projectId, (project) => {
           const runs = sanitizeProjectRuns(project.runs.map((run) => ids.has(run.id) ? patchRun(run, updates) : run), get().libraries);
+          let lastConfigured: string | undefined;
           const changedTargets = runIds.flatMap((runId) => {
             const before = project.runs.find((run) => run.id === runId);
             const after = runs.find((run) => run.id === runId);
-            return before && after && (
+            if (!before || !after) return [];
+            if (!sameWorkspaceValue(runConfiguration(before), runConfiguration(after))) lastConfigured = runId;
+            return (
               before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
               || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
               || before.powerStepDownId !== after.powerStepDownId
@@ -970,7 +978,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               || automaticGroupKey(before, get().libraries, project) !== automaticGroupKey(after, get().libraries, project)
             ) ? [`run:${runId}`] : [];
           });
-          return withAutoControllers({ ...project, runs, ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) }, get().libraries);
+          return withAutoControllers({ ...project, runs, ...(lastConfigured ? { lastConfiguredRunId: lastConfigured } : {}), ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) }, get().libraries);
         });
       },
 

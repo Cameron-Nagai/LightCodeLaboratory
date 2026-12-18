@@ -1,0 +1,31 @@
+import type { Run } from '../types/models';
+
+/**
+ * The configuration a new run inherits from the last configured run: LED product
+ * and overrides, sizing, wattage, feed position and wire settings, and injection
+ * tuning — never selection, name, notes, or wiring assignments.
+ */
+export function runConfiguration(run: Run): Partial<Run> {
+  return {
+    ledProductId: run.ledProductId,
+    ledTypeOverride: run.ledTypeOverride,
+    voltageOverride: run.voltageOverride,
+    pixelsPerMeterOverride: run.pixelsPerMeterOverride,
+    ledsPerPixelOverride: run.ledsPerPixelOverride,
+    inputMode: run.inputMode,
+    lengthMeters: run.lengthMeters,
+    pixelCount: run.pixelCount,
+    brightnessCapPercent: run.brightnessCapPercent,
+    wattageMode: run.wattageMode,
+    wattagePresetId: run.wattagePresetId,
+    customWattsPerPixel: run.customWattsPerPixel,
+    feedPosition: run.feedPosition,
+    feedWireLengthMeters: run.feedWireLengthMeters,
+    dataWireLengthMeters: run.dataWireLengthMeters,
+    feedWireGaugeAwg: run.feedWireGaugeAwg,
+    manualInjectionPositionsMeters: run.manualInjectionPositionsMeters ? [...run.manualInjectionPositionsMeters] : undefined,
+    injectionModeOverride: run.injectionModeOverride,
+    customInjectionIntervalPixels: run.customInjectionIntervalPixels,
+    customInjectionIntervalMeters: run.customInjectionIntervalMeters,
+  };
+}

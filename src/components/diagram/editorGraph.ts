@@ -168,7 +168,7 @@ export function recordDrop(sources: DropSources, kind: Kind, id: string): DropSo
   return sources;
 }
 
-export function droppedRunSettings(project: Project, libraries: Libraries, sources: DropSources = {}): Partial<Run> {
+export function droppedRunSettings(project: Project, libraries: Libraries, sources: DropSources = {}, targetVoltage: Run['voltageOverride'] = libraries.leds[0]?.voltage): Partial<Run> {
   if (!project.autoConnectDroppedRuns) return { powerDisconnected: true, dataDisconnected: true };
   const lastRun = project.runs[project.runs.length - 1];
   const fallback = lastRun ? { kind: 'run' as const, id: lastRun.id } : undefined;
@@ -184,11 +184,11 @@ export function droppedRunSettings(project: Project, libraries: Libraries, sourc
     if (powerSource.kind === 'psu') {
       const psu = project.psus.find((candidate) => candidate.id === powerSource.id);
       const product = libraries.powerSupplies.find((candidate) => candidate.id === psu?.psuProductId);
-      return product?.voltage === libraries.leds[0]?.voltage ? { psuInstanceId: powerSource.id } : { powerDisconnected: true };
+      return product?.voltage === targetVoltage ? { psuInstanceId: powerSource.id } : { powerDisconnected: true };
     }
     const run = project.runs.find((candidate) => candidate.id === powerSource.id);
     const led = libraries.leds.find((product) => product.id === run?.ledProductId);
-    const canChainPower = run && led && resolveEffectiveLedProduct(run, led).voltage === libraries.leds[0]?.voltage && canLink(project.runs, run.id, '', 'powerFromRunId');
+    const canChainPower = run && led && resolveEffectiveLedProduct(run, led).voltage === targetVoltage && canLink(project.runs, run.id, '', 'powerFromRunId');
     return canChainPower ? { powerFromRunId: powerSource.id } : { powerDisconnected: true };
   };
   const dataSettings = (): Partial<Run> => {

@@ -476,6 +476,8 @@ export interface Project {
   distros: ProjectDistro[];
   stepDowns?: ProjectStepDown[];
   runs: Run[];
+  /** Last run whose configuration was edited; template for newly dropped runs. */
+  lastConfiguredRunId?: string;
   bomOverrides: Record<string, BomLineOverride>;
   customBomLines: CustomBomLine[];
   createdAt: string;
