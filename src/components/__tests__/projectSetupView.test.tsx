@@ -181,6 +181,7 @@ describe('RunCard', () => {
         dropBefore={false}
         dropAfter={false}
         onToggleExpanded={() => undefined}
+        onDuplicate={() => undefined}
         onSelect={() => undefined}
         onDragStart={() => undefined}
         onDragOver={() => undefined}

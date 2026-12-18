@@ -99,8 +99,11 @@ function pointInside(point: Point, obstacles: RoutingObstacle[]) {
 }
 
 export function polylineIntersectsObstacles(points: Point[], obstacles: RoutingObstacle[], padding = 0) {
-  const expanded = obstacles.map((obstacle) => inflate(obstacle, padding));
-  return points.slice(1).some((point, index) => segmentBlocked(points[index], point, expanded));
+  const expanded = padding === 0 ? obstacles : obstacles.map((obstacle) => inflate(obstacle, padding));
+  for (let i = 1; i < points.length; i++) {
+    if (segmentBlocked(points[i - 1], points[i], expanded)) return true;
+  }
+  return false;
 }
 
 function simplify(points: Point[]) {
@@ -149,10 +152,11 @@ function axes(obstacles: RoutingObstacle[], extra: Point[]) {
   xs.add(maxX + 40);
   ys.add(minY - 40);
   ys.add(maxY + 40);
-  return { xs: [...xs].sort((a, b) => a - b), ys: [...ys].sort((a, b) => a - b) };
+  return { xs, ys };
 }
 
 interface SearchState {
+  key: number;
   x: number;
   y: number;
   axis: Axis;
@@ -208,17 +212,25 @@ interface LaneConstraints {
   gap: number;
 }
 
-// A candidate move is rejected when its segment runs parallel to a reserved lane
-// within `gap`; perpendicular crossings are fine.
-function parallelBlocked(a: Point, b: Point, lanes: LaneConstraints) {
-  const axis = segmentAxis(a, b);
-  if (!axis) return true;
-  for (const other of lanes[axis]) {
-    if (axis === 'h') {
-      if (Math.abs(a.y - other.a.y) < lanes.gap && spansOverlap(a.x, b.x, other.a.x, other.b.x)) return true;
-    } else if (Math.abs(a.x - other.a.x) < lanes.gap && spansOverlap(a.y, b.y, other.a.y, other.b.y)) return true;
+// Build blocked intervals only for grid lines visited by this search. Adjacent
+// moves on the same line share the scan, including parallel lane clearances.
+function blockedIntervals(axis: Axis, coord: number, obstacles: RoutingObstacle[], lanes?: LaneConstraints) {
+  const spans: number[] = [];
+  const horizontal = axis === 'h';
+  for (const rect of obstacles) {
+    if (horizontal) {
+      if (coord > rect.y && coord < rect.y + rect.height) spans.push(rect.x, rect.x + rect.width);
+    } else if (coord > rect.x && coord < rect.x + rect.width) spans.push(rect.y, rect.y + rect.height);
   }
-  return false;
+  if (lanes) {
+    for (const { a, b } of lanes[axis]) {
+      if (Math.abs(coord - (horizontal ? a.y : a.x)) >= lanes.gap) continue;
+      const start = horizontal ? a.x : a.y;
+      const end = horizontal ? b.x : b.y;
+      spans.push(Math.min(start, end), Math.max(start, end));
+    }
+  }
+  return spans;
 }
 
 function shortestOrthogonal(start: Point, startAxis: Axis, end: Point, obstacles: RoutingObstacle[], lane: number, axisCoords?: { xs?: number[]; ys?: number[] }, lanes?: LaneConstraints) {
@@ -228,41 +240,52 @@ function shortestOrthogonal(start: Point, startAxis: Axis, end: Point, obstacles
     y: (start.y + end.y) / 2 + (startAxis === 'h' ? lane : 0),
   };
   const base = axes(obstacles, [start, end, middle]);
-  const xs = [...new Set([...base.xs, ...(axisCoords?.xs ?? [])])].sort((a, b) => a - b);
-  const ys = [...new Set([...base.ys, ...(axisCoords?.ys ?? [])])].sort((a, b) => a - b);
+  for (const x of axisCoords?.xs ?? []) base.xs.add(x);
+  for (const y of axisCoords?.ys ?? []) base.ys.add(y);
+  const xs = [...base.xs].sort((a, b) => a - b);
+  const ys = [...base.ys].sort((a, b) => a - b);
+  const rows: number[][] = [];
+  const columns: number[][] = [];
   const xIndex = new Map(xs.map((x, index) => [x, index]));
   const yIndex = new Map(ys.map((y, index) => [y, index]));
   const heuristic = (x: number, y: number) => Math.abs(end.x - x) + Math.abs(end.y - y);
-  const initial: SearchState = { ...start, axis: startAxis, cost: 0, estimate: heuristic(start.x, start.y) };
+  const keyOf = (xi: number, yi: number, axis: Axis) => (yi * xs.length + xi) * 2 + (axis === 'v' ? 1 : 0);
+  const initial: SearchState = { ...start, key: keyOf(xIndex.get(start.x)!, yIndex.get(start.y)!, startAxis), axis: startAxis, cost: 0, estimate: heuristic(start.x, start.y) };
   const queue = new MinHeap();
   queue.push(initial);
-  const keyOf = (x: number, y: number, axis: Axis) => `${x},${y},${axis}`;
-  const best = new Map([[keyOf(start.x, start.y, startAxis), 0]]);
+  const best = new Map([[initial.key, 0]]);
   while (queue.size) {
     const state = queue.pop();
-    if (state.cost !== best.get(keyOf(state.x, state.y, state.axis))) continue;
+    if (state.cost !== best.get(state.key)) continue;
     if (state.x === end.x && state.y === end.y) {
       const path: Point[] = [];
       for (let current: SearchState | undefined = state; current; current = current.parent) path.push({ x: current.x, y: current.y });
       return simplify(path.reverse());
     }
-    const move = (x: number, y: number, axis: Axis) => {
-      if (x === state.x && y === state.y) return;
-      if (segmentBlocked(state, { x, y }, obstacles)) return;
-      if (lanes && parallelBlocked(state, { x, y }, lanes)) return;
+    const move = (xi: number, yi: number, axis: Axis) => {
+      const x = xs[xi];
+      const y = ys[yi];
       const cost = state.cost + Math.abs(x - state.x) + Math.abs(y - state.y) + (axis === state.axis ? 0 : 22);
-      const key = keyOf(x, y, axis);
+      const key = keyOf(xi, yi, axis);
       if (cost >= (best.get(key) ?? Infinity)) return;
+      const spans = axis === 'h'
+        ? rows[yi] ??= blockedIntervals(axis, y, obstacles, lanes)
+        : columns[xi] ??= blockedIntervals(axis, x, obstacles, lanes);
+      const lo = axis === 'h' ? Math.min(state.x, x) : Math.min(state.y, y);
+      const hi = axis === 'h' ? Math.max(state.x, x) : Math.max(state.y, y);
+      for (let i = 0; i < spans.length; i += 2) {
+        if (Math.max(lo, spans[i]) < Math.min(hi, spans[i + 1])) return;
+      }
       best.set(key, cost);
-      queue.push({ x, y, axis, cost, estimate: cost + heuristic(x, y), parent: state });
+      queue.push({ key, x, y, axis, cost, estimate: cost + heuristic(x, y), parent: state });
     };
     const xi = xIndex.get(state.x);
     const yi = yIndex.get(state.y);
     if (xi === undefined || yi === undefined) continue;
-    if (xi > 0) move(xs[xi - 1], state.y, 'h');
-    if (xi + 1 < xs.length) move(xs[xi + 1], state.y, 'h');
-    if (yi > 0) move(state.x, ys[yi - 1], 'v');
-    if (yi + 1 < ys.length) move(state.x, ys[yi + 1], 'v');
+    if (xi > 0) move(xi - 1, yi, 'h');
+    if (xi + 1 < xs.length) move(xi + 1, yi, 'h');
+    if (yi > 0) move(xi, yi - 1, 'v');
+    if (yi + 1 < ys.length) move(xi, yi + 1, 'v');
   }
   return undefined;
 }
@@ -301,11 +324,9 @@ function orthogonalPoints(request: RouteRequest) {
     if (!validEndStubs(source, sourceStub, targetStub, target, request)) continue;
     for (const padding of paddings) {
       const obstacles = request.obstacles.map((obstacle) => inflate(obstacle, padding));
-      const fast = [
-        [source, sourceStub, targetStub, target],
-        [source, sourceStub, { x: targetStub.x, y: sourceStub.y }, targetStub, target],
-        [source, sourceStub, { x: sourceStub.x, y: targetStub.y }, targetStub, target],
-      ].map((points) => direct(points, obstacles)).find(Boolean);
+      const fast = direct([source, sourceStub, targetStub, target], obstacles)
+        ?? direct([source, sourceStub, { x: targetStub.x, y: sourceStub.y }, targetStub, target], obstacles)
+        ?? direct([source, sourceStub, { x: sourceStub.x, y: targetStub.y }, targetStub, target], obstacles);
       if (fast) return fast;
       const middle = shortestOrthogonal(sourceStub, axisOf(sourceDirection), targetStub, obstacles, lane);
       if (middle) {

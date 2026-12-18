@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Background, ConnectionMode, Controls, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, ViewportPortal,
   type Connection, type Dimensions, type NodeProps, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
@@ -40,26 +40,23 @@ const fallbackCardHeight = (kind: Kind) => kind === 'run' ? 124 : 142;
 const estimatedDropSize = (kind: Kind): Dimensions => ({ width: 244, height: fallbackCardHeight(kind) });
 
 // Collects measured edge endpoints after layout, then spaces overlapping cables in one batch.
-// Requests carry their own obstacles, so a single useMemo recomputes once per geometry change.
+// Layout effects update one registry in place. React batches their revision bumps,
+// so we snapshot the requests once per batch instead of copying a Map per edge.
 function CableRoutingProvider({ scene, children }: { scene: RoutingScene; children: React.ReactNode }) {
-  const [requests, setRequests] = useState<Map<string, RouteRequest & { edgeId: string }>>(() => new Map());
+  const requests = useRef(new Map<string, RouteRequest & { edgeId: string }>());
+  const [revision, setRevision] = useState(0);
   const register = useCallback((request: RouteRequest & { edgeId: string }) => {
-    setRequests(current => {
-      if (current.get(request.edgeId) === request) return current;
-      const next = new Map(current);
-      next.set(request.edgeId, request);
-      return next;
-    });
-    return () => setRequests(current => {
-      if (current.get(request.edgeId) !== request) return current;
-      const next = new Map(current);
-      next.delete(request.edgeId);
-      return next;
-    });
+    requests.current.set(request.edgeId, request);
+    setRevision(value => value + 1);
+    return () => {
+      if (requests.current.get(request.edgeId) !== request) return;
+      requests.current.delete(request.edgeId);
+      setRevision(value => value + 1);
+    };
   }, []);
   const routes = useMemo(
-    () => scene.mode === 'classic' ? undefined : routeCables([...requests.values()], scene.mode),
-    [requests, scene.mode],
+    () => scene.mode === 'classic' ? undefined : routeCables([...requests.current.values()], scene.mode),
+    [revision, scene.mode],
   );
   const value = useMemo<RoutingScene>(() => ({ ...scene, routes, register }), [scene, routes, register]);
   return <RoutingSceneContext.Provider value={value}>{children}</RoutingSceneContext.Provider>;
@@ -322,7 +319,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   </div>;
 }
 
-const nodeTypes = { hardware: Card };
+const nodeTypes = { hardware: memo(Card, (a, b) => a.id === b.id && a.data === b.data && a.selected === b.selected) };
 const edgeTypes = { cable: CablePath };
 
 function Editor(props: DiagramProps) {
@@ -366,7 +363,7 @@ function Editor(props: DiagramProps) {
   const layoutDialog = useRef<HTMLDialogElement>(null);
   const layoutNoButton = useRef<HTMLButtonElement>(null);
   const initialFitPending = useRef(true);
-  const graph = useMemo(() => editorGraph(props), [props]);
+  const graph = useMemo(() => editorGraph(props), [project, libraries, props.plan, props.unitSystem]);
   const boxSelectionCount = boxSelection ? graph.nodes.filter(node => boxSelection.has(node.id)).length : 0;
   const selectingModules = boxSelection !== null;
   const active = graph.nodes.find(n => n.id === selected);
@@ -375,14 +372,14 @@ function Editor(props: DiagramProps) {
   const source = graph.nodes.find(n => n.id === cable?.source);
   const target = graph.nodes.find(n => n.id === cable?.target);
   const canReconnectSelected = !!cable && !selectingModules && canReconnectCable(cable, graph.nodes);
-  const edges = graph.edges.map(edge => {
+  const edges = useMemo(() => graph.edges.map(edge => {
     if (edge.id === cableId) return { ...edge, selected: true, reconnectable: canReconnectSelected, style: { ...edge.style, strokeWidth: 4.5 } };
     if (!active || (edge.target !== active.id && edge.source !== active.id)) return edge;
     const followsPositive = edge.data.kind === 'negative' && edge.data.pairedSource === edge.source;
     const reconnectable = !selectingModules && !followsPositive && canReconnectCable(edge, graph.nodes);
     return { ...edge, reconnectable, style: { ...edge.style, strokeWidth: 4 } };
-  });
-  const nodes = graph.nodes.map(n => ({
+  }), [graph, cableId, canReconnectSelected, active, selectingModules]);
+  const cards = useMemo(() => graph.nodes.map(n => ({
     ...n,
     data: n.data.kind === 'run' ? {
       ...n.data,
@@ -394,10 +391,11 @@ function Editor(props: DiagramProps) {
         }));
       },
     } : n.data,
-    measured: sizes[n.id], position: drag[n.id] ?? n.position, selected: boxSelection?.has(n.id) ?? (selected === n.id),
+    measured: sizes[n.id], selected: boxSelection?.has(n.id) ?? (selected === n.id),
     zIndex: n.id === frontId ? 1 : 0,
     ariaLabel: `${titles[n.data.kind]}: ${n.data.label}`,
-  }));
+  })), [graph.nodes, sizes, boxSelection, selected, frontId, store]);
+  const nodes = useMemo(() => cards.map(node => drag[node.id] ? { ...node, position: drag[node.id] } : node), [cards, drag]);
   const nodePresence = graph.nodes.map(node => node.id).join('|');
   const routingMode = project.diagramRouting ?? DEFAULT_ROUTING;
   const layoutMode = project.diagramLayout ?? 'classic';
@@ -867,7 +865,11 @@ function Editor(props: DiagramProps) {
                 setInjectionFocusRequest(undefined);
                 updateBoxSelection(additive?.size ? additive : null);
               }
-              if (Object.keys(measurements).length) setSizes(current => ({ ...current, ...measurements }));
+              if (Object.keys(measurements).length) setSizes(current => {
+                const changed = Object.entries(measurements).some(([id, size]) =>
+                  current[id]?.width !== size.width || current[id]?.height !== size.height);
+                return changed ? { ...current, ...measurements } : current;
+              });
               if (Object.keys(updates).length) {
                 if (moving) setDrag(updates);
                 else savePositions(updates);

@@ -24,6 +24,7 @@ export interface RunCardProps {
   dropBefore: boolean;
   dropAfter: boolean;
   onToggleExpanded: () => void;
+  onDuplicate: () => void;
   onSelect: (shiftKey: boolean, mode: 'replace' | 'toggle') => void;
   onDragStart: (event: React.DragEvent) => void;
   onDragOver: (event: React.DragEvent) => void;
@@ -48,6 +49,7 @@ export function RunCard({
   dropBefore,
   dropAfter,
   onToggleExpanded,
+  onDuplicate,
   onSelect,
   onDragStart,
   onDragOver,
@@ -56,7 +58,6 @@ export function RunCard({
   onQuickAddController,
 }: RunCardProps) {
   const updateRun = useAppStore((state) => state.updateRun);
-  const duplicateRun = useAppStore((state) => state.duplicateRun);
   const deleteRun = useAppStore((state) => state.deleteRun);
   const reorderRuns = useAppStore((state) => state.reorderRuns);
   const [renaming, setRenaming] = useState(false);
@@ -158,7 +159,7 @@ export function RunCard({
             <div className="flex shrink-0 gap-1" onClick={(event) => event.stopPropagation()}>
               <button type="button" aria-label={`Move ${run.name} up`} disabled={index === 0} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index - 1)}><ChevronUp size={14} /></button>
               <button type="button" aria-label={`Move ${run.name} down`} disabled={index === runCount - 1} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={() => reorderRuns(project.id, index, index + 1)}><ChevronDown size={14} /></button>
-              <button type="button" aria-label={`Duplicate ${run.name}`} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800" onClick={() => duplicateRun(project.id, run.id)}><Copy size={12} />Duplicate</button>
+              <button type="button" aria-label={`Duplicate ${run.name}`} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800" onClick={onDuplicate}><Copy size={12} />Duplicate</button>
               <button type="button" aria-label={`Delete ${run.name}`} className="rounded p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950" onClick={() => deleteRun(project.id, run.id)}><Trash2 size={14} /></button>
             </div>
           </div>
