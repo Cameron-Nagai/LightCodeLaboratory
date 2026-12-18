@@ -442,6 +442,41 @@ describe('injection pair routing', () => {
     }
   }
 
+  it.each(['orthogonal', 'rounded'] as const)('routes alternating receiver power and data to four strips without crossings (%s)', mode => {
+    const receiver = { id: 'receiver:1', x: 300, y: 0, width: 344, height: 140 };
+    const strips = [40, 352, 633, 914].map((x, i) => ({ id: `run:${i}`, x, y: 490, width: 244, height: 160 }));
+    const obstacles = [receiver, ...strips];
+    const requests = strips.flatMap((strip, i) => {
+      const base = { sourceId: receiver.id, targetId: strip.id, sourceX: 334 + i * 79, sourceY: 140,
+        targetX: strip.x + 65, targetY: strip.y, targetPosition: Position.Top, obstacles };
+      const pair = injectionPair(`p${i}`, base);
+      return [pair.positive, pair.negative, { ...base, edgeId: `d${i}`, isData: true, sourceX: base.sourceX + 40, targetX: strip.x + 179 }];
+    });
+    const routes = routeCables(requests, mode);
+    const reverse = routeCables([...requests].reverse(), mode);
+    for (const { edgeId } of requests) {
+      const route = routes.get(edgeId)!;
+      expect(route.broken).not.toBe(true);
+      expect(route.path).toBe(reverse.get(edgeId)!.path);
+      expect(route.crossings ?? []).toEqual([]);
+      expect(route.points.at(-1)!.y - route.points.at(-2)!.y).toBeGreaterThanOrEqual(48);
+    }
+    for (let i = 0; i < 4; i++) {
+      const positive = routes.get(`p${i}+`)!.points;
+      const negative = routes.get(`p${i}-`)!.points;
+      expectPairOffset(positive, negative);
+      expectCrossPairGap(positive, routes.get(`d${i}`)!.points);
+      expectCrossPairGap(negative, routes.get(`d${i}`)!.points);
+    }
+    const blocker = { id: 'other', x: 780, y: 153, width: 55, height: 90 };
+    const detour = routeCables(requests.map(r => ({ ...r, obstacles: [...obstacles, blocker] })), mode);
+    for (const { edgeId } of requests) {
+      const path = detour.get(edgeId)!;
+      expect(path.broken).not.toBe(true);
+      expect(clearRoute(path.points, [blocker])).toBe(true);
+    }
+  });
+
   it.each(['orthogonal', 'rounded'] as const)('nests dense distro feeds without crossing output 3 over later outputs (%s)', (mode) => {
     const board = { id: 'distro:2', x: 0, y: 0, width: 250, height: 140 };
     const targets = [-320, 26, 355, 685, 1015, 1345, 1675, 2005];

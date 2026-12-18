@@ -948,6 +948,39 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
   };
   const reserved: ReservedSegment[] = [];
   const ordered = [...rightgoing, ...leftgoing].filter((entry) => !pairedNegative.has(entry.request.edgeId));
+  // Receiver sockets alternate PWR and DATA. When the destination sockets
+  // follow that order, nest both kinds together rather than crossing every
+  // outer data lead with the power pairs that turn inside it.
+  const receiverFans = new Map<string, Entry[]>();
+  for (const entry of ordered) {
+    const { request: r } = entry;
+    if (!r.sourceId?.startsWith('receiver:') || !r.targetId?.startsWith('run:')
+      || (!r.isData && !pairs.has(r.edgeId))
+      || (r.sourcePosition ?? Position.Bottom) !== Position.Bottom
+      || (r.targetPosition ?? Position.Top) !== Position.Top || r.targetX === r.sourceX) continue;
+    const key = `${r.sourceId}:${r.sourceY}:${r.targetX > r.sourceX}`;
+    const fan = receiverFans.get(key) ?? [];
+    fan.push(entry);
+    receiverFans.set(key, fan);
+  }
+  const receiverLanes = new Map<string, number>();
+  for (const fan of receiverFans.values()) {
+    if (!fan.some(e => e.request.isData) || !fan.some(e => pairs.has(e.request.edgeId))) continue;
+    const first = fan[0].request;
+    const right = first.targetX > first.sourceX;
+    let y = first.sourceY + FANOUT_STUB;
+    let previousX = right ? Infinity : -Infinity;
+    const lanes = new Map<string, number>();
+    for (const { request: r, points } of fan) {
+      const width = r.isData ? 0 : PAIR_GAP;
+      if (points.length !== 4 || points[1].y !== points[2].y || y + width > r.targetY - 48
+        || (right ? previousX - r.targetX - width : r.targetX - previousX) < LANE_GAP) break;
+      lanes.set(r.edgeId, y + (right ? width : 0));
+      previousX = r.targetX + (right ? 0 : width);
+      y += width + LANE_GAP;
+    }
+    if (lanes.size === fan.length) lanes.forEach((lane, id) => receiverLanes.set(id, lane));
+  }
   // Power/AC runs (and intact injection pairs) claim their lanes first; data cables
   // follow and are nudged off any remaining parallel power span afterwards.
   const powerEntries = ordered.filter((entry) => !entry.request.isData);
@@ -968,7 +1001,8 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
         && (request.targetPosition ?? Position.Top) === Position.Top
         && request.targetY > request.sourceY && positiveBase[1].y === positiveBase[2].y
         ? `${request.sourceId}:${right}` : undefined;
-      let positive: Point[] | undefined;
+      const lane = receiverLanes.get(request.edgeId);
+      let positive = lane === undefined ? undefined : shiftedLane(positiveBase, 1, lane - positiveBase[1].y, request, reserved, companion);
       if (fan) {
         const first = nextBend.get(fan) ?? request.sourceY + FANOUT_STUB;
         for (let y = first + (right ? PAIR_GAP : 0); y + (right ? 0 : PAIR_GAP) <= request.targetY - 8; y += LANE_GAP) {
@@ -1026,7 +1060,10 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
   const powerReserved = reserved.slice();
   const fanRoute = dataFanLanes(dataEntries.map(entry => entry.request), powerReserved);
   for (const { request, points: base } of dataEntries) {
-    let points = fanRoute(request, reserved) ?? spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    const lane = receiverLanes.get(request.edgeId);
+    const nested = lane === undefined ? undefined : shiftedLane(base, 1, lane - base[1].y, request, reserved);
+    let points = nested && !cableCrossings(nested, reserved).length ? nested
+      : fanRoute(request, reserved) ?? spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
     if (powerLaneConflict(points, powerReserved)) {
       points = rerouteData(request, reserved, powerReserved) ?? points;
     }
