@@ -1,9 +1,10 @@
 import type { XYPosition } from '@xyflow/react';
-import { usesSeparateAutoOutputs } from '../../engine/autoController';
+import { resolveEffectiveLedProduct } from '../../engine/load';
 import { appendAcMain, projectMains, setMainSource } from '../../engine/mains';
+import { runConfiguration } from '../../engine/runConfiguration';
 import type { AppState } from '../../store/useAppStore';
 import type { Run } from '../../types/models';
-import { nodeId, type DiagramProps, type HardwareNode, type Kind } from './editorGraph';
+import { droppedRunSettings, nodeId, type DiagramProps, type DropSources, type HardwareNode, type Kind } from './editorGraph';
 
 /** Latched at drag start: only the grabbed module is ever duplicated, even in a group drag. */
 export interface CopyDragState {
@@ -36,39 +37,17 @@ function copyLabel(base: string, taken: Iterable<string>) {
 }
 
 // Clone the source run's configuration only: no feed, port, injection, chain or
-// supply-group wiring is carried over, and the copy starts fully disconnected —
-// except in one-strip-per-output mode with auto-connect on, where data stays
-// automatic so the copy takes its own controller output.
-function runCopySettings(source: Run, autoData = false): Partial<Run> {
+// supply-group wiring is carried over. Disconnect flags come from
+// droppedRunSettings so the copy wires exactly like a fresh drop would.
+function runCopySettings(source: Run): Partial<Run> {
   return {
     group: source.group,
-    ledProductId: source.ledProductId,
-    ledTypeOverride: source.ledTypeOverride,
-    voltageOverride: source.voltageOverride,
-    pixelsPerMeterOverride: source.pixelsPerMeterOverride,
-    ledsPerPixelOverride: source.ledsPerPixelOverride,
-    inputMode: source.inputMode,
-    lengthMeters: source.lengthMeters,
-    pixelCount: source.pixelCount,
-    brightnessCapPercent: source.brightnessCapPercent,
-    wattageMode: source.wattageMode,
-    wattagePresetId: source.wattagePresetId,
-    customWattsPerPixel: source.customWattsPerPixel,
-    feedPosition: source.feedPosition,
-    feedWireLengthMeters: source.feedWireLengthMeters,
-    dataWireLengthMeters: source.dataWireLengthMeters,
-    feedWireGaugeAwg: source.feedWireGaugeAwg,
-    manualInjectionPositionsMeters: source.manualInjectionPositionsMeters ? [...source.manualInjectionPositionsMeters] : undefined,
-    injectionModeOverride: source.injectionModeOverride,
-    customInjectionIntervalPixels: source.customInjectionIntervalPixels,
-    customInjectionIntervalMeters: source.customInjectionIntervalMeters,
+    ...runConfiguration(source),
     preferredPsuId: source.preferredPsuId,
     preferredControllerId: source.preferredControllerId,
     notes: source.notes,
     controllerInstanceId: undefined,
     controllerPort: undefined,
-    dataDisconnected: autoData ? undefined : true,
-    powerDisconnected: true,
     powerInputAtInjection: undefined,
     powerFromRunId: undefined,
     powerReceiverId: undefined,
@@ -89,15 +68,17 @@ function runCopySettings(source: Run, autoData = false): Partial<Run> {
   };
 }
 
-function addCopy(store: AppState, { project, libraries, plan }: DiagramProps, node: HardwareNode): { kind: Kind; key: string } | undefined {
+function addCopy(store: AppState, { project, libraries, plan }: DiagramProps, node: HardwareNode, sources?: DropSources): { kind: Kind; key: string } | undefined {
   const { kind, key } = node.data;
   if (kind === 'run') {
     const source = project.runs.find(run => run.id === key);
     if (!source) return undefined;
-    const autoData = project.autoConnectDroppedRuns === true && usesSeparateAutoOutputs(project);
+    const product = libraries.leds.find(candidate => candidate.id === source.ledProductId);
+    const voltage = product ? resolveEffectiveLedProduct(source, product).voltage : source.voltageOverride;
     const created = store.addRun(project.id, {
       name: copyLabel(source.name, project.runs.map(run => run.name)),
-      ...runCopySettings(source, autoData),
+      ...runCopySettings(source),
+      ...droppedRunSettings(project, libraries, sources, voltage),
     });
     return { kind, key: created };
   }
@@ -206,10 +187,11 @@ export function duplicateDiagramHardware(
   node: HardwareNode,
   position: XYPosition,
   nodes: HardwareNode[],
+  sources?: DropSources,
 ): string | undefined {
   let addedId: string | undefined;
   store.batchEdits(() => {
-    const added = addCopy(store, props, node);
+    const added = addCopy(store, props, node, sources);
     if (!added) return;
     addedId = nodeId(added.kind, added.key);
     const diagramPositions = {

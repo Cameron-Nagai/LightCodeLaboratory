@@ -899,11 +899,12 @@ function Editor(props: DiagramProps) {
               copyDrag.current = undefined;
               setCopyGhost(undefined);
               if (settleCopyDrag(copy, node) !== 'copy') return;
-              const addedId = duplicateDiagramHardware(store, props, node, node.position, nodes);
+              const addedId = duplicateDiagramHardware(store, props, node, node.position, nodes, dropSources.current);
               if (!addedId) {
                 showDropNotice('copy-failed');
                 return;
               }
+              if (node.data.kind === 'run') dropSources.current = recordDrop(dropSources.current, 'run', addedId.slice('run:'.length));
               inspect(addedId);
               setFrontId(addedId);
             }}

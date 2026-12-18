@@ -293,7 +293,9 @@ describe('automatic controller instance creation', () => {
     const copyId = duplicateDiagramHardware(store.getState(), props(), nodes().find((node) => node.id === nodeId('run', first))!, { x: 0, y: 0 }, nodes())!.split(':')[1];
     const copy = project().runs.find((run) => run.id === copyId)!;
     expect(copy.dataDisconnected).toBeUndefined();
-    expect(copy.powerDisconnected).toBe(true);
+    // Power wires like a drop: chained off the last run; data keeps its own output.
+    expect(copy.powerFromRunId).toBe(dropped);
+    expect(copy.powerDisconnected).toBeUndefined();
     expect(pair(copyId)).not.toBe(pair(first));
     expect(pair(copyId)).not.toBe(pair(dropped));
 
