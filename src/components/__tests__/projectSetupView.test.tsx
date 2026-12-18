@@ -109,6 +109,15 @@ describe('selectRun', () => {
   });
 });
 
+it('shows automatic step downs after the distro section even with automatic distros off', () => {
+  const { project, libraries } = fixture();
+  project.assumptions.autoDistroEnabled = false;
+  const plan = calculateProjectPlan(project, libraries);
+  const markup = renderToStaticMarkup(<ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
+  expect(markup).toMatch(/Power Distribution Boards.*?<\/section><section aria-label="Automatic Step Downs"/s);
+  expect(markup).toContain('aria-label="Enable automatic step downs"');
+});
+
 describe('ProjectSetupView run multi-selection markup', () => {
   it('renders a Select all control and a selection checkbox per run', () => {
     const { project, libraries, plan } = fixture();

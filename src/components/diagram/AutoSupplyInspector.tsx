@@ -2,7 +2,7 @@ import { X } from 'lucide-react';
 import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey, selectedPsuSeries } from '../../engine/autoPsu';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import { AutoPsuPreferences, PreferredPsuSelect } from '../power/AutoPsuPreferences';
-import { AutoDistroSettings } from '../power/AutoDistroSettings';
+import { AutoDistroSettings, AutoStepDownSection } from '../power/AutoDistroSettings';
 import type { CalculationAssumptions, Libraries, MeanWellSeries, Project } from '../../types/models';
 import type { DiagramProps } from './editorGraph';
 import { InspectorPanel } from './InspectorPanel';
@@ -135,6 +135,7 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
     <div className="hardware-fields flex flex-col gap-3 overflow-y-auto p-4">
       <AutoSupplySettings project={project} libraries={libraries}/>
       <AutoDistroSettings project={project} powerPlan={plan.powerPlan} libraries={libraries} />
+      <AutoStepDownSection project={project} powerPlan={plan.powerPlan} />
       {plan.powerPlan.psuGroups.length === 0
         ? <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-500 dark:bg-slate-800 dark:text-slate-400">No automatic supply groups. Runs assigned to project supplies or distribution boards are excluded.</p>
         : plan.powerPlan.psuGroups.map((group) => <AutoSupplyGroup key={group.groupId} project={project} libraries={libraries} group={group} powerPlan={plan.powerPlan}/>)}

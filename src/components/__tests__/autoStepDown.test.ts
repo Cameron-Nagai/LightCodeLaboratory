@@ -43,6 +43,8 @@ describe('automatic controller step downs', () => {
     }
     expect(project.psus).toEqual([]);
     project.assumptions.autoDistroEnabled = false;
+    expect(calculateProjectPlan(project, libraries).powerPlan.stepDownPlans.map(stage => stage.controllerIds)).toEqual([['a'], ['b']]);
+    project.assumptions.autoPsuEnabled = false;
     expect(calculateProjectPlan(project, libraries).powerPlan.stepDownPlans).toHaveLength(0);
   });
 

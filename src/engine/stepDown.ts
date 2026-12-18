@@ -1,5 +1,5 @@
 import type { CalculationAssumptions, Libraries, Project, ProjectPsu, ProjectStepDown, Voltage } from '../types/models';
-import { explicitPowerNodes, POWER_CAPACITY_EPSILON, usesAutomaticDistros } from './autoPowerAllocation';
+import { explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
 import { autoPsuScope, selectedPsuSeries } from './autoPsu';
 import type { ControllerPowerPlan } from './controllerPower';
 import type { RunPowerPlan } from './powerPlan';
@@ -72,7 +72,7 @@ export function automaticStepDowns(project: Project, libraries: Libraries, loads
   const stages: StepDownPlan[] = [];
   const skipped: string[] = [];
   const result = { psus, stages, skipped };
-  if (!settings?.enabled || !usesAutomaticDistros(a)) return result;
+  if (!settings?.enabled || a.autoPsuEnabled === false) return result;
   const { inputVoltage, outputVoltage, ratedOutputWatts, efficiencyPercent, shareControllers } = settings;
   const scope = autoPsuScope(project);
   const series = scope === 'series' ? selectedPsuSeries(a) : a.preferredPsuSeries;

@@ -9,6 +9,7 @@ import type { CalculationAssumptions, DcGroundTopology, InjectionMode, Libraries
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { MainsSettings } from '../MainsSettings';
 import { DistroSection } from '../power/DistroSection';
+import { AutoStepDownSection } from '../power/AutoDistroSettings';
 import { LoadBar } from '../power/LoadBar';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
@@ -235,6 +236,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
       <PsuInstanceSection project={project} plan={plan} libraries={libraries} />
 
       <DistroSection project={project} powerPlan={plan.powerPlan} libraries={libraries} unitSystem={unitSystem} />
+      <AutoStepDownSection project={project} powerPlan={plan.powerPlan} />
 
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-end gap-3">

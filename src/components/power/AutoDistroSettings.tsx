@@ -19,9 +19,6 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
     });
   };
   const setting = project.assumptions.autoDistroEnabled;
-  const step = project.assumptions.autoStepDown ?? DEFAULT_AUTO_STEP_DOWN;
-  const setStep = (patch: Partial<typeof step>) => update({ autoStepDown: { ...step, ...patch } });
-  const stages = powerPlan.stepDownPlans.filter(stage => stage.controllerIds.length);
   const legacy = defaultAutoDistro(project);
   const autoPsuOff = project.assumptions.autoPsuEnabled === false;
   const preferred = project.assumptions.preferredDistroId
@@ -64,14 +61,40 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
         {missingPreferred && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">The preferred distro is missing. A compatible library board is used if available.</p>}
         <p className="text-[11px] text-slate-500 dark:text-slate-400">Other voltages use a compatible board if available.</p>
         {powerPlan.autoDistroFallbacks.length > 0 && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Some runs stay directly on the PSU because no compatible board fits. See validation for details.</p>}
-        <fieldset className="space-y-2 border-t border-slate-200 pt-3 text-xs dark:border-slate-700">
-          <label className="flex items-center gap-2 font-semibold">
-            <input type="checkbox" checked={step.enabled} onChange={event => setStep({ enabled: event.target.checked })} />
-            Automatic Step Downs
-          </label>
+      </>}
+      {project.distros.length > 0 && <AutoAssignDistroButton project={project} powerPlan={powerPlan} libraries={libraries} />}
+    </div>
+  );
+}
+
+export function AutoStepDownSection({ project, powerPlan }: { project: Project; powerPlan: PowerPlan }) {
+  const store = useWorkspaceStore();
+  const step = project.assumptions.autoStepDown ?? DEFAULT_AUTO_STEP_DOWN;
+  const autoPsuOff = project.assumptions.autoPsuEnabled === false;
+  const stages = powerPlan.stepDownPlans.filter(stage => stage.controllerIds.length);
+  const setStep = (patch: Partial<typeof step>) => {
+    const current = store.getState().projects.find(candidate => candidate.id === project.id);
+    if (!current) return;
+    const assumptions = current.assumptions;
+    store.getState().updateProject(project.id, {
+      assumptions: { ...assumptions, autoStepDown: { ...(assumptions.autoStepDown ?? DEFAULT_AUTO_STEP_DOWN), ...patch } },
+    });
+  };
+  return (
+    <section aria-label="Automatic Step Downs" className="min-w-0 space-y-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-semibold">Automatic Step Downs</h2>
+        <label className="flex items-center gap-2 text-xs font-medium">
+          <input type="checkbox" aria-label="Enable automatic step downs" checked={step.enabled} onChange={event => setStep({ enabled: event.target.checked })} />
+          Enabled
+        </label>
+      </div>
+      <div className="space-y-2 text-xs">
+          {!step.enabled && <p className="text-slate-500 dark:text-slate-400">Plan a step-down converter and matching PSU for DC controllers.</p>}
           {step.enabled && <>
+            {autoPsuOff && <p className="rounded bg-amber-50 p-2 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Turn on Automatic PSUs to plan step downs. Your settings are saved.</p>}
             <p className="text-slate-500 dark:text-slate-400">Each converter gets a matching PSU. Manual feeds, long-range senders and AC controllers keep their own power. Only pixels powered through the controller count toward its load; logic draw is not estimated.</p>
-            <div className="grid max-w-2xl grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid max-w-2xl grid-cols-2 gap-2">
               <label>PSU / input voltage
                 <select className={inputClass} value={step.inputVoltage} onChange={event => {
                   const inputVoltage = Number(event.target.value) as 24 | 48;
@@ -114,9 +137,7 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
               {!!powerPlan.skippedStepDownControllerIds?.length && <p className="text-amber-700 dark:text-amber-300">Some controllers need a different voltage and kept normal power allocation. See validation.</p>}
             </div>}
           </>}
-        </fieldset>
-      </>}
-      {project.distros.length > 0 && <AutoAssignDistroButton project={project} powerPlan={powerPlan} libraries={libraries} />}
-    </div>
+      </div>
+    </section>
   );
 }

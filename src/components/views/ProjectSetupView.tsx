@@ -18,6 +18,7 @@ import { confirmAndConvertControllerToReceiver, conversionHosts, defaultSenderFo
 import { MainsSettings } from '../MainsSettings';
 import { ProjectPowerSupplies } from '../ProjectPowerSupplies';
 import { DistroSection } from '../power/DistroSection';
+import { AutoStepDownSection } from '../power/AutoDistroSettings';
 import { MODIFIED_EPSILON, THRESHOLD_FIELDS, thresholdDisplayValue, warningThresholdDefaults, type WarningThresholdKey } from '../layout/thresholdFields';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
@@ -340,6 +341,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
           </section>
           <ProjectPowerSupplies project={project} plan={plan} libraries={libraries} />
           <DistroSection project={project} powerPlan={plan.powerPlan} libraries={libraries} unitSystem={unitSystem} compact />
+          <AutoStepDownSection project={project} powerPlan={plan.powerPlan} />
         </div>
 
         <section className="min-w-0 rounded-lg border border-slate-200 bg-white xl:col-span-7 xl:flex xl:max-h-full xl:flex-col dark:border-slate-800 dark:bg-slate-900">
