@@ -111,7 +111,7 @@ interface PsuCardGroup {
 interface ControllerPowerRoute {
   controllerId: string;
   sourceKey: string;
-  sourceKind: 'psu' | 'distro';
+  sourceKind: 'psu' | 'distro' | 'stepDown';
   output?: number;
   sourceX: number;
   sourceY: number;
@@ -256,6 +256,7 @@ function spreadPositions(entries: Array<{ id: string; desired: number }>, minimu
 export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef, forPrint = false, onRunClick }: WiringDiagramSvgProps) {
   const distroPlans = plan.powerPlan.distroPlans;
   const stepDownPlans = plan.powerPlan.stepDownPlans;
+  const stageByController = new Map(stepDownPlans.flatMap(stage => stage.controllerIds.map(id => [id, stage] as const)));
   const hasDistros = distroPlans.length > 0;
   const hasPowerModules = hasDistros || stepDownPlans.length > 0;
   const groundTopology = plan.commonGround.topology;
@@ -322,6 +323,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     return Boolean(
       (source.powerPsuInstanceId && project.psus.some((psu) => psu.id === source.powerPsuInstanceId))
       || (source.powerDistroInstanceId && distroPlanById.has(source.powerDistroInstanceId))
+      || stageByController.has(controller.id)
       || (!source.powerDisconnected && autoGroupByController.has(controller.id)),
     );
   }).length;
@@ -992,6 +994,12 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     const source = projectControllerById.get(controller.id) ?? controller;
     if (source.powerDisconnected) return [];
     const ctrlX = controllerX.get(controller.id) ?? centerX;
+    const stage = stageByController.get(controller.id);
+    if (stage) return [{
+      controllerId: controller.id, sourceKey: stage.stepDown.id, sourceKind: 'stepDown',
+      sourceX: stepDownX.get(stage.stepDown.id) ?? centerX, sourceY: DISTRO_BOTTOM - 40,
+      ctrlX, laneIndex: 0, label: `${stage.outputVoltage} V CTRL PWR`,
+    }];
     if (source.powerDistroInstanceId) {
       const distroPlan = distroPlanById.get(source.powerDistroInstanceId);
       const sourceX = distroX.get(source.powerDistroInstanceId);
@@ -1486,14 +1494,14 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <rect x={left} y={DISTRO_Y} width="296" height={DISTRO_H} rx="9" fill="none" stroke={accent} strokeWidth="2" />
             <text x={left + 14} y={DISTRO_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="700">Step Down · {truncate(stage.stepDown.label, 19)}</text>
             <text x={left + 14} y={DISTRO_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN</text>
-            <text x={left + 14} y={DISTRO_Y + 54} fill={colors.muted} fontFamily="sans-serif" fontSize="10">{stage.sourceVoltage ?? '24/48'} V IN → 12 V OUT</text>
+            <text x={left + 14} y={DISTRO_Y + 54} fill={colors.muted} fontFamily="sans-serif" fontSize="10">{stage.sourceVoltage ?? '24/48'} V IN → {stage.outputVoltage} V OUT</text>
             <text x={left + 14} y={DISTRO_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{stage.outputWatts.toFixed(1)} / {stage.stepDown.ratedOutputWatts} W out · {stage.outputAmps.toFixed(2)} A</text>
             <text x={left + 14} y={DISTRO_Y + 88} fill={colors.muted} fontFamily="monospace" fontSize="9.5">estimated {stage.inputWatts.toFixed(1)} W in</text>
             {terminalBadge(x - 18, DISTRO_Y, '-', colors.dcGround)}
             {terminalBadge(x + 18, DISTRO_Y, '+', colors.dcPositive)}
-            <text x={left + 14} y={DISTRO_BOTTOM - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">12 V OUT</text>
-            {terminalBadge(x - 18, DISTRO_BOTTOM, '-', colors.dcGround)}
-            {terminalBadge(x + 18, DISTRO_BOTTOM, '+', colors.dcPositive)}
+            <text x={left + 14} y={DISTRO_BOTTOM - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">{stage.outputVoltage} V OUT</text>
+            {!stage.controllerIds.length && terminalBadge(x - 18, DISTRO_BOTTOM, '-', colors.dcGround)}
+            {!stage.controllerIds.length && terminalBadge(x + 18, DISTRO_BOTTOM, '+', colors.dcPositive)}
           </g>
         );
       })}

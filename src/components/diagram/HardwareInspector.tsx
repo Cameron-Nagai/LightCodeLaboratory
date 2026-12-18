@@ -69,6 +69,7 @@ export function HardwareInspector(props: Props) {
           : <p>This separate board has its own supply. Add project supplies and boards to fix the wiring manually.</p>}
         <p className="mt-1">Runs: {distroPlan.runIds.map((id) => project.runs.find((run) => run.id === id)?.name ?? id).join(', ')}</p>
       </div>}
+      {item.autoStepDownHardware && <p className="text-xs">Automatically planned. Change Automatic Step Downs under Power Distribution Boards in Project Setup.</p>}
       {item.mainsKey && kind !== 'controller' && <Field name="AC mains"><MainsSourceSelect project={project} mains={plan.powerPlan.mains} supplyKey={item.mainsKey} /></Field>}
       {mainsCircuit && <>
         <MainFields project={project} mains={plan.powerPlan.mains} main={mainsCircuit} showAdd />

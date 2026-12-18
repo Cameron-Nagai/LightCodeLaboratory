@@ -232,7 +232,9 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     </select>}
     {canRemove ? <button className="flex items-center gap-1 rounded-md bg-red-50 p-2 font-semibold text-red-600 dark:bg-red-950 dark:text-red-300" onClick={remove}>
       <Trash2 size={14}/>Delete cable
-    </button> : cable.pairedStepDown
+    </button> : target.autoStepDownHardware
+      ? <span className="max-w-48 text-[10px] text-slate-500">Change Automatic Step Downs in Project Setup.</span>
+      : cable.pairedStepDown
       ? <span className="max-w-48 text-[10px] text-slate-500">Disconnect the positive lead to remove both.</span>
       : cable.dcGroundBond?.automatic
       ? <span className="max-w-48 text-[10px] text-slate-500">Change the common DC grounding topology in Power Plan to remove this bridge.</span>

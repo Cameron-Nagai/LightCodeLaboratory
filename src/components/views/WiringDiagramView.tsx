@@ -262,8 +262,8 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     {kind === 'stepDown' && <>
       <Socket id="power" side={Position.Top} type="target" label="IN +" left="30%" title="24 V or 48 V DC input (+)" />
       <Socket id="dc-in-negative" side={Position.Top} type="target" label="IN −" left="70%" title="Paired DC input return (−)" fixed />
-      <Socket id="power:1" side={Position.Bottom} type="source" label="12 V +" left="30%" title="12 V DC output (+)" unused={!data.usedOutputs?.length} />
-      <Socket id="gnd" side={Position.Bottom} type="source" label="OUT −" left="70%" title="12 V output return (−) / signal reference" />
+      <Socket id="power:1" side={Position.Bottom} type="source" label={`${data.voltage} V +`} left="30%" title={`${data.voltage} V DC output (+)`} unused={!data.usedOutputs?.length} />
+      <Socket id="gnd" side={Position.Bottom} type="source" label="OUT −" left="70%" title={`${data.voltage} V output return (−) / signal reference`} />
     </>}
     {(supply || (kind === 'controller' && data.mainsKey)) && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} type="target" label={kind === 'controller' ? 'AC IN' : undefined} />}
     {(kind === 'distro' || (kind === 'controller' && !data.mainsKey)) && <Socket id="power" side={Position.Top} type="target" />}

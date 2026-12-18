@@ -542,9 +542,18 @@ function PsuInstanceSection({ project, plan, libraries }: { project: Project; pl
         <h2 className="mr-auto font-semibold">Power Supplies</h2>
         <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500" onClick={() => addProjectPsu(project.id)}><Plus size={14} />Add power supply</button>
       </div>
-      {project.psus.length === 0
+      {plan.powerPlan.psuInstancePlans.length === 0
         ? <p className="mt-3 text-sm text-slate-500">No power supplies added yet. Add one to assign strips to it directly, or feed a distribution board from it. Runs left unassigned are grouped automatically below.</p>
-        : <div className="mt-4 grid gap-3 lg:grid-cols-2">{plan.powerPlan.psuInstancePlans.map((instancePlan) => <PsuInstanceCard key={instancePlan.psu.id} project={project} instancePlan={instancePlan} libraries={libraries} />)}</div>}
+        : <div className="mt-4 grid gap-3 lg:grid-cols-2">{plan.powerPlan.psuInstancePlans.map(instancePlan => {
+          const { psu, product } = instancePlan;
+          const stage = plan.powerPlan.stepDownPlans.find(s => s.controllerIds.length && s.stepDown.psuInstanceId === psu.id);
+          if (!stage) return <PsuInstanceCard key={psu.id} project={project} instancePlan={instancePlan} libraries={libraries} />;
+          return <article key={psu.id} className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
+            <h3 className="font-semibold">{psu.label} · {product?.modelNumber}</h3>
+            <p className={instancePlan.overloaded ? 'text-red-600' : ''}>{instancePlan.totalWatts.toFixed(1)} W / {product?.wattage} W · {instancePlan.loadPercent.toFixed(1)}% load</p>
+            <p>Step Down {stage.stepDown.label} &rarr; {stage.outputVoltage} V · {stage.controllerIds.map(id => project.controllers.find(c => c.id === id)?.label).join(', ')}</p>
+          </article>;
+        })}</div>}
     </section>
   );
 }

@@ -77,6 +77,14 @@ export interface CalculationAssumptions {
   autoPsuEnabled?: boolean;
   /** Plan distribution boards for automatically powered LED runs; undefined leaves legacy projects unchanged. */
   autoDistroEnabled?: boolean;
+  autoStepDown?: {
+    enabled: boolean;
+    inputVoltage: 24 | 48;
+    outputVoltage: 5 | 12 | 24;
+    shareControllers: boolean;
+    ratedOutputWatts: number;
+    efficiencyPercent: number;
+  };
   preferredDistroId?: string;
   /** Project-wide preferred PSU product id used in global scope. */
   preferredPsuId?: string;

@@ -171,16 +171,22 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
   }
 
+  for (const controllerId of plan.powerPlan.skippedStepDownControllerIds ?? []) {
+    const controller = project.controllers.find(c => c.id === controllerId);
+    issues.push(issue('warning', 'auto-step-down-incompatible', `Controller "${controller?.label}" or its pixel load is incompatible with the ${project.assumptions.autoStepDown?.outputVoltage}V step-down output. Normal power allocation applies.`, 'Choose an output voltage supported by the controller and its powered pixels.', { controllerId }));
+  }
   for (const stepDownPlan of plan.powerPlan.stepDownPlans) {
     const { stepDown } = stepDownPlan;
-    const hasRuns = stepDownPlan.runIds.length > 0;
-    if (stepDownPlan.sourceVoltage === undefined && (stepDown.psuInstanceId || hasRuns)) {
+    const hasLoad = stepDownPlan.runIds.length > 0 || stepDownPlan.controllerIds.length > 0;
+    if (stepDownPlan.sourceVoltage === undefined && stepDownPlan.controllerIds.length) {
+      issues.push(issue('error', 'step-down-input-missing', `No matching ${project.assumptions.autoStepDown?.inputVoltage}V PSU for Step Down "${stepDown.label}".`, 'Check the PSU library, series and IP rating filters.', { stepDownId: stepDown.id }));
+    } else if (stepDownPlan.sourceVoltage === undefined && (stepDown.psuInstanceId || hasLoad)) {
       issues.push(issue('error', 'step-down-input-missing', `Step Down "${stepDown.label}" has no connected input power supply.`, 'Connect exactly one 24V or 48V project power supply to the converter input.', { stepDownId: stepDown.id }));
     }
     if (stepDownPlan.sourceVoltage !== undefined && stepDownPlan.sourceVoltage !== 24 && stepDownPlan.sourceVoltage !== 48) {
       issues.push(issue('error', 'step-down-input-voltage', `Step Down "${stepDown.label}" is connected to a ${stepDownPlan.sourceVoltage}V supply; its input must be 24V or 48V.`, 'Use one 24V or 48V project supply for the converter input.', { stepDownId: stepDown.id, psuId: stepDown.psuInstanceId }));
     }
-    if (stepDownPlan.inputAmps !== undefined && hasRuns) {
+    if (stepDownPlan.inputAmps !== undefined && hasLoad) {
       const feed = plan.powerPlan.mains.feeds.find((candidate) => candidate.key === `instance:${stepDown.psuInstanceId}` && candidate.mainId);
       if (!feed) {
         issues.push(issue('error', 'step-down-input-unpowered', `Step Down "${stepDown.label}" input supply has no AC mains feed.`, 'Reconnect AC mains to the feeding power supply in the wiring editor.', { stepDownId: stepDown.id, psuId: stepDown.psuInstanceId }));

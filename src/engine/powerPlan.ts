@@ -665,7 +665,7 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
       directRunIds: directPlans.map((plan) => plan.runId),
       fedDistroIds: fedDistros.map((distro) => distro.id),
       fedStepDownIds: fedStepDowns.map(({ stepDown }) => stepDown.id),
-      stepDownRunIds: validStepDowns.flatMap((plan) => plan.runIds.filter((id) => powerByRun.get(id)?.voltage === STEP_DOWN_OUTPUT_VOLTAGE)),
+      stepDownRunIds: validStepDowns.flatMap(plan => [...plan.controllerRunIds, ...plan.runIds.filter(id => powerByRun.get(id)?.voltage === STEP_DOWN_OUTPUT_VOLTAGE)]),
       fedReceiverIds: fedReceivers.map((plan) => plan.receiver.id),
       poweredControllerIds,
       directWatts,
@@ -697,7 +697,7 @@ export function planAutomaticPower(
   assumptions: CalculationAssumptions,
   runs: Run[] = [],
   excludedRunIds: ReadonlySet<string> = new Set(),
-  context?: { project: Project; distroPlans: DistroPlan[]; dataPlan: DataPlan; controllerPlans?: ControllerPowerPlan[]; rootByRun?: ReadonlyMap<string, string> },
+  context?: { project: Project; distroPlans: DistroPlan[]; dataPlan: DataPlan; controllerPlans?: ControllerPowerPlan[]; rootByRun?: ReadonlyMap<string, string>; stageByController?: ReadonlyMap<string, StepDownPlan> },
 ): AutomaticPowerAllocation {
   const result: AutomaticPowerAllocation = { psuGroups: [], distroSplits: [], generatedDistros: [], autoDistroFallbacks: [], controllerDistroFeeds: [] };
   // Automatic sizing fully off: no groups, no automatic BOM/mains/diagram supply nodes.
@@ -821,7 +821,8 @@ export function planAutomaticPower(
       return groupId;
     };
     const controllerProducts = new Map(libraries.controllers.map((product) => [product.id, product]));
-    const controllerEligible = (controller: ProjectController) => !controller.powerPsuInstanceId && !controller.powerDistroInstanceId && !controller.powerDisconnected && !controllerProducts.get(controller.controllerLibraryId)?.acInput;
+    const controllerEligible = (controller: ProjectController) => !context.stageByController?.has(controller.id)
+      && !controller.powerPsuInstanceId && !controller.powerDistroInstanceId && !controller.powerDisconnected && !controllerProducts.get(controller.controllerLibraryId)?.acInput;
 
     for (const distro of context.project.distros) {
       if (!distro.autoSupply || distro.psuInstanceId || distro.psuProductId) continue;
@@ -1197,6 +1198,7 @@ export interface CommonGroundPlan {
 }
 
 interface PowerPlanForGrounding {
+  stepDownPlans?: StepDownPlan[];
   controllerPlans?: import('./controllerPower').ControllerPowerPlan[];
   psuGroups: PsuGroupPlan[];
   distroPlans: DistroPlan[];
@@ -1205,6 +1207,7 @@ interface PowerPlanForGrounding {
 
 /** Analyzes whether any controller's data outputs span multiple DC supply domains. */
 export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlanForGrounding, dataPlan: DataPlan, libraries?: Libraries): CommonGroundPlan {
+  const stageSources = new Map(powerPlan.stepDownPlans?.flatMap(stage => stage.controllerIds.map(id => [id, `stepDown:${stage.stepDown.id}`] as const)));
   const distroById = new Map(project.distros.map((distro) => [distro.id, distro]));
   const psuIds = new Set(project.psus.map((psu) => psu.id));
   const projectControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
@@ -1228,6 +1231,7 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
       if (!controller) return {};
       const controllerPlan = powerPlan.controllerPlans?.find((candidate) => candidate.controller.id === controller.id);
       if (!controllerPlan?.powered) return {};
+      if (stageSources.has(controller.id)) return { sourceId: stageSources.get(controller.id) };
       if (controllerPlan.spec.builtInSupply) return { sourceId: `controller:${controller.id}` };
       if (controller.powerDistroInstanceId) {
         const controllerDistro = distroById.get(controller.powerDistroInstanceId);
@@ -1287,6 +1291,8 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
       }
     }
     const autoGroup = powerPlan.psuGroups.find((candidate) => candidate.powerSupply && candidate.poweredControllerIds.includes(controllerId));
+    const stageSource = stageSources.get(controllerId);
+    if (stageSource) sourceIds.add(stageSource);
     if (!acPowered && autoGroup) sourceIds.add(autoGroup.groupId);
     if (sourceIds.size >= 2) {
       groups.push({

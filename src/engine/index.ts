@@ -9,7 +9,7 @@ import { POWER_CAPACITY_EPSILON, type AutoDistroFallback } from './autoPowerAllo
 import { calculateControllerPowerPlans, type ControllerPowerPlan } from './controllerPower';
 import { calculateReceiverPowerPlans, type ReceiverPowerPlan } from './receiverPower';
 import { validUpstreamId } from './runChains';
-import { calculateStepDownPlans, STEP_DOWN_OUTPUT_VOLTAGE, type StepDownPlan } from './stepDown';
+import { automaticStepDowns, calculateStepDownPlans, STEP_DOWN_OUTPUT_VOLTAGE, type StepDownPlan } from './stepDown';
 import { validateProjectPlan } from './validation';
 
 export interface PowerPlan {
@@ -20,6 +20,7 @@ export interface PowerPlan {
   distroPlans: DistroPlan[];
   psuInstancePlans: PsuInstancePlan[];
   stepDownPlans: StepDownPlan[];
+  skippedStepDownControllerIds?: string[];
   mains: MainsPlan;
   autoDistroFallbacks: AutoDistroFallback[];
 }
@@ -143,6 +144,13 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   );
   const receiverPlans = calculateReceiverPowerPlans(powerProject, libraries, runPowerPlans);
   const controllerPlans = calculateControllerPowerPlans(powerProject, libraries, runPowerPlans);
+  const automatic = automaticStepDowns(powerProject, libraries, controllerPlans);
+  const stageByController = new Map(automatic.stages.flatMap(stage => stage.controllerIds.map(id => [id, stage] as const)));
+  const supplyProject = automatic.stages.length ? {
+    ...powerProject,
+    psus: [...powerProject.psus, ...automatic.psus],
+    stepDowns: [...(powerProject.stepDowns ?? []), ...automatic.stages.map(stage => stage.stepDown)],
+  } : powerProject;
   const baseDistroPlans = calculateDistroPlans(runPowerPlans, powerProject, libraries, receiverPlans, controllerPlans);
   const instancePoweredRunIds = new Set(powerProject.runs.flatMap((run) => {
     if (run.distroInstanceId && distroIds.has(run.distroInstanceId)) return [run.id];
@@ -156,7 +164,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     return [];
   }));
   const { psuGroups, distroSplits, generatedDistros, autoDistroFallbacks, controllerDistroFeeds } = planAutomaticPower(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, {
-    project: powerProject, distroPlans: baseDistroPlans, dataPlan, controllerPlans, rootByRun,
+    project: supplyProject, distroPlans: baseDistroPlans, dataPlan, controllerPlans, rootByRun, stageByController,
   });
   const splitById = new Map(distroSplits.map((split) => [split.distro.id, split]));
   const generatedIds = new Set(generatedDistros.map(({ distro }) => distro.id));
@@ -166,8 +174,8 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const virtualLayout = plannedDistros.length > 0 || controllerDistroFeeds.length > 0;
   // Automatic controller distro feeds are virtual like generated boards: the stored project
   // keeps the controller in automatic mode, while planning sees the fused-output feed.
-  const allocatedPowerProject = !virtualLayout ? powerProject : {
-    ...powerProject,
+  const allocatedPowerProject = !virtualLayout ? supplyProject : {
+    ...supplyProject,
     distros: [...powerProject.distros, ...plannedDistros.map((split) => split.distro)],
     runs: powerProject.runs.map((run) => {
       const distroInstanceId = plannedDistroByRun.get(run.id);
@@ -190,7 +198,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
       psuOverloaded: psu ? plan.totalWatts > psu.wattage * Math.min(1, project.assumptions.psuMaxLoadFactor) + POWER_CAPACITY_EPSILON : plan.psuOverloaded,
     };
   });
-  const stepDownPlans = calculateStepDownPlans(powerProject, libraries, runPowerPlans);
+  const stepDownPlans = [...calculateStepDownPlans(powerProject, libraries, runPowerPlans), ...automatic.stages];
   const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, allocatedPowerProject, libraries, receiverPlans, effectiveControllerPlans, stepDownPlans);
   // Finalize receiver input state against the actual resolved source: a PSU instance must
   // exist, and a distro must itself be fed — directly (product or upstream instance) or by
@@ -236,6 +244,11 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
       return { ...plan, powered: Boolean(feed?.mainId && builtIn), inputVoltage: builtIn?.voltage };
     }
     if (controller.powerDisconnected) return plan;
+    const stage = stageByController.get(controller.id);
+    if (stage) return {
+      ...plan, inputVoltage: stage.outputVoltage,
+      powered: Boolean(stage.stepDown.psuInstanceId && mains.feeds.some(feed => feed.key === `instance:${stage.stepDown.psuInstanceId}` && feed.mainId)),
+    };
     const fromSupply = (supply: PowerSupplyProduct | undefined, mainsKey: string | undefined) => ({
       ...plan,
       powered: Boolean(supply && mainsKey && mains.feeds.some((feed) => feed.key === mainsKey && feed.mainId)),
@@ -262,7 +275,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     const group = psuGroups.find((candidate) => candidate.poweredControllerIds.includes(controller.id));
     return fromSupply(group?.powerSupply, group?.groupId);
   });
-  const powerPlan = { runPowerPlans, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks };
+  const powerPlan = { runPowerPlans, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks, skippedStepDownControllerIds: automatic.skipped };
   const commonGround = calculateCommonGroundPlan(allocatedPowerProject, powerPlan, dataPlan, libraries);
   const preValidationPlan = {
     runLoads,
@@ -273,7 +286,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     bom: { lines: [], summary: { partsSubtotal: 0, markupAmount: 0, laborCost: 0, taxableSubtotal: 0, taxAmount: 0, grandTotal: 0, depositAmount: 0 } },
     validationIssues: [],
   } satisfies ProjectPlan;
-  const bom = calculateBom(project, libraries, { runLoads, runPowerPlans, psuGroups, distroPlans, psuInstancePlans, controllerPlan });
+  const bom = calculateBom(project, libraries, { runLoads, runPowerPlans, psuGroups, distroPlans, psuInstancePlans, controllerPlan, stepDownPlans });
   const plan: ProjectPlan = { ...preValidationPlan, bom };
   return { ...plan, validationIssues: validateProjectPlan(project, libraries, plan) };
 }

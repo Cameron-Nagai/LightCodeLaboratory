@@ -1,6 +1,7 @@
 import type { AccessoryProduct, Libraries, Project } from '../types/models';
 import { metersToFeet } from './units';
 import type { ControllerPlan } from './controllerPlan';
+import type { StepDownPlan } from './stepDown';
 import { F16V4_EXPANSION_PARTS, falconF16v4Layout } from './falconF16v4';
 import type { DistroPlan, PsuGroupPlan, PsuInstancePlan, RunPowerPlan } from './powerPlan';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
@@ -36,6 +37,7 @@ export interface BomResult {
 }
 
 export interface BomPlanInput {
+  stepDownPlans?: StepDownPlan[];
   runLoads: RunLoad[];
   runPowerPlans: RunPowerPlan[];
   psuGroups: PsuGroupPlan[];
@@ -115,6 +117,12 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
     lines.push(line(`psu:${id}`, 'power_supply', psu.name, psu.spec, psu.quantity, 'each', psu.price, psu.supplierLink, undefined, id));
   }
 
+  const converters = plan.stepDownPlans?.filter(stage => stage.controllerIds.length);
+  const settings = project.assumptions.autoStepDown;
+  if (settings && converters?.length) {
+    const spec = `${settings.inputVoltage}V to ${settings.outputVoltage}V, ${settings.ratedOutputWatts}W`;
+    lines.push(line(`auto-step-down:${spec}`, 'distro', 'DC step-down converter', spec, converters.length, 'each', 0, undefined, 'Price not included; verify converter rating and efficiency.'));
+  }
   const distroCounts = new Map<string, number>();
   for (const distroPlan of plan.distroPlans) {
     if (distroPlan.product) distroCounts.set(distroPlan.product.id, (distroCounts.get(distroPlan.product.id) ?? 0) + 1);
