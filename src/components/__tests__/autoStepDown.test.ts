@@ -26,6 +26,36 @@ function fixture() {
 }
 
 describe('automatic controller step downs', () => {
+  it('feeds a 72 W GS8208 strip from the matching expanded R4D-S power output, not a direct PSU', () => {
+    const project = fixture();
+    const board = { id: 'rx', label: 'Receiver 1', senderPort: 1, receiverProductId: 'rcvr-advatek-pixlite-r4d-s' };
+    project.controllers = [{ ...project.controllers[2], expandedMode: true, receivers: [board] }];
+    project.assumptions.autoControllerPortMode = 'onePerOutput';
+    project.assumptions.autoStepDown!.ratedOutputWatts = 400;
+    project.runs = [testRun({ ledProductId: 'led-gs8208-12v-60-dual-data-strip' })];
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.receiverPlans[0].outputs).toMatchObject([{ output: 1, watts: 72, amps: 6 }]);
+    expect(plan.powerPlan.stepDownPlans).toMatchObject([{ outputWatts: 72, inputWatts: 80 }]);
+    expect(plan.powerPlan.psuGroups).toEqual([]);
+    expect(plan.powerPlan.psuInstancePlans).toMatchObject([{ totalWatts: 80, directRunIds: [] }]);
+    const { edges } = editorGraph({ project, plan, libraries, unitSystem: 'imperial' });
+    expect(edges.filter(e => e.target === 'run:run-1' && e.data.kind === 'power')).toMatchObject([{ source: 'receiver:rx', sourceHandle: 'power:1' }]);
+    expect(edges.find(e => e.target === 'receiver:rx' && e.data.kind === 'negative')?.targetHandle).toBe('gnd');
+    expect(edges.find(e => e.target === 'receiver:rx' && e.data.kind === 'power')?.targetHandle).toBe('power');
+    const svg = renderToStaticMarkup(createElement(WiringDiagramSvg, { project, plan, libraries, unitSystem: 'imperial', forPrint: true }));
+    expect(svg).toContain('data-receiver-power-output="rx:1"');
+    expect(project.runs[0].powerReceiverId).toBeUndefined();
+
+    project.runs.push({ ...project.runs[0], id: 'second' });
+    expect(calculateProjectPlan(project, libraries).powerPlan.receiverPlans[0].outputs.map(o => o.output)).toEqual([1, 2]);
+    project.runs[0].lengthMeters = 5.1;
+    project.runs[1].powerDisconnected = true;
+    expect(calculateProjectPlan(project, libraries).powerPlan.receiverPlans[0].outputs).toEqual([]);
+    project.runs[0].lengthMeters = 5;
+    project.runs[0].psuInstanceId = 'manual';
+    expect(calculateProjectPlan(project, libraries).powerPlan.receiverPlans[0].outputs).toEqual([]);
+  });
+
   it('connects the T8-S directly to mains and powers its receiver through a separate converter', () => {
     const project = fixture();
     const sender = project.controllers[2];

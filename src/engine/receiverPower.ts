@@ -1,4 +1,7 @@
-import type { Libraries, Project, ProjectReceiver, Voltage } from '../types/models';
+import type { Libraries, Project, ProjectReceiver, Run, Voltage } from '../types/models';
+import { explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
+import type { DataPlan } from './dataPlan';
+import { controllerOutputs } from './receivers';
 import type { RunPowerPlan } from './powerPlan';
 
 export interface ReceiverPowerSpec {
@@ -74,6 +77,73 @@ export interface ReceiverPowerPlan {
   inputVoltage?: Voltage;
   outputOverloaded: boolean;
   overloaded: boolean;
+}
+
+/** Expose planned feeds to diagram views without pinning them in the saved project. */
+export function receiverFedRuns(runs: Run[], plans: ReceiverPowerPlan[]): Run[] {
+  const feeds = new Map<string, { powerReceiverId: string; receiverPowerOutput: number }>();
+  for (const plan of plans) {
+    if (!plan.stepDownId) continue;
+    for (const output of plan.outputs) {
+      for (const id of output.runIds) feeds.set(id, { powerReceiverId: plan.receiver.id, receiverPowerOutput: output.output });
+    }
+  }
+  return runs.map(run => {
+    const feed = feeds.get(run.id);
+    return feed && !run.powerFromRunId ? { ...run, ...feed } : run;
+  });
+}
+
+/** Match automatic power to the receiver's physical connector, reserving explicit loads first. */
+export function withReceiverFeeds(project: Project, libraries: Libraries, data: DataPlan, loads: RunPowerPlan[], roots: Map<string, string>): Project {
+  const step = project.assumptions.autoStepDown;
+  if (!step?.enabled || project.assumptions.autoPsuEnabled === false) return project;
+  const pinned = explicitPowerNodes(project);
+  const boards = new Map(calculateReceiverPowerPlans(project, libraries, loads).map(plan => [plan.receiver.id, plan]));
+  const outputs = new Map(project.controllers.map(c => [c.id, controllerOutputs(c, libraries)]));
+  const runs = new Map(project.runs.map(run => [run.id, run]));
+  const chainAmps = new Map<string, number>();
+  for (const load of loads) {
+    const root = roots.get(load.runId) ?? load.runId;
+    chainAmps.set(root, (chainAmps.get(root) ?? 0) + load.amps);
+  }
+  const voltage = new Map(loads.map(load => [load.runId, load.voltage]));
+  const feeds = new Map<string, Pick<Run, 'powerReceiverId' | 'receiverPowerOutput'>>();
+  for (const port of data.portUsage) {
+    const ports = outputs.get(port.controllerId);
+    const pin = ports?.find(candidate => candidate.port === port.port);
+    if (!pin?.receiver || !ports || !port.runIds.length) continue;
+    const board = pin.receiver;
+    const plan = boards.get(board.id);
+    if (!plan || board.powerPsuInstanceId || board.powerDistroInstanceId || board.psuOutput !== undefined
+      || board.distroOutput !== undefined || pinned.has(`receiver:${board.id}`) || plan.mixedVoltage
+      || !plan.spec.voltages.includes(step.outputVoltage) || (plan.voltage && plan.voltage !== step.outputVoltage)) continue;
+    // Expanded data ports can share a single fused connector (e.g. R2F-S D1/D2 on P1).
+    const count = ports.filter(p => p.receiver?.id === board.id).length;
+    const output = Math.ceil(pin.output / Math.max(1, Math.round(count / plan.spec.outputs)));
+    if (output > plan.spec.outputs) continue;
+    let amps = plan.outputs.find(p => p.output === output)?.amps ?? 0;
+    for (const id of port.runIds) {
+      const run = runs.get(id);
+      if (!run || run.powerFromRunId || run.powerDisconnected || run.powerReceiverId || run.powerControllerId
+        || run.powerStepDownId || run.psuInstanceId || run.distroInstanceId || run.psuGroupId || run.preferredPsuId
+        || run.psuOutput !== undefined || run.distroOutput !== undefined || run.receiverPowerOutput !== undefined
+        || run.controllerPowerOutput !== undefined || run.powerInputAtInjection || run.manualInjectionPositionsMeters?.length
+        || Object.keys(run.injectionOutputs ?? {}).length || pinned.has(`run:${id}`) || voltage.get(id) !== step.outputVoltage) continue;
+      const demand = chainAmps.get(id) ?? 0;
+      if (amps + demand > plan.spec.maxAmpsPerOutput + POWER_CAPACITY_EPSILON
+        || plan.totalAmps + demand > plan.spec.maxAmps + POWER_CAPACITY_EPSILON
+        || (plan.totalAmps + demand) * step.outputVoltage > step.ratedOutputWatts + POWER_CAPACITY_EPSILON) continue;
+      amps += demand;
+      plan.totalAmps += demand;
+      feeds.set(id, { powerReceiverId: board.id, receiverPowerOutput: output });
+    }
+  }
+  if (!feeds.size) return project;
+  return { ...project, runs: project.runs.map(run => {
+    const feed = feeds.get(roots.get(run.id) ?? run.id);
+    return feed ? { ...run, ...feed } : run;
+  }) };
 }
 
 /**

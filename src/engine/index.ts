@@ -7,7 +7,7 @@ import { calculateMainsPlan, type MainsPlan } from './mains';
 import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, planAutomaticPower, type CommonGroundPlan, type DistroPlan, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
 import { POWER_CAPACITY_EPSILON, type AutoDistroFallback } from './autoPowerAllocation';
 import { calculateControllerPowerPlans, type ControllerPowerPlan } from './controllerPower';
-import { calculateReceiverPowerPlans, type ReceiverPowerPlan } from './receiverPower';
+import { calculateReceiverPowerPlans, withReceiverFeeds, type ReceiverPowerPlan } from './receiverPower';
 import { validUpstreamId } from './runChains';
 import { automaticStepDowns, calculateStepDownPlans, STEP_DOWN_OUTPUT_VOLTAGE, type StepDownPlan } from './stepDown';
 import { validateProjectPlan } from './validation';
@@ -123,7 +123,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const baseRunPowerPlans = validPairs.map(({ run, led, rawLed }) => calculateRunPowerPlan(run, led, loadByRun.get(run.id) ?? calculateRunLoad(run, rawLed), project.assumptions));
   const voltageByRun = new Map(runLoads.map((load) => [load.runId, load.voltage]));
   const rootByRun = new Map(project.runs.map((run) => [run.id, powerChainRootId(project, run.id, voltageByRun)]));
-  const powerProject = withInheritedPowerChains(project, rootByRun);
+  const powerProject = withReceiverFeeds(withInheritedPowerChains(project, rootByRun), libraries, dataPlan, baseRunPowerPlans, rootByRun);
   const distroIds = new Set(project.distros.map((distro) => distro.id));
   const psuInstanceIds = new Set(project.psus.map((psu) => psu.id));
   const stepDownIds = new Set((project.stepDowns ?? []).map((stepDown) => stepDown.id));

@@ -5,7 +5,7 @@ import { validUpstreamId } from '../../engine/runChains';
 import { controllerPortCount } from '../../engine/dataPlan';
 import { chainPortCount, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, receiverCapacity, senderPortNumbers } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout } from '../../engine/falconF16v4';
-import { receiverPowerSpec } from '../../engine/receiverPower';
+import { receiverFedRuns, receiverPowerSpec } from '../../engine/receiverPower';
 import type { InjectionPointKey, PsuGroupPlan } from '../../engine/powerPlan';
 import { metersToFeet } from '../../engine/units';
 import type { DcGroundNodeId, Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
@@ -331,7 +331,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const receiverInputCount = controllers.flatMap((controller) => controller.receivers ?? []).filter((board) => board.powerPsuInstanceId || board.powerDistroInstanceId || stageByReceiver.has(board.id)).length;
   const acControllerCount = controllers.filter((controller) => libraries.controllers.find((product) => product.id === controller.controllerLibraryId)?.acInput).length;
   const rightMargin = RIGHT_MARGIN + (validPoweredControllerCount > 0 ? Math.max(168, 48 + validPoweredControllerCount * 30) : 0) + (receiverInputCount > 0 ? 48 + receiverInputCount * 30 : 0) + (acControllerCount > 0 ? 48 + acControllerCount * 30 : 0);
-  const runs = project.runs;
+  const runs = receiverFedRuns(project.runs, plan.powerPlan.receiverPlans);
   const runById = new Map(runs.map((run) => [run.id, run]));
   const injectionByRun = new Map(plan.powerPlan.runPowerPlans.map((power) => [power.runId, power.injection]));
   const voltageByRun = new Map(plan.runLoads.map((load) => [load.runId, load.voltage]));

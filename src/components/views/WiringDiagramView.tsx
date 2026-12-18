@@ -151,7 +151,7 @@ function Socket({ type, side, id, left, fixed, index, unused, label, title }: {
 function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
-  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.controllerPowerCount, data.pixelGroundPortCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
+  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.receiverStepDown, data.controllerPowerCount, data.pixelGroundPortCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
@@ -260,19 +260,19 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       </>;
     })()}
     {kind === 'stepDown' && <>
-      <Socket id="power" side={Position.Top} type="target" label="IN +" left="30%" title="24 V or 48 V DC input (+)" />
-      <Socket id="dc-in-negative" side={Position.Top} type="target" label="IN −" left="70%" title="Paired DC input return (−)" fixed />
+      <Socket id="power" side={Position.Top} type="target" label="IN +" left="70%" title="24 V or 48 V DC input (+)" />
+      <Socket id="dc-in-negative" side={Position.Top} type="target" label="IN −" left="30%" title="Paired DC input return (−)" fixed />
       <Socket id="power:1" side={Position.Bottom} type="source" label={`${data.voltage} V +`} left="30%" title={`${data.voltage} V DC output (+)`} unused={!data.usedOutputs?.length} />
       <Socket id="gnd" side={Position.Bottom} type="source" label="OUT −" left="70%" title={`${data.voltage} V output return (−) / signal reference`} />
     </>}
     {(supply || (kind === 'controller' && data.mainsKey)) && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} type="target" label={kind === 'controller' ? 'AC IN' : undefined} />}
     {(kind === 'distro' || (kind === 'controller' && !data.mainsKey)) && <Socket id="power" side={Position.Top} type="target" />}
     {kind === 'receiver' && <>
-      {(data.receiverPowerCount ?? 0) > 0 && <Socket id="power" side={Position.Top} type="target" label="PWR IN" left="30%" />}
+      {(data.receiverPowerCount ?? 0) > 0 && <Socket id="power" side={Position.Top} type="target" label={data.receiverStepDown ? 'IN +' : 'PWR IN'} left={data.receiverStepDown ? '18%' : '30%'} />}
       <Socket id="rj45" side={Position.Top} type="target" label="RJ45 IN" left={(data.receiverPowerCount ?? 0) > 0 ? '70%' : '50%'} />
       {(data.receiverPowerCount ?? 0) > 0 && <>
         <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−" />
-        <Socket id="gnd" side={Position.Top} type="target" left="97%" label="−" />
+        <Socket id="gnd" side={Position.Top} type="target" left={data.receiverStepDown ? '42%' : '97%'} label={data.receiverStepDown ? 'IN −' : '−'} />
       </>}
     </>}
     {data.dcGroundNode && kind !== 'stepDown' ? <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−"

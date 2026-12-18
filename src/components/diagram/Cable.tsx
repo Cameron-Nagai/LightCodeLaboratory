@@ -20,9 +20,9 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const shiftX = top ? shift : 0;
   const shiftY = top ? 0 : shift;
   const laneBias = negative && (data.pairedSource || data.pairedStepDown) ? 1 : data.dcGroundBond ? 2 : 0;
-  // Distro feeds and injections share a socket with their return, unlike custom grounds.
+  // Board feeds and injections share a socket with their return, unlike custom grounds.
   const pairable = data.injectionKey !== undefined || data.primaryInjection
-    || (props.source.startsWith('distro:') && sourcePosition === Position.Bottom && top);
+    || ((props.source.startsWith('distro:') || props.source.startsWith('receiver:')) && sourcePosition === Position.Bottom && top);
   const pairRole = negative && !gndSource && data.pairedSource === props.source && !data.pairedStepDown && !data.openReturn && pairable
     ? 'negative' as const
     : data.kind === 'power' && pairable ? 'positive' as const : undefined;

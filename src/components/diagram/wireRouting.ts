@@ -953,6 +953,7 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
   const powerEntries = ordered.filter((entry) => !entry.request.isData);
   const dataEntries = ordered.filter((entry) => entry.request.isData);
   const nextBend = new Map<string, number>();
+  const converterBends = new Map<string, number>();
   for (const { request, points: base } of powerEntries) {
     const pair = pairs.get(request.edgeId);
     if (pair) {
@@ -1006,7 +1007,18 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
       result.set(pair.negative.request.edgeId, renderRouted(negative, { ...pair.negative.request, mode }));
       continue;
     }
-    const points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    let points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    // Converter leads use distinct terminals, so fixed-offset pairing cannot
+    // apply. Stagger even nearly touching bends where the two spans don't overlap.
+    if ((request.sourceId?.startsWith('stepDown:') || request.targetId?.startsWith('stepDown:'))
+      && points.length === 4 && points[1].y === points[2].y && request.targetY > request.sourceY) {
+      const key = JSON.stringify([request.sourceId, request.targetId, request.targetX > request.sourceX]);
+      const first = converterBends.get(key);
+      if (first !== undefined && points[1].y < first + LANE_GAP) {
+        points = shiftedLane(points, 1, first + LANE_GAP - points[1].y, request, reserved) ?? points;
+      }
+      converterBends.set(key, points[1].y);
+    }
     reserve(points);
     result.set(request.edgeId, renderRouted(points, { ...request, mode }));
   }

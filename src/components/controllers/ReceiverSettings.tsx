@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, isChainSender, localOutputCount, receiverCapacity, receiverChainSlots, receiverIdsForMode, senderHasCapacityFor, senderPortNumbers, usesT8LimitedPinout } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout } from '../../engine/falconF16v4';
-import { receiverPowerSpec, type ReceiverPowerPlan } from '../../engine/receiverPower';
+import { receiverFedRuns, receiverPowerSpec, type ReceiverPowerPlan } from '../../engine/receiverPower';
 import { useAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, ProjectController, ProjectReceiver } from '../../types/models';
 
@@ -203,7 +203,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
           if (!spec) return null;
           const dc = receiverPlans?.find(plan => plan.receiver.id === board.id);
           const inputValue = board.powerPsuInstanceId ? `psu:${board.powerPsuInstanceId}` : board.powerDistroInstanceId ? `distro:${board.powerDistroInstanceId}` : '';
-          const fedRuns = project.runs.filter((run) => run.powerReceiverId === board.id);
+          const fedRuns = receiverFedRuns(project.runs, dc ? [dc] : []).filter(run => run.powerReceiverId === board.id);
           // Data outputs map onto power connectors in contiguous blocks (e.g. T8-expanded
           // R2F-S: D1+D2 on P1, D3+D4 on P2).
           const dataCount = validNow && capacity ? capacity.outputs : 0;

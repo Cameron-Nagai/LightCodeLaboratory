@@ -593,6 +593,17 @@ describe('injection pair routing', () => {
   });
 });
 
+describe('step-down receiver leads', () => {
+  it.each(['orthogonal', 'rounded'] as const)('separates bends at nearly aligned inner terminals (%s)', mode => {
+    const shared = { sourceId: 'stepDown:auto', targetId: 'receiver:rx', sourceY: 166, targetY: 253, obstacles: [] };
+    const routes = routeCables([
+      { ...shared, edgeId: '+', sourceX: -80, targetX: 13 },
+      { ...shared, edgeId: '-', sourceX: 16, targetX: 95 },
+    ], mode);
+    expect(routes.get('+')!.points[1].y - routes.get('-')!.points[1].y).toBeGreaterThanOrEqual(12);
+  });
+});
+
 describe('data vs power separation', () => {
   type Pt = { x: number; y: number };
   const segments = (points: Pt[]) => points.slice(0, -1).map((a, i) => [a, points[i + 1]] as [Pt, Pt]);

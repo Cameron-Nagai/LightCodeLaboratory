@@ -5,7 +5,7 @@ import type { ProjectPlan } from '../../engine';
 import { controllerPortCount } from '../../engine/dataPlan';
 import { chainBoardsOn, chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerOutputs, isChainSender, localOutputCount, senderPortNumbers } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout, falconF16v4LocalPorts } from '../../engine/falconF16v4';
-import { receiverPowerSpec } from '../../engine/receiverPower';
+import { receiverFedRuns as plannedReceiverRuns, receiverPowerSpec } from '../../engine/receiverPower';
 import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey } from '../../engine/autoPsu';
 import { resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import { setMainSource, type MainsFeed } from '../../engine/mains';
@@ -69,6 +69,7 @@ export type HardwareNode = Node<{
   receiverPorts?: number[];
   /** Physical power-output connectors (P1…Pn) on a receiver board. */
   receiverPowerCount?: number;
+  receiverStepDown?: boolean;
   /** Physical fused pixel-power connectors on a controller board (independent of expanded DATA count). */
   controllerPowerCount?: number;
   /** Occupied physical power-output pins on a receiver board (independent of data pins). */
@@ -534,7 +535,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   // Receiver/controller-fed runs wire primary power from the board's physical power output.
   const receiverFedRuns = new Map<string, Run[]>();
   const controllerFedRuns = new Map<string, Run[]>();
-  for (const run of project.runs) {
+  for (const run of plannedReceiverRuns(project.runs, power.receiverPlans)) {
     if (run.powerReceiverId && !run.powerControllerId && !runPrimaryInputs.has(run.id)) {
       const list = receiverFedRuns.get(run.powerReceiverId) ?? [];
       list.push(run);
@@ -603,6 +604,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
           receiverPorts: boardOutputs.map(output => output.port),
           receiverProductId: board.receiverProductId,
           receiverPowerCount: powerSpec?.outputs,
+          receiverStepDown: power.receiverPlans.some(plan => plan.receiver.id === board.id && plan.stepDownId),
           chainOut: chainedSender || undefined,
           detail: { ports: board.senderPort ? chainedSender ? (f16Sockets?.find(socket => socket.port === board.senderPort)?.label ?? `Chain ${board.senderPort}`) : `RJ45 ${board.senderPort}` : 'Disconnected', capacity: boardOutputs.length ? `${boardOutputs.length} out · ${boardOutputs[0].maxPixelsPerPort} px` : 'No active outputs' },
           error: !boardOutputs.length || (() => {
@@ -815,7 +817,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       source, target: edge.target, type: 'cable',
       sourceHandle: pairedStepDown ? 'gnd' : override === undefined ? edge.sourceHandle : 'gnd',
       targetHandle: pairedStepDown
-        ? edge.target.startsWith('stepDown:') ? 'dc-in-negative' : edge.data.injectionKey === undefined && edge.target.startsWith('run:') ? RUN_GROUND_INPUT : edge.targetHandle
+        ? edge.target.startsWith('stepDown:') ? 'dc-in-negative' : edge.target.startsWith('receiver:') ? 'gnd' : edge.data.injectionKey === undefined && edge.target.startsWith('run:') ? RUN_GROUND_INPUT : edge.targetHandle
         : edge.targetHandle,
       data: { kind: 'negative', output: edge.data.output, injectionPixel: edge.data.injectionPixel, injectionKey: edge.data.injectionKey, injectionPositionMeters: edge.data.injectionPositionMeters, primaryInjection: edge.data.primaryInjection, returnKey: pairedStepDown ? undefined : key, pairedSource: edge.source, pairedStepDown, runFeed: edge.data.runFeed },
       style: { stroke: wireColors.negative, strokeWidth: 1.75 },
