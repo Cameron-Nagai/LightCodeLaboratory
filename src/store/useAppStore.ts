@@ -398,17 +398,17 @@ function longRangeProductOf(controller: ProjectController, libraries: Libraries)
   return product?.longRange ? product : undefined;
 }
 
-/** Neutral board label; model-independent so mode swaps never leave stale model names. */
-function receiverLabel(index: number): string {
-  return `Receiver ${index}`;
+function receiverLabels(project: Project): Set<string> {
+  return new Set(project.controllers.flatMap(controller => controller.receivers?.map(board => board.label) ?? []));
 }
 
-/** Smallest positive index not already used by existing board labels, so add-after-delete never duplicates. */
-function nextReceiverLabel(boards: ProjectReceiver[]): string {
-  const used = new Set(boards.map((board) => board.label));
+/** Reserve names across senders, including boards created together before the project is updated. */
+function nextReceiverLabel(used: Set<string>): string {
   let index = 1;
-  while (used.has(receiverLabel(index))) index += 1;
-  return receiverLabel(index);
+  while (used.has(`Receiver ${index}`)) index += 1;
+  const label = `Receiver ${index}`;
+  used.add(label);
+  return label;
 }
 
 /**
@@ -416,7 +416,7 @@ function nextReceiverLabel(boards: ProjectReceiver[]): string {
  * Manual run ports already pointing at the sender are covered by boards at the RJ45
  * positions those ports map to; otherwise a single board on RJ45 1 is created.
  */
-function createInitialReceivers(controller: ProjectController, product: ControllerProduct, libraries: Libraries, project?: Project, preferredId?: string): ProjectReceiver[] {
+function createInitialReceivers(controller: ProjectController, product: ControllerProduct, libraries: Libraries, labels: Set<string>, project?: Project, preferredId?: string): ProjectReceiver[] {
   if (!product.longRange) return [];
   const compatible = compatibleReceivers(product, controller, libraries);
   const preferred = compatible.find(receiver => receiver.id === preferredId);
@@ -435,9 +435,9 @@ function createInitialReceivers(controller: ProjectController, product: Controll
     }
   }
   if (needed.size === 0) needed.add(1);
-  return [...needed].sort((a, b) => a - b).map((senderPort, index) => ({
+  return [...needed].sort((a, b) => a - b).map(senderPort => ({
     id: id(),
-    label: receiverLabel(index + 1),
+    label: nextReceiverLabel(labels),
     receiverProductId: receiverProduct.id,
     senderPort,
   }));
@@ -480,7 +480,7 @@ function withAutoControllers(project: Project, libraries: Libraries): Project {
         if (!receiver) continue;
         const senderPort = firstChainPortWithCapacity(sender, product, receiver, libraries);
         if (senderPort === undefined) continue;
-        const board = { id: id(), label: nextReceiverLabel(boards), receiverProductId: receiver.id, senderPort };
+        const board = { id: id(), label: nextReceiverLabel(receiverLabels(next)), receiverProductId: receiver.id, senderPort };
         const updated = { ...sender, receivers: [...boards, board] };
         const candidate = { ...next, controllers: next.controllers.map(c => c === sender ? updated : c) };
         const proposed = resolvePortAssignments(candidate, libraries, runLoads);
@@ -503,7 +503,7 @@ function withAutoControllers(project: Project, libraries: Libraries): Project {
     };
     const longRange = longRangeProductOf(instance, libraries);
     if (longRange) {
-      const receivers = createInitialReceivers(instance, longRange, libraries, next, preferredReceiver);
+      const receivers = createInitialReceivers(instance, longRange, libraries, receiverLabels(next), next, preferredReceiver);
       if (receivers.length > 0) instance.receivers = receivers;
     }
     const candidate = { ...next, controllers: [...next.controllers, instance] };
@@ -561,6 +561,7 @@ function acPowerRelevant(before: Project, after: Project): boolean {
 /** Initializes receiver arrays for legacy long-range senders missing them; explicit arrays (including empty) are preserved. */
 function initializeLegacyReceivers(project: Project, libraries: Libraries): Project {
   let changed = false;
+  const labels = receiverLabels(project);
   const controllers = project.controllers.map((controller) => {
     if (controller.receivers !== undefined) return controller;
     const product = longRangeProductOf(controller, libraries);
@@ -573,7 +574,7 @@ function initializeLegacyReceivers(project: Project, libraries: Libraries): Proj
       const hasHighPorts = project.runs.some((run) => run.controllerInstanceId === controller.id && (run.controllerPort ?? 0) > product.ports);
       if (hasHighPorts) initialized = { ...controller, expandedMode: true };
     }
-    const receivers = createInitialReceivers(initialized, product, libraries, project);
+    const receivers = createInitialReceivers(initialized, product, libraries, labels, project);
     if (receivers.length === 0) return controller;
     changed = true;
     return { ...initialized, receivers };
@@ -1069,7 +1070,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           };
           const product = longRangeProductOf(instance, get().libraries);
           if (product && instance.receivers === undefined) {
-            const receivers = createInitialReceivers(instance, product, get().libraries, project, project.assumptions.preferredReceiverBySender?.[product.id]);
+            const receivers = createInitialReceivers(instance, product, get().libraries, receiverLabels(project), project, project.assumptions.preferredReceiverBySender?.[product.id]);
             if (receivers.length > 0) instance.receivers = receivers;
           }
           // Manual diagram additions must not claim orphan automatic data roots; explicitly assigned runs are untouched.
@@ -1113,7 +1114,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               const product = longRangeProductOf(next, libraries);
               if (product) {
                 if (next.receivers === undefined) {
-                  const receivers = createInitialReceivers(next, product, libraries);
+                  const receivers = createInitialReceivers(next, product, libraries, receiverLabels(project));
                   if (receivers.length > 0) next = { ...next, receivers };
                 }
               } else if (next.receivers !== undefined) {
@@ -1213,7 +1214,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               ...candidate,
               receivers: [...boards, {
                 id: receiverId,
-                label: nextReceiverLabel(boards),
+                label: nextReceiverLabel(receiverLabels(current)),
                 receiverProductId: receiverProduct.id,
                 senderPort,
               }],
@@ -1249,7 +1250,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
                   ...candidate,
                   receivers: [...boards, {
                     id: receiverId,
-                    label: nextReceiverLabel(boards),
+                    label: nextReceiverLabel(receiverLabels(current)),
                     receiverProductId,
                     senderPort: firstChainPortWithCapacity(candidate, host.product, receiverProduct, state.libraries),
                     // The receiver inherits the removed controller's DC power feed —

@@ -244,6 +244,19 @@ describe('automatic controller instance creation', () => {
     expect(plan().dataPlan.unassignedRunIds).toEqual([]);
   });
 
+  it.each([
+    ['ctrl-advatek-pixlite-t8-s-mk3', 2, 2],
+    ['ctrl-advatek-pixlite-t16x-s-mk3', 1, 1],
+  ] as const)('numbers automatic receivers through 10 across the project on %s', (sender, outputsPerBoard, senderCount) => {
+    const assumptions = { ...autoAssumptions, preferredControllerId: sender, autoControllerPortMode: 'onePerOutput' as const,
+      preferredReceiverBySender: { [sender]: 'rcvr-advatek-pixlite-r1f-s' } };
+    const { project, add } = setup({ assumptions }, createSeedLibraries());
+    for (let i = 0; i < 11 * outputsPerBoard; i++) add();
+    expect(project().controllers).toHaveLength(senderCount);
+    const labels = project().controllers.flatMap(c => c.receivers?.map(board => board.label) ?? []);
+    expect(labels).toEqual(Array.from({ length: 11 }, (_, i) => `Receiver ${i + 1}`));
+  });
+
   it('fills a gap between wired PixLite jacks and does not add boards for oversized runs', () => {
     const sender = 'ctrl-advatek-pixlite-t8-s-mk3';
     const boards = [1, 3].map(senderPort => ({ id: `board-${senderPort}`, label: `Receiver ${senderPort}`,
