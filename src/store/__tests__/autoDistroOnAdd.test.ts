@@ -153,6 +153,30 @@ describe('default distro for new runs', () => {
 describe('automatic distros by model', () => {
   const autoAssumptions = { ...DEFAULT_ASSUMPTIONS, preferredPsuId: supply.id, autoDistroEnabled: true as const, preferredDistroId: 'distro-1' };
 
+  it.each(['generated', 'legacy'] as const)('keeps duplicated strips in project order across PSU limits (%s boards)', (mode) => {
+    const known = { ...libraries, powerSupplies: [{ ...supply, wattage: 100 }] };
+    const { store, id, project, props, add } = setup(mode === 'generated' ? {
+      distros: [], autoAssignDistroEnabled: undefined, autoAssignDistroId: undefined, assumptions: autoAssumptions,
+    } : { distros: [board] }, known);
+    const first = add(strip(50, { name: 'Strip 1' }));
+    const second = store.getState().duplicateRun(id, first)!;
+    const third = add(strip(10, { name: 'Strip 3' }));
+    const fourth = store.getState().duplicateRun(id, third)!;
+    expect(project().runs.map(({ id: runId }) => runId)).toEqual([first, second, third, fourth]);
+    const diagram = props();
+    const { distroPlans, psuGroups } = diagram.plan.powerPlan;
+    expect(distroPlans.map(({ runIds }) => runIds)).toEqual([[first], [second, third, fourth]]);
+    expect(psuGroups.map(({ fedDistroIds }) => fedDistroIds)).toEqual(distroPlans.map(({ distro }) => [distro.id]));
+    expect(psuGroups.every(({ overloaded }) => !overloaded)).toBe(true);
+    const { edges } = editorGraph(diagram);
+    for (const { distro, runIds } of distroPlans) {
+      expect(edges.filter(({ source, data }) => source === nodeId('distro', distro.id) && data.kind === 'power').map(({ target }) => target))
+        .toEqual(runIds.map((runId) => nodeId('run', runId)));
+    }
+    store.getState().reorderRuns(id, 2, 0);
+    expect(props().plan.powerPlan.distroPlans.map(({ runIds }) => runIds)).toEqual([[third, first], [second, fourth]]);
+  });
+
   it('plans generated boards without persisting hardware, keeps settings through export, and toggles back', () => {
     const { store, id, project, props, add } = setup({ distros: [board], autoAssignDistroEnabled: undefined, autoAssignDistroId: undefined, assumptions: autoAssumptions });
     const first = add();

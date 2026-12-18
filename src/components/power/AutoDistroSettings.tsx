@@ -38,7 +38,7 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
       </div>
       {legacy && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Legacy default: new runs may use {legacy.label}. Choose On to plan distros by model, or Off to stop using the legacy default. Existing wiring is kept.</p>}
       {setting === true && <>
-        <p className="text-xs text-slate-500 dark:text-slate-400">Fits automatically powered runs and injection feeds onto distros. Extra boards share the same PSU until its load limit is reached. Existing manual feeds stay as wired.</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">Fits automatically powered runs and injection feeds onto distros in Project Setup order within each compatible power group. Extra boards share the same PSU until its load limit is reached. Existing manual feeds stay as wired.</p>
         {autoPsuOff && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Automatic distros need Automatic PSUs. Your distro settings are saved.</p>}
         <label className="block max-w-md text-xs font-medium text-slate-500 dark:text-slate-400">Preferred distro
           <select aria-label="Preferred distro" className={inputClass} value={project.assumptions.preferredDistroId ?? ''} onChange={(event) => update({ preferredDistroId: event.target.value || undefined })}>
