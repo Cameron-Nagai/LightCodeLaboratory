@@ -3,6 +3,7 @@ import { autoPsuScope } from './autoPsu';
 import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
+import { buildPowerChainGroups } from './powerChainSummary';
 import { manualInjectionPixel } from './powerPlan';
 import { configuredMainSource } from './mains';
 import { falconF16v4Layout } from './falconF16v4';
@@ -83,8 +84,6 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         const sourceLed = sourceBaseLed ? resolveEffectiveLedProduct(source, sourceBaseLed) : undefined;
         if (sourceLed && sourceLed.voltage !== led.voltage) {
           issues.push(issue('error', 'power-chain-voltage-mismatch', `Run "${run.name}" chains ${led.voltage}V power from ${sourceLed.voltage}V run "${source.name}".`, 'Chain power only between runs with the same effective voltage.', { runId: run.id }));
-        } else {
-          issues.push(issue('warning', 'power-chain-pass-through-unrated', `Run "${run.name}" receives power through strip pass-through wiring; connector and copper pass-through ratings are not checked.`, 'Verify the strip and connectors are rated for the cumulative downstream current.', { runId: run.id }));
         }
       }
     }
@@ -171,6 +170,23 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('error', 'data-line-length-exceeded', `Run "${run.name}" data line length (${metersToFeet(effectiveDataMeters).toFixed(1)} ft / ${effectiveDataMeters.toFixed(1)} m) is at or above the ${metersToFeet(dataMaxMeters).toFixed(1)} ft (${dataMaxMeters.toFixed(1)} m) max data run limit.`, 'Move the controller closer, add a data booster / null pixel (F-Amp), or switch to a long-range differential receiver.', { runId: run.id }));
     } else if (effectiveDataMeters !== undefined && dataWarnMeters > 0 && effectiveDataMeters >= dataWarnMeters - DATA_LENGTH_EPS) {
       issues.push(issue('warning', 'data-line-length-warning', `Run "${run.name}" data line length (${metersToFeet(effectiveDataMeters).toFixed(1)} ft / ${effectiveDataMeters.toFixed(1)} m) is at or above the ${metersToFeet(dataWarnMeters).toFixed(1)} ft (${dataWarnMeters.toFixed(1)} m) warning threshold.`, 'Consider a data booster / null pixel (F-Amp) or shorter data lead to prevent flickering.', { runId: run.id }));
+    }
+  }
+
+  if (project.runs.some((run) => run.powerFromRunId)) {
+    const groups = buildPowerChainGroups(project.runs, plan.powerPlan.runPowerPlans, plan.runLoads, libraries.leds);
+    for (const { members, summary } of groups) {
+      if (!summary) continue;
+      const first = members[0].run;
+      const last = members[members.length - 1].run;
+      // The second strip's input is what the first passes on, excluding its own load.
+      const passedAmps = members[1].power.chainInputAmps;
+      const estimate = passedAmps === undefined ? ''
+        : ` First strip estimate: ${summary.inputAmps.toFixed(2)} A in, ${passedAmps.toFixed(2)} A passed on.`;
+      issues.push(issue('warning', 'power-chain-pass-through-unrated',
+        `Power chain "${first.name}" to "${last.name}": wire gauge and length do not verify the current limits of the strips' copper traces or connectors.${estimate}`,
+        'Check each strip and connector with the supplier for the current it must carry, or use separate fused feeds.',
+        { runId: first.id }));
     }
   }
 

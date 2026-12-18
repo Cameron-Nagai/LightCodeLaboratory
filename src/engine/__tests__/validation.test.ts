@@ -404,16 +404,36 @@ describe('explicit run chain validation', () => {
     return calculateProjectPlan(project, libraries).validationIssues;
   }
 
-  it('warns that strip power pass-through ratings are not checked for a valid same-voltage chain', () => {
-    const project = testProject({
-      runs: [
-        testRun({ id: 'run-a', name: 'A' }),
-        testRun({ id: 'run-b', name: 'B', powerFromRunId: 'run-a' }),
-      ],
+  it('warns once per power chain and links to its first strip regardless of run order', () => {
+    const ring = (n: number, source?: number) => testRun({
+      id: `ring-${n}`, name: `Ring ${n}`, powerFromRunId: source ? `ring-${source}` : undefined,
+      inputMode: 'pixels', pixelCount: 100, wattageMode: 'custom', customWattsPerPixel: 0.4084,
+      injectionModeOverride: 'manual', feedWireLengthMeters: 3.048, feedWireGaugeAwg: 14,
     });
-    const issue = issuesFor(project).find((candidate) => candidate.code === 'power-chain-pass-through-unrated');
-    expect(issue).toMatchObject({ severity: 'warning', runId: 'run-b' });
-    expect(issue?.message).toContain('pass-through ratings are not checked');
+    const project = testProject({ runs: [
+      ring(3, 2), ring(5, 4), ring(1), ring(4), ring(2, 1), ring(6, 5),
+      testRun({ id: 'data-only', dataFromRunId: 'ring-3' }),
+    ] });
+    const libraries = testLibraries({ leds: [ledProduct({ voltage: 12 })] });
+    const warnings = issuesFor(project, libraries).filter((issue) => issue.code === 'power-chain-pass-through-unrated');
+    expect(warnings).toHaveLength(2);
+    for (const start of [1, 4]) {
+      const warning = warnings.find((issue) => issue.runId === `ring-${start}`);
+      expect(warning?.severity).toBe('warning');
+      expect(warning?.message).toContain(`"Ring ${start}" to "Ring ${start + 2}"`);
+      expect(warning?.message).toContain('copper traces or connectors');
+      expect(warning?.message).toContain('10.21 A in, 6.81 A passed on');
+    }
+  });
+
+  it('excludes separately injected current from the first strip pass-through estimate', () => {
+    const project = testProject({ runs: [
+      testRun({ id: 'a', lengthMeters: 1, injectionModeOverride: 'manual' }),
+      testRun({ id: 'b', lengthMeters: 1, powerFromRunId: 'a', injectionModeOverride: 'manual', manualInjectionPositionsMeters: [0.5] }),
+    ] });
+    const warnings = issuesFor(project).filter((issue) => issue.code === 'power-chain-pass-through-unrated');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].message).toContain('5.40 A in, 1.80 A passed on');
   });
 
   it('rejects power chains across effective voltage mismatches', () => {
@@ -424,7 +444,9 @@ describe('explicit run chain validation', () => {
         testRun({ id: 'run-b', name: 'B', ledProductId: 'led-12', powerFromRunId: 'run-a' }),
       ],
     });
-    expect(issuesFor(project, libraries).some((issue) => issue.code === 'power-chain-voltage-mismatch' && issue.runId === 'run-b')).toBe(true);
+    const issues = issuesFor(project, libraries);
+    expect(issues.some((issue) => issue.code === 'power-chain-voltage-mismatch' && issue.runId === 'run-b')).toBe(true);
+    expect(issues.some((issue) => issue.code === 'power-chain-pass-through-unrated')).toBe(false);
   });
 
   it('rejects cyclic, output-conflicting, and direct-conflicting links with actionable messages', () => {
@@ -454,5 +476,8 @@ describe('explicit run chain validation', () => {
       ],
     });
     expect(issuesFor(directConflict).some((issue) => issue.code === 'conflicting-power-chain' && issue.runId === 'run-b')).toBe(true);
+    for (const project of [cyclic, directConflict]) {
+      expect(codes(project)).not.toContain('power-chain-pass-through-unrated');
+    }
   });
 });
