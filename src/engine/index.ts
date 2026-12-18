@@ -123,7 +123,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const baseRunPowerPlans = validPairs.map(({ run, led, rawLed }) => calculateRunPowerPlan(run, led, loadByRun.get(run.id) ?? calculateRunLoad(run, rawLed), project.assumptions));
   const voltageByRun = new Map(runLoads.map((load) => [load.runId, load.voltage]));
   const rootByRun = new Map(project.runs.map((run) => [run.id, powerChainRootId(project, run.id, voltageByRun)]));
-  const powerProject = withReceiverFeeds(withInheritedPowerChains(project, rootByRun), libraries, dataPlan, baseRunPowerPlans, rootByRun);
+  const { project: powerProject, branches } = withReceiverFeeds(withInheritedPowerChains(project, rootByRun), libraries, dataPlan, baseRunPowerPlans, rootByRun);
   const distroIds = new Set(project.distros.map((distro) => distro.id));
   const psuInstanceIds = new Set(project.psus.map((psu) => psu.id));
   const stepDownIds = new Set((project.stepDowns ?? []).map((stepDown) => stepDown.id));
@@ -144,7 +144,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   );
   const receiverPlans = calculateReceiverPowerPlans(powerProject, libraries, runPowerPlans);
   const controllerPlans = calculateControllerPowerPlans(powerProject, libraries, runPowerPlans);
-  const automatic = automaticStepDowns(powerProject, libraries, controllerPlans, receiverPlans);
+  const automatic = automaticStepDowns(powerProject, libraries, controllerPlans, receiverPlans, branches);
   const stageByReceiver = new Map(automatic.stages.flatMap(stage => stage.receiverIds.map(id => [id, stage] as const)));
   const stageByController = new Map(automatic.stages.flatMap(stage => stage.controllerIds.map(id => [id, stage] as const)));
   const supplyProject = automatic.stages.length ? {
@@ -164,6 +164,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     if (run.powerReceiverId || run.powerControllerId) return [run.id];
     return [];
   }));
+  for (const stage of automatic.stages) for (const id of stage.runIds) instancePoweredRunIds.add(id);
   const { psuGroups, distroSplits, generatedDistros, autoDistroFallbacks, controllerDistroFeeds } = planAutomaticPower(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, {
     project: supplyProject, distroPlans: baseDistroPlans, dataPlan, controllerPlans, rootByRun, stageByController,
   });

@@ -1,5 +1,6 @@
 import type { Libraries, Project, ProjectReceiver, Run, Voltage } from '../types/models';
 import { explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
+import { autoPsuScope } from './autoPsu';
 import type { DataPlan } from './dataPlan';
 import { controllerOutputs } from './receivers';
 import type { RunPowerPlan } from './powerPlan';
@@ -95,17 +96,21 @@ export function receiverFedRuns(runs: Run[], plans: ReceiverPowerPlan[]): Run[] 
 }
 
 /** Match automatic power to the receiver's physical connector, reserving explicit loads first. */
-export function withReceiverFeeds(project: Project, libraries: Libraries, data: DataPlan, loads: RunPowerPlan[], roots: Map<string, string>): Project {
+export function withReceiverFeeds(project: Project, libraries: Libraries, data: DataPlan, loads: RunPowerPlan[], roots: Map<string, string>) {
+  const branches = new Map<string, RunPowerPlan[][]>();
   const step = project.assumptions.autoStepDown;
-  if (!step?.enabled || project.assumptions.autoPsuEnabled === false) return project;
+  if (!step?.enabled || project.assumptions.autoPsuEnabled === false) return { project, branches };
   const pinned = explicitPowerNodes(project);
+  const perRun = autoPsuScope(project) === 'perRun';
   const boards = new Map(calculateReceiverPowerPlans(project, libraries, loads).map(plan => [plan.receiver.id, plan]));
   const outputs = new Map(project.controllers.map(c => [c.id, controllerOutputs(c, libraries)]));
   const runs = new Map(project.runs.map(run => [run.id, run]));
-  const chainAmps = new Map<string, number>();
+  const chains = new Map<string, RunPowerPlan[]>();
   for (const load of loads) {
     const root = roots.get(load.runId) ?? load.runId;
-    chainAmps.set(root, (chainAmps.get(root) ?? 0) + load.amps);
+    const chain = chains.get(root) ?? [];
+    chain.push(load);
+    chains.set(root, chain);
   }
   const voltage = new Map(loads.map(load => [load.runId, load.voltage]));
   const feeds = new Map<string, Pick<Run, 'powerReceiverId' | 'receiverPowerOutput'>>();
@@ -122,28 +127,39 @@ export function withReceiverFeeds(project: Project, libraries: Libraries, data: 
     const count = ports.filter(p => p.receiver?.id === board.id).length;
     const output = Math.ceil(pin.output / Math.max(1, Math.round(count / plan.spec.outputs)));
     if (output > plan.spec.outputs) continue;
-    let amps = plan.outputs.find(p => p.output === output)?.amps ?? 0;
+    const connector = plan.outputs.find(p => p.output === output) ?? { output, amps: 0, watts: 0, runIds: [] };
+    if (!plan.outputs.includes(connector)) plan.outputs.push(connector);
     for (const id of port.runIds) {
       const run = runs.get(id);
       if (!run || run.powerFromRunId || run.powerDisconnected || run.powerReceiverId || run.powerControllerId
-        || run.powerStepDownId || run.psuInstanceId || run.distroInstanceId || run.psuGroupId || run.preferredPsuId
+        || run.powerStepDownId || run.psuInstanceId || run.distroInstanceId || run.psuGroupId || (perRun && run.preferredPsuId)
         || run.psuOutput !== undefined || run.distroOutput !== undefined || run.receiverPowerOutput !== undefined
-        || run.controllerPowerOutput !== undefined || run.powerInputAtInjection || run.manualInjectionPositionsMeters?.length
-        || Object.keys(run.injectionOutputs ?? {}).length || pinned.has(`run:${id}`) || voltage.get(id) !== step.outputVoltage) continue;
-      const demand = chainAmps.get(id) ?? 0;
-      if (amps + demand > plan.spec.maxAmpsPerOutput + POWER_CAPACITY_EPSILON
+        || run.controllerPowerOutput !== undefined || run.powerInputAtInjection || voltage.get(id) !== step.outputVoltage) continue;
+      const chain = chains.get(id) ?? [];
+      const demand = chain.reduce((sum, load) => sum + load.amps, 0);
+      if (chain.some(load => pinned.has(`run:${load.runId}`) || Object.keys(runs.get(load.runId)?.injectionOutputs ?? {}).length)) continue;
+      // A receiver's fuse is not a distribution bus. Keep the entire chain on
+      // the converter side when it needs a separate branch or explicit taps.
+      if (connector.amps + demand > plan.spec.maxAmpsPerOutput + POWER_CAPACITY_EPSILON
         || plan.totalAmps + demand > plan.spec.maxAmps + POWER_CAPACITY_EPSILON
-        || (plan.totalAmps + demand) * step.outputVoltage > step.ratedOutputWatts + POWER_CAPACITY_EPSILON) continue;
-      amps += demand;
+        || (plan.totalAmps + demand) * step.outputVoltage > step.ratedOutputWatts + POWER_CAPACITY_EPSILON
+        || chain.some(load => runs.get(load.runId)?.manualInjectionPositionsMeters?.length)) {
+        const direct = branches.get(board.id) ?? [];
+        direct.push(chain);
+        branches.set(board.id, direct);
+        continue;
+      }
+      connector.amps += demand;
       plan.totalAmps += demand;
       feeds.set(id, { powerReceiverId: board.id, receiverPowerOutput: output });
     }
   }
-  if (!feeds.size) return project;
-  return { ...project, runs: project.runs.map(run => {
+  if (!feeds.size) return { project, branches };
+  const planned = project.runs.map(run => {
     const feed = feeds.get(roots.get(run.id) ?? run.id);
     return feed ? { ...run, ...feed } : run;
-  }) };
+  });
+  return { project: { ...project, runs: planned }, branches };
 }
 
 /**

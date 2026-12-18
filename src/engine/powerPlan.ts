@@ -8,7 +8,7 @@ import { allocateAutoPsuCircuits, distroInputLimitAmps, distroRunFeeds, explicit
 import { autoPsuScope, parsePreferredGroupKey, preferredGroupKey, selectedPsuSeries } from './autoPsu';
 import type { ReceiverPowerPlan } from './receiverPower';
 import type { ControllerPowerPlan } from './controllerPower';
-import { STEP_DOWN_OUTPUT_VOLTAGE, type StepDownPlan } from './stepDown';
+import type { StepDownPlan } from './stepDown';
 
 export interface VoltageDropResult {
   feedDropVolts: number;
@@ -665,7 +665,7 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
       directRunIds: directPlans.map((plan) => plan.runId),
       fedDistroIds: fedDistros.map((distro) => distro.id),
       fedStepDownIds: fedStepDowns.map(({ stepDown }) => stepDown.id),
-      stepDownRunIds: validStepDowns.flatMap(plan => [...plan.deviceRunIds, ...plan.runIds.filter(id => powerByRun.get(id)?.voltage === STEP_DOWN_OUTPUT_VOLTAGE)]),
+      stepDownRunIds: validStepDowns.flatMap(plan => [...plan.deviceRunIds, ...plan.runIds.filter(id => powerByRun.get(id)?.voltage === plan.outputVoltage)]),
       fedReceiverIds: fedReceivers.map((plan) => plan.receiver.id),
       poweredControllerIds,
       directWatts,
@@ -1209,6 +1209,7 @@ interface PowerPlanForGrounding {
 export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlanForGrounding, dataPlan: DataPlan, libraries?: Libraries): CommonGroundPlan {
   const stageSources = new Map(powerPlan.stepDownPlans?.flatMap(stage => stage.controllerIds.map(id => [id, `stepDown:${stage.stepDown.id}`] as const)));
   const receiverStageSources = new Map(powerPlan.stepDownPlans?.flatMap(stage => stage.receiverIds.map(id => [id, `stepDown:${stage.stepDown.id}`] as const)));
+  const branchSources = new Map(powerPlan.stepDownPlans?.flatMap(stage => stage.automatic ? stage.runIds.map(id => [id, `stepDown:${stage.stepDown.id}`] as const) : []));
   const distroById = new Map(project.distros.map((distro) => [distro.id, distro]));
   const psuIds = new Set(project.psus.map((psu) => psu.id));
   const projectControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
@@ -1224,6 +1225,7 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
   const resolveRunSource = (runId: string): { sourceId?: string; distroId?: string } => {
     const run = project.runs.find((candidate) => candidate.id === runId);
     if (!run) return {};
+    if (branchSources.has(runId)) return { sourceId: branchSources.get(runId) };
     if (run.powerStepDownId) return (project.stepDowns ?? []).some((item) => item.id === run.powerStepDownId) ? { sourceId: `stepDown:${run.powerStepDownId}` } : {};
     // Controller-fed runs share the DC domain of the controller's own upstream supply.
     // Plug-and-play/internal-supply controllers are their own isolated DC domain.

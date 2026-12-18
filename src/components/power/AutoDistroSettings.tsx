@@ -127,6 +127,7 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
                 const labels = stage.deviceLabels;
                 return <p key={stage.stepDown.id} className={`rounded bg-slate-50 p-2 dark:bg-slate-800 ${!psu || psu.overloaded || stage.overloaded ? 'text-amber-700 dark:text-amber-300' : ''}`}>
                   {psu?.product?.modelNumber ?? `No matching ${step.inputVoltage} V PSU`} &rarr; {step.inputVoltage} V to {step.outputVoltage} V ({stage.outputWatts.toFixed(1)} W) &rarr; {labels.join(', ')}
+                  {stage.runIds.length > 0 && <span className="block">Fuse separately at the converter output: {stage.runIds.map(id => project.runs.find(run => run.id === id)?.name).join(', ')}. These feeds bypass the receiver power connectors.</span>}
                   {(psu?.overloaded || stage.overloaded) && ' · Over capacity'}
                 </p>;
               })}

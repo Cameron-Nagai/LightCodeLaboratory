@@ -486,7 +486,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       autoStepDownHardware: stage.automatic,
       voltage: stage.outputVoltage,
       model: { voltage: `${stage.sourceVoltage ?? '24/48'} V in → ${stage.outputVoltage} V out` },
-      detail: { watts: `${stage.outputWatts.toFixed(1)} / ${stage.stepDown.ratedOutputWatts} W`, amps: `${stage.outputAmps.toFixed(2)} A out` },
+      detail: { watts: `${stage.outputWatts.toFixed(1)} / ${stage.stepDown.ratedOutputWatts} W`, amps: `${stage.outputAmps.toFixed(2)} A out`,
+        fuse: stage.automatic && stage.runIds.length ? 'Fuse strip feeds separately' : undefined },
       error: plan.validationIssues.some(issue => issue.stepDownId === stage.stepDown.id && issue.severity === 'error'),
     });
     stage.controllerIds.forEach(key => link(id, nodeId('controller', key), 'power', 1));

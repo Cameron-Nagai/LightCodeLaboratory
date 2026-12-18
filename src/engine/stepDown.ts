@@ -69,7 +69,7 @@ export function calculateStepDownPlans(project: Project, libraries: Libraries, r
 }
 
 /** Virtual hardware, rebuilt from unpinned DC inputs on each planning pass. */
-export function automaticStepDowns(project: Project, libraries: Libraries, loads: ControllerPowerPlan[], receivers: ReceiverPowerPlan[]) {
+export function automaticStepDowns(project: Project, libraries: Libraries, loads: ControllerPowerPlan[], receivers: ReceiverPowerPlan[], branches: ReadonlyMap<string, RunPowerPlan[][]> = new Map()) {
   const a = project.assumptions;
   const settings = a.autoStepDown;
   const psus: ProjectPsu[] = [];
@@ -122,7 +122,19 @@ export function automaticStepDowns(project: Project, libraries: Libraries, loads
     if ((!board.senderPort && !load.runIds.length) || board.powerDistroInstanceId || board.powerPsuInstanceId
       || board.psuOutput !== undefined || board.distroOutput !== undefined || pinned.has(`receiver:${board.id}`)) continue;
     if (!load.spec.voltages.includes(outputVoltage) || load.mixedVoltage || (load.voltage && load.voltage !== outputVoltage)) continue;
-    attach(`receiver:${board.id}`, `${load.controllerLabel} / ${board.label}`, load.totalWatts, load.runIds).receiverIds.push(board.id);
+    const label = `${load.controllerLabel} / ${board.label}`;
+    let stage = attach(`receiver:${board.id}`, label, load.totalWatts, load.runIds);
+    stage.receiverIds.push(board.id);
+    for (const chain of branches.get(board.id) ?? []) {
+      const watts = chain.reduce((sum, run) => sum + run.watts, 0);
+      // Never split a continuous power chain across converter outputs.
+      if (stage.outputWatts > 0 && stage.outputWatts + watts > Math.min(limit, ratedOutputWatts) + POWER_CAPACITY_EPSILON) {
+        stage = attach(`branch:${chain[0].runId}`, `${label} strip feeds`, watts, []);
+      } else {
+        stage.outputWatts += watts;
+      }
+      stage.runIds.push(...chain.map(run => run.runId));
+    }
   }
   for (const stage of stages) {
     stage.outputAmps = stage.outputWatts / outputVoltage;

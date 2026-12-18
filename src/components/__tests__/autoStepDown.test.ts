@@ -26,6 +26,45 @@ function fixture() {
 }
 
 describe('automatic controller step downs', () => {
+  it('keeps six 90 W strips and their injection taps on two 400 W step downs without overloading 6 A receiver outputs', () => {
+    const project = fixture();
+    project.controllers = [{ ...project.controllers[2], expandedMode: true, receivers: [1, 2].map(senderPort => ({
+      id: `rx-${senderPort}`, label: `Receiver ${senderPort}`, senderPort, receiverProductId: 'rcvr-advatek-pixlite-r4d-s',
+    })) }];
+    project.assumptions.autoControllerPortMode = 'onePerOutput';
+    project.assumptions.autoStepDown!.ratedOutputWatts = 400;
+    project.assumptions.autoDistroEnabled = false;
+    project.runs = Array.from({ length: 6 }, (_, i) => testRun({
+      id: `strip-${i}`, ledProductId: 'led-sk6809-12v-60-rgb-strip',
+      injectionModeOverride: 'custom_interval', customInjectionIntervalMeters: 2.5, customInjectionIntervalPixels: 150,
+    }));
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.psuGroups).toHaveLength(0);
+    expect(plan.powerPlan.stepDownPlans).toMatchObject([
+      { receiverIds: ['rx-1'], outputWatts: 360, inputWatts: 400 },
+      { receiverIds: ['rx-2'], outputWatts: 180, inputWatts: 200 },
+    ]);
+    expect(plan.powerPlan.psuInstancePlans.map(p => p.totalWatts)).toEqual([400, 200]);
+    expect(plan.powerPlan.receiverPlans.every(board => board.powered && !board.outputOverloaded)).toBe(true);
+    const { edges } = editorGraph({ project, plan, libraries, unitSystem: 'metric' });
+    project.runs.forEach((run, i) => {
+      const stage = plan.powerPlan.stepDownPlans[i < 4 ? 0 : 1];
+      const feeds = edges.filter(edge => edge.target === `run:${run.id}` && edge.data.kind === 'power');
+      expect(feeds.length).toBeGreaterThan(1);
+      expect(feeds.every(edge => edge.source === `stepDown:${stage.stepDown.id}`)).toBe(true);
+    });
+    const svg = renderToStaticMarkup(createElement(WiringDiagramSvg, { project, plan, libraries, unitSystem: 'metric', forPrint: true }));
+    expect(svg.match(/data-step-down-output=/g)).toHaveLength(6);
+    expect(svg.match(/data-step-down-injection=/g)).toHaveLength(6);
+
+    project.assumptions.autoStepDown!.ratedOutputWatts = 180;
+    project.assumptions.autoDistroEnabled = true;
+    const smaller = calculateProjectPlan(project, libraries).powerPlan;
+    expect(smaller.stepDownPlans.map(stage => stage.outputWatts)).toEqual([180, 180, 180]);
+    expect(smaller.psuGroups).toHaveLength(0);
+    expect(smaller.distroPlans).toHaveLength(0);
+  });
+
   it('feeds a 72 W GS8208 strip from the matching expanded R4D-S power output, not a direct PSU', () => {
     const project = fixture();
     const board = { id: 'rx', label: 'Receiver 1', senderPort: 1, receiverProductId: 'rcvr-advatek-pixlite-r4d-s' };
@@ -50,10 +89,15 @@ describe('automatic controller step downs', () => {
     expect(calculateProjectPlan(project, libraries).powerPlan.receiverPlans[0].outputs.map(o => o.output)).toEqual([1, 2]);
     project.runs[0].lengthMeters = 5.1;
     project.runs[1].powerDisconnected = true;
-    expect(calculateProjectPlan(project, libraries).powerPlan.receiverPlans[0].outputs).toEqual([]);
+    const overLimit = calculateProjectPlan(project, libraries).powerPlan;
+    expect(overLimit.receiverPlans[0].outputs).toEqual([]);
+    expect(overLimit.stepDownPlans[0].runIds).toEqual(['run-1']);
+    expect(overLimit.psuGroups).toEqual([]);
     project.runs[0].lengthMeters = 5;
     project.runs[0].psuInstanceId = 'manual';
-    expect(calculateProjectPlan(project, libraries).powerPlan.receiverPlans[0].outputs).toEqual([]);
+    const manual = calculateProjectPlan(project, libraries).powerPlan;
+    expect(manual.receiverPlans[0].outputs).toEqual([]);
+    expect(manual.stepDownPlans[0].runIds).toEqual([]);
   });
 
   it('connects the T8-S directly to mains and powers its receiver through a separate converter', () => {

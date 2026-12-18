@@ -946,7 +946,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const distroFedRunIds = new Set(distroPlans.flatMap((distroPlan) => distroPlan.runIds));
   const directOutputRunIds = new Set([...psuOutputRoutes.filter((route) => route.targetKind === 'run'), ...stepDownOutputRoutes].map((route) => route.targetId));
   const distroInjectionRuns = new Set(distroOutputRoutes.filter((route) => route.injX !== undefined).map((route) => route.runId));
-  const stepDownInjectionRuns = new Set(stepDownPlans.flatMap((stage) => stage.runIds.filter((runId) => voltageByRun.get(runId) === 12 && (injectionByRun.get(runId)?.injectionCount ?? 0) > 0)));
+  const stepDownInjectionRuns = new Set(stepDownPlans.flatMap((stage) => stage.runIds.filter((runId) => voltageByRun.get(runId) === stage.outputVoltage && (injectionByRun.get(runId)?.injectionCount ?? 0) > 0)));
   const hasInjectionCable = (runId: string) => directInjectionGroup.has(runId) || distroInjectionRuns.has(runId) || stepDownInjectionRuns.has(runId);
   const allRunsDistroFed = runs.length > 0 && runs.every((run) => distroFedRunIds.has(run.id));
   const numDataLanes = laneIntervals.length;
@@ -1507,8 +1507,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             {terminalBadge(x - 18, DISTRO_Y, '-', colors.dcGround)}
             {terminalBadge(x + 18, DISTRO_Y, '+', colors.dcPositive)}
             <text x={left + 14} y={DISTRO_BOTTOM - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">{stage.outputVoltage} V OUT</text>
-            {!stage.automatic && terminalBadge(x - 18, DISTRO_BOTTOM, '-', colors.dcGround)}
-            {!stage.automatic && terminalBadge(x + 18, DISTRO_BOTTOM, '+', colors.dcPositive)}
+            {(!stage.automatic || stage.runIds.length > 0) && terminalBadge(x - 18, DISTRO_BOTTOM, '-', colors.dcGround)}
+            {(!stage.automatic || stage.runIds.length > 0) && terminalBadge(x + 18, DISTRO_BOTTOM, '+', colors.dcPositive)}
           </g>
         );
       })}
