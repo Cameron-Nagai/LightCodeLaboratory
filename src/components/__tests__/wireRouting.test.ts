@@ -442,6 +442,31 @@ describe('injection pair routing', () => {
     }
   }
 
+  it.each(['orthogonal', 'rounded'] as const)('nests dense distro feeds without crossing output 3 over later outputs (%s)', (mode) => {
+    const board = { id: 'distro:2', x: 0, y: 0, width: 250, height: 140 };
+    const targets = [-320, 26, 355, 685, 1015, 1345, 1675, 2005];
+    const cards = targets.map((x, i) => ({ id: `run:${i}`, x: x - 60, y: 740, width: 240, height: 200 }));
+    const pairs = targets.map((targetX, i) => injectionPair(`output-${i + 1}`, {
+      sourceX: 20 + i * 18, sourceY: 140, sourceId: board.id,
+      targetX, targetY: 740, targetId: cards[i].id, targetPosition: Position.Top,
+      obstacles: [board, ...cards],
+    }));
+    const requests = pairs.flatMap(({ positive, negative }) => [positive, negative]);
+    const routes = routeCables(requests, mode);
+    const bends = pairs.map(({ positive, negative }) => {
+      const pos = routes.get(positive.edgeId)!.points;
+      const neg = routes.get(negative.edgeId)!.points;
+      expectPairOffset(pos, neg);
+      expect(pos).toHaveLength(4);
+      return [pos[1].y, neg[1].y];
+    });
+    // Outward sockets turn first, leaving both leads clear of the next vertical drop.
+    expect(bends[1][0] - bends[0][1]).toBeGreaterThanOrEqual(12);
+    for (let i = 2; i < pairs.length - 1; i++) {
+      expect(bends[i][1] - bends[i + 1][0]).toBeGreaterThanOrEqual(12);
+    }
+  });
+
   it.each(['orthogonal', 'rounded'] as const)('offsets the paired negative perpendicular at both ends for bottom-to-right routes (%s)', (mode) => {
     const { positive, negative } = injectionPair('inj', {
       sourceX: 100, sourceY: 40, sourceId: 'psu',

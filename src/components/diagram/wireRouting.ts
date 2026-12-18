@@ -35,7 +35,7 @@ export interface RouteRequest {
   obstacles: RoutingObstacle[];
   edgeId?: string;
   laneBias?: number;
-  /** Shared identifier joining a power injection cable with its paired negative return. */
+  /** Shared identifier joining a distro feed or injection with its negative return. */
   injectionPairKey?: string;
   injectionPairRole?: 'positive' | 'negative';
   /** Data/RJ45 cables route after power so they can be separated or marked at crossings. */
@@ -846,7 +846,7 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
     .sort((a, b) => b.request.sourceX - a.request.sourceX || a.request.edgeId.localeCompare(b.request.edgeId));
   const leftgoing = routed.filter((entry) => entry.request.targetX - entry.request.sourceX < 0)
     .sort((a, b) => a.request.sourceX - b.request.sourceX || a.request.edgeId.localeCompare(b.request.edgeId));
-  // Paired injection cables (a power edge and its tagged negative return) are routed
+  // Paired cables (a power edge and its tagged negative return) are routed
   // as one unit at the positive's sort slot: the negative path is the positive
   // polyline offset by PAIR_GAP along each segment's right normal.
   type Entry = { request: RouteRequest & { edgeId: string }; points: Point[] };
@@ -882,12 +882,30 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
   // follow and are nudged off any remaining parallel power span afterwards.
   const powerEntries = ordered.filter((entry) => !entry.request.isData);
   const dataEntries = ordered.filter((entry) => entry.request.isData);
+  const nextBend = new Map<string, number>();
   for (const { request, points: base } of powerEntries) {
     const pair = pairs.get(request.edgeId);
     if (pair) {
       const positiveBase = commonSourceStub(pair.positive.points, pair.positive.request, reserved);
       const negativeBase = commonSourceStub(pair.negative.points, pair.negative.request, reserved);
-      let positive = spaceRoute(positiveBase, pair.positive.request, reserved, { sign: 1, request: pair.negative.request });
+      const companion: PairCompanion = { sign: 1, request: pair.negative.request };
+      // The outermost output turns first. Never tuck an inner pair above it just
+      // because the shorter horizontal lane happens to be free.
+      const right = request.targetX > request.sourceX;
+      const fan = request.sourceId?.startsWith('distro:') && positiveBase.length === 4
+        && (request.sourcePosition ?? Position.Bottom) === Position.Bottom
+        && (request.targetPosition ?? Position.Top) === Position.Top
+        && request.targetY > request.sourceY && positiveBase[1].y === positiveBase[2].y
+        ? `${request.sourceId}:${right}` : undefined;
+      let positive: Point[] | undefined;
+      if (fan) {
+        const first = nextBend.get(fan) ?? request.sourceY + FANOUT_STUB;
+        for (let y = first + (right ? PAIR_GAP : 0); y + (right ? 0 : PAIR_GAP) <= request.targetY - 8; y += LANE_GAP) {
+          positive = shiftedLane(positiveBase, 1, y - positiveBase[1].y, request, reserved, companion);
+          if (positive) break;
+        }
+      }
+      positive ??= spaceRoute(positiveBase, request, reserved, companion);
       let negative = offsetPairPath(positive, 1);
       if (!validPairPath(negative, positive, pair.negative.request)) {
         // Deriving from the negative's own spaced route instead: the inverse offset
@@ -908,6 +926,9 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
           result.set(pair.negative.request.edgeId, renderRouted(negative, { ...pair.negative.request, mode }));
           continue;
         }
+      }
+      if (fan && positive.length === 4) {
+        nextBend.set(fan, Math.max(nextBend.get(fan) ?? -Infinity, Math.max(positive[1].y, negative[1].y) + LANE_GAP));
       }
       reserve(positive);
       reserve(negative);
