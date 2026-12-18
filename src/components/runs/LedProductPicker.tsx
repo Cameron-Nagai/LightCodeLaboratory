@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { autoUpdate, computePosition, flip, hide, offset, shift, size } from '@floating-ui/dom';
 import { Check, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import type { LedProduct } from '../../types/models';
 
@@ -54,6 +56,8 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const groups = useMemo(() => groupLedProducts(leds), [leds]);
   const selected = leds.find((led) => led.id === value);
   const selectedGroupId = groups.find((group) => group.products.some((led) => led.id === value))?.id ?? groups[0]?.id ?? '';
@@ -64,9 +68,40 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
   }, [open, selectedGroupId]);
 
   useEffect(() => {
+    const trigger = triggerRef.current;
+    const menu = menuRef.current;
+    if (!open || !trigger || !menu) return;
+    searchRef.current?.focus({ preventScroll: true });
+    // The compact Runs pane can be shorter than the menu, so its portal uses the grid's width.
+    return autoUpdate(trigger, menu, () => {
+      if (compact) menu.style.width = `${trigger.offsetParent?.clientWidth ?? trigger.clientWidth}px`;
+      void computePosition(trigger, menu, {
+        strategy: compact ? 'fixed' : 'absolute',
+        placement: compact ? 'bottom-end' : 'bottom-start',
+        middleware: [
+          offset(4),
+          flip({ padding: 8, crossAxis: false }),
+          shift({ padding: 8 }),
+          hide(),
+          size({
+            padding: 8,
+            apply({ availableHeight }) {
+              menu.style.maxHeight = `${Math.max(0, availableHeight)}px`;
+            },
+          }),
+        ],
+      }).then(({ x, y, middlewareData }) => {
+        if (menu !== menuRef.current) return;
+        if (middlewareData.hide?.referenceHidden) return setOpen(false);
+        Object.assign(menu.style, { left: `${x}px`, top: `${y}px`, opacity: '1' });
+      });
+    });
+  }, [open, compact]);
+
+  useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      if (!rootRef.current?.contains(event.target as Node) && !menuRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false);
@@ -151,13 +186,14 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
       </button>
 
       {open && (
-        <div className={`absolute z-50 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl [container-type:inline-size] dark:border-slate-700 dark:bg-slate-900 ${compact ? 'right-0 top-full w-full max-w-[42rem]' : 'left-0 w-[min(42rem,calc(100vw-2rem))] [.diagram-run-editor_&]:w-full'}`}>
-          <div className="border-b border-slate-200 p-2 dark:border-slate-800">
+        <PickerLayer compact={compact}>
+        <div ref={menuRef} className={`left-0 top-0 z-50 flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white opacity-0 shadow-xl [container-type:inline-size] dark:border-slate-700 dark:bg-slate-900 ${compact ? 'fixed max-w-[min(42rem,calc(100vw-1rem))]' : 'absolute w-[min(42rem,calc(100vw-2rem))] [.diagram-run-editor_&]:w-full'}`}>
+          <div className="shrink-0 border-b border-slate-200 p-2 dark:border-slate-800">
             <label className="relative block">
               <span className="sr-only">Search LED products</span>
               <Search size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
-                autoFocus
+                ref={searchRef}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search by chip, name, voltage, or SPI..."
@@ -167,7 +203,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
           </div>
 
           {normalizedQuery ? (
-            <div role="listbox" aria-label={ariaLabel} className="max-h-72 overflow-y-auto">
+            <div role="listbox" aria-label={ariaLabel} className="min-h-0 max-h-72 overflow-y-auto overscroll-contain">
               {visibleGroups.map((group) => (
                 <div key={group.id}>
                   <div className="sticky top-0 bg-slate-100 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-400">{group.label}</div>
@@ -178,7 +214,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
             </div>
           ) : (
             <>
-              <div className="max-h-72 overflow-y-auto [@container(min-width:30rem)]:hidden">
+              <div className="min-h-0 max-h-72 overflow-y-auto overscroll-contain [@container(min-width:30rem)]:hidden">
                 {groups.map((group) => {
                   const expanded = group.id === activeGroup?.id;
                   return (
@@ -194,8 +230,8 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
                 })}
               </div>
 
-              <div className="hidden grid-cols-[190px_minmax(0,1fr)] [@container(min-width:30rem)]:grid">
-                <nav aria-label="LED categories" className="max-h-72 overflow-y-auto border-r border-slate-200 p-1.5 dark:border-slate-800">
+              <div className="hidden min-h-0 max-h-72 grid-cols-[190px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] [@container(min-width:30rem)]:grid">
+                <nav aria-label="LED categories" className="overflow-y-auto overscroll-contain border-r border-slate-200 p-1.5 dark:border-slate-800">
                   {groups.map((group) => (
                     <button
                       key={group.id}
@@ -212,14 +248,19 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
                   ))}
                 </nav>
 
-                <div role="listbox" aria-label={ariaLabel} className="max-h-72 overflow-y-auto">
+                <div role="listbox" aria-label={ariaLabel} className="overflow-y-auto overscroll-contain">
                   {activeGroup?.products.map(renderProduct)}
                 </div>
               </div>
             </>
           )}
         </div>
+        </PickerLayer>
       )}
     </div>
   );
+}
+
+function PickerLayer({ compact, children }: { compact: boolean; children: React.ReactNode }) {
+  return compact ? createPortal(children, document.body) : children;
 }
