@@ -10,7 +10,7 @@ export function EmptyState() {
   const fileInput = useRef<HTMLInputElement>(null);
 
   return (
-    <main className="flex min-h-full flex-1 items-center justify-center bg-slate-50 p-8 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <main className="flex flex-1 items-center justify-center bg-slate-50 p-8 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <section className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xl dark:border-slate-800 dark:bg-slate-900">
         <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300">
           <FolderOpen size={28} />

@@ -3,11 +3,13 @@ import { createExampleProject } from '../../data/exampleProject';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { calculateProjectPlan } from '../../engine';
 import { setMainSource } from '../../engine/mains';
+import { manualInjectionPixel } from '../../engine/powerPlan';
 import { createAppStore } from '../../store/useAppStore';
 import type { Project } from '../../types/models';
 import { projectSchema } from '../../types/schemas';
-import { connectionAction, disconnectCable, droppedRunSettings, editorGraph, nodeId, recordDrop } from '../diagram/editorGraph';
+import { connectionAction, disconnectCable, droppedRunSettings, editorGraph, nodeId, recordDrop, type HardwareNode } from '../diagram/editorGraph';
 import { addDiagramHardware } from '../diagram/addHardware';
+import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { distroProduct, ledProduct, psuProduct, testLibraries, testProject, testRun } from '../../engine/__tests__/helpers';
 
 const libraries = createSeedLibraries();
@@ -613,6 +615,504 @@ describe('Wiring editor', () => {
     expect(connection(mixed)).toBeUndefined();
   });
 
+  it('drag-injects from a spare direct PSU output, round-trips, and disconnecting clears the binding', () => {
+    const localLibraries = testLibraries();
+    const project = testProject({
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 }],
+      runs: [testRun({ id: 'run-a', lengthMeters: 2, pixelCount: 120, psuInstanceId: 'psu-instance-1', dataDisconnected: true })],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const psuNode = nodeId('psu', 'psu-instance-1');
+    const runNode = nodeId('run', 'run-a');
+    const beforePlan = calculateProjectPlan(project, localLibraries);
+    const before = localGraph(project);
+    const targetBefore = before.nodes.find((node) => node.id === runNode)!;
+    expect(targetBefore.data.injectionSource).toBe(psuNode);
+    expect(targetBefore.data.newInjection).toMatchObject({ key: 'manual:2', positionMeters: 2 });
+    expect(before.edges.some((edge) => edge.target === runNode && edge.data.injectionKey !== undefined)).toBe(false);
+
+    const action = connectionAction(project, before.nodes, {
+      source: psuNode, target: runNode, sourceHandle: 'power:3', targetHandle: 'injection:add',
+    });
+    expect(action).toBeDefined();
+    action!(store.getState());
+
+    const updatedRun = current().runs[0];
+    expect(updatedRun.manualInjectionPositionsMeters).toEqual([2]);
+    expect(updatedRun.injectionOutputs).toEqual({ 'manual:2': { source: psuNode, output: 3 } });
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.runs[0].injectionOutputs).toEqual({ 'manual:2': { source: psuNode, output: 3 } });
+
+    const wired = localGraph(current());
+    const target = wired.nodes.find((node) => node.id === runNode)!;
+    expect(target.data.injectionTaps).toHaveLength(1);
+    expect(target.data.newInjection).toMatchObject({ key: 'manual:1', positionMeters: 1, spareOutput: true });
+    expect(target.data.newInjection?.key).not.toBe('manual:2');
+    const positive = wired.edges.filter((edge) => edge.target === runNode && edge.targetHandle === 'injection:manual:2' && edge.data.kind === 'power');
+    expect(positive).toHaveLength(1);
+    expect(positive[0]).toMatchObject({ source: psuNode, sourceHandle: 'power:3' });
+    const negative = wired.edges.filter((edge) => edge.target === runNode && edge.targetHandle === 'injection:manual:2' && edge.data.kind === 'negative');
+    expect(negative).toHaveLength(1);
+    expect(negative[0]).toMatchObject({ source: psuNode, sourceHandle: 'power:3' });
+    expect(wired.edges.find((edge) => edge.target === runNode && edge.targetHandle === 'power' && edge.data.kind === 'power')).toMatchObject({ source: psuNode, sourceHandle: 'power:1' });
+    const afterPlan = calculateProjectPlan(current(), localLibraries);
+    expect(afterPlan.powerPlan.psuInstancePlans[0].totalWatts).toBeCloseTo(beforePlan.powerPlan.psuInstancePlans[0].totalWatts);
+    expect(afterPlan.powerPlan.runPowerPlans[0].watts).toBeCloseTo(beforePlan.powerPlan.runPowerPlans[0].watts);
+
+    disconnectCable(store.getState(), current(), target.data, positive[0].data);
+    expect(current().runs[0].manualInjectionPositionsMeters).toBeUndefined();
+    expect(current().runs[0].injectionOutputs).toBeUndefined();
+  });
+
+  it('persists exact distro pins for added and existing injections without moving the primary feed', () => {
+    const distro = distroProduct({ outputCount: 6 });
+    const localLibraries = testLibraries({ distros: [distro] });
+    const project = testProject({
+      distros: [{ id: 'distro-instance-1', distroLibraryId: distro.id, label: 'Bench board', psuProductId: 'psu-100-5' }],
+      runs: [testRun({ id: 'run-a', lengthMeters: 2, pixelCount: 120, distroInstanceId: 'distro-instance-1', dataDisconnected: true })],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const distroNode = nodeId('distro', 'distro-instance-1');
+    const runNode = nodeId('run', 'run-a');
+
+    const initialNodes = localGraph(project).nodes;
+    expect(connectionAction(project, initialNodes, {
+      source: distroNode, target: runNode, sourceHandle: 'power:7', targetHandle: 'injection:add',
+    })).toBeUndefined();
+    expect(connectionAction(project, initialNodes, {
+      source: distroNode, target: runNode, sourceHandle: 'power:1', targetHandle: 'injection:add',
+    })).toBeUndefined();
+    connectionAction(project, initialNodes, {
+      source: distroNode, target: runNode, sourceHandle: 'power:5', targetHandle: 'injection:add',
+    })!(store.getState());
+    expect(current().runs[0].injectionOutputs).toEqual({ 'manual:2': { source: distroNode, output: 5 } });
+    let plan = calculateProjectPlan(current(), localLibraries);
+    let boardPlan = plan.powerPlan.distroPlans[0];
+    const primary = boardPlan.outputAssignments.find((assignment) => assignment.runId === 'run-a' && assignment.kind === 'primary');
+    const added = boardPlan.outputAssignments.find((assignment) => assignment.runId === 'run-a' && assignment.injectionKey === 'manual:2');
+    expect(primary?.output).toBe(1);
+    expect(added?.output).toBe(5);
+    expect(new Set(boardPlan.outputAssignments.map((assignment) => assignment.output)).size).toBe(boardPlan.outputAssignments.length);
+    let wired = localGraph(current());
+    expect(wired.edges.filter((edge) => edge.target === runNode && edge.targetHandle === 'injection:manual:2').map((edge) => [edge.data.kind, edge.sourceHandle])).toEqual([['power', 'power:5'], ['negative', 'power:5']]);
+
+    store.getState().updateRun(project.id, 'run-a', {
+      manualInjectionPositionsMeters: [1, 2],
+      injectionOutputs: { 'manual:2': { source: distroNode, output: 5 } },
+    });
+    wired = localGraph(current());
+    const existingPin = wired.edges.find((edge) => edge.target === runNode && edge.targetHandle === 'injection:manual:1' && edge.data.kind === 'power')?.sourceHandle;
+    expect(existingPin).toBe('power:2');
+    connectionAction(current(), wired.nodes, {
+      source: distroNode, target: runNode, sourceHandle: 'power:4', targetHandle: 'injection:manual:1',
+    })!(store.getState());
+    expect(current().runs[0].manualInjectionPositionsMeters).toEqual([1, 2]);
+    expect(current().runs[0].injectionOutputs?.['manual:1']).toEqual({ source: distroNode, output: 4 });
+    plan = calculateProjectPlan(current(), localLibraries);
+    boardPlan = plan.powerPlan.distroPlans[0];
+    expect(boardPlan.outputAssignments.find((assignment) => assignment.injectionKey === 'manual:1')?.output).toBe(4);
+    expect(boardPlan.outputAssignments.find((assignment) => assignment.injectionKey === 'manual:2')?.output).toBe(5);
+    expect(boardPlan.outputAssignments.find((assignment) => assignment.kind === 'primary')?.output).toBe(1);
+    expect(new Set(boardPlan.outputAssignments.map((assignment) => assignment.output)).size).toBe(boardPlan.outputAssignments.length);
+    const roundtrip = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(roundtrip.runs[0].injectionOutputs?.['manual:1']).toEqual({ source: distroNode, output: 4 });
+  });
+
+  it.each([
+    { sourceKind: 'psu' as const },
+    { sourceKind: 'distro' as const },
+  ])('routes a disconnected run\'s first $sourceKind feed through end injection and clears the marker on top reconnect', ({ sourceKind }) => {
+    const distro = distroProduct({ outputCount: 6 });
+    const localLibraries = testLibraries({ distros: [distro] });
+    const project = testProject({
+      psus: sourceKind === 'psu' ? [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 }] : [],
+      distros: sourceKind === 'distro' ? [{ id: 'distro-instance-1', distroLibraryId: distro.id, label: 'Idle board', psuProductId: 'psu-100-5' }] : [],
+      runs: [testRun({ id: 'run-a', lengthMeters: 2, pixelCount: 120, dataDisconnected: true, powerDisconnected: true })],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const sourceNode = nodeId(sourceKind, sourceKind === 'psu' ? 'psu-instance-1' : 'distro-instance-1');
+    const runNode = nodeId('run', 'run-a');
+    const beforePlan = calculateProjectPlan(project, localLibraries);
+    const beforeWatts = beforePlan.powerPlan.runPowerPlans[0].watts;
+    const before = localGraph(project);
+    const targetBefore = before.nodes.find((node) => node.id === runNode)!;
+    expect(targetBefore.data.newInjection).toMatchObject({ firstFeed: true, positionMeters: 2, spareOutput: true });
+    expect(before.edges.some((edge) => edge.target === runNode && edge.data.kind === 'power')).toBe(false);
+
+    connectionAction(project, before.nodes, {
+      source: sourceNode, target: runNode, sourceHandle: 'power:2', targetHandle: 'injection:add',
+    })!(store.getState());
+
+    const updatedRun = current().runs[0];
+    expect(updatedRun).toMatchObject({ feedPosition: 'end', powerInputAtInjection: true });
+    expect(updatedRun.powerDisconnected).toBeUndefined();
+    expect(updatedRun.manualInjectionPositionsMeters).toBeUndefined();
+    expect(updatedRun.injectionOutputs).toBeUndefined();
+    expect(sourceKind === 'psu' ? updatedRun.psuOutput : updatedRun.distroOutput).toBe(2);
+    expect(projectSchema.parse(JSON.parse(JSON.stringify(current()))).runs[0].powerInputAtInjection).toBe(true);
+
+    const wired = localGraph(current());
+    const positive = wired.edges.filter((edge) => edge.target === runNode && edge.data.kind === 'power');
+    expect(positive).toHaveLength(1);
+    expect(positive[0]).toMatchObject({ source: sourceNode, sourceHandle: 'power:2', targetHandle: 'injection:primary' });
+    expect(positive[0].data).toMatchObject({ primaryInjection: true });
+    expect(positive[0].data.injectionKey).toBeUndefined();
+    const negative = wired.edges.find((edge) => edge.target === runNode && edge.data.kind === 'negative' && edge.data.primaryInjection);
+    expect(negative).toMatchObject({ source: sourceNode, sourceHandle: 'power:2', targetHandle: 'injection:primary' });
+    expect(wired.nodes.find((node) => node.id === runNode)?.data.primaryInjection).toEqual({ distance: '2 m' });
+    expect(wired.edges.some((edge) => edge.target === runNode && edge.targetHandle === 'power')).toBe(false);
+
+    const afterPlan = calculateProjectPlan(current(), localLibraries);
+    expect(afterPlan.powerPlan.runPowerPlans[0].watts).toBeCloseTo(beforeWatts);
+    if (sourceKind === 'psu') {
+      expect(afterPlan.powerPlan.psuInstancePlans[0].totalWatts).toBeCloseTo(beforeWatts);
+    } else {
+      const boardPlan = afterPlan.powerPlan.distroPlans[0];
+      const assignments = boardPlan.outputAssignments.filter((assignment) => assignment.runId === 'run-a');
+      expect(assignments).toHaveLength(1);
+      expect(assignments[0]).toMatchObject({ kind: 'primary', output: 2 });
+      expect(boardPlan.totalWatts).toBeCloseTo(beforeWatts);
+    }
+
+    connectionAction(current(), wired.nodes, {
+      source: sourceNode, target: runNode, sourceHandle: 'power:3', targetHandle: 'power',
+    })!(store.getState());
+    expect(current().runs[0].powerInputAtInjection).toBeUndefined();
+    const topWired = localGraph(current());
+    const topPositive = topWired.edges.find((edge) => edge.target === runNode && edge.data.kind === 'power')!;
+    expect(topPositive).toMatchObject({ sourceHandle: 'power:3', targetHandle: 'power' });
+    expect(topPositive.data.primaryInjection).toBeUndefined();
+    expect(topWired.nodes.find((node) => node.id === runNode)?.data.primaryInjection).toBeUndefined();
+  });
+
+  it('clears the end-primary marker when the first feed cable is deleted', () => {
+    const localLibraries = testLibraries();
+    const project = testProject({
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 }],
+      runs: [testRun({ id: 'run-a', lengthMeters: 2, pixelCount: 120, dataDisconnected: true, powerDisconnected: true })],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const psuNode = nodeId('psu', 'psu-instance-1');
+    const runNode = nodeId('run', 'run-a');
+    connectionAction(project, localGraph(project).nodes, {
+      source: psuNode, target: runNode, sourceHandle: 'power:2', targetHandle: 'injection:add',
+    })!(store.getState());
+    expect(current().runs[0].powerInputAtInjection).toBe(true);
+
+    const wired = localGraph(current());
+    const positive = wired.edges.find((edge) => edge.target === runNode && edge.data.kind === 'power')!;
+    disconnectCable(store.getState(), current(), wired.nodes.find((node) => node.id === runNode)!.data, positive.data);
+    expect(current().runs[0]).toMatchObject({ powerDisconnected: true });
+    expect(current().runs[0].powerInputAtInjection).toBeUndefined();
+    expect(localGraph(current()).nodes.find((node) => node.id === runNode)?.data.newInjection).toMatchObject({ firstFeed: true, positionMeters: 2 });
+  });
+
+  it('rejects first end injection from an incompatible PSU or a distro whose loaded voltage differs from its supply', () => {
+    const distro = distroProduct();
+    const localLibraries = testLibraries({
+      leds: [ledProduct(), ledProduct({ id: 'led-12', voltage: 12 })],
+      powerSupplies: [psuProduct(), psuProduct({ id: 'psu-100-12', modelNumber: 'LRS-100-12', voltage: 12 })],
+      distros: [distro],
+    });
+    const project = testProject({
+      psus: [{ id: 'psu-12', psuProductId: 'psu-100-12', label: '12V PSU', outputCount: 4 }],
+      distros: [{ id: 'distro-a', distroLibraryId: distro.id, label: 'Loaded board', psuProductId: 'psu-100-5' }],
+      runs: [
+        testRun({ id: 'run-existing-12', ledProductId: 'led-12', lengthMeters: 1, pixelCount: 60, distroInstanceId: 'distro-a', dataDisconnected: true }),
+        testRun({ id: 'run-new-5', lengthMeters: 1, pixelCount: 60, dataDisconnected: true, powerDisconnected: true }),
+      ],
+    });
+    const localGraph = editorGraph({ project, plan: calculateProjectPlan(project, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const runNode = nodeId('run', 'run-new-5');
+    const distroNode = nodeId('distro', 'distro-a');
+    expect(localGraph.nodes.find((node) => node.id === distroNode)?.data.injectionSupplyVoltage).toBeUndefined();
+    expect(localGraph.nodes.find((node) => node.id === distroNode)?.data.usedOutputs).not.toContain(2);
+    expect(localGraph.nodes.find((node) => node.id === nodeId('psu', 'psu-12'))?.data.usedOutputs).not.toContain(2);
+    expect(localGraph.nodes.find((node) => node.id === runNode)?.data.newInjection).toMatchObject({ firstFeed: true, spareOutput: false });
+    const connect = (source: string) => connectionAction(project, localGraph.nodes, {
+      source, target: runNode, sourceHandle: 'power:2', targetHandle: 'injection:add',
+    });
+    expect(connect(nodeId('psu', 'psu-12'))).toBeUndefined();
+    expect(connect(distroNode)).toBeUndefined();
+  });
+
+  it.each([
+    { sourceKind: 'psu' as const },
+    { sourceKind: 'distro' as const },
+  ])('clears the end-primary marker for a duplicated run and when the direct $sourceKind source is deleted', ({ sourceKind }) => {
+    const distro = distroProduct({ outputCount: 6 });
+    const localLibraries = testLibraries({ distros: [distro] });
+    const project = testProject({
+      psus: sourceKind === 'psu' ? [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 }] : [],
+      distros: sourceKind === 'distro' ? [{ id: 'distro-instance-1', distroLibraryId: distro.id, label: 'Board', psuProductId: 'psu-100-5' }] : [],
+      runs: [testRun({ id: 'run-a', lengthMeters: 2, pixelCount: 120, dataDisconnected: true, powerDisconnected: true })],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const sourceNode = nodeId(sourceKind, sourceKind === 'psu' ? 'psu-instance-1' : 'distro-instance-1');
+    const runNode = nodeId('run', 'run-a');
+    connectionAction(project, localGraph(project).nodes, {
+      source: sourceNode, target: runNode, sourceHandle: 'power:2', targetHandle: 'injection:add',
+    })!(store.getState());
+    expect(current().runs[0].powerInputAtInjection).toBe(true);
+
+    const copyId = store.getState().duplicateRun(project.id, 'run-a');
+    expect(current().runs.find((run) => run.id === copyId)?.powerInputAtInjection).toBeUndefined();
+
+    if (sourceKind === 'psu') store.getState().deleteProjectPsu(project.id, 'psu-instance-1');
+    else store.getState().deleteProjectDistro(project.id, 'distro-instance-1');
+    expect(current().runs.find((run) => run.id === 'run-a')?.powerInputAtInjection).toBeUndefined();
+    const fallback = localGraph(current());
+    expect(fallback.nodes.find((node) => node.id === runNode)?.data.primaryInjection).toBeUndefined();
+    expect(fallback.edges.some((edge) => edge.target === runNode && edge.targetHandle === 'injection:primary')).toBe(false);
+    expect(fallback.edges.some((edge) => edge.target === runNode && edge.targetHandle === 'power' && edge.data.kind === 'power')).toBe(true);
+  });
+
+  it.each([
+    { sourceKind: 'psu' as const },
+    { sourceKind: 'distro' as const },
+  ])('keeps the same valid add-injection target after add, removal, and re-add on a powered $sourceKind run', ({ sourceKind }) => {
+    const distro = distroProduct({ outputCount: 6 });
+    const localLibraries = testLibraries({ distros: [distro] });
+    const project = testProject({
+      psus: sourceKind === 'psu' ? [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 }] : [],
+      distros: sourceKind === 'distro' ? [{ id: 'distro-instance-1', distroLibraryId: distro.id, label: 'Board', psuProductId: 'psu-100-5' }] : [],
+      runs: [testRun({
+        id: 'run-a', lengthMeters: 2, pixelCount: 120, dataDisconnected: true,
+        psuInstanceId: sourceKind === 'psu' ? 'psu-instance-1' : undefined,
+        distroInstanceId: sourceKind === 'distro' ? 'distro-instance-1' : undefined,
+      })],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const sourceNode = nodeId(sourceKind, sourceKind === 'psu' ? 'psu-instance-1' : 'distro-instance-1');
+    const runNode = nodeId('run', 'run-a');
+    const connectAdd = (candidate: Project, nodes: HardwareNode[]) => connectionAction(candidate, nodes, {
+      source: sourceNode, target: runNode, sourceHandle: 'power:3', targetHandle: 'injection:add',
+    });
+
+    const initial = localGraph(project);
+    expect(initial.nodes.find((node) => node.id === runNode)?.data.newInjection).toMatchObject({ key: 'manual:2', positionMeters: 2, spareOutput: true });
+    expect(initial.edges.filter((edge) => edge.target === runNode && edge.data.kind === 'power' && edge.data.injectionKey !== undefined)).toHaveLength(0);
+    connectAdd(project, initial.nodes)!(store.getState());
+    expect(current().runs[0].manualInjectionPositionsMeters).toEqual([2]);
+
+    const wired = localGraph(current());
+    const injected = wired.edges.find((edge) => edge.target === runNode && edge.targetHandle === 'injection:manual:2' && edge.data.kind === 'power')!;
+    disconnectCable(store.getState(), current(), wired.nodes.find((node) => node.id === runNode)!.data, injected.data);
+    expect(current().runs[0].manualInjectionPositionsMeters).toBeUndefined();
+    expect(current().runs[0].injectionOutputs).toBeUndefined();
+
+    const cleared = localGraph(current());
+    expect(cleared.nodes.find((node) => node.id === runNode)?.data.newInjection).toMatchObject({ key: 'manual:2', positionMeters: 2, spareOutput: true });
+    connectAdd(current(), cleared.nodes)!(store.getState());
+    const rewired = localGraph(current());
+    expect(current().runs[0].injectionOutputs).toEqual({ 'manual:2': { source: sourceNode, output: 3 } });
+    expect(rewired.edges.filter((edge) => edge.target === runNode && edge.targetHandle === 'injection:manual:2' && edge.data.kind === 'power')).toHaveLength(1);
+    expect(rewired.edges.find((edge) => edge.target === runNode && edge.targetHandle === 'power' && edge.data.kind === 'power')).toMatchObject({ source: sourceNode, sourceHandle: 'power:1' });
+  });
+
+  it('uses an existing unpowered end manual tap as the first feed and leaves only end-primary wiring', () => {
+    const localLibraries = testLibraries();
+    const project = testProject({
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 }],
+      runs: [testRun({
+        id: 'run-a', lengthMeters: 2, pixelCount: 120, dataDisconnected: true, powerDisconnected: true,
+        manualInjectionPositionsMeters: [2], injectionModeOverride: 'manual',
+      })],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const current = () => store.getState().projects.find((candidate) => candidate.id === project.id)!;
+    const psuNode = nodeId('psu', 'psu-instance-1');
+    const runNode = nodeId('run', 'run-a');
+    const before = localGraph(project);
+    const target = before.nodes.find((node) => node.id === runNode)!;
+    expect(target.data.newInjection).toMatchObject({ firstFeed: true, spareOutput: true });
+    expect(target.data.injectionTaps).toEqual([expect.objectContaining({ key: 'manual:2', connected: false, end: true })]);
+
+    connectionAction(project, before.nodes, {
+      source: psuNode, target: runNode, sourceHandle: 'power:2', targetHandle: 'injection:manual:2',
+    })!(store.getState());
+    expect(current().runs[0]).toMatchObject({ psuInstanceId: 'psu-instance-1', psuOutput: 2, feedPosition: 'end', powerInputAtInjection: true });
+    expect(current().runs[0].manualInjectionPositionsMeters).toEqual([2]);
+    expect(current().runs[0].injectionOutputs).toBeUndefined();
+
+    const wired = localGraph(current());
+    const positive = wired.edges.filter((edge) => edge.target === runNode && edge.data.kind === 'power');
+    expect(positive).toHaveLength(1);
+    expect(positive[0]).toMatchObject({ source: psuNode, sourceHandle: 'power:2', targetHandle: 'injection:primary' });
+    expect(positive[0].data.primaryInjection).toBe(true);
+    expect(wired.edges.some((edge) => edge.target === runNode && edge.targetHandle === 'injection:manual:2')).toBe(false);
+  });
+
+  it('falls back deterministically when a persisted injection pin conflicts with an explicit primary output', () => {
+    const distro = distroProduct({ outputCount: 6 });
+    const localLibraries = testLibraries({ distros: [distro] });
+    const project = testProject({
+      distros: [{ id: 'distro-instance-1', distroLibraryId: distro.id, label: 'Bench board', psuProductId: 'psu-100-5' }],
+      runs: [testRun({
+        id: 'run-a', lengthMeters: 2, pixelCount: 120, distroInstanceId: 'distro-instance-1', distroOutput: 2,
+        dataDisconnected: true, manualInjectionPositionsMeters: [2], injectionOutputs: { 'manual:2': { source: 'distro:distro-instance-1', output: 2 } },
+      })],
+    });
+    const plan = calculateProjectPlan(project, localLibraries);
+    const assignments = plan.powerPlan.distroPlans[0].outputAssignments;
+    expect(assignments.find((assignment) => assignment.kind === 'primary')?.output).toBe(2);
+    expect(assignments.find((assignment) => assignment.injectionKey === 'manual:2')?.output).toBe(1);
+    expect(new Set(assignments.map((assignment) => assignment.output)).size).toBe(assignments.length);
+  });
+
+  it('rejects injection drags from occupied or out-of-range pins, wrong sources, fake taps, and data outputs', () => {
+    const distro = distroProduct();
+    const localLibraries = testLibraries({ distros: [distro] });
+    const project = testProject({
+      psus: [
+        { id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 },
+        { id: 'psu-instance-2', psuProductId: 'psu-100-5', label: 'Other PSU', outputCount: 4 },
+      ],
+      distros: [{ id: 'distro-instance-1', distroLibraryId: distro.id, label: 'Other board', psuProductId: 'psu-100-5' }],
+      runs: [testRun({ id: 'run-a', lengthMeters: 2, pixelCount: 120, psuInstanceId: 'psu-instance-1', dataDisconnected: true })],
+    });
+    const { nodes } = editorGraph({ project, plan: calculateProjectPlan(project, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const runNode = nodeId('run', 'run-a');
+    const connect = (source: string, sourceHandle: string, targetHandle = 'injection:add') => connectionAction(project, nodes, {
+      source, target: runNode, sourceHandle, targetHandle,
+    });
+    expect(connect(nodeId('psu', 'psu-instance-1'), 'power:1')).toBeUndefined();
+    expect(connect(nodeId('psu', 'psu-instance-1'), 'power:5')).toBeUndefined();
+    expect(connect(nodeId('psu', 'psu-instance-1'), 'power:2', 'injection:manual:9')).toBeUndefined();
+    expect(connect(nodeId('psu', 'psu-instance-2'), 'power:2')).toBeUndefined();
+    expect(connect(nodeId('distro', 'distro-instance-1'), 'power:2')).toBeUndefined();
+    expect(connect(nodeId('controller', 'controller-instance-1'), 'data:1')).toBeUndefined();
+  });
+
+  it('offers midpoint as the next add-injection row when an end tap already exists and keeps unbound taps automatic', () => {
+    const localLibraries = testLibraries();
+    const project = testProject({
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 }],
+      runs: [testRun({ id: 'run-a', lengthMeters: 2, pixelCount: 120, psuInstanceId: 'psu-instance-1', dataDisconnected: true, manualInjectionPositionsMeters: [2] })],
+    });
+    const wired = editorGraph({ project, plan: calculateProjectPlan(project, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const target = wired.nodes.find((node) => node.id === nodeId('run', 'run-a'))!;
+    expect(target.data.injectionTaps).toHaveLength(1);
+    expect(target.data.newInjection).toMatchObject({ key: 'manual:1', positionMeters: 1, spareOutput: true });
+    const automatic = wired.edges.find((edge) => edge.target === target.id && edge.data.kind === 'power' && edge.data.injectionKey === 'manual:2');
+    expect(automatic).toMatchObject({ source: nodeId('psu', 'psu-instance-1'), sourceHandle: 'power:2' });
+  });
+
+  it('guards additional rows on one-pixel and no-spare runs while still offering a first end input', () => {
+    const localLibraries = testLibraries();
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const onePixel = testProject({
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 }],
+      runs: [testRun({ id: 'run-a', inputMode: 'pixels', lengthMeters: 2, pixelCount: 1, psuInstanceId: 'psu-instance-1', dataDisconnected: true })],
+    });
+    expect(localGraph(onePixel).nodes.find((node) => node.id === nodeId('run', 'run-a'))?.data.newInjection).toBeUndefined();
+
+    const unpoweredOnePixel = testProject({
+      runs: [testRun({ id: 'run-a', inputMode: 'pixels', lengthMeters: 2, pixelCount: 1, dataDisconnected: true, powerDisconnected: true })],
+    });
+    expect(localGraph(unpoweredOnePixel).nodes.find((node) => node.id === nodeId('run', 'run-a'))?.data.newInjection).toMatchObject({
+      firstFeed: true, positionMeters: 2, spareOutput: false,
+    });
+
+    const noSpare = testProject({
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 1 }],
+      runs: [testRun({ id: 'run-a', lengthMeters: 2, pixelCount: 120, psuInstanceId: 'psu-instance-1', dataDisconnected: true })],
+    });
+    expect(localGraph(noSpare).nodes.find((node) => node.id === nodeId('run', 'run-a'))?.data.newInjection).toMatchObject({
+      key: 'manual:2', spareOutput: false,
+    });
+  });
+
+  it('chooses the nearest free interior pixel after end and midpoint taps are occupied', () => {
+    const localLibraries = testLibraries();
+    const project = testProject({
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 }],
+      runs: [testRun({
+        id: 'run-a', lengthMeters: 2, pixelCount: 120, psuInstanceId: 'psu-instance-1', dataDisconnected: true,
+        manualInjectionPositionsMeters: [2, 1],
+      })],
+    });
+    const plan = calculateProjectPlan(project, localLibraries);
+    const target = editorGraph({ project, plan, libraries: localLibraries, unitSystem: 'metric' }).nodes.find((node) => node.id === nodeId('run', 'run-a'))!;
+    const position = target.data.newInjection?.positionMeters;
+    expect(position).toBeCloseTo(1.0083333333, 8);
+    expect(target.data.newInjection?.key).not.toBe('manual:1');
+    expect(target.data.newInjection?.key).not.toBe('manual:2');
+    expect(manualInjectionPixel(position!, plan.runLoads[0])).toBe(61);
+  });
+
+  it('wires an additional injection from a directly connected unsplit auto PSU group at its exact pin', () => {
+    const localLibraries = testLibraries();
+    const project = testProject({
+      runs: [testRun({ id: 'run-a', lengthMeters: 2, pixelCount: 120, dataDisconnected: true })],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const groupNode = nodeId('group', 'voltage:5');
+    const runNode = nodeId('run', 'run-a');
+    const before = localGraph(project);
+    const target = before.nodes.find((node) => node.id === runNode)!;
+    expect(target.data.injectionSource).toBe(groupNode);
+    expect(target.data.newInjection).toMatchObject({ key: 'manual:2', spareOutput: true });
+
+    const store = createAppStore();
+    store.getState().createProject(project);
+    connectionAction(project, before.nodes, {
+      source: groupNode, target: runNode, sourceHandle: 'power:3', targetHandle: 'injection:add',
+    })!(store.getState());
+    const updated = store.getState().projects[0];
+    expect(updated.runs[0].injectionOutputs).toEqual({ 'manual:2': { source: groupNode, output: 3 } });
+    expect(projectSchema.parse(JSON.parse(JSON.stringify(updated))).runs[0].injectionOutputs).toEqual({ 'manual:2': { source: groupNode, output: 3 } });
+    const wired = localGraph(updated);
+    expect(wired.edges.filter((edge) => edge.target === runNode && edge.targetHandle === 'injection:manual:2').map((edge) => [edge.data.kind, edge.sourceHandle])).toEqual([['power', 'power:3'], ['negative', 'power:3']]);
+  });
+
+  it('offers and wires injection additions on inherited power-chain members of the same PSU', () => {
+    const localLibraries = testLibraries();
+    const project = testProject({
+      psus: [{ id: 'psu-instance-1', psuProductId: 'psu-100-5', label: 'Bench PSU', outputCount: 4 }],
+      runs: [
+        testRun({ id: 'run-a', name: 'Root', lengthMeters: 2, pixelCount: 120, psuInstanceId: 'psu-instance-1', dataDisconnected: true }),
+        testRun({ id: 'run-b', name: 'Child', lengthMeters: 2, pixelCount: 120, powerFromRunId: 'run-a' }),
+      ],
+    });
+    const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    const psuNode = nodeId('psu', 'psu-instance-1');
+    const childNode = nodeId('run', 'run-b');
+    const before = localGraph(project);
+    expect(calculateProjectPlan(project, localLibraries).powerPlan.psuInstancePlans[0].directRunIds).toEqual(['run-a', 'run-b']);
+    expect(before.nodes.find((node) => node.id === childNode)?.data).toMatchObject({ injectionSource: psuNode, newInjection: { key: 'manual:2', positionMeters: 2 } });
+
+    const store = createAppStore();
+    store.getState().createProject(project);
+    connectionAction(project, before.nodes, {
+      source: psuNode, target: childNode, sourceHandle: 'power:3', targetHandle: 'injection:add',
+    })!(store.getState());
+    const updated = store.getState().projects[0];
+    expect(updated.runs.find((run) => run.id === 'run-b')?.injectionOutputs).toEqual({ 'manual:2': { source: psuNode, output: 3 } });
+    const wired = localGraph(updated);
+    expect(wired.edges.find((edge) => edge.target === childNode && edge.targetHandle === 'injection:manual:2' && edge.data.kind === 'power')).toMatchObject({ source: psuNode, sourceHandle: 'power:3' });
+  });
+
 });
 
 describe('DC negative returns', () => {
@@ -832,8 +1332,14 @@ describe('DC negative returns', () => {
     expect(bond).toBeDefined();
     bond!(store.getState());
     expect(current().controllers[0].signalGround).toBe(psu.id);
-    // Even when enabled, a controller GND can never land on a power or injection input.
     const runTarget = nodes.find(n => n.data.kind === 'run')!;
+    const runGround = connectionAction(current(), nodes, { source: ctrlNode, target: runTarget.id, sourceHandle: 'gnd', targetHandle: RUN_GROUND_INPUT });
+    expect(runGround).toBeDefined();
+    runGround!(store.getState());
+    expect(current().controllers[0].signalGround).toBe(runTarget.id);
+    expect(connectionAction(current(), nodes, { source: ctrlNode, target: runTarget.id, sourceHandle: 'gnd', targetHandle: 'gnd' })).toBeUndefined();
+    store.getState().updateProjectController(id, controller.id, { signalGround: psu.id });
+    // Even when enabled, a controller GND can never land on a power or injection input.
     expect(connectionAction(current(), nodes, { source: ctrlNode, target: runTarget.id, sourceHandle: 'gnd', targetHandle: 'power' })).toBeUndefined();
     expect(current().dcReturns ?? {}).not.toHaveProperty(JSON.stringify([runTarget.id, null]));
     // And it cannot bond to itself or to a receiver/mains node.
@@ -877,8 +1383,8 @@ describe('Multiple AC mains wiring', () => {
         { id: 'psu-b', psuProductId: 'psu-100-5', label: 'PSU B' },
       ],
       runs: [
-        testRun({ id: 'run-a', psuInstanceId: 'psu-a', dataDisconnected: true }),
-        testRun({ id: 'run-b', psuInstanceId: 'psu-b', dataDisconnected: true }),
+        testRun({ id: 'run-a', psuInstanceId: 'psu-a', dataDisconnected: true, inputMode: 'pixels', pixelCount: 100, lengthMeters: 2, wattageMode: 'custom', customWattsPerPixel: 7 }),
+        testRun({ id: 'run-b', psuInstanceId: 'psu-b', dataDisconnected: true, inputMode: 'pixels', pixelCount: 100, lengthMeters: 2, wattageMode: 'custom', customWattsPerPixel: 7 }),
       ],
     });
     const localGraph = (candidate: Project) => editorGraph({ project: candidate, plan: calculateProjectPlan(candidate, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
@@ -917,6 +1423,37 @@ describe('Multiple AC mains wiring', () => {
     store.getState().updateProject(project.id, setMainSource(current(), 'instance:psu-b', 'auto'));
     expect(current().disconnectedMains).toBeUndefined();
     expect(localGraph(current()).edges.some((edge) => edge.target === psuB.id && edge.data.kind === 'ac')).toBe(true);
+  });
+
+  it('numbers sequential automatic AC outputs in feed order on each main', () => {
+    const localLibraries = testLibraries();
+    const wattages = [500, 600, 300, 500];
+    const psuIds = ['psu-z', 'psu-m', 'psu-y', 'psu-a'];
+    const project = testProject({
+      controllers: [],
+      acMains: [
+        { id: 'main-1', name: 'Main 1', voltage: 120, breakerRatingAmps: 15 },
+        { id: 'main-2', name: 'Main 2', voltage: 120, breakerRatingAmps: 15 },
+      ],
+      psus: wattages.map((_, index) => ({ id: psuIds[index], psuProductId: 'psu-100-5', label: `PSU ${index}` })),
+      runs: wattages.map((watts, index) => testRun({
+        id: `ordered-run-${index}`,
+        psuInstanceId: psuIds[index],
+        dataDisconnected: true,
+        inputMode: 'pixels',
+        pixelCount: 100,
+        lengthMeters: 2,
+        wattageMode: 'custom',
+        customWattsPerPixel: watts / 100,
+      })),
+    });
+    const result = editorGraph({ project, plan: calculateProjectPlan(project, localLibraries), libraries: localLibraries, unitSystem: 'metric' });
+    expect(result.edges.filter((edge) => edge.data.kind === 'ac').map((edge) => [edge.source, edge.sourceHandle, edge.target])).toEqual([
+      ['mains:main-1', 'ac:1', 'psu:psu-z'],
+      ['mains:main-1', 'ac:2', 'psu:psu-m'],
+      ['mains:main-2', 'ac:1', 'psu:psu-y'],
+      ['mains:main-2', 'ac:2', 'psu:psu-a'],
+    ]);
   });
 
   it('keeps the legacy mains:ac diagram position for the implicit single main', () => {
@@ -1021,11 +1558,14 @@ describe('Auto-connect off diagram additions', () => {
     const store = createAppStore();
     const id = store.getState().loadExampleProject();
     const current = () => store.getState().projects.find(p => p.id === id)!;
+    const lastRunId = current().runs[current().runs.length - 1].id;
+    store.getState().updateRun(id, lastRunId, { ledProductId: 'led-ws2812b-5v-60-ip65-strip', voltageOverride: 5 });
     const runId = addDiagramHardware(store.getState(), propsOf(store, id), 'run');
     const { nodes } = graph(current());
     const target = nodeId('run', runId);
-    // The auto-supply group matches the new run's default 5V product; grab a free pin on each source.
-    const group = nodes.find(n => n.data.kind === 'group' && n.data.voltage === 5) ?? nodes.find(n => n.data.kind === 'group')!;
+    const addedRun = current().runs.find(run => run.id === runId)!;
+    const inheritedVoltage = addedRun.voltageOverride ?? libraries.leds.find(product => product.id === addedRun.ledProductId)?.voltage;
+    const group = nodes.find(n => n.data.kind === 'group' && n.data.voltage === inheritedVoltage) ?? nodes.find(n => n.data.kind === 'group')!;
     expect(group).toBeDefined();
     const controller = nodes.find(n => n.data.kind === 'controller')!;
     const freePowerPin = Array.from({ length: 50 }, (_, i) => i + 1).find(pin => !group.data.usedOutputs?.includes(pin))!;
@@ -1080,11 +1620,22 @@ describe('Auto-connect off diagram additions', () => {
     const id = store.getState().loadExampleProject();
     const current = () => store.getState().projects.find(p => p.id === id)!;
     store.getState().updateProject(id, { autoConnectDroppedRuns: true });
-    // Drop source must be voltage-compatible with the default 5V run product; add a 5V instance.
-    const fiveVolt = libraries.powerSupplies.find(p => p.voltage === 5)!;
-    expect(fiveVolt).toBeDefined();
-    const psuId = store.getState().addProjectPsu(id, { psuProductId: fiveVolt.id, label: 'Five Volt' });
+    const templateRun = current().runs[current().runs.length - 1];
+    const inheritedVoltage = templateRun.voltageOverride ?? libraries.leds.find(product => product.id === templateRun.ledProductId)?.voltage;
+    const mismatchedPsu = libraries.powerSupplies.find(p => p.voltage !== inheritedVoltage)!;
+    const compatiblePsu = libraries.powerSupplies.find(p => p.voltage === inheritedVoltage)!;
+    expect(mismatchedPsu).toBeDefined();
+    expect(compatiblePsu).toBeDefined();
+    const mismatchedPsuId = store.getState().addProjectPsu(id, { psuProductId: mismatchedPsu.id, label: 'Wrong voltage' });
     const ctrlId = current().controllers[0].id;
+    const mismatchedRunId = addDiagramHardware(store.getState(), propsOf(store, id), 'run', { power: { kind: 'psu', id: mismatchedPsuId }, data: { kind: 'controller', id: ctrlId } });
+    const mismatchedRun = nodeId('run', mismatchedRunId);
+    const afterMismatch = graph(current());
+    expect(afterMismatch.edges.some(e => e.target === mismatchedRun && e.data.kind === 'power')).toBe(false);
+    expect(afterMismatch.edges.some(e => e.target === mismatchedRun && e.data.kind === 'data')).toBe(true);
+    expect(current().runs.find(run => run.id === mismatchedRunId)?.powerDisconnected).toBe(true);
+
+    const psuId = store.getState().addProjectPsu(id, { psuProductId: compatiblePsu.id, label: 'Matching voltage' });
     const draggedId = addDiagramHardware(store.getState(), propsOf(store, id), 'run', { power: { kind: 'psu', id: psuId }, data: { kind: 'controller', id: ctrlId } });
     const dragged = nodeId('run', draggedId);
     const afterDrop = graph(current());

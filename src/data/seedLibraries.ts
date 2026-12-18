@@ -1,4 +1,5 @@
 import type { AccessoryProduct, ControllerProduct, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, ReceiverProduct } from '../types/models';
+import { SEED_DIN_RAIL_DISTROS } from './dinRailDistroTemplates';
 
 type SeedInput<T> = Omit<T, 'verified' | 'isCustom'>;
 
@@ -629,6 +630,7 @@ export const SEED_DISTROS: DistroProduct[] = [
     supplierLink: 'https://dig-octa.info/power-7.html',
     notes: '50A continuous board rating; 16 fused screw-terminal outputs; wire all three 20A input terminals to exactly one PSU; adjacent output pairs can be doubled up to 20A with manufacturer-approved fork crimps; verify against manufacturer documentation',
   }),
+  ...SEED_DIN_RAIL_DISTROS,
 ];
 
 const wireAccessory = (awg: number, price: number): AccessoryProduct => accessory({

@@ -87,6 +87,59 @@ describe('PowerPlanView distro section', () => {
   });
 });
 
+describe('PowerPlanView voltage-drop breakdown', () => {
+  it('renders feed-wire, strip, and total voltage drop in separate labeled columns', () => {
+    const project = createExampleProject();
+    const libraries = createSeedLibraries();
+    const plan = calculateProjectPlan(project, libraries);
+    const markup = renderPowerPlan(project);
+    const power = plan.powerPlan.runPowerPlans[0];
+    const drop = power.voltageDrop;
+
+    expect(markup).toContain('Feed Wire Drop');
+    expect(markup).toContain('Strip Drop');
+    expect(markup).toContain('Total Voltage Drop');
+    expect(markup).toContain(`>${drop.feedDropVolts.toFixed(2)}V (${(drop.feedDropVolts / power.voltage * 100).toFixed(1)}%)<`);
+    expect(markup).toContain(`>${drop.stripDropVolts.toFixed(2)}V (${(drop.stripDropVolts / power.voltage * 100).toFixed(1)}%)<`);
+    expect(markup).toContain(`>${drop.totalDropVolts.toFixed(2)}V (${drop.dropPercent.toFixed(1)}%)<`);
+    expect(markup).not.toContain(`${drop.feedDropVolts.toFixed(2)}V + ${drop.stripDropVolts.toFixed(2)}V`);
+  });
+
+  it('separates feed length from wire gauge and renders persistent run edit fields', () => {
+    const project = createExampleProject();
+    const run = project.runs[0];
+    const markup = renderPowerPlan(project);
+
+    expect(markup).toContain('Feed Length');
+    expect(markup).toContain('Wire Gauge');
+    expect(markup).toContain(`aria-label="${run.name} run name"`);
+    expect(markup).toContain(`id="power-plan-feed-length-${run.id}"`);
+    expect(markup).toContain(`aria-label="${run.name} feed wire length"`);
+    expect(markup).toContain('value="14.76"');
+  });
+});
+
+describe('PowerPlanView chain totals', () => {
+  it('renders a nonclickable chain subtotal row and the series-estimate note for linked runs', () => {
+    const example = createExampleProject();
+    const [runA, runB] = example.runs;
+    const project: Project = {
+      ...example,
+      runs: [
+        { ...runA, distroInstanceId: undefined, psuInstanceId: undefined },
+        { ...runB, distroInstanceId: undefined, psuInstanceId: undefined, powerFromRunId: runA.id },
+        ...example.runs.slice(2),
+      ],
+    };
+    const markup = renderPowerPlan(project);
+    expect(markup).toContain('Chain total');
+    expect(markup).toContain('2 strips');
+    expect(markup).toContain('do not model voltage recovery from injection');
+    const plain = renderPowerPlan(example);
+    expect(plain).not.toContain('Chain total');
+  });
+});
+
 describe('PowerPlanView common DC grounding', () => {
   it('renders the topology selector and neutral single-supply status', () => {
     const example = createExampleProject();

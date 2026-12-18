@@ -9,7 +9,8 @@ import { receiverPowerSpec } from '../../engine/receiverPower';
 import type { InjectionPointKey, PsuGroupPlan } from '../../engine/powerPlan';
 import { metersToFeet } from '../../engine/units';
 import type { DcGroundNodeId, Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
-import { returnKey } from './dcReturns';
+import { commonGroundColor, returnKey } from './dcReturns';
+import { resolvePixelSignalGround } from './pixelSignalGround';
 
 interface WiringDiagramSvgProps {
   project: Project;
@@ -1759,7 +1760,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                   : psuBondLaneY + 14 + 16 * psuLane++;
                 return (
                   <g key={JSON.stringify(terminals)} data-dc-ground-from={terminals[0]} data-dc-ground-to={terminals[1]}>
-                    <path d={orthogonalDrop(start.x, start.y, end.x, end.y, laneY)} fill="none" stroke={groundColor} strokeWidth="2.4" strokeDasharray={manual ? undefined : '6 3'} strokeLinejoin="round" />
+                    <path d={orthogonalDrop(start.x, start.y, end.x, end.y, laneY)} fill="none" stroke={commonGroundColor} strokeWidth="2.4" strokeDasharray={manual ? undefined : '6 3'} strokeLinejoin="round" />
                     {gndBadge(start.x, start.y)}
                     {gndBadge(end.x, end.y)}
                     <title>{`${manual ? 'Manual DC negative bond' : 'Automatic DC negative bridge'}: ${dcSourceLabel(terminals[0])} to ${dcSourceLabel(terminals[1])}`}</title>
@@ -1779,8 +1780,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             const busX = (startX + endX) / 2;
             return (
               <g key={key} data-common-ground={topology}>
-                <line x1={startX + 14} y1={y} x2={busX - 84} y2={y} stroke={groundColor} strokeWidth="2.4" strokeDasharray="6 3" />
-                <line x1={busX + 84} y1={y} x2={endX - 14} y2={y} stroke={groundColor} strokeWidth="2.4" strokeDasharray="6 3" />
+                <line x1={startX + 14} y1={y} x2={busX - 84} y2={y} stroke={commonGroundColor} strokeWidth="2.4" strokeDasharray="6 3" />
+                <line x1={busX + 84} y1={y} x2={endX - 14} y2={y} stroke={commonGroundColor} strokeWidth="2.4" strokeDasharray="6 3" />
                 {gndBadge(startX, y)}
                 {gndBadge(endX, y)}
                 <g data-ground-busbar="true">
@@ -1803,7 +1804,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                 const terminalX = busX - busW / 2 + 42 + index * 54;
                 return (
                   <g key={`${key}-${participant.id}-spoke`}>
-                    <path d={pathFrom([[participant.x, tierY + tierH], [participant.x, busY + 8 + index * 3], [terminalX, busY + 8 + index * 3], [terminalX, busY]])} fill="none" stroke={groundColor} strokeWidth="2.4" strokeDasharray="6 3" strokeLinejoin="round" />
+                    <path d={pathFrom([[participant.x, tierY + tierH], [participant.x, busY + 8 + index * 3], [terminalX, busY + 8 + index * 3], [terminalX, busY]])} fill="none" stroke={commonGroundColor} strokeWidth="2.4" strokeDasharray="6 3" strokeLinejoin="round" />
                     {gndBadge(participant.x, tierY + tierH)}
                   </g>
                 );
@@ -1885,6 +1886,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                 </g>;
               })}
               <text x={left + 16} y={RUN_Y + 14} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN</text>
+              {run.powerInputAtInjection && run.feedPosition === 'end' && <text data-primary-end-injection={run.id} x={left + 68} y={RUN_Y + 14} fill={colors.injection} fontFamily="monospace" fontSize="8" fontWeight="700">END INJECTION</text>}
               <text x={right - 16} y={RUN_Y + 14} fill={colors.faint} fontFamily="monospace" fontSize="8" textAnchor="end">DC OUT</text>
               {terminalBadge(left, RUN_Y + 50, '+', colors.dcPositive)}
               {terminalBadge(left, RUN_Y + 72, '-', colors.dcGround)}
@@ -1893,6 +1895,24 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
               {terminalBadge(left, stripY, 'DIN', hasPhysicalDataIn ? terminalDataColor : '#94a3b8', 28, 14)}
               {terminalBadge(right, stripY, 'DOUT', hasPhysicalDataOut ? terminalDataColor : '#e2e8f0', 32, 14, hasPhysicalDataOut ? terminalDataColor : '#cbd5e1', hasPhysicalDataOut ? '#ffffff' : colors.muted)}
             </g>
+          </g>
+        );
+      })}
+
+      {/* Explicit pixel-port signal grounds: reference-only dashed stubs at run GND. */}
+      {laidOutRuns.map((run) => {
+        const binding = resolvePixelSignalGround(run, project.controllers, libraries.controllers);
+        const pos = runPositions.get(run.id);
+        if (!binding || !pos) return null;
+        const controller = projectControllerById.get(binding.controllerId);
+        const x = pos.x - RUN_W / 2;
+        const y = RUN_Y + 72;
+        const source = truncate(controller?.label || 'controller', 14);
+        return (
+          <g key={`${run.id}-pixel-signal-ground`} data-pixel-signal-ground={run.id}>
+            <path d={pathFrom([[x, y], [x, y + 18], [x - 30, y + 18]])} fill="none" stroke={dcReturnColor} strokeWidth="1.8" strokeDasharray="4 3" strokeLinejoin="round" />
+            {centeredPill(x - 34, y + 18, `SIG GND ← ${source} GND ${binding.port}`, dcReturnColor, 7, 116)}
+            <title>{`Pixel signal ground — reference only from ${source} GND ${binding.port}; does not replace a power return.`}</title>
           </g>
         );
       })}

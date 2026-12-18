@@ -3,15 +3,20 @@ import { defaultAutoDistro } from '../../engine/autoDistro';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Libraries, Project } from '../../types/models';
 import { AutoAssignDistroButton } from './AutoAssignDistroButton';
+import { DistroModelSelect } from './DistroModelSelect';
 
 const inputClass = 'mt-1 block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
 /** Automatic distro On/Off plus the project-wide preferred board model, mirroring Automatic PSUs. */
 export function AutoDistroSettings({ project, powerPlan, libraries }: { project: Project; powerPlan: PowerPlan; libraries: Libraries }) {
   const store = useWorkspaceStore();
-  const update = (patch: Partial<Project['assumptions']>) => store.getState().updateProject(project.id, {
-    assumptions: { ...project.assumptions, ...patch },
-  });
+  const update = (patch: Partial<Project['assumptions']>) => {
+    const current = store.getState().projects.find((candidate) => candidate.id === project.id);
+    if (!current) return;
+    store.getState().updateProject(project.id, {
+      assumptions: { ...current.assumptions, ...patch },
+    });
+  };
   const setting = project.assumptions.autoDistroEnabled;
   const legacy = defaultAutoDistro(project);
   const autoPsuOff = project.assumptions.autoPsuEnabled === false;
@@ -41,11 +46,16 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
         <p className="text-xs text-slate-500 dark:text-slate-400">Fits automatically powered runs and injection feeds onto distros in Project Setup order within each compatible power group. Extra boards share the same PSU until its load limit is reached. Existing manual feeds stay as wired.</p>
         {autoPsuOff && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Automatic distros need Automatic PSUs. Your distro settings are saved.</p>}
         <label className="block max-w-md text-xs font-medium text-slate-500 dark:text-slate-400">Preferred distro
-          <select aria-label="Preferred distro" className={inputClass} value={project.assumptions.preferredDistroId ?? ''} onChange={(event) => update({ preferredDistroId: event.target.value || undefined })}>
-            <option value="">Automatic (by voltage)</option>
-            {missingPreferred && <option value={project.assumptions.preferredDistroId}>Missing product — choose replacement</option>}
-            {libraries.distros.map((product) => <option key={product.id} value={product.id}>{product.name} - {product.outputCount} outputs, {product.supportedVoltages.join('/')} V</option>)}
-          </select>
+          <DistroModelSelect
+            label="Preferred distro"
+            className={inputClass}
+            products={libraries.distros}
+            value={project.assumptions.preferredDistroId ?? ''}
+            automaticLabel="Automatic (by voltage)"
+            missingLabel="Missing product — choose replacement"
+            formatProduct={(product) => `${product.name} - ${product.outputCount} outputs, ${product.supportedVoltages.join('/')} V`}
+            onChange={(productId) => update({ preferredDistroId: productId || undefined })}
+          />
         </label>
         {missingPreferred && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">The preferred distro is missing. A compatible library board is used if available.</p>}
         <p className="text-[11px] text-slate-500 dark:text-slate-400">Other voltages use a compatible board if available.</p>

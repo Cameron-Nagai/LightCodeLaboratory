@@ -1,0 +1,762 @@
+import { describe, expect, it } from 'vitest';
+import { Position } from '@xyflow/react';
+import { DEFAULT_ROUTING, injectionPairOffsets, PAIR_GAP, polylineIntersectsObstacles, routeCable, routeCables, type RouteRequest, type RoutedCable, type RoutingObstacle } from '../diagram/wireRouting';
+import { projectSchema } from '../../types/schemas';
+import { testProject } from '../../engine/__tests__/helpers';
+
+const sourceCard: RoutingObstacle = { id: 'source', x: 0, y: 0, width: 160, height: 90 };
+const targetCard: RoutingObstacle = { id: 'target', x: 260, y: 260, width: 170, height: 110 };
+const endpoints = [sourceCard, targetCard];
+
+function request(obstacles: RoutingObstacle[] = [], overrides: Partial<RouteRequest> = {}): RouteRequest {
+  return {
+    sourceX: 80,
+    sourceY: 90,
+    targetX: 345,
+    targetY: 260,
+    sourcePosition: Position.Bottom,
+    targetPosition: Position.Top,
+    obstacles: [...endpoints, ...obstacles],
+    sourceId: 'source',
+    targetId: 'target',
+    edgeId: 'edge-a',
+    ...overrides,
+  };
+}
+
+function clearRoute(points: { x: number; y: number }[], obstacles: RoutingObstacle[]) {
+  return !polylineIntersectsObstacles(points, obstacles);
+}
+
+function orthogonal(points: { x: number; y: number }[]) {
+  return points.slice(1).every((point, index) => point.x === points[index].x || point.y === points[index].y);
+}
+
+describe('wire routing', () => {
+  it('routes an unobstructed orthogonal cable on socket-facing stubs', () => {
+    const route = routeCable({ ...request(), mode: 'orthogonal' });
+    expect(route.points[0]).toEqual({ x: 80, y: 90 });
+    expect(route.points.at(-1)).toEqual({ x: 345, y: 260 });
+    expect(route.points[1].x).toBe(80);
+    expect(route.points[1].y).toBeGreaterThan(90);
+    expect(route.points.at(-2)!.x).toBe(345);
+    expect(route.points.at(-2)!.y).toBeLessThan(260);
+    expect(orthogonal(route.points)).toBe(true);
+    expect(clearRoute(route.points, endpoints)).toBe(true);
+    expect(route.path.startsWith('M80,90')).toBe(true);
+  });
+
+  it('finds deterministic paths around multiple staggered blockers', () => {
+    const blockers = [
+      { id: 'left', x: 40, y: 130, width: 130, height: 70 },
+      { id: 'right', x: 210, y: 100, width: 180, height: 75 },
+      { id: 'lower', x: 180, y: 205, width: 120, height: 42 },
+    ];
+    const first = routeCable({ ...request(blockers), mode: 'orthogonal' });
+    const second = routeCable({ ...request(blockers), mode: 'orthogonal' });
+    expect(first.path).toBe(second.path);
+    expect(first.points.length).toBeGreaterThan(3);
+    expect(clearRoute(first.points, [...endpoints, ...blockers])).toBe(true);
+    expect(orthogonal(first.points)).toBe(true);
+  });
+
+  it('threads a narrow gap instead of crossing either blocker', () => {
+    const blockers = [
+      { id: 'divider-left', x: 0, y: 110, width: 165, height: 120 },
+      { id: 'divider-right', x: 181, y: 110, width: 249, height: 120 },
+      { id: 'wall-left', x: -20, y: 0, width: 20, height: 400 },
+      { id: 'wall-right', x: 430, y: 0, width: 20, height: 400 },
+    ];
+    const route = routeCable({ ...request(blockers), mode: 'orthogonal' });
+    expect(clearRoute(route.points, [...endpoints, ...blockers])).toBe(true);
+    expect(route.points.slice(1).some((point, index) => {
+      const before = route.points[index];
+      return point.x === before.x && point.x >= 165 && point.x <= 181
+        && Math.min(before.y, point.y) < 230 && Math.max(before.y, point.y) > 110;
+    })).toBe(true);
+  });
+
+  it('respects right-side injection targets', () => {
+    const route = routeCable({
+      ...request([], { targetX: 430, targetY: 315, targetPosition: Position.Right }),
+      mode: 'orthogonal',
+    });
+    expect(route.points.at(-1)).toEqual({ x: 430, y: 315 });
+    expect(route.points.at(-2)!.x).toBeGreaterThan(430);
+    expect(route.points.at(-2)!.y).toBe(315);
+    expect(orthogonal(route.points)).toBe(true);
+    expect(clearRoute(route.points, endpoints)).toBe(true);
+  });
+
+  it('routes bottom-to-bottom ground bonds without entering either card', () => {
+    const route = routeCable({
+      ...request([], { targetX: 345, targetY: 370, targetPosition: Position.Bottom }),
+      mode: 'orthogonal',
+    });
+    expect(route.points[1].y).toBeGreaterThan(90);
+    expect(route.points.at(-2)!.y).toBeGreaterThan(370);
+    expect(route.points.at(-2)!.x).toBe(345);
+    expect(clearRoute(route.points, endpoints)).toBe(true);
+  });
+
+  it('updates when a blocker moves into the prior route', () => {
+    const before = routeCable({ ...request(), mode: 'orthogonal' });
+    const movedBlocker = { id: 'blocker', x: 110, y: 120, width: 120, height: 110 };
+    const after = routeCable({ ...request([movedBlocker]), mode: 'orthogonal' });
+    expect(after.path).not.toBe(before.path);
+    expect(clearRoute(after.points, [...endpoints, movedBlocker])).toBe(true);
+  });
+
+  it('uses bounded rounded corners without entering unrelated cards', () => {
+    const blocker = { id: 'blocker', x: 125, y: 120, width: 120, height: 105 };
+    const route = routeCable({ ...request([blocker]), mode: 'rounded' });
+    expect(route.path).toContain('Q');
+    expect(orthogonal(route.points)).toBe(true);
+    expect(clearRoute(route.points, [...endpoints, blocker])).toBe(true);
+  });
+
+  it('uses a close blocker without allowing a too-long endpoint stub through it', () => {
+    const blocker = { id: 'close', x: 60, y: 112, width: 170, height: 105 };
+    const route = routeCable({ ...request([blocker]), mode: 'orthogonal' });
+    expect(route.broken).not.toBe(true);
+    expect(clearRoute(route.points, [...endpoints, blocker])).toBe(true);
+  });
+
+  it('keeps paired positive and negative cables in different deterministic lanes', () => {
+    const blocker = { id: 'corridor', x: 120, y: 118, width: 130, height: 110 };
+    const positive = routeCable({ ...request([blocker], { edgeId: 'pair-power' }), mode: 'orthogonal' });
+    const negative = routeCable({ ...request([blocker], { sourceX: 89, targetX: 354, edgeId: 'pair-power', laneBias: 1 }), mode: 'orthogonal' });
+    expect(negative.path).not.toBe(positive.path);
+    expect(clearRoute(positive.points, [...endpoints, blocker])).toBe(true);
+    expect(clearRoute(negative.points, [...endpoints, blocker])).toBe(true);
+  });
+
+  it('returns visibly disconnected terminal stubs when a cable is truly enclosed', () => {
+    const box = [
+      { id: 'wall-top', x: -12, y: -12, width: 184, height: 12 },
+      { id: 'wall-bottom', x: -12, y: 92, width: 184, height: 12 },
+      { id: 'wall-left', x: -12, y: -12, width: 12, height: 116 },
+      { id: 'wall-right', x: 160, y: -12, width: 12, height: 116 },
+    ];
+    const route = routeCable({ ...request(box), mode: 'orthogonal' });
+    expect(route.broken).toBe(true);
+    expect(route.points[0]).toEqual({ x: 80, y: 90 });
+    expect(route.points.at(-1)).toEqual({ x: 345, y: 260 });
+    expect(route.path.match(/M/g)).toHaveLength(2);
+    expect(route.path).toContain('M80,90');
+  });
+
+  it('round-trips the project setting while legacy projects resolve to the orthogonal default', () => {
+    const legacy = testProject();
+    expect(legacy.diagramRouting).toBeUndefined();
+    const parsedLegacy = projectSchema.parse(JSON.parse(JSON.stringify(legacy)));
+    expect(parsedLegacy.diagramRouting ?? DEFAULT_ROUTING).toBe('orthogonal');
+    const rounded = projectSchema.parse(JSON.parse(JSON.stringify({ ...legacy, diagramRouting: 'rounded' })));
+    expect(rounded.diagramRouting).toBe('rounded');
+    const classic = projectSchema.parse(JSON.parse(JSON.stringify({ ...legacy, diagramRouting: 'classic' })));
+    expect(classic.diagramRouting).toBe('classic');
+  });
+});
+
+describe('parallel cable spacing', () => {
+  const distro: RoutingObstacle = { id: 'distro', x: 0, y: 0, width: 160, height: 120 };
+  const bank: RoutingObstacle = { id: 'bank', x: 340, y: 0, width: 160, height: 220 };
+  const outputYs = [15, 30, 45, 60, 75, 90];
+  const inputYs = [110, 122, 134, 146, 158, 170];
+
+  function fanoutRequests(obstacles: RoutingObstacle[] = [], overrides: Partial<RouteRequest> = {}) {
+    return outputYs.map((y, index) => ({
+      sourceX: 160,
+      sourceY: y,
+      targetX: 340,
+      targetY: inputYs[index],
+      sourcePosition: Position.Right,
+      targetPosition: Position.Left,
+      sourceId: 'distro',
+      targetId: 'bank',
+      obstacles: [distro, bank, ...obstacles],
+      edgeId: `out-${index}`,
+      ...overrides,
+    }));
+  }
+
+  type Segment = [{ x: number; y: number }, { x: number; y: number }];
+  function segmentsOf(route: RoutedCable): Segment[] {
+    return route.points.slice(1).map((point, index) => [route.points[index], point]);
+  }
+
+  function overlaps(a1: number, a2: number, b1: number, b2: number) {
+    return Math.max(Math.min(a1, a2), Math.min(b1, b2)) < Math.min(Math.max(a1, a2), Math.max(b1, b2));
+  }
+
+  function expectSpaced(routes: RoutedCable[], interiorOnly = false) {
+    const of = (route: RoutedCable) => {
+      const segments = segmentsOf(route);
+      return interiorOnly ? segments.slice(1, -1) : segments;
+    };
+    for (let first = 0; first < routes.length; first += 1) {
+      for (let second = first + 1; second < routes.length; second += 1) {
+        for (const a of of(routes[first])) {
+          for (const b of of(routes[second])) {
+            if (a[0].y === a[1].y && b[0].y === b[1].y && overlaps(a[0].x, a[1].x, b[0].x, b[1].x)) {
+              expect(Math.abs(a[0].y - b[0].y)).toBeGreaterThanOrEqual(12);
+            }
+            if (a[0].x === a[1].x && b[0].x === b[1].x && overlaps(a[0].y, a[1].y, b[0].y, b[1].y)) {
+              expect(Math.abs(a[0].x - b[0].x)).toBeGreaterThanOrEqual(12);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  it.each(['orthogonal', 'rounded'] as const)('spaces six overlapping distro outputs at least 12 units apart in %s mode', (mode) => {
+    const requests = fanoutRequests();
+    const routes = routeCables(requests, mode);
+    expect(routes.size).toBe(6);
+    for (const request of requests) {
+      const route = routes.get(request.edgeId)!;
+      expect(route.broken).not.toBe(true);
+      expect(route.points[0]).toEqual({ x: request.sourceX, y: request.sourceY });
+      expect(route.points.at(-1)).toEqual({ x: request.targetX, y: request.targetY });
+      expect(orthogonal(route.points)).toBe(true);
+      expect(clearRoute(route.points, [distro, bank])).toBe(true);
+    }
+    expectSpaced([...routes.values()]);
+    if (mode === 'rounded') {
+      for (const route of routes.values()) expect(route.path).toContain('Q');
+    }
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('produces identical routes when the request order is reversed in %s mode', (mode) => {
+    const requests = fanoutRequests();
+    const forward = routeCables(requests, mode);
+    const reversed = routeCables([...requests].reverse(), mode);
+    for (const request of requests) {
+      expect(reversed.get(request.edgeId)!.path).toBe(forward.get(request.edgeId)!.path);
+    }
+  });
+
+  it('mirrors the same spacing for left-going vertical lanes', () => {
+    const west: RoutingObstacle = { id: 'west', x: -340, y: 0, width: 160, height: 220 };
+    const requests = outputYs.map((y, index) => ({
+      sourceX: 0,
+      sourceY: y,
+      targetX: -180,
+      targetY: inputYs[index],
+      sourcePosition: Position.Left,
+      targetPosition: Position.Right,
+      sourceId: 'distro',
+      targetId: 'west',
+      obstacles: [distro, west],
+      edgeId: `west-${index}`,
+    }));
+    const routes = routeCables(requests, 'orthogonal');
+    for (const request of requests) {
+      const route = routes.get(request.edgeId)!;
+      expect(route.broken).not.toBe(true);
+      expect(route.points[0]).toEqual({ x: 0, y: request.sourceY });
+      expect(route.points.at(-1)).toEqual({ x: -180, y: request.targetY });
+      expect(orthogonal(route.points)).toBe(true);
+      expect(clearRoute(route.points, [distro, west])).toBe(true);
+    }
+    expectSpaced([...routes.values()]);
+  });
+
+  it('falls back to a valid route when lanes are too cramped to space', () => {
+    const walls = [
+      { id: 'wall-top', x: 170, y: 0, width: 160, height: 95 },
+      { id: 'wall-bottom', x: 170, y: 125, width: 160, height: 95 },
+    ];
+    const routes = routeCables(fanoutRequests(walls), 'orthogonal');
+    expect(routes.size).toBe(6);
+    for (const request of fanoutRequests(walls)) {
+      const route = routes.get(request.edgeId)!;
+      expect(route.points[0]).toEqual({ x: request.sourceX, y: request.sourceY });
+      expect(route.points.at(-1)).toEqual({ x: request.targetX, y: request.targetY });
+      expect(clearRoute(route.points, [distro, bank, ...walls])).toBe(true);
+    }
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('spaces ten bottom-to-top trunks whose socket pairs sit 9 apart in %s mode', (mode) => {
+    const topCard: RoutingObstacle = { id: 'top', x: 40, y: 0, width: 240, height: 110 };
+    const bottomCard: RoutingObstacle = { id: 'bottom', x: 40, y: 330, width: 240, height: 120 };
+    const requests = Array.from({ length: 10 }, (_, index) => ({
+      sourceX: 80 + index * 9,
+      sourceY: 110,
+      targetX: 170 + index * 9,
+      targetY: 330,
+      sourcePosition: Position.Bottom,
+      targetPosition: Position.Top,
+      sourceId: 'top',
+      targetId: 'bottom',
+      obstacles: [topCard, bottomCard],
+      edgeId: `drop-${index}`,
+    }));
+    const routes = routeCables(requests, mode);
+    expect(routes.size).toBe(10);
+    for (const request of requests) {
+      const route = routes.get(request.edgeId)!;
+      expect(route.broken).not.toBe(true);
+      expect(route.points[0]).toEqual({ x: request.sourceX, y: request.sourceY });
+      expect(route.points.at(-1)).toEqual({ x: request.targetX, y: request.targetY });
+      expect(orthogonal(route.points)).toBe(true);
+      expect(clearRoute(route.points, [topCard, bottomCard])).toBe(true);
+    }
+    // Terminal stubs inherit the 9-unit socket pitch; interior trunks must still separate.
+    expectSpaced([...routes.values()], true);
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('keeps straight and turning cables valid when they share an exact source in %s mode', (mode) => {
+    const near: RoutingObstacle = { id: 'near', x: 300, y: 20, width: 160, height: 220 };
+    const requests = [60, 140, 220].map((targetY, index) => ({
+      sourceX: 160,
+      sourceY: 60,
+      targetX: 300,
+      targetY,
+      sourcePosition: Position.Right,
+      targetPosition: Position.Left,
+      sourceId: 'distro',
+      targetId: 'near',
+      obstacles: [distro, near],
+      edgeId: `shared-${index}`,
+    }));
+    const routes = routeCables(requests, mode);
+    const straight = routes.get('shared-0')!;
+    expect(straight.points).toEqual([{ x: 160, y: 60 }, { x: 300, y: 60 }]);
+    for (const request of requests) {
+      const route = routes.get(request.edgeId)!;
+      expect(route.broken).not.toBe(true);
+      expect(route.points[0]).toEqual({ x: request.sourceX, y: request.sourceY });
+      expect(route.points.at(-1)).toEqual({ x: request.targetX, y: request.targetY });
+      expect(orthogonal(route.points)).toBe(true);
+      expect(clearRoute(route.points, [distro, near])).toBe(true);
+    }
+  });
+
+  it('leaves already-clear distant runs on their standalone paths', () => {
+    const requests = [
+      {
+        sourceX: 100, sourceY: 0, targetX: 400, targetY: 500,
+        sourcePosition: Position.Bottom, targetPosition: Position.Top,
+        obstacles: [] as RoutingObstacle[], edgeId: 'far-a',
+      },
+      {
+        sourceX: 80, sourceY: 200, targetX: 380, targetY: 500,
+        sourcePosition: Position.Bottom, targetPosition: Position.Top,
+        obstacles: [] as RoutingObstacle[], edgeId: 'far-b',
+      },
+    ];
+    const batched = routeCables(requests, 'orthogonal');
+    for (const request of requests) {
+      const standalone = routeCables([request], 'orthogonal').get(request.edgeId)!;
+      expect(batched.get(request.edgeId)!.path).toBe(standalone.path);
+    }
+  });
+
+  it('ignores enclosed requests without disturbing the other lanes', () => {
+    const requests = fanoutRequests();
+    const boxed: RouteRequest & { edgeId: string } = {
+      sourceX: 80,
+      sourceY: 90,
+      targetX: 345,
+      targetY: 260,
+      sourcePosition: Position.Bottom,
+      targetPosition: Position.Top,
+      sourceId: 'source',
+      targetId: 'target',
+      edgeId: 'boxed',
+      obstacles: [
+        ...endpoints,
+        { id: 'wall-top', x: -12, y: -12, width: 184, height: 12 },
+        { id: 'wall-bottom', x: -12, y: 92, width: 184, height: 12 },
+        { id: 'wall-left', x: -12, y: -12, width: 12, height: 116 },
+        { id: 'wall-right', x: 160, y: -12, width: 12, height: 116 },
+      ],
+    };
+    const routes = routeCables([...requests, boxed], 'orthogonal');
+    expect(routes.get('boxed')!.broken).toBe(true);
+    expect(routes.size).toBe(7);
+    expectSpaced(requests.map((request) => routes.get(request.edgeId)!));
+  });
+});
+
+describe('injection pair routing', () => {
+  function injectionPair(id: string, base: Partial<RouteRequest> & { sourceX: number; sourceY: number; targetX: number; targetY: number }) {
+    const sourcePosition = base.sourcePosition ?? Position.Bottom;
+    const targetPosition = base.targetPosition ?? Position.Right;
+    const offsets = injectionPairOffsets(sourcePosition, targetPosition);
+    const shared = { obstacles: [] as RoutingObstacle[], sourcePosition, targetPosition, ...base };
+    const key = `pair:${id}`;
+    const positive: RouteRequest & { edgeId: string } = {
+      ...shared, edgeId: `${id}+`, injectionPairKey: key, injectionPairRole: 'positive',
+    };
+    const negative: RouteRequest & { edgeId: string } = {
+      ...shared, edgeId: `${id}-`, injectionPairKey: key, injectionPairRole: 'negative',
+      sourceX: base.sourceX + offsets.source.x, sourceY: base.sourceY + offsets.source.y,
+      targetX: base.targetX + offsets.target.x, targetY: base.targetY + offsets.target.y,
+    };
+    return { positive, negative };
+  }
+
+  // Every negative segment is its positive counterpart shifted PAIR_GAP along the
+  // right normal (dy,-dx) of the segment's direction.
+  function expectPairOffset(positive: { x: number; y: number }[], negative: { x: number; y: number }[]) {
+    expect(negative.length).toBe(positive.length);
+    for (let index = 0; index < positive.length - 1; index += 1) {
+      const a = positive[index];
+      const b = positive[index + 1];
+      if (a.y === b.y && a.x !== b.x) {
+        const delta = -Math.sign(b.x - a.x) * PAIR_GAP;
+        expect(negative[index].y - a.y).toBe(delta);
+        expect(negative[index + 1].y - b.y).toBe(delta);
+      } else if (a.x === b.x && a.y !== b.y) {
+        const delta = Math.sign(b.y - a.y) * PAIR_GAP;
+        expect(negative[index].x - a.x).toBe(delta);
+        expect(negative[index + 1].x - b.x).toBe(delta);
+      } else {
+        throw new Error('non-orthogonal positive segment');
+      }
+    }
+  }
+
+  // 12-unit clearance between parallel overlapping segments of different pairs.
+  function overlaps(a1: number, a2: number, b1: number, b2: number) {
+    return Math.max(Math.min(a1, a2), Math.min(b1, b2)) < Math.min(Math.max(a1, a2), Math.max(b1, b2));
+  }
+
+  function expectCrossPairGap(first: { x: number; y: number }[], second: { x: number; y: number }[]) {
+    for (let a = 0; a < first.length - 1; a += 1) {
+      for (let b = 0; b < second.length - 1; b += 1) {
+        const a1 = first[a];
+        const a2 = first[a + 1];
+        const b1 = second[b];
+        const b2 = second[b + 1];
+        if (a1.y === a2.y && b1.y === b2.y && a1.x !== a2.x && b1.x !== b2.x) {
+          if (overlaps(a1.x, a2.x, b1.x, b2.x)) expect(Math.abs(a1.y - b1.y)).toBeGreaterThanOrEqual(12);
+        }
+        if (a1.x === a2.x && b1.x === b2.x && a1.y !== a2.y && b1.y !== b2.y) {
+          if (overlaps(a1.y, a2.y, b1.y, b2.y)) expect(Math.abs(a1.x - b1.x)).toBeGreaterThanOrEqual(12);
+        }
+      }
+    }
+  }
+
+  it.each(['orthogonal', 'rounded'] as const)('offsets the paired negative perpendicular at both ends for bottom-to-right routes (%s)', (mode) => {
+    const { positive, negative } = injectionPair('inj', {
+      sourceX: 100, sourceY: 40, sourceId: 'psu',
+      targetX: 320, targetY: 120, targetId: 'run',
+      sourcePosition: Position.Bottom, targetPosition: Position.Right,
+    });
+    const routes = routeCables([positive, negative], mode);
+    const pos = routes.get('inj+')!;
+    const neg = routes.get('inj-')!;
+    expect(pos.broken).not.toBe(true);
+    expect(neg.broken).not.toBe(true);
+    // Negative anchors sit on the right normal of the outgoing source direction
+    // (Bottom -> x+9) and of the incoming target direction (Right -> y+9).
+    expect(neg.points[0]).toEqual({ x: 109, y: 40 });
+    expect(neg.points.at(-1)).toEqual({ x: 320, y: 129 });
+    expect(pos.points[0]).toEqual({ x: 100, y: 40 });
+    expect(pos.points.at(-1)).toEqual({ x: 320, y: 120 });
+    expect(orthogonal(neg.points)).toBe(true);
+    expectPairOffset(pos.points, neg.points);
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('keeps adjacent pairs parallel and spaced around a blocker (%s)', (mode) => {
+    const psu: RoutingObstacle = { id: 'psu', x: 0, y: 0, width: 180, height: 40 };
+    const run1: RoutingObstacle = { id: 'run-1', x: 300, y: 100, width: 120, height: 60 };
+    const run2: RoutingObstacle = { id: 'run-2', x: 210, y: 230, width: 120, height: 60 };
+    const blocker: RoutingObstacle = { id: 'blocker', x: 160, y: 80, width: 70, height: 90 };
+    const obstacles = [psu, run1, run2, blocker];
+    const pairA = injectionPair('a', {
+      sourceX: 100, sourceY: 40, sourceId: 'psu', targetX: 420, targetY: 130, targetId: 'run-1',
+      obstacles,
+    });
+    const pairB = injectionPair('b', {
+      sourceX: 124, sourceY: 40, sourceId: 'psu', targetX: 330, targetY: 260, targetId: 'run-2',
+      obstacles,
+    });
+    const solo: RouteRequest & { edgeId: string } = {
+      sourceX: 60, sourceY: 40, sourceId: 'psu', targetX: 470, targetY: 60, targetId: 'other',
+      sourcePosition: Position.Bottom, targetPosition: Position.Top, obstacles, edgeId: 'solo',
+    };
+    const routes = routeCables([pairA.positive, pairA.negative, pairB.positive, pairB.negative, solo], mode);
+    const ids = ['a+', 'a-', 'b+', 'b-', 'solo'];
+    for (const id of ids) {
+      const route = routes.get(id)!;
+      expect(route.broken).not.toBe(true);
+      expect(orthogonal(route.points)).toBe(true);
+      expect(clearRoute(route.points, [blocker, ...(id.startsWith('a') ? [run2] : [run1])])).toBe(true);
+    }
+    // Pair members stay a coherent 9-unit offset of each other.
+    expectPairOffset(routes.get('a+')!.points, routes.get('a-')!.points);
+    expectPairOffset(routes.get('b+')!.points, routes.get('b-')!.points);
+    // Different pairs keep the 12-unit lane gap where their trunks overlap.
+    expectCrossPairGap(routes.get('a+')!.points, routes.get('b-')!.points);
+    expectCrossPairGap(routes.get('a-')!.points, routes.get('b+')!.points);
+    expectCrossPairGap(routes.get('a+')!.points, routes.get('b+')!.points);
+    expectCrossPairGap(routes.get('a-')!.points, routes.get('b-')!.points);
+    expect(routes.get('solo')!.points[0]).toEqual({ x: 60, y: 40 });
+    expect(routes.get('solo')!.points.at(-1)).toEqual({ x: 470, y: 60 });
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('separates tight 18-pitch fractional pairs to interior trunks at least 12 apart (%s)', (mode) => {
+    const psu: RoutingObstacle = { id: 'psu', x: 0, y: 0, width: 180, height: 40 };
+    const run1: RoutingObstacle = { id: 'run-1', x: 300, y: 100, width: 120, height: 60 };
+    const run2: RoutingObstacle = { id: 'run-2', x: 210, y: 230, width: 120, height: 60 };
+    const obstacles = [psu, run1, run2];
+    // Outputs on an 18-unit pitch: adjacent terminal stubs of different pairs sit
+    // only 9 apart and are pinned, but interior trunks must still separate.
+    const pairA = injectionPair('a', {
+      sourceX: 100.5, sourceY: 40, sourceId: 'psu', targetX: 420.5, targetY: 130.5, targetId: 'run-1',
+      obstacles,
+    });
+    const pairB = injectionPair('b', {
+      sourceX: 118.5, sourceY: 40, sourceId: 'psu', targetX: 330.25, targetY: 262.75, targetId: 'run-2',
+      obstacles,
+    });
+    const routes = routeCables([pairA.positive, pairA.negative, pairB.positive, pairB.negative], mode);
+    for (const id of ['a+', 'a-', 'b+', 'b-']) {
+      const route = routes.get(id)!;
+      expect(route.broken).not.toBe(true);
+      expect(orthogonal(route.points)).toBe(true);
+      expect(clearRoute(route.points, [id.startsWith('a') ? run2 : run1])).toBe(true);
+    }
+    expect(routes.get('a-')!.points[0]).toEqual({ x: 109.5, y: 40 });
+    expect(routes.get('a-')!.points.at(-1)).toEqual({ x: 420.5, y: 139.5 });
+    expectPairOffset(routes.get('a+')!.points, routes.get('a-')!.points);
+    expectPairOffset(routes.get('b+')!.points, routes.get('b-')!.points);
+    // Interior segments only — pinned terminal stubs may sit 9 apart across pairs.
+    const interior = (points: { x: number; y: number }[]) => points.slice(1, -1);
+    for (const a of ['a+', 'a-']) {
+      for (const b of ['b+', 'b-']) {
+        expectCrossPairGap(interior(routes.get(a)!.points), interior(routes.get(b)!.points));
+      }
+    }
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('produces the same pair routes regardless of registration order (%s)', (mode) => {
+    const { positive, negative } = injectionPair('inj', {
+      sourceX: 100, sourceY: 40, sourceId: 'psu', targetX: 320, targetY: 120, targetId: 'run',
+      sourcePosition: Position.Bottom, targetPosition: Position.Right,
+    });
+    const forward = routeCables([positive, negative], mode);
+    const reversed = routeCables([negative, positive], mode);
+    expect(reversed.get('inj+')!.path).toBe(forward.get('inj+')!.path);
+    expect(reversed.get('inj-')!.path).toBe(forward.get('inj-')!.path);
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('routes unpaired injection leads and custom returns independently (%s)', (mode) => {
+    const { positive } = injectionPair('lone', {
+      sourceX: 100, sourceY: 40, sourceId: 'psu', targetX: 320, targetY: 120, targetId: 'run',
+      sourcePosition: Position.Bottom, targetPosition: Position.Right,
+    });
+    const custom: RouteRequest & { edgeId: string } = {
+      sourceX: 100, sourceY: 40, sourceId: 'psu', targetX: 200, targetY: 260, targetId: 'other',
+      sourcePosition: Position.Bottom, targetPosition: Position.Top, obstacles: [], edgeId: 'custom',
+    };
+    const routes = routeCables([positive, custom], mode);
+    expect(routes.get('lone+')!.broken).not.toBe(true);
+    expect(routes.get('custom')!.broken).not.toBe(true);
+    // A positive without a registered negative twin is not treated as a pair.
+    const taggedSolo = routeCables([positive], mode);
+    const untaggedSolo = routeCables([{ ...positive, injectionPairKey: undefined, injectionPairRole: undefined }], mode);
+    expect(taggedSolo.get('lone+')!.path).toBe(untaggedSolo.get('lone+')!.path);
+    expect(routes.get('custom')!.points[0]).toEqual({ x: 100, y: 40 });
+    expect(routes.get('custom')!.points.at(-1)).toEqual({ x: 200, y: 260 });
+  });
+});
+
+describe('data vs power separation', () => {
+  type Pt = { x: number; y: number };
+  const segments = (points: Pt[]) => points.slice(0, -1).map((a, i) => [a, points[i + 1]] as [Pt, Pt]);
+
+  // No data segment may run parallel to a power segment within 12 units, except
+  // overlap confined to the first/last ~8 units of socket proximity.
+  function expectDataSeparated(data: Pt[], ...power: Pt[][]) {
+    for (const [index, [a, b]] of segments(data).entries()) {
+      for (const powerPoints of power) {
+        for (const [p, q] of segments(powerPoints)) {
+          if (a.y === b.y && p.y === q.y && a.x !== b.x && p.x !== q.x) {
+            const lo = Math.max(Math.min(a.x, b.x), Math.min(p.x, q.x));
+            const hi = Math.min(Math.max(a.x, b.x), Math.max(p.x, q.x));
+            if (lo < hi && Math.abs(a.y - p.y) < 12) {
+              const nearStart = index === 0 && hi <= a.x + 8 && lo >= a.x - 8;
+              const nearEnd = index === data.length - 2 && hi <= b.x + 8 && lo >= b.x - 8;
+              expect(nearStart || nearEnd || Math.abs(a.y - p.y) >= 12).toBe(true);
+            }
+          }
+          if (a.x === b.x && p.x === q.x && a.y !== b.y && p.y !== q.y) {
+            const lo = Math.max(Math.min(a.y, b.y), Math.min(p.y, q.y));
+            const hi = Math.min(Math.max(a.y, b.y), Math.max(p.y, q.y));
+            if (lo < hi && Math.abs(a.x - p.x) < 12) {
+              const nearStart = index === 0 && hi <= a.y + 8 && lo >= a.y - 8;
+              const nearEnd = index === data.length - 2 && hi <= b.y + 8 && lo >= b.y - 8;
+              expect(nearStart || nearEnd || Math.abs(a.x - p.x) >= 12).toBe(true);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  it.each(['orthogonal', 'rounded'] as const)('doglegs a data cable pinned parallel to a straight power trunk (%s)', (mode) => {
+    const vertical = {
+      sourceX: 200, sourceY: 0, targetX: 200, targetY: 500,
+      sourcePosition: Position.Bottom, targetPosition: Position.Top,
+      obstacles: [] as RoutingObstacle[], edgeId: 'pwr-v',
+    };
+    const data = {
+      sourceX: 208, sourceY: 40, targetX: 208, targetY: 460,
+      sourcePosition: Position.Bottom, targetPosition: Position.Top,
+      obstacles: [] as RoutingObstacle[], edgeId: 'data-v', isData: true,
+    };
+    const routes = routeCables([vertical, data], mode);
+    const pwr = routes.get('pwr-v')!;
+    const dat = routes.get('data-v')!;
+    expect(dat.broken).not.toBe(true);
+    expect(orthogonal(dat.points)).toBe(true);
+    expect(dat.points[0]).toEqual({ x: 208, y: 40 });
+    expect(dat.points.at(-1)).toEqual({ x: 208, y: 460 });
+    expectDataSeparated(dat.points, pwr.points);
+    // The data trunk must actually detour — it can't sit at x=208 through the middle.
+    const trunk = dat.points.filter((point) => point.x === 208);
+    expect(trunk.length).toBeLessThan(dat.points.length);
+
+    const horizontal = {
+      sourceX: 0, sourceY: 200, targetX: 500, targetY: 200,
+      sourcePosition: Position.Right, targetPosition: Position.Left,
+      obstacles: [] as RoutingObstacle[], edgeId: 'pwr-h',
+    };
+    const dataH = {
+      sourceX: 40, sourceY: 208, targetX: 460, targetY: 208,
+      sourcePosition: Position.Right, targetPosition: Position.Left,
+      obstacles: [] as RoutingObstacle[], edgeId: 'data-h', isData: true,
+    };
+    const hRoutes = routeCables([horizontal, dataH], mode);
+    const hp = hRoutes.get('pwr-h')!;
+    const hd = hRoutes.get('data-h')!;
+    expect(hd.broken).not.toBe(true);
+    expect(orthogonal(hd.points)).toBe(true);
+    expectDataSeparated(hd.points, hp.points);
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('never pulls a data trunk toward distant power lanes (%s)', (mode) => {
+    // x=5000 sorts first (rightmost source) yet must not attract the detour.
+    const farPower = {
+      sourceX: 5000, sourceY: 0, targetX: 5000, targetY: 500,
+      sourcePosition: Position.Bottom, targetPosition: Position.Top,
+      obstacles: [] as RoutingObstacle[], edgeId: 'pwr-far',
+    };
+    const power = {
+      sourceX: 200, sourceY: 0, targetX: 200, targetY: 500,
+      sourcePosition: Position.Bottom, targetPosition: Position.Top,
+      obstacles: [] as RoutingObstacle[], edgeId: 'pwr',
+    };
+    const data = {
+      sourceX: 208, sourceY: 40, targetX: 208, targetY: 460,
+      sourcePosition: Position.Bottom, targetPosition: Position.Top,
+      obstacles: [] as RoutingObstacle[], edgeId: 'data', isData: true,
+    };
+    const routes = routeCables([farPower, power, data], mode);
+    const dat = routes.get('data')!;
+    expect(dat.broken).not.toBe(true);
+    for (const point of dat.points) {
+      expect(Math.abs(point.x - 208)).toBeLessThanOrEqual(24);
+    }
+    expectDataSeparated(dat.points, routes.get('pwr')!.points);
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('marks a clean perpendicular crossing without detouring (%s)', (mode) => {
+    const power = {
+      sourceX: 100, sourceY: 0, targetX: 400, targetY: 500,
+      sourcePosition: Position.Bottom, targetPosition: Position.Top,
+      obstacles: [] as RoutingObstacle[], edgeId: 'pwr',
+    };
+    const data = {
+      sourceX: 250, sourceY: -40, targetX: 250, targetY: 460,
+      sourcePosition: Position.Bottom, targetPosition: Position.Top,
+      obstacles: [] as RoutingObstacle[], edgeId: 'data', isData: true,
+    };
+    const routes = routeCables([power, data], mode);
+    const pwr = routes.get('pwr')!;
+    const dat = routes.get('data')!;
+    expect(dat.broken).not.toBe(true);
+    // The data cable stays on its straight vertical route and only crosses the
+    // power trunk horizontally -> exactly one marked crossing.
+    expect(dat.points).toEqual([{ x: 250, y: -40 }, { x: 250, y: 460 }]);
+    expect(dat.crossings?.length).toBe(1);
+    const crossing = dat.crossings![0];
+    expect(crossing.x).toBe(250);
+    const trunk = segments(pwr.points).find(([a, b]) => a.y === b.y)!;
+    expect(crossing.y).toBe(trunk[0].y);
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('separates data through a dense pair fanout deterministically (%s)', (mode) => {
+    const psu: RoutingObstacle = { id: 'psu', x: 0, y: 0, width: 180, height: 40 };
+    const run1: RoutingObstacle = { id: 'run-1', x: 300, y: 100, width: 120, height: 60 };
+    const run2: RoutingObstacle = { id: 'run-2', x: 210, y: 230, width: 120, height: 60 };
+    const blocker: RoutingObstacle = { id: 'blocker', x: 160, y: 80, width: 70, height: 90 };
+    const obstacles = [psu, run1, run2, blocker];
+    const key = 'pair:dense';
+    const shared = { obstacles, sourcePosition: Position.Bottom, targetPosition: Position.Right };
+    const power: (RouteRequest & { edgeId: string })[] = [
+      { ...shared, sourceX: 100, sourceY: 40, sourceId: 'psu', targetX: 420, targetY: 130, targetId: 'run-1', edgeId: 'a+', injectionPairKey: key, injectionPairRole: 'positive' },
+      { ...shared, sourceX: 109, sourceY: 40, sourceId: 'psu', targetX: 420, targetY: 139, targetId: 'run-1', edgeId: 'a-', injectionPairKey: key, injectionPairRole: 'negative' },
+      { ...shared, sourceX: 124, sourceY: 40, sourceId: 'psu', targetX: 330, targetY: 260, targetId: 'run-2', edgeId: 'solo-power' },
+    ];
+    // The data cable's straight route would hug the solo power trunk at x=348.
+    const data: RouteRequest & { edgeId: string } = {
+      sourceX: 356, sourceY: 180, sourceId: 'other', targetX: 356, targetY: 380, targetId: 'other',
+      sourcePosition: Position.Bottom, targetPosition: Position.Top, obstacles, edgeId: 'data', isData: true,
+    };
+    const combined = routeCables([...power, data], mode);
+    const reversed = routeCables([data, ...power.slice().reverse()], mode);
+    for (const edge of power) {
+      const route = combined.get(edge.edgeId)!;
+      expect(route.broken).not.toBe(true);
+      expect(reversed.get(edge.edgeId)!.path).toBe(route.path);
+    }
+    // Power paths are identical with or without the data cable present.
+    const powerOnly = routeCables(power, mode);
+    for (const edge of power) {
+      expect(combined.get(edge.edgeId)!.path).toBe(powerOnly.get(edge.edgeId)!.path);
+    }
+    const dat = combined.get('data')!;
+    expect(dat.broken).not.toBe(true);
+    expect(orthogonal(dat.points)).toBe(true);
+    expect(reversed.get('data')!.path).toBe(dat.path);
+    expectDataSeparated(dat.points, ...power.map((edge) => combined.get(edge.edgeId)!.points));
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('detours inside a tight corridor at a reduced gap (%s)', (mode) => {
+    // Both endpoints sit inside a walled corridor; a 12-unit detour lane cannot fit,
+    // so the router must fall back to a reduced (>=5) gap instead of overlapping.
+    const leftWall: RoutingObstacle = { id: 'wl', x: 170, y: -20, width: 22, height: 640 };
+    const rightWall: RoutingObstacle = { id: 'wr', x: 210, y: -20, width: 22, height: 640 };
+    const obstacles = [leftWall, rightWall];
+    const power: RouteRequest & { edgeId: string } = {
+      sourceX: 200, sourceY: 0, targetX: 200, targetY: 500,
+      sourcePosition: Position.Bottom, targetPosition: Position.Top,
+      obstacles, edgeId: 'pwr',
+    };
+    // Long exact coincidence: the data cable's own route starts on the power lane.
+    const data: RouteRequest & { edgeId: string } = {
+      sourceX: 200, sourceY: 40, sourceId: 'ctrl', targetX: 200, targetY: 460, targetId: 'run',
+      sourcePosition: Position.Bottom, targetPosition: Position.Top,
+      obstacles, edgeId: 'data', isData: true,
+    };
+    const routes = routeCables([power, data], mode);
+    const dat = routes.get('data')!;
+    expect(dat.broken).not.toBe(true);
+    expect(dat.points[0]).toEqual({ x: 200, y: 40 });
+    expect(dat.points.at(-1)).toEqual({ x: 200, y: 460 });
+    expect(orthogonal(dat.points)).toBe(true);
+    expect(clearRoute(dat.points, obstacles)).toBe(true);
+    // Interior vertical trunks must detour at least 5 units off the power lane.
+    const interiorTrunks = segments(dat.points).filter(([a, b]) => a.x === b.x && Math.max(a.y, b.y) > 100 && Math.min(a.y, b.y) < 400);
+    expect(interiorTrunks.length).toBeGreaterThan(0);
+    expect(interiorTrunks.every(([a]) => Math.abs(a.x - 200) >= 5)).toBe(true);
+  });
+});

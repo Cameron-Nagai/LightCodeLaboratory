@@ -244,6 +244,10 @@ export const runSchema = z.object({
   injectionLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
   feedWireGaugeAwg: z.number().int().optional(),
   manualInjectionPositionsMeters: z.array(z.number().finite().positive()).optional(),
+  injectionOutputs: z.record(z.object({
+    source: z.string().regex(/^(?:psu|distro|group):.+$/),
+    output: z.number().int().positive().max(10000),
+  })).optional(),
   injectionModeOverride: injectionModeSchema.or(z.literal('manual')).optional(),
   customInjectionIntervalPixels: z.number().positive().optional(),
   customInjectionIntervalMeters: z.number().positive().optional(),
@@ -251,11 +255,16 @@ export const runSchema = z.object({
   controllerPort: z.number().int().positive().optional(),
   dataDisconnected: z.boolean().optional(),
   powerDisconnected: z.boolean().optional(),
+  powerInputAtInjection: z.boolean().optional(),
   powerFromRunId: z.string().optional(),
   powerReceiverId: z.string().optional(),
   receiverPowerOutput: z.number().int().positive().optional(),
   powerControllerId: z.string().optional(),
   controllerPowerOutput: z.number().int().positive().optional(),
+  pixelSignalGround: z.object({
+    controllerId: z.string().min(1),
+    port: z.number().int().positive(),
+  }).optional(),
   powerStepDownId: z.string().min(1).optional(),
   dataFromRunId: z.string().optional(),
   distroOutput: z.number().int().positive().optional(),
@@ -301,6 +310,8 @@ export const acMainsSchema = z.array(acMainSchema).min(1).refine((mains) => new 
 });
 
 export const projectSchema = z.object({
+  diagramRouting: z.enum(['classic', 'orthogonal', 'rounded']).optional(),
+  diagramLayout: z.enum(['classic', 'circuit', 'controller']).optional(),
   diagramPositions: z.record(z.object({ x: z.number().finite(), y: z.number().finite() })).optional(),
   cableGauges: z.record(z.number().int().positive()).optional(),
   cableLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
@@ -339,6 +350,7 @@ export const projectSchema = z.object({
   distros: z.array(projectDistroSchema).default([]),
   stepDowns: z.array(projectStepDownSchema).optional(),
   runs: z.array(runSchema),
+  lastConfiguredRunId: z.string().optional(),
   bomOverrides: z.record(z.string(), bomLineOverrideSchema),
   customBomLines: z.array(customBomLineSchema),
   createdAt: z.string(),

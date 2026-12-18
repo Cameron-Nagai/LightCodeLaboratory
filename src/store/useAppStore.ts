@@ -8,9 +8,10 @@ import { boardFitsOnPort, chainPortCount, compatibleReceivers, controllerOutputs
 import { FALCON_F16V4_ID, falconF16v4Layout } from '../engine/falconF16v4';
 import { conversionHostFor } from '../components/controllers/receiverPick';
 import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
-import { preferredControllerId } from '../engine/autoController';
+import { preferredControllerId, usesSeparateAutoOutputs } from '../engine/autoController';
 import { resolvePortAssignments } from '../engine/dataPlan';
 import { chainRoot, sanitizeRunLinks } from '../engine/runChains';
+import { runConfiguration } from '../engine/runConfiguration';
 import { editMains, projectMains, setMainSource } from '../engine/mains';
 import { calculateProjectPlan } from '../engine';
 import { defaultAutoDistro, withDefaultDistroForNewRun } from '../engine/autoDistro';
@@ -293,6 +294,12 @@ function patchRun(run: Run, updates: Partial<Run>): Run {
       powerDisconnected: undefined,
     });
   }
+  const primarySourceTouched = ['psuInstanceId', 'distroInstanceId', 'powerFromRunId', 'powerReceiverId', 'powerControllerId', 'powerStepDownId', 'powerDisconnected', 'psuGroupId']
+    .some((key) => key in updates);
+  if (next.powerInputAtInjection && updates.powerInputAtInjection !== true
+    && (primarySourceTouched || ('feedPosition' in updates && next.feedPosition !== 'end'))) {
+    next.powerInputAtInjection = undefined;
+  }
   return next;
 }
 
@@ -438,7 +445,7 @@ function withAutoControllers(project: Project, libraries: Libraries): Project {
   if (project.assumptions.autoControllerEnabled === false) return project;
   const runLoadsFor = (proj: Project) => proj.runs.flatMap((run) => {
     const led = libraries.leds.find((product) => product.id === run.ledProductId);
-    return led ? [calculateRunLoad(run, resolveEffectiveLedProduct(run, led))] : [];
+    return led ? [calculateRunLoad(run, led)] : [];
   });
   let next = project;
   for (let iteration = 0; iteration < 200; iteration += 1) {
@@ -882,6 +889,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           const before = project.runs.find((run) => run.id === runId);
           const runs = sanitizeProjectRuns(project.runs.map((run) => run.id === runId ? patchRun(run, updates) : run), get().libraries);
           const after = runs.find((run) => run.id === runId);
+          // Only actual template-field edits mark the run as the drop template —
+          // selection, name, wiring, notes, and no-ops don't count.
+          const configChanged = before && after && !sameWorkspaceValue(runConfiguration(before), runConfiguration(after));
           const powerChanged = before && after && (
             before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
             || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
@@ -891,7 +901,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             || before.psuGroupId !== after.psuGroupId
             || automaticGroupKey(before, get().libraries, project) !== automaticGroupKey(after, get().libraries, project)
           );
-          return withAutoControllers({ ...project, runs, ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) }, get().libraries);
+          return withAutoControllers({ ...project, runs, ...(configChanged ? { lastConfiguredRunId: runId } : {}), ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) }, get().libraries);
         });
       },
 
@@ -908,8 +918,18 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             name: nextDuplicateRunName(source.name, project.runs),
             distroOutput: undefined,
             psuOutput: undefined,
+            injectionOutputs: undefined,
+            powerInputAtInjection: undefined,
             powerFromRunId: undefined,
             dataFromRunId: undefined,
+            pixelSignalGround: undefined,
+            // One-strip-per-output mode: the copy must not inherit the source's manual
+            // pin or disconnect, or it would silently share/bypass the port allocator.
+            ...(usesSeparateAutoOutputs(project) ? {
+              controllerInstanceId: undefined,
+              controllerPort: undefined,
+              dataDisconnected: undefined,
+            } : {}),
           };
           return withAutoControllers(withDefaultDistroForNewRun(project, [...project.runs, copy], copyId, get().libraries), get().libraries);
         });
@@ -920,6 +940,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       deleteRun: (projectId, runId) => {
         mutateProject(projectId, (project) => ({
           ...project,
+          ...(project.lastConfiguredRunId === runId ? { lastConfiguredRunId: undefined } : {}),
           ...withoutAutoSupplyPins(project, [`run:${runId}`]),
           runs: project.runs.filter((run) => run.id !== runId).map((run) => ({
             ...run,
@@ -950,10 +971,13 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const ids = new Set(runIds);
         mutateProject(projectId, (project) => {
           const runs = sanitizeProjectRuns(project.runs.map((run) => ids.has(run.id) ? patchRun(run, updates) : run), get().libraries);
+          let lastConfigured: string | undefined;
           const changedTargets = runIds.flatMap((runId) => {
             const before = project.runs.find((run) => run.id === runId);
             const after = runs.find((run) => run.id === runId);
-            return before && after && (
+            if (!before || !after) return [];
+            if (!sameWorkspaceValue(runConfiguration(before), runConfiguration(after))) lastConfigured = runId;
+            return (
               before.psuInstanceId !== after.psuInstanceId || before.distroInstanceId !== after.distroInstanceId
               || before.powerDisconnected !== after.powerDisconnected || before.powerFromRunId !== after.powerFromRunId
               || before.powerStepDownId !== after.powerStepDownId
@@ -961,7 +985,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               || automaticGroupKey(before, get().libraries, project) !== automaticGroupKey(after, get().libraries, project)
             ) ? [`run:${runId}`] : [];
           });
-          return withAutoControllers({ ...project, runs, ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) }, get().libraries);
+          return withAutoControllers({ ...project, runs, ...(lastConfigured ? { lastConfiguredRunId: lastConfigured } : {}), ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) }, get().libraries);
         });
       },
 
@@ -1082,6 +1106,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               if (next.controllerInstanceId === controllerId) next = { ...next, controllerInstanceId: undefined, controllerPort: undefined };
               if (next.powerReceiverId && receiverIds.has(next.powerReceiverId)) next = { ...next, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true };
               if (next.powerControllerId === controllerId) next = { ...next, powerControllerId: undefined, controllerPowerOutput: undefined, powerDisconnected: true };
+              if (next.pixelSignalGround?.controllerId === controllerId) next = { ...next, pixelSignalGround: undefined };
               return next;
             }),
           };
@@ -1349,7 +1374,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           ...withoutDcGroundBonds(project, `psu:${psuId}`),
           ...(project.distros.some((board) => board.id === project.autoAssignDistroId && board.psuInstanceId === psuId) ? { autoAssignDistroId: undefined } : {}),
           psus: project.psus.filter((psu) => psu.id !== psuId),
-          runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined } : run),
+          runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined, powerInputAtInjection: undefined } : run),
           distros: project.distros.map((distro) => distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined, psuOutput: undefined } : distro),
           controllers: project.controllers.map((controller) => ({
             ...(controller.powerPsuInstanceId === psuId ? { ...controller, powerPsuInstanceId: undefined, psuOutput: undefined } : controller),
@@ -1461,7 +1486,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           ...(project.autoAssignDistroId === distroId ? { autoAssignDistroId: undefined } : {}),
           ...withoutAutoSupplyPins(project, [`distro:${distroId}`]),
           distros: project.distros.filter((distro) => distro.id !== distroId),
-          runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined } : run),
+          runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined, powerInputAtInjection: undefined } : run),
           controllers: project.controllers.map((controller) => ({
             ...(controller.powerDistroInstanceId === distroId ? { ...controller, powerDistroInstanceId: undefined, distroOutput: undefined } : controller),
             receivers: controller.receivers?.map((receiver) => receiver.powerDistroInstanceId === distroId ? { ...receiver, powerDistroInstanceId: undefined, distroOutput: undefined } : receiver),

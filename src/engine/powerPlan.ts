@@ -312,7 +312,10 @@ export function calculateInjectionPoints(
     const key: InjectionPointKey = automaticKeys?.[0] ?? `manual:${position}`;
     byKey.set(key, { pixel, positionMeters: position });
   }
-  const points = [...byKey].sort((a, b) => a[1].positionMeters - b[1].positionMeters);
+  const endPixel = manualInjectionPixel(load.lengthMeters, load);
+  const points = [...byKey]
+    .filter(([, point]) => !(run.powerInputAtInjection && run.feedPosition === 'end' && manualInjectionPixel(point.positionMeters, load) === endPixel))
+    .sort((a, b) => a[1].positionMeters - b[1].positionMeters);
   const positionsMeters = points.map(([, point]) => point.positionMeters);
   const pixelPositions = points.map(([, point]) => point.pixel);
 
@@ -525,9 +528,10 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
       });
     }
 
-    // Reserve explicitly wired outputs first, then fill unused sockets in run order.
+    // Reserve explicitly wired outputs first, then matching injection bindings, then fill
+    // unused sockets in the original feed order.
     const reserved = new Set<number>();
-    const automatic: DistroOutputAssignment[] = [];
+    const fixed = new Set<DistroOutputAssignment>();
     for (const assignment of outputAssignments) {
       const pin = assignment.kind === 'primary' ? assignedRuns.find(r => r.id === assignment.runId)?.distroOutput
         : assignment.kind === 'controller' ? project.controllers.find(c => c.id === assignment.controllerId)?.distroOutput
@@ -536,8 +540,21 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
       if (pin && product && pin <= product.outputCount && !reserved.has(pin)) {
         assignment.output = pin;
         reserved.add(pin);
-      } else automatic.push(assignment);
+        fixed.add(assignment);
+      }
     }
+    for (const assignment of outputAssignments) {
+      if (fixed.has(assignment) || assignment.kind !== 'injection' || assignment.injectionKey === undefined) continue;
+      const run = assignedRuns.find(r => r.id === assignment.runId);
+      const binding = run?.injectionOutputs?.[String(assignment.injectionKey)];
+      const pin = binding?.source === `distro:${distro.id}` ? binding.output : undefined;
+      if (pin !== undefined && Number.isInteger(pin) && pin >= 1 && product && pin <= product.outputCount && !reserved.has(pin)) {
+        assignment.output = pin;
+        reserved.add(pin);
+        fixed.add(assignment);
+      }
+    }
+    const automatic = outputAssignments.filter((assignment) => !fixed.has(assignment));
     let nextOutput = 1;
     for (const assignment of automatic) {
       while (reserved.has(nextOutput)) nextOutput++;
@@ -1016,6 +1033,9 @@ export function planAutomaticPower(
         associatedControllerId?: string;
         ordinal: number;
       }
+      // Explicit controller feeds already pinned to a generated board occupy real fused
+      // outputs before the affinity pass below; their watts bill to this circuit once.
+      let wiredControllerWatts = 0;
       if (context) {
         const splitSourceIds = new Set(result.distroSplits.map((split) => split.fromDistroId));
         const feedBoards: FeedBoard[] = [];
@@ -1037,12 +1057,17 @@ export function planAutomaticPower(
           });
         }
         for (const board of generatedBoards) {
+          const wiredControllers = context.project.controllers.filter((controller) =>
+            controller.powerDistroInstanceId === board.distroId
+            && !controller.powerDisconnected
+            && !libraries.controllers.find((product) => product.id === controller.controllerLibraryId)?.acInput);
+          wiredControllerWatts += wiredControllers.reduce((sum, controller) => sum + (controllerPlanById.get(controller.id)?.totalWatts ?? 0), 0);
           feedBoards.push({
             distroId: board.distroId,
             runIds: board.runIds,
             product: board.product,
-            usedOutputs: board.usedOutputs,
-            amps: board.amps,
+            usedOutputs: board.usedOutputs + wiredControllers.length,
+            amps: board.amps + wiredControllers.reduce((sum, controller) => sum + (controllerPlanById.get(controller.id)?.totalAmps ?? 0), 0),
             inputLimitAmps: distroInputLimitAmps(board.product),
             voltage: psu.voltage,
             mixedVoltage: false,
@@ -1055,14 +1080,15 @@ export function planAutomaticPower(
           pendingControllers.push({ controllerId: load.controllerId, watts: load.watts, ordinal: circuitOrdinal });
         }
       }
-      const overloaded = circuit.watts > limitWatts + POWER_CAPACITY_EPSILON;
+      const circuitWatts = circuit.watts + wiredControllerWatts;
+      const overloaded = circuitWatts > limitWatts + POWER_CAPACITY_EPSILON;
       const groupPlan: PsuGroupPlan = {
         groupId, voltage, mixedVoltage, fedDistroIds, overloaded,
         ...(allocation.circuits.length > 1 ? { module: { groupId: key, index: i + 1, total: allocation.circuits.length } } : {}),
-        groupWatts: circuit.watts, powerSupply: psu, count: 1, loadPercent: circuit.watts / psu.wattage * 100,
+        groupWatts: circuitWatts, powerSupply: psu, count: 1, loadPercent: circuitWatts / psu.wattage * 100,
         runIds: plans.filter((plan) => circuitRunIds.has(plan.runId)).map((plan) => plan.runId),
         poweredControllerIds: circuit.loads.flatMap((load) => load.controllerId ? [load.controllerId] : []),
-        reason: overloaded ? `This circuit needs ${circuit.watts.toFixed(1)} W; one ${psu.modelNumber} can supply ${limitWatts.toFixed(1)} W at the configured limit.` : undefined,
+        reason: overloaded ? `This circuit needs ${circuitWatts.toFixed(1)} W; one ${psu.modelNumber} can supply ${limitWatts.toFixed(1)} W at the configured limit.` : undefined,
       };
       result.psuGroups.push(groupPlan);
       groupByOrdinal.set(circuitOrdinal, { group: groupPlan, limitWatts });
@@ -1088,6 +1114,10 @@ export function planAutomaticPower(
     for (const pending of pendingControllers) {
       const controllerPlan = controllerPlanById.get(pending.controllerId);
       if (!controllerPlan || controllerPlan.mixedVoltage) continue;
+      // A pinned automatic group feed is an explicit user choice: keep the controller on
+      // its saved supply pin instead of silently moving it behind a distro fuse.
+      const originGroupId = groupByOrdinal.get(pending.ordinal)?.group.groupId;
+      if (originGroupId && context.project.autoSupplyPins?.[originGroupId]?.[`controller:${pending.controllerId}`] !== undefined) continue;
       const instance = context.project.controllers.find((candidate) => candidate.id === pending.controllerId);
       const controllerProduct = instance ? libraries.controllers.find((candidate) => candidate.id === instance.controllerLibraryId) : undefined;
       if (!controllerProduct) continue;

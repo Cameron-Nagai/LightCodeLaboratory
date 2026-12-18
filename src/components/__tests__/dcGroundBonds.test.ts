@@ -5,7 +5,8 @@ import { createAppStore } from '../../store/useAppStore';
 import { projectSchema } from '../../types/schemas';
 import type { DcGroundPair, Project } from '../../types/models';
 import { testLibraries, testProject, testRun } from '../../engine/__tests__/helpers';
-import { canDisconnectCable, connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
+import { canDisconnectCable, connectionAction, disconnectCable, editorGraph, wireColors } from '../diagram/editorGraph';
+import { commonGroundColor } from '../diagram/dcReturns';
 
 const libraries = testLibraries();
 
@@ -65,6 +66,23 @@ describe('automatic DC ground bridges in the editor graph', () => {
     const bonds = bondEdges(project);
     expect(bonds).toHaveLength(1);
     expect([bonds[0].source, bonds[0].target].sort()).toEqual(['distro:distro-a', 'distro:distro-b']);
+  });
+
+  it('styles automatic and manual bonds neon common-ground blue, unlike ordinary negatives', () => {
+    const project = twoSupplyProject({
+      dcGroundTopology: 'bridge_psu',
+      dcGroundBonds: [['distro:distro-a', 'distro:distro-b']],
+    });
+    const { edges } = graph(project);
+    const automatic = edges.find(edge => edge.data.dcGroundBond?.automatic === true)!;
+    const manual = edges.find(edge => edge.data.dcGroundBond?.automatic === false)!;
+    expect(automatic.style?.stroke).toBe(commonGroundColor);
+    expect(manual.style?.stroke).toBe(commonGroundColor);
+    // Automatic bridges stay dashed; explicit manual bonds stay solid.
+    expect(automatic.style?.strokeDasharray).toBe('6 3');
+    expect(manual.style?.strokeDasharray).toBeUndefined();
+    const ordinary = edges.find(edge => edge.data.kind === 'negative' && !edge.data.dcGroundBond)!;
+    expect(ordinary.style?.stroke).toBe(wireColors.negative);
   });
 
   it('plans zero bonds for a single PSU with no cross-domain data', () => {

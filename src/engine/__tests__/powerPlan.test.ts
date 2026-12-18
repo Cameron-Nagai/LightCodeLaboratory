@@ -142,6 +142,30 @@ describe('calculateInjectionPoints', () => {
     expect(result.pointKeys).toEqual(['manual:0.5', 'manual:2', 240, 'manual:5']);
   });
 
+  it('suppresses only the duplicate end tap while primary power enters through end injection', () => {
+    const product = ledProduct();
+    const run = testRun({
+      injectionModeOverride: 'custom_interval', customInjectionIntervalMeters: 2,
+      manualInjectionPositionsMeters: [5, 1], feedPosition: 'end', powerInputAtInjection: true,
+    });
+    const result = calculateInjectionPoints(run, product, calculateRunLoad(run, product), assumptions, 0);
+    expect(result.positionsMeters).toEqual([1, 2, 4]);
+    expect(result.pointKeys).toEqual(['manual:1', 120, 240]);
+    expect(run.manualInjectionPositionsMeters).toEqual([5, 1]);
+  });
+
+  it('suppresses an automatic tap whose physical pixel is the end pixel even when its nominal key differs', () => {
+    const product = ledProduct({ pixelsPerUnit: 50 });
+    const run = testRun({
+      inputMode: 'pixels', pixelCount: 10, lengthMeters: 12,
+      injectionModeOverride: 'custom_interval', customInjectionIntervalMeters: 1,
+      feedPosition: 'end', powerInputAtInjection: true,
+    });
+    const result = calculateInjectionPoints(run, product, calculateRunLoad(run, product), assumptions, 0);
+    expect(result.positionsMeters).toContain(10);
+    expect(result.positionsMeters).not.toContain(11);
+  });
+
   it('retains explicit taps even when auto sizing cannot find a positive interval, or when manual-only is selected', () => {
     const product = ledProduct();
     const run = testRun({ manualInjectionPositionsMeters: [1.5, 3.25] });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
@@ -27,6 +27,8 @@ export interface RunInlineEditorProps {
   onQuickAddController?: () => void;
   defaultOpenSections?: SectionId[];
   quickEdit?: boolean;
+  injectionFocusRequest?: number;
+  onInjectionFocusHandled?: () => void;
 }
 
 const inputClass = 'w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
@@ -87,7 +89,7 @@ function Section({ id, title, summary, open, onToggle, action, children }: {
   );
 }
 
-export function RunInlineEditor({ project, run, libraries, unitSystem, load, patch, onQuickAddController, defaultOpenSections = [], quickEdit = false }: RunInlineEditorProps) {
+export function RunInlineEditor({ project, run, libraries, unitSystem, load, patch, onQuickAddController, defaultOpenSections = [], quickEdit = false, injectionFocusRequest, onInjectionFocusHandled }: RunInlineEditorProps) {
   const updateRun = useAppStore((state) => state.updateRun);
   const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>(() => ({
     general: defaultOpenSections.includes('general'),
@@ -96,6 +98,9 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
     wiring: defaultOpenSections.includes('wiring'),
     assignment: defaultOpenSections.includes('assignment'),
   }));
+  useEffect(() => {
+    if (injectionFocusRequest !== undefined) setOpenSections((current) => current.wiring ? current : { ...current, wiring: true });
+  }, [injectionFocusRequest]);
 
   const baseLed = libraries.leds.find((product) => product.id === run.ledProductId);
   const led = useMemo(() => baseLed ? resolveEffectiveLedProduct(run, baseLed) : undefined, [run, baseLed]);
@@ -138,7 +143,10 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
     ? `${round(toInput(run.lengthMeters))} ${unitLabel}`
     : `${run.pixelCount} px`;
   const injectionSummary = run.injectionModeOverride ? ` · ${run.injectionModeOverride.replace(/_/g, ' ')}` : '';
-  const wiringSummary = `${run.feedPosition}${quickEdit ? '' : ` · ${round(toInput(run.feedWireLengthMeters))} ${unitLabel}`}${run.feedWireGaugeAwg ? ` · ${run.feedWireGaugeAwg} AWG` : ''}${injectionSummary}`;
+  const upstreamSummary = powerSource && dataSource && powerSource.id === dataSource.id
+    ? `Power & data from ${powerSource.name}`
+    : [powerSource ? `Power from ${powerSource.name}` : '', dataSource ? `Data from ${dataSource.name}` : ''].filter(Boolean).join(' · ');
+  const wiringSummary = `${upstreamSummary ? `${upstreamSummary} · ` : ''}${run.feedPosition}${quickEdit ? '' : ` · ${round(toInput(run.feedWireLengthMeters))} ${unitLabel}`}${run.feedWireGaugeAwg ? ` · ${run.feedWireGaugeAwg} AWG` : ''}${injectionSummary}`;
 
   const toggleSection = (section: SectionId) => setOpenSections((current) => ({ ...current, [section]: !current[section] }));
   const setAllSections = (open: boolean) => setOpenSections({ general: open, spec: open, power: open, wiring: open, assignment: open });
@@ -318,7 +326,10 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
       </Section>
 
       <Section id={`run-${run.id}-wiring`} title="Wiring & Injection" summary={wiringSummary} open={openSections.wiring} onToggle={() => toggleSection('wiring')}>
-        <div className="mb-2"><ManualInjectionPoints run={run} load={effectiveLoad} unitSystem={unitSystem} onChange={update} /></div>
+        <div className="mb-2 grid gap-2 sm:grid-cols-2">
+          <RunChainFields project={project} run={run} libraries={libraries} onChange={update} idPrefix={`chain-${run.id}`} inputClass={inputClass} labelClass={labelClass} />
+        </div>
+        <div className="mb-2"><ManualInjectionPoints run={run} load={effectiveLoad} unitSystem={unitSystem} onChange={update} focusRequest={injectionFocusRequest} onFocusHandled={onInjectionFocusHandled} /></div>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <Field label="Feed position" htmlFor={`feed-position-${run.id}`}>
             <select id={`feed-position-${run.id}`} className={inputClass} value={run.feedPosition} onChange={(event) => update({ feedPosition: event.target.value as FeedPosition })}>
@@ -356,7 +367,6 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
 
       <Section id={`run-${run.id}-assignment`} title="Controller & Power" summary={`${assignmentSummary}${psuLabel ? ` · ${psuLabel}` : ''}${distroLabel ? ` · ${distroLabel}` : ''}${stepDownLabel ? ` · Power: ${stepDownLabel} (12 V output)` : ''}${receiverPowerLabel ? ` · ${receiverPowerLabel}` : ''}${controllerPowerLabel ? ` · ${controllerPowerLabel}` : ''}`} open={openSections.assignment} onToggle={() => toggleSection('assignment')}>
         <div className="grid gap-2 sm:grid-cols-2">
-          <RunChainFields project={project} run={run} libraries={libraries} onChange={update} idPrefix={`chain-${run.id}`} inputClass={inputClass} labelClass={labelClass} />
           <div className="sm:col-span-2">
             <Field label="Controller & port" htmlFor={`assignment-${run.id}`}>
               <select id={`assignment-${run.id}`} className={inputClass} value={assignmentValue} disabled={Boolean(run.dataFromRunId)} onChange={(event) => {

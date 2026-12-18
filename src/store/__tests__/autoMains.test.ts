@@ -54,16 +54,16 @@ describe('automatic AC mains materialization', () => {
     expect(mains[1].id).not.toBe(mains[0].id);
   });
 
-  it('balances supplies onto the spawned circuits', () => {
+  it('sequentially fills the first circuit before the spawned circuit', () => {
     const { project, plan, add } = setup();
     for (let i = 0; i < 3; i += 1) add();
     const mains = projectMainsOf(project());
     expect(mains).toHaveLength(2);
     const circuits = plan().powerPlan.mains.circuits;
     expect(circuits.every((circuit) => !circuit.overloaded)).toBe(true);
-    // Feeds really did land on the spawned circuit.
-    const spawned = circuits.find((circuit) => circuit.id === mains[1].id)!;
-    expect(plan().powerPlan.mains.feeds.some((feed) => feed.mainId === spawned.id)).toBe(true);
+    const feeds = plan().powerPlan.mains.feeds;
+    expect(feeds).toHaveLength(3);
+    expect(feeds.map((feed) => feed.mainId)).toEqual([mains[0].id, mains[0].id, mains[1].id]);
   });
 
   it('spawns additional circuits on later mutations as the load keeps growing', () => {

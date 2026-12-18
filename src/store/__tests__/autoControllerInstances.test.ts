@@ -5,6 +5,8 @@ import { controllerProduct, ledProduct, psuProduct, testLibraries } from '../../
 import { createSeedLibraries } from '../../data/seedLibraries';
 import type { Project, Run } from '../../types/models';
 import { createAppStore } from '../useAppStore';
+import { droppedRunSettings, editorGraph, nodeId, type DiagramProps } from '../../components/diagram/editorGraph';
+import { duplicateDiagramHardware } from '../../components/diagram/duplicateHardware';
 
 /** 4-port controller, 100 px/port, 400 px total — small caps so capacity tests need few runs. */
 const ctrl = controllerProduct({ id: 'ctrl-4p', name: 'OctaTest', ports: 4, maxPixelsPerPort: 100, maxPixelsTotal: 400 });
@@ -219,6 +221,91 @@ describe('automatic controller instance creation', () => {
     const instance = project().controllers[0];
     expect(instance.receivers?.length).toBeGreaterThan(0);
     expect(plan().dataPlan.unassignedRunIds).toHaveLength(0);
+  });
+
+  it('duplicating a manually pinned run gives every copy its own output in separate-output mode', () => {
+    const { store, id, project, plan, add } = setup({ assumptions: { ...autoAssumptions, autoControllerPortMode: 'onePerOutput' as const } });
+    const first = add();
+    const controllerId = project().controllers[0].id;
+    store.getState().updateRun(id, first, { controllerInstanceId: controllerId, controllerPort: 1 });
+    // Four copies push past the 4-port controller — every copy must get its own output.
+    for (let i = 0; i < 4; i += 1) store.getState().duplicateRun(id, first);
+    expect(project().runs).toHaveLength(5);
+    expect(project().controllers).toHaveLength(2);
+    const patches = plan().dataPlan.patchTable;
+    expect(patches).toHaveLength(5);
+    const pairs = new Set(patches.map((patch) => `${patch.controllerId}:${patch.port}`));
+    expect(pairs.size).toBe(5);
+    expect(patches.some((patch) => patch.controllerId === project().controllers[1].id)).toBe(true);
+    // The original keeps its explicit pin; the copies carry no manual wiring at all.
+    expect(project().runs.find((run) => run.id === first)).toMatchObject({ controllerInstanceId: controllerId, controllerPort: 1 });
+    expect(project().runs.filter((run) => run.id !== first)
+      .every((run) => run.controllerInstanceId === undefined && run.controllerPort === undefined && run.dataDisconnected === undefined)).toBe(true);
+  });
+
+  it('a data-disconnected source duplicates into automatic assignment in separate-output mode', () => {
+    const { store, id, project, plan, add } = setup({ assumptions: { ...autoAssumptions, autoControllerPortMode: 'onePerOutput' as const } });
+    const first = add(strip(50, { dataDisconnected: true }));
+    const copyId = store.getState().duplicateRun(id, first)!;
+    const copy = project().runs.find((run) => run.id === copyId)!;
+    expect(copy.dataDisconnected).toBeUndefined();
+    expect(copy.controllerInstanceId).toBeUndefined();
+    expect(copy.controllerPort).toBeUndefined();
+    expect(plan().dataPlan.patchTable.find((entry) => entry.runId === copyId)).toBeDefined();
+    expect(project().runs.find((run) => run.id === first)?.dataDisconnected).toBe(true);
+  });
+
+  it('duplicates keep the previous pin in daisy mode and with automatic controllers off', () => {
+    const daisy = setup({ assumptions: { ...autoAssumptions, autoControllerPortMode: 'daisyChain' as const } });
+    const daisyFirst = daisy.add();
+    const daisyControllerId = daisy.project().controllers[0].id;
+    daisy.store.getState().updateRun(daisy.id, daisyFirst, { controllerInstanceId: daisyControllerId, controllerPort: 2 });
+    const daisyCopy = daisy.store.getState().duplicateRun(daisy.id, daisyFirst)!;
+    expect(daisy.project().runs.find((run) => run.id === daisyCopy)).toMatchObject({ controllerInstanceId: daisyControllerId, controllerPort: 2 });
+
+    const off = setup({ assumptions: { ...autoAssumptions, autoControllerEnabled: false } });
+    const manualId = off.store.getState().addProjectController(off.id, { controllerLibraryId: ctrl.id, label: 'Mine' });
+    const pinned = off.add(strip(50, { controllerInstanceId: manualId, controllerPort: 2 }));
+    const copy = off.store.getState().duplicateRun(off.id, pinned)!;
+    expect(off.project().runs.find((run) => run.id === copy)).toMatchObject({ controllerInstanceId: manualId, controllerPort: 2 });
+  });
+
+  it('diagram drops and Alt copies take their own outputs with auto-connect on, and stay off with it off', () => {
+    const { store, id, project, plan, add } = setup({ assumptions: { ...autoAssumptions, autoControllerPortMode: 'onePerOutput' as const } });
+    store.getState().updateProject(id, { autoConnectDroppedRuns: true });
+    const first = add();
+    // Dropping a run sourced from the previous run forces neither a chain link nor a pin.
+    const settings = droppedRunSettings(project(), libraries, { power: { kind: 'run', id: first }, data: { kind: 'run', id: first } });
+    expect(settings.dataFromRunId).toBeUndefined();
+    expect(settings.controllerInstanceId).toBeUndefined();
+    expect(settings.dataDisconnected).toBeUndefined();
+    const dropped = store.getState().addRun(id, { ...strip(), ...settings });
+    const patches = () => plan().dataPlan.patchTable;
+    const pair = (runId: string) => {
+      const patch = patches().find((entry) => entry.runId === runId)!;
+      return `${patch.controllerId}:${patch.port}`;
+    };
+    expect(pair(dropped)).not.toBe(pair(first));
+
+    // Alt-drag run copy with auto-connect on takes its own output too.
+    const props = (): DiagramProps => ({ project: project(), libraries, plan: plan(), unitSystem: 'metric' });
+    const nodes = () => editorGraph(props()).nodes;
+    const copyId = duplicateDiagramHardware(store.getState(), props(), nodes().find((node) => node.id === nodeId('run', first))!, { x: 0, y: 0 }, nodes())!.split(':')[1];
+    const copy = project().runs.find((run) => run.id === copyId)!;
+    expect(copy.dataDisconnected).toBeUndefined();
+    // Power wires like a drop: chained off the last run; data keeps its own output.
+    expect(copy.powerFromRunId).toBe(dropped);
+    expect(copy.powerDisconnected).toBeUndefined();
+    expect(pair(copyId)).not.toBe(pair(first));
+    expect(pair(copyId)).not.toBe(pair(dropped));
+
+    // With auto-connect off the Alt copy stays fully disconnected as before.
+    store.getState().updateProject(id, { autoConnectDroppedRuns: false });
+    const offCopyId = duplicateDiagramHardware(store.getState(), props(), nodes().find((node) => node.id === nodeId('run', first))!, { x: 10, y: 10 }, nodes())!.split(':')[1];
+    const offCopy = project().runs.find((run) => run.id === offCopyId)!;
+    expect(offCopy.dataDisconnected).toBe(true);
+    expect(offCopy.powerDisconnected).toBe(true);
+    expect(patches().find((entry) => entry.runId === offCopyId)).toBeUndefined();
   });
 
   it('manual assignments are never rewritten and disconnected runs spawn nothing', () => {

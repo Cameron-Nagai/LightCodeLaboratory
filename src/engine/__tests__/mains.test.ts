@@ -36,6 +36,26 @@ function twoSupplyProject(overrides: Partial<Project> = {}): Project {
   });
 }
 
+function orderedInstanceProject(wattages: number[], overrides: Partial<Project> = {}): Project {
+  const psuIds = ['psu-z', 'psu-m', 'psu-y', 'psu-a'];
+  return testProject({
+    controllers: [],
+    acMains: [
+      { id: 'main-1', name: 'Main 1', voltage: 120, breakerRatingAmps: 15 },
+      { id: 'main-2', name: 'Main 2', voltage: 120, breakerRatingAmps: 15 },
+    ],
+    psus: wattages.map((_, index) => ({ id: psuIds[index], psuProductId: 'psu-100-5', label: `PSU ${index}` })),
+    runs: wattages.map((watts, index) => wattRun(`ordered-run-${index}`, watts, psuIds[index])),
+    ...overrides,
+  });
+}
+
+function instanceMainIds(project: Project) {
+  return calculateProjectPlan(project, testLibraries()).powerPlan.mains.feeds
+    .filter((feed) => feed.key.startsWith('instance:'))
+    .map((feed) => feed.mainId);
+}
+
 describe('AC mains planning', () => {
   it('uses the legacy project voltage and breaker as one automatic main', () => {
     const project = testProject({ controllers: [] });
@@ -48,20 +68,54 @@ describe('AC mains planning', () => {
     expect(plan.circuits[0].mainsAmps).toBeCloseTo(plan.circuits[0].acWatts / 120);
   });
 
-  it('honors manual assignment first, then balances automatic feeds with efficiency in utilization', () => {
+  it('honors manual assignment first, then sequentially places automatic feeds with efficiency in utilization', () => {
     const project = twoSupplyProject({
       acMains: mains,
       mainsAssignments: { 'instance:psu-a': 'main-120' },
+      runs: [wattRun('run-a', 700, 'psu-a'), wattRun('run-b', 700, 'psu-b')],
     });
     const plan = calculateProjectPlan(project, testLibraries()).powerPlan.mains;
     expect(plan.feeds.find((feed) => feed.key === 'instance:psu-a')?.mainId).toBe('main-120');
     expect(plan.feeds.find((feed) => feed.key === 'instance:psu-b')?.mainId).toBe('main-240');
     const first = plan.circuits.find((main) => main.id === 'main-120')!;
     const second = plan.circuits.find((main) => main.id === 'main-240')!;
-    expect(first.acWatts).toBeCloseTo(200 / project.assumptions.psuEfficiency, 5);
+    expect(first.acWatts).toBeCloseTo(700 / project.assumptions.psuEfficiency, 5);
     expect(first.mainsAmps).toBeCloseTo(first.acWatts / 120, 5);
-    expect(second.acWatts).toBeCloseTo(200 / project.assumptions.psuEfficiency, 5);
+    expect(second.acWatts).toBeCloseTo(700 / project.assumptions.psuEfficiency, 5);
     expect(second.mainsAmps).toBeCloseTo(second.acWatts / 240, 5);
+  });
+
+  it('assigns automatic feeds sequentially in project feed order rather than by load or ID', () => {
+    expect(instanceMainIds(orderedInstanceProject([500, 600, 300, 500]))).toEqual(['main-1', 'main-1', 'main-2', 'main-2']);
+  });
+
+  it('keeps filling the current circuit after advancing before moving on', () => {
+    expect(instanceMainIds(orderedInstanceProject([600, 800, 100]))).toEqual(['main-1', 'main-2', 'main-2']);
+  });
+
+  it('backfills earlier capacity without moving the sequence backward or spawning', () => {
+    const plan = calculateProjectPlan(orderedInstanceProject([600, 1100, 300, 100]), testLibraries()).powerPlan.mains;
+    expect(plan.feeds.filter((feed) => feed.key.startsWith('instance:')).map((feed) => feed.mainId)).toEqual(['main-1', 'main-2', 'main-1', 'main-2']);
+    expect(plan.autoCircuitsNeeded).toBe(0);
+  });
+
+  it('replays simulation after spawned circuits change forward packing choices', () => {
+    const wattages = [600, 1100, 300, 1000];
+    const initialPlan = calculateProjectPlan(orderedInstanceProject(wattages), testLibraries()).powerPlan.mains;
+    expect(initialPlan.autoCircuitsNeeded).toBe(2);
+
+    const project = orderedInstanceProject(wattages, {
+      acMains: [
+        { id: 'main-1', name: 'Main 1', voltage: 120, breakerRatingAmps: 15 },
+        { id: 'main-2', name: 'Main 2', voltage: 120, breakerRatingAmps: 15 },
+        { id: 'main-3', name: 'Main 3', voltage: 120, breakerRatingAmps: 15 },
+        { id: 'main-4', name: 'Main 4', voltage: 120, breakerRatingAmps: 15 },
+      ],
+    });
+    const plan = calculateProjectPlan(project, testLibraries()).powerPlan.mains;
+    expect(plan.feeds.filter((feed) => feed.key.startsWith('instance:')).map((feed) => feed.mainId)).toEqual(['main-1', 'main-2', 'main-3', 'main-4']);
+    expect(plan.circuits.every((circuit) => !circuit.overloaded)).toBe(true);
+    expect(plan.autoCircuitsNeeded).toBe(0);
   });
 
   it('keeps overloaded circuits independent and omits disconnected supply load', () => {

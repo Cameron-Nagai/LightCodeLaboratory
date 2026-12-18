@@ -4,6 +4,7 @@ import { calculateProjectPlan } from '../../engine';
 import { createExampleProject } from '../../data/exampleProject';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { buildNewRunInput } from '../runs/runDefaults';
+import { selectRun } from '../runs/runSelection';
 import { RunCard } from '../runs/RunCard';
 import { RunInlineEditor } from '../runs/RunInlineEditor';
 import { ProjectSetupView } from '../views/ProjectSetupView';
@@ -63,6 +64,59 @@ describe('buildNewRunInput', () => {
       expect(input.ledProductId).toBe(last.ledProductId);
       expect(input.feedPosition).toBe(last.feedPosition);
       expect(input.inputMode).toBe(last.inputMode);
+    }
+  });
+});
+
+describe('selectRun', () => {
+  const order = ['a', 'b', 'c', 'd', 'e'];
+
+  it('replace selects only the clicked run and sets it as anchor', () => {
+    const result = selectRun(order, { ids: new Set(['a', 'c']), anchorId: 'a' }, 'd', 'replace');
+    expect([...result.ids]).toEqual(['d']);
+    expect(result.anchorId).toBe('d');
+  });
+
+  it('toggle adds and removes individual runs and sets the anchor', () => {
+    const added = selectRun(order, { ids: new Set(['a']), anchorId: 'a' }, 'c', 'toggle');
+    expect([...added.ids].sort()).toEqual(['a', 'c']);
+    expect(added.anchorId).toBe('c');
+    const removed = selectRun(order, added, 'a', 'toggle');
+    expect([...removed.ids]).toEqual(['c']);
+    expect(removed.anchorId).toBe('a');
+  });
+
+  it('range is inclusive in current order for reverse ranges, preserves outside picks, and keeps the anchor stable', () => {
+    const selection = { ids: new Set<string>(['e']), anchorId: 'd' };
+    const result = selectRun(order, selection, 'b', 'range');
+    expect([...result.ids].sort()).toEqual(['b', 'c', 'd', 'e']);
+    expect(result.anchorId).toBe('d');
+  });
+
+  it('range falls back when the anchor is missing or no longer in the order', () => {
+    const noAnchor = selectRun(order, { ids: new Set(['a']) }, 'c', 'range');
+    expect([...noAnchor.ids]).toEqual(['c']);
+    expect(noAnchor.anchorId).toBe('c');
+    const staleAnchor = selectRun(order, { ids: new Set(['a']), anchorId: 'removed' }, 'c', 'range', 'toggle');
+    expect([...staleAnchor.ids].sort()).toEqual(['a', 'c']);
+    expect(staleAnchor.anchorId).toBe('c');
+  });
+
+  it('returns the existing selection for an invalid target', () => {
+    const selection = { ids: new Set(['a']), anchorId: 'a' };
+    expect(selectRun(order, selection, 'missing', 'replace')).toBe(selection);
+    expect(selectRun(order, selection, 'missing', 'range')).toBe(selection);
+  });
+});
+
+describe('ProjectSetupView run multi-selection markup', () => {
+  it('renders a Select all control and a selection checkbox per run', () => {
+    const { project, libraries, plan } = fixture();
+    const markup = renderToStaticMarkup(<ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
+    expect(markup).toContain('Select all');
+    expect(markup.match(/aria-label="Select /g)).toHaveLength(project.runs.length);
+    for (const run of project.runs) {
+      expect(markup).toContain(`aria-label="Select ${run.name.replace(/&/g, '&amp;')}"`);
     }
   });
 });
@@ -436,5 +490,45 @@ describe('ProjectPowerSupplies section', () => {
     expect(editor).toContain('Automatic PSUs are off — assign a power supply or distribution board manually');
     expect(editor).toContain('None — manual only');
     expect(editor).not.toContain('None — automatic grouping');
+  });
+});
+
+describe('RunInlineEditor combined run chaining', () => {
+  it('shows the eligible shared upstream selection in quick-edit wiring and names it in the collapsed wiring summary', () => {
+    const { project, libraries } = fixture();
+    const source = project.runs[0];
+    const linked = {
+      ...project.runs[1],
+      powerFromRunId: source.id,
+      dataFromRunId: source.id,
+      controllerInstanceId: undefined,
+      controllerPort: undefined,
+      distroInstanceId: undefined,
+    };
+    const chainedProject = { ...project, runs: project.runs.map((run) => run.id === linked.id ? linked : run) };
+    const open = renderToStaticMarkup(
+      <RunInlineEditor
+        quickEdit
+        project={chainedProject}
+        run={linked}
+        libraries={libraries}
+        unitSystem="imperial"
+        defaultOpenSections={['wiring']}
+      />,
+    );
+    expect(open).toContain(`id="chain-${linked.id}-both"`);
+    expect(open).toContain(`<option value="${source.id}" selected="">${source.name}</option>`);
+    expect(open.indexOf(`id="chain-${linked.id}-both"`)).toBeLessThan(open.indexOf('Manual power injection'));
+
+    const collapsed = renderToStaticMarkup(
+      <RunInlineEditor
+        quickEdit
+        project={chainedProject}
+        run={linked}
+        libraries={libraries}
+        unitSystem="imperial"
+      />,
+    );
+    expect(collapsed).toContain(`Power &amp; data from ${source.name}`);
   });
 });

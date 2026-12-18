@@ -15,12 +15,15 @@ import { bondTargetKinds } from './dcReturns';
 import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
 import { autoPsuGroupLabel, autoPsuModuleLabel } from '../../engine/autoPsu';
 import { MainFields, MainsSourceSelect } from '../MainsSettings';
+import { DistroModelSelect } from '../power/DistroModelSelect';
 
 interface Props extends DiagramProps {
   item: HardwareNode['data'];
   nodes?: HardwareNode[];
   close: () => void;
   remove?: () => void;
+  injectionFocusRequest?: number;
+  onInjectionFocusHandled?: () => void;
 }
 
 function Field({ name, children }: { name: string; children: ReactNode }) {
@@ -85,7 +88,8 @@ export function HardwareInspector(props: Props) {
       </>}
       {run && <div className="diagram-run-editor min-w-0">
         {!!run.omittedInjectionPixels?.length && <button className="text-xs font-medium text-sky-500" onClick={() => store.updateRun(id, run.id, { omittedInjectionPixels: undefined })}>Restore removed automatic injections ({run.omittedInjectionPixels.length})</button>}
-        <RunInlineEditor project={project} run={run} libraries={libraries} unitSystem={props.unitSystem} load={plan.runLoads.find(l => l.runId === run.id)} patch={plan.dataPlan.patchTable.find(p => p.runId === run.id)} defaultOpenSections={['wiring']} />
+        <RunInlineEditor project={project} run={run} libraries={libraries} unitSystem={props.unitSystem} load={plan.runLoads.find(l => l.runId === run.id)} patch={plan.dataPlan.patchTable.find(p => p.runId === run.id)} defaultOpenSections={['wiring']}
+          injectionFocusRequest={props.injectionFocusRequest} onInjectionFocusHandled={props.onInjectionFocusHandled} />
       </div>}
       {psu && <>
         <Field name="Label"><input value={psu.label} onChange={e => store.updateProjectPsu(id, key, { label: e.target.value })} /></Field>
@@ -114,10 +118,15 @@ export function HardwareInspector(props: Props) {
       {board && <>
         {kind === 'distro' && <>
           <Field name="Label"><input value={board.label} onChange={e => store.updateProjectDistro(id, key, { label: e.target.value })} /></Field>
-          <Field name="Board model"><select value={board.distroLibraryId} onChange={e => e.target.value === 'new-model' ? setCreating(true) : store.updateProjectDistro(id, key, { distroLibraryId: e.target.value })}>
-            <option value="new-model">+ Add custom distribution board...</option>
-            {libraries.distros.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select></Field>
+          <Field name="Board model"><DistroModelSelect
+            key={board.id}
+            label="Board model"
+            products={libraries.distros}
+            value={board.distroLibraryId}
+            projectLabel={board.label}
+            missingLabel="Missing product"
+            onChange={(productId, label) => store.updateProjectDistro(id, key, { distroLibraryId: productId, ...(label !== undefined ? { label } : {}) })}
+          /></Field>
           <Field name="Associated controller"><select value={board.controllerInstanceId ?? ''} onChange={e => store.updateProjectDistro(id, key, { controllerInstanceId: e.target.value || undefined })}>
             <option value="">None</option>{project.controllers.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select></Field>
@@ -255,12 +264,12 @@ export function HardwareInspector(props: Props) {
       </>}
       {remove && <button className="mt-1 flex items-center justify-center gap-2 rounded-lg border border-red-300 p-2 text-xs font-medium text-red-500" onClick={remove}><Trash2 size={14}/>Remove from project</button>}
     </div>
-    {creating && (kind === 'psu' || kind === 'distro' || kind === 'controller') &&
+    {creating && (kind === 'psu' || kind === 'controller') &&
       <LibraryEditorModal open onClose={() => setCreating(false)} createModel={{
         kind, label: item.label,
         onApply: (model, label) => {
           if ('wattage' in model) store.updateProjectPsu(id, key, { label, psuProductId: model.id });
-          else if ('outputCount' in model) store.updateProjectDistro(id, key, { label, distroLibraryId: model.id });
+          else if ('outputCount' in model) return;
           else if (ctrl) updateCtrl({
             label, controllerLibraryId: model.id,
             protocol: model.protocolsSupported.includes(ctrl.protocol) ? ctrl.protocol : model.protocolsSupported[0],

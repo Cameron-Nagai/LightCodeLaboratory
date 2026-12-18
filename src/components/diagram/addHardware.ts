@@ -1,6 +1,26 @@
+import { resolveEffectiveLedProduct } from '../../engine/load';
 import { appendAcMain } from '../../engine/mains';
+import { runConfiguration } from '../../engine/runConfiguration';
 import type { AppState } from '../../store/useAppStore';
+import type { Run } from '../../types/models';
 import { droppedRunSettings, type DiagramProps, type DropSources } from './editorGraph';
+
+function lastRunTemplate(project: DiagramProps['project'], libraries: DiagramProps['libraries']): { settings: Partial<Run>; voltage: Run['voltageOverride'] } {
+  // Prefer the run the user last configured; otherwise the last array run. Either
+  // way, fall back to the most recent run whose LED product still exists, then to
+  // library defaults.
+  const configured = project.lastConfiguredRunId
+    ? project.runs.find((run) => run.id === project.lastConfiguredRunId)
+    : undefined;
+  const templateRun = [configured, ...[...project.runs].reverse()]
+    .find((run) => run && libraries.leds.some((candidate) => candidate.id === run.ledProductId));
+  const product = libraries.leds.find((candidate) => candidate.id === templateRun?.ledProductId);
+  if (!templateRun || !product) return { settings: {}, voltage: libraries.leds[0]?.voltage };
+  return {
+    settings: runConfiguration(templateRun),
+    voltage: resolveEffectiveLedProduct(templateRun, product).voltage,
+  };
+}
 
 /**
  * Adds hardware from the wiring diagram toolbar. When the project auto-connect switch is off,
@@ -11,7 +31,14 @@ import { droppedRunSettings, type DiagramProps, type DropSources } from './edito
 export function addDiagramHardware(store: AppState, { project, libraries, plan }: DiagramProps, kind: 'mains' | 'run' | 'psu' | 'controller' | 'distro' | 'stepDown', sources?: DropSources): string {
   const id = project.id;
   const automatic = project.autoConnectDroppedRuns === true;
-  if (kind === 'run') return store.addRun(id, { name: `Run ${project.runs.length + 1}`, ...(!automatic || sources ? droppedRunSettings(project, libraries, sources) : {}) });
+  if (kind === 'run') {
+    const template = lastRunTemplate(project, libraries);
+    return store.addRun(id, {
+      name: `Run ${project.runs.length + 1}`,
+      ...template.settings,
+      ...(!automatic || sources ? droppedRunSettings(project, libraries, sources, template.voltage) : {}),
+    });
+  }
   if (kind === 'psu') return store.addProjectPsu(id, {}, !automatic);
   if (kind === 'distro') return store.addProjectDistro(id);
   if (kind === 'stepDown') return store.addProjectStepDown(id);

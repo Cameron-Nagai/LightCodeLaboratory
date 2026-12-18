@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react';
 import { Trash2, X } from 'lucide-react';
 import { WIRE_SPECS } from '../../engine/constants';
@@ -7,9 +7,57 @@ import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
 import { canDisconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
 import { returnKey, returnSourceKinds } from './dcReturns';
+import { injectionPairOffsets, routeCable, ROUTING_BLOCKED_MESSAGE, RoutingSceneContext } from './wireRouting';
 
 export function CablePath(props: EdgeProps<CableEdge>) {
-  const { sourceX, targetX, sourceY, targetY, targetPosition, label, style, selected, data } = props;
+  const { sourceX, targetX, sourceY, targetY, sourcePosition, targetPosition, label, style, selected, data } = props;
+  const routing = useContext(RoutingSceneContext);
+  const crossingMask = useId();
+  const negative = data.kind === 'negative';
+  const top = targetPosition === Position.Top;
+  const gndSource = props.sourceHandleId === 'gnd' || props.sourceHandleId?.startsWith('gnd:');
+  const shift = negative && !gndSource ? 9 : 0;
+  const shiftX = top ? shift : 0;
+  const shiftY = top ? 0 : shift;
+  const laneBias = negative && (data.pairedSource || data.pairedStepDown) ? 1 : data.dcGroundBond ? 2 : 0;
+  // A true injection pair: the positive lead (injection or primary injection) and its
+  // negative return sharing the same source socket — not grounds, step-down pairs, or
+  // custom returns (openReturn / different source).
+  const pairRole = negative && !gndSource && data.pairedSource === props.source && !data.pairedStepDown && !data.openReturn && (data.injectionKey !== undefined || data.primaryInjection)
+    ? 'negative' as const
+    : data.kind === 'power' && (data.injectionKey !== undefined || data.primaryInjection) ? 'positive' as const : undefined;
+  const pairReturnKey = pairRole ? data.returnKey ?? (!negative ? returnKey(props.target, data.injectionKey) : undefined) : undefined;
+  const injectionPairKey = pairRole ? JSON.stringify([props.source, props.target, props.sourceHandleId ?? null, props.targetHandleId ?? null, pairReturnKey ?? null]) : undefined;
+  // Paired negatives ride the right-side perpendicular of each stub direction; other
+  // cables keep the legacy axis-aligned shift (and classic mode stays unchanged).
+  const pairOffsets = pairRole === 'negative' && routing.mode !== 'classic' ? injectionPairOffsets(sourcePosition, targetPosition) : undefined;
+  const srcOff = pairOffsets?.source ?? { x: shiftX, y: shiftY };
+  const tgtOff = pairOffsets?.target ?? { x: shiftX, y: shiftY };
+  const request = useMemo(() => ({
+    sourceX: sourceX + srcOff.x,
+    sourceY: sourceY + srcOff.y,
+    targetX: targetX + tgtOff.x,
+    targetY: targetY + tgtOff.y,
+    sourcePosition,
+    targetPosition,
+    sourceId: props.source,
+    targetId: props.target,
+    obstacles: routing.obstacles,
+    edgeId: props.id,
+    laneBias,
+    injectionPairKey,
+    injectionPairRole: pairRole,
+    isData: data.kind === 'data' || data.kind === 'rj45',
+  }), [sourceX, sourceY, targetX, targetY, srcOff.x, srcOff.y, tgtOff.x, tgtOff.y, sourcePosition, targetPosition, props.source, props.target, props.id, routing.obstacles, laneBias, injectionPairKey, pairRole, data.kind]);
+  useLayoutEffect(() => routing.mode === 'classic' ? undefined : routing.register?.(request), [routing.mode, routing.register, request]);
+  const routed = routing.mode === 'classic' ? undefined : routing.routes?.get(props.id) ?? routeCable({ ...request, mode: routing.mode });
+  if (routed?.broken) {
+    return <g role="img" aria-label={ROUTING_BLOCKED_MESSAGE}>
+      <title>{ROUTING_BLOCKED_MESSAGE}</title>
+      <BaseEdge id={props.id} path={routed.path} style={{ ...style, strokeDasharray: '6 4' }} interactionWidth={props.interactionWidth} />
+    </g>;
+  }
+  if (routed && data.dcGroundBond) return <BaseEdge id={props.id} path={routed.path} style={style} interactionWidth={props.interactionWidth} />;
   if (data.dcGroundBond) {
     // Nearby spans curve to different depths so overlapping bonds stay distinct;
     // cross-tier routes detour around the lower card on a trunk left of both ends.
@@ -23,28 +71,37 @@ export function CablePath(props: EdgeProps<CableEdge>) {
       : `M${upper[0]},${upper[1]} v14 H${trunkX} V${busY} H${lower[0]} V${lower[1]}`;
     return <BaseEdge id={props.id} path={path} style={style} interactionWidth={props.interactionWidth} />;
   }
-  const negative = data.kind === 'negative';
   // A short straight tail keeps gauge badges aligned at the destination, away from crossings.
-  const top = targetPosition === Position.Top;
+  const right = targetPosition === Position.Right;
   const tail = top ? 32 : Math.abs(sourceY - targetY) < 10 && sourceX < targetX ? (targetX - sourceX) / 2 : 32;
-  // Negative returns run parallel to their positive feed, offset towards the card edge.
-  // GND-sourced returns (alternates and signal bonds) attach exactly at their sockets instead.
-  const shift = negative && props.sourceHandleId !== 'gnd' ? 9 : 0;
-  const shiftX = top ? shift : 0;
-  const shiftY = top ? 0 : shift;
-  const x = targetX - (top ? 0 : tail) + shiftX;
-  const y = targetY - (top ? tail : 0) + shiftY;
-  const [curve] = getBezierPath({ ...props, sourceX: sourceX + shiftX, sourceY: sourceY + shiftY, targetX: x, targetY: y });
-  const color = data.kind === 'power' && data.injectionKey !== undefined ? injectionColor : wireColors[data.kind];
+  const x = targetX + (top ? 0 : right ? tail : -tail) + tgtOff.x;
+  const y = targetY - (top ? tail : 0) + tgtOff.y;
+  const [curve] = getBezierPath({ ...props, sourceX: sourceX + srcOff.x, sourceY: sourceY + srcOff.y, targetX: x, targetY: y });
+  const color = data.kind === 'power' && (data.injectionKey !== undefined || data.primaryInjection) ? injectionColor : wireColors[data.kind];
   const lines = negative ? [] : [label, data.lengthLabel].filter(Boolean);
   const width = 46;
   const height = lines.length === 2 ? 26 : 15;
-  const endX = targetX + shiftX;
-  const endY = targetY + shiftY;
+  const endX = targetX + tgtOff.x;
+  const endY = targetY + tgtOff.y;
+  const path = routed?.path ?? `${curve} L${endX},${endY}`;
+  const badgeX = routed?.badge.x ?? x;
+  const badgeY = routed ? routed.badge.y : y + (top ? 5 : 0);
+  const crossings = routed?.crossings;
+  const maskBounds = crossings?.length ? {
+    x: Math.min(...routed!.points.map((point) => point.x)) - 40,
+    y: Math.min(...routed!.points.map((point) => point.y)) - 40,
+    width: Math.max(...routed!.points.map((point) => point.x)) - Math.min(...routed!.points.map((point) => point.x)) + 80,
+    height: Math.max(...routed!.points.map((point) => point.y)) - Math.min(...routed!.points.map((point) => point.y)) + 80,
+  } : undefined;
   return <>
-    <BaseEdge path={`${curve} L${endX},${endY}`} style={style} interactionWidth={props.interactionWidth} />
+    {maskBounds && <mask id={crossingMask} maskUnits="userSpaceOnUse" {...maskBounds}>
+      <rect {...maskBounds} fill="white" />
+      {crossings!.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={4} fill="black" />)}
+    </mask>}
+    <BaseEdge path={path} style={style} interactionWidth={props.interactionWidth}
+      mask={maskBounds ? `url(#${crossingMask})` : undefined} />
     {negative && <>
-      <text x={sourceX + shiftX + (top ? 3 : 4)} y={sourceY + shiftY + (top ? 12 : -4)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
+      <text x={sourceX + srcOff.x + (top ? 3 : 4)} y={sourceY + srcOff.y + (top ? 12 : -4)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
       <text x={endX + (top ? 3 : -4)} y={endY + (top ? -5 : 10)} fontSize="9" fontWeight="700" fill={color} textAnchor="middle">−</text>
     </>}
     {data.kind === 'power' && <>
@@ -55,7 +112,7 @@ export function CablePath(props: EdgeProps<CableEdge>) {
       <circle r="6" fill="#f59e0b" />
       <text y="3" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="#fff">−</text>
     </g>}
-    {lines.length > 0 && <g className="cable-badge" transform={`translate(${x},${y + (top ? 5 : 0)})`}>
+    {lines.length > 0 && <g className="cable-badge" transform={`translate(${badgeX},${badgeY})`}>
       <rect x={-width / 2} y={-height / 2} width={width} height={height} rx="5" stroke={color} strokeOpacity={selected ? 1 : 0.45} />
       {lines.map((text, i) => <text key={i} y={3.2 + (i - (lines.length - 1) / 2) * 11} textAnchor="middle"
         fontFamily="monospace" fontSize="9.5" fontWeight={i ? '400' : '600'}
@@ -121,9 +178,11 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   const tap = target.injectionTaps?.find((candidate) => candidate.key === cable.injectionKey);
   const injectionLocation = tap ? `${tap.distance} from strip start` : `pixel ${cable.injectionPixel}`;
   const description = negative
-    ? cable.dcGroundBond ? (cable.dcGroundBond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond')
-    : cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : 'Negative return'
+    ? cable.pixelSignalGround ? 'Pixel signal ground'
+    : cable.dcGroundBond ? (cable.dcGroundBond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond')
+    : cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : cable.primaryInjection ? 'Negative return · primary end injection' : 'Negative return'
     : cable.injectionKey !== undefined ? `Injection at ${injectionLocation}`
+    : cable.primaryInjection ? `Power input via end injection · Output ${cable.output}`
     : cable.kind === 'rj45' ? `RJ45 ${cable.output} · Cat cable` : cable.kind === 'data' ? `Data · Port ${cable.output}` : cable.kind === 'ac' ? 'AC mains' : `Power · Output ${cable.output}`;
   const retKey = cable.pairedStepDown ? undefined : cable.returnKey ?? (!negative && cable.kind === 'power' ? returnKey(edge.target, cable.injectionKey) : undefined);
   const retOverride = retKey ? project.dcReturns?.[retKey] : undefined;
@@ -138,7 +197,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   }
   return <div aria-label="Cable properties" role="region" className="absolute inset-x-2 top-2 z-10 mx-auto flex w-fit max-w-[96%] flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-xl dark:border-slate-600 dark:bg-slate-900">
     <div className="min-w-0">
-      <div className="font-semibold" style={{ color: cable.kind === 'power' && cable.injectionKey !== undefined ? injectionColor : wireColors[cable.kind] }}>{description}</div>
+      <div className="font-semibold" style={{ color: cable.kind === 'power' && (cable.injectionKey !== undefined || cable.primaryInjection) ? injectionColor : wireColors[cable.kind] }}>{description}</div>
       <div className="max-w-72 truncate">{source.label} {cable.dcGroundBond ? '↔' : '→'} {target.label}</div>
       {run && !negative && <div className="mt-1 text-[10px] text-slate-500">Gauge applies to all feeds on this run.</div>}
       {run && !negative && cable.injectionKey === undefined && target.injectionTaps?.some((tap) => tap.connected) && !run.powerFromRunId &&

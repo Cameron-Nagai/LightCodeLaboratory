@@ -152,67 +152,79 @@ export function calculateMainsPlan(
     }
   }
 
-  const manualLoadByMain = new Map<string, number>();
-  for (const feed of feeds) {
-    if (!feed.mainId) continue;
-    manualLoadByMain.set(feed.mainId, (manualLoadByMain.get(feed.mainId) ?? 0) + apparentVa(feed));
-  }
-  const automatic = feeds
-    .filter((feed) => !feed.mainId && configuredMainSource(project, feed) !== 'off')
-    .sort((a, b) => apparentVa(b) - apparentVa(a) || a.key.localeCompare(b.key));
-  for (const feed of automatic) {
-    let bestIndex = -1;
-    let bestScore = Number.POSITIVE_INFINITY;
-    let bestCount = 0;
-    mains.forEach((main, index) => {
-      const current = assigned.get(main.id) ?? [];
-      const assignedDc = current.reduce((sum, candidate) => sum + apparentVa(candidate), 0);
-      const projected = (assignedDc + apparentVa(feed)) / (main.voltage * main.breakerRatingAmps * project.assumptions.breakerMaxLoadFactor);
-      const better = bestIndex < 0
-        || projected < bestScore - 1e-9
-        || (Math.abs(projected - bestScore) <= 1e-9 && current.length < bestCount);
-      if (better) {
-        bestIndex = index;
-        bestScore = projected;
-        bestCount = current.length;
+  const automatic = feeds.filter((feed) => !feed.mainId && configuredMainSource(project, feed) !== 'off');
+  const manualCircuitStates = mains.map((main) => {
+    const manualFeeds = assigned.get(main.id) ?? [];
+    return {
+      capacity: main.voltage * main.breakerRatingAmps * project.assumptions.breakerMaxLoadFactor,
+      loadVa: manualFeeds.reduce((sum, feed) => sum + apparentVa(feed), 0),
+      count: manualFeeds.length,
+    };
+  });
+  const circuitStates = () => manualCircuitStates.map((circuit) => ({ ...circuit }));
+  const packAutomatic = (
+    circuits: { capacity: number; loadVa: number; count: number }[],
+    options: { assign?: (feed: MainsFeed, index: number) => void; spawnCapacity?: number },
+  ) => {
+    let cursor = 0;
+    for (const feed of automatic) {
+      const va = apparentVa(feed);
+      let forwardFit = -1;
+      let earlierFit = -1;
+      let fallbackIndex = -1;
+      let fallbackProjected = Number.POSITIVE_INFINITY;
+      let fallbackCount = 0;
+      circuits.forEach((circuit, index) => {
+        const projected = (circuit.loadVa + va) / circuit.capacity;
+        if (fallbackIndex < 0
+          || projected < fallbackProjected - 1e-9
+          || (Math.abs(projected - fallbackProjected) <= 1e-9 && circuit.count < fallbackCount)) {
+          fallbackIndex = index;
+          fallbackProjected = projected;
+          fallbackCount = circuit.count;
+        }
+        if (projected <= 1 + 1e-9) {
+          if (index >= cursor) {
+            if (forwardFit < 0) forwardFit = index;
+          } else if (earlierFit < 0) {
+            earlierFit = index;
+          }
+        }
+      });
+      let selected = forwardFit >= 0 ? forwardFit : earlierFit;
+      if (selected >= 0) {
+        if (forwardFit >= 0) cursor = selected;
+      } else if (options.spawnCapacity !== undefined && va / options.spawnCapacity <= 1 + 1e-9) {
+        return true;
+      } else {
+        selected = fallbackIndex;
       }
-    });
-    const best = mains[bestIndex];
-    if (!best) continue;
-    feed.mainId = best.id;
-    assigned.get(best.id)?.push(feed);
-  }
-
-  // Automatic mains simulation: replay the same least-loaded packing starting from manual
-  // assignments only, but allow spawning preferred-spec circuits. A feed that fits nowhere
-  // (projected over the continuous limit on every circuit) yet fits on a fresh preferred
-  // circuit spawns one; oversized feeds that even a fresh circuit cannot hold never spawn,
-  // so impossible loads surface as overload warnings instead of phantom circuits.
-  const simFactor = project.assumptions.breakerMaxLoadFactor;
-  const preferredCapacity = (project.assumptions.autoMainsVoltage ?? project.mainsVoltage)
-    * (project.assumptions.autoMainsBreakerAmps ?? project.breakerRatingAmps) * simFactor;
-  const simCircuits = mains.map((main) => ({
-    capacity: main.voltage * main.breakerRatingAmps * simFactor,
-    loadVa: manualLoadByMain.get(main.id) ?? 0,
-  }));
-  let autoCircuitsNeeded = 0;
-  for (const feed of automatic) {
-    const va = apparentVa(feed);
-    let bestIndex = -1;
-    let bestProjected = Number.POSITIVE_INFINITY;
-    simCircuits.forEach((circuit, index) => {
-      const projected = (circuit.loadVa + va) / circuit.capacity;
-      if (bestIndex < 0 || projected < bestProjected - 1e-9) {
-        bestIndex = index;
-        bestProjected = projected;
-      }
-    });
-    if (bestProjected > 1 + 1e-9 && va / preferredCapacity <= 1 + 1e-9) {
-      simCircuits.push({ capacity: preferredCapacity, loadVa: va });
-      autoCircuitsNeeded += 1;
-    } else if (bestIndex >= 0) {
-      simCircuits[bestIndex].loadVa += va;
+      if (selected < 0) continue;
+      circuits[selected].loadVa += va;
+      circuits[selected].count += 1;
+      options.assign?.(feed, selected);
     }
+    return false;
+  };
+
+  packAutomatic(circuitStates(), {
+    assign: (feed, index) => {
+      feed.mainId = mains[index].id;
+      assigned.get(mains[index].id)?.push(feed);
+    },
+  });
+
+  // Replay after each simulated spawn because a later circuit changes earlier forward-vs-backfill choices.
+  const preferredCapacity = (project.assumptions.autoMainsVoltage ?? project.mainsVoltage)
+    * (project.assumptions.autoMainsBreakerAmps ?? project.breakerRatingAmps) * project.assumptions.breakerMaxLoadFactor;
+  let autoCircuitsNeeded = 0;
+  for (;;) {
+    const candidateCircuits = [
+      ...circuitStates(),
+      ...Array.from({ length: autoCircuitsNeeded }, () => ({ capacity: preferredCapacity, loadVa: 0, count: 0 })),
+    ];
+    if (!packAutomatic(candidateCircuits, { spawnCapacity: preferredCapacity })) break;
+    autoCircuitsNeeded += 1;
   }
 
   const circuits = mains.map((main) => {

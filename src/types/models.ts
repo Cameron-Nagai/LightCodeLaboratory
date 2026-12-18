@@ -357,6 +357,8 @@ export interface Run {
   feedWireGaugeAwg?: number;
   /** User-placed power taps, measured from the physical start of the strip. */
   manualInjectionPositionsMeters?: number[];
+  /** Persisted source/pin wiring for injection taps, keyed by stringified injection point key. */
+  injectionOutputs?: Record<string, { source: string; output: number }>;
   injectionModeOverride?: RunInjectionMode;
   customInjectionIntervalPixels?: number;
   customInjectionIntervalMeters?: number;
@@ -364,6 +366,8 @@ export interface Run {
   controllerPort?: number;
   dataDisconnected?: boolean;
   powerDisconnected?: boolean;
+  /** Primary DC feed physically enters through the end injection point instead of the top input. */
+  powerInputAtInjection?: boolean;
   powerFromRunId?: string;
   /** Explicit power feed from a receiver board's physical power output (P1…). */
   powerReceiverId?: string;
@@ -373,6 +377,8 @@ export interface Run {
   /** Explicit fixed 12V feed from a project step-down converter. */
   powerStepDownId?: string;
   controllerPowerOutput?: number;
+  /** Explicit pixel-port signal-ground lead from a supported controller to this run's GND terminal. */
+  pixelSignalGround?: { controllerId: string; port: number };
   dataFromRunId?: string;
   distroOutput?: number;
   psuOutput?: number;
@@ -427,6 +433,8 @@ export type DcGroundPair = [DcGroundNodeId, DcGroundNodeId];
 
 export interface Project {
   id: string;
+  diagramRouting?: 'classic' | 'orthogonal' | 'rounded';
+  diagramLayout?: 'classic' | 'circuit' | 'controller';
   schemaVersion: number;
   userId?: string;
   orgId?: string;
@@ -468,6 +476,8 @@ export interface Project {
   distros: ProjectDistro[];
   stepDowns?: ProjectStepDown[];
   runs: Run[];
+  /** Last run whose configuration was edited; template for newly dropped runs. */
+  lastConfiguredRunId?: string;
   bomOverrides: Record<string, BomLineOverride>;
   customBomLines: CustomBomLine[];
   createdAt: string;

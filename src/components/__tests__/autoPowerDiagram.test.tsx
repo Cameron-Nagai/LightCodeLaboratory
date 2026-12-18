@@ -43,6 +43,22 @@ describe('physical automatic PSU allocation diagram', () => {
     expect(groupIds.size).toBe(2);
   });
 
+  it('shows planned wattage in board stats and hides it when watts detail is hidden', () => {
+    const { project, plan } = fixture();
+    const { nodes } = editorGraph({ project, plan, libraries, unitSystem: 'metric' });
+    for (const distro of plan.powerPlan.distroPlans) {
+      const node = nodes.find((candidate) => candidate.id === nodeId('distro', distro.distro.id))!;
+      const expected = `${distro.totalAmps.toFixed(1)} A · ${distro.totalWatts.toFixed(1)} W · ${distro.outputCountRequired}/${distro.product?.outputCount ?? '?'} outputs`;
+      expect(node.data.stats).toBe(expected);
+    }
+    const hidden = { ...project, hiddenDiagramDetails: ['watts' as const] };
+    const filtered = editorGraph({ project: hidden, plan, libraries, unitSystem: 'metric' });
+    for (const distro of plan.powerPlan.distroPlans) {
+      const node = filtered.nodes.find((candidate) => candidate.id === nodeId('distro', distro.distro.id))!;
+      expect(node.data.stats).toBe(`${distro.totalAmps.toFixed(1)} A · ${distro.outputCountRequired}/${distro.product?.outputCount ?? '?'} outputs`);
+    }
+  });
+
   it('refuses manual DC edits on generated boards and split supply outputs', () => {
     const { project, plan } = fixture();
     const { nodes } = editorGraph({ project, plan, libraries, unitSystem: 'metric' });
