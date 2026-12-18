@@ -3,9 +3,8 @@ import { explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocatio
 import { autoPsuScope } from './autoPsu';
 import type { DataPlan } from './dataPlan';
 import { controllerOutputs } from './receivers';
-import { recommendWireGauge, type RunPowerPlan } from './powerPlan';
-import { WIRE_SPECS } from './constants';
-import { DEFAULT_STEP_DOWN_DROP_PERCENT } from './stepDown';
+import type { RunPowerPlan } from './powerPlan';
+import type { sizeStepDownWire } from './stepDown';
 
 export interface ReceiverPowerSpec {
   /** Physical power-output connectors on the receiver board (P1…Pn). */
@@ -76,29 +75,11 @@ export interface ReceiverPowerPlan {
   /** Board has an effective local DC input (existing source that is itself fed). Finalized by the project plan once supply groups are sized. */
   powered: boolean;
   stepDownId?: string;
-  stepDownWire?: ReturnType<typeof sizeReceiverFeed>;
+  stepDownWire?: ReturnType<typeof sizeStepDownWire>;
   /** Voltage of the board's resolved supply input, when known. */
   inputVoltage?: Voltage;
   outputOverloaded: boolean;
   overloaded: boolean;
-}
-
-export function sizeReceiverFeed(project: Project, stageId: string, receiverId: string, voltage: Voltage, amps: number) {
-  const cableId = JSON.stringify([`stepDown:${stageId}`, `receiver:${receiverId}`, 'power', null]);
-  const length = project.cableLengthsMeters?.[cableId];
-  const manual = project.cableGauges?.[cableId];
-  const limitPercent = project.assumptions.autoStepDown?.maxVoltageDropPercent ?? DEFAULT_STEP_DOWN_DROP_PERCENT;
-  const budget = voltage * limitPercent / 100;
-  const recommendation = length !== undefined && amps > 0 ? recommendWireGauge(amps, length, voltage, budget) : undefined;
-  const autoAwg = recommendation?.exceedsMaxGauge ? undefined : recommendation?.awg;
-  const awg = manual ?? autoAwg;
-  const spec = WIRE_SPECS.find(w => w.awg === awg);
-  const drop = spec && length !== undefined && amps > 0 ? 2 * length * amps * spec.ohmsPerMeter : undefined;
-  const warning = manual && !spec ? 'Manual gauge is outside the wire table; verify its rating.'
-    : spec && amps > spec.ampacityAmps ? 'Current exceeds the selected wire rating.'
-    : drop !== undefined && drop > budget ? 'Voltage drop exceeds the project limit.'
-    : !manual && recommendation?.exceedsMaxGauge ? 'No listed gauge meets both limits, including 8 AWG.' : undefined;
-  return { awg, autoAwg, amps, limitPercent, drop, dropPercent: drop === undefined ? undefined : drop * 100 / voltage, warning };
 }
 
 /** Expose planned feeds to diagram views without pinning them in the saved project. */

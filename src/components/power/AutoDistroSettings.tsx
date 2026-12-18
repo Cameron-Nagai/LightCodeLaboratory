@@ -71,6 +71,7 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
   const store = useWorkspaceStore();
   const step = project.assumptions.autoStepDown ?? DEFAULT_AUTO_STEP_DOWN;
   const dropLimit = step.maxVoltageDropPercent ?? DEFAULT_STEP_DOWN_DROP_PERCENT;
+  const inputLimit = step.inputMaxVoltageDropPercent ?? DEFAULT_STEP_DOWN_DROP_PERCENT;
   const autoPsuOff = project.assumptions.autoPsuEnabled === false;
   const stages = powerPlan.stepDownPlans.filter(stage => stage.automatic);
   const setStep = (patch: Partial<typeof step>) => {
@@ -89,6 +90,16 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
       </div>
       <div className="space-y-2 text-xs">
           {!step.enabled && <p className="text-slate-500 dark:text-slate-400">Plan step-down converters and matching PSUs for DC controllers and receiver boards.</p>}
+          {(step.enabled || !!project.stepDowns?.length) && <div className="grid max-w-2xl grid-cols-2 items-end gap-2">
+            <label>PSU to step-down max voltage drop (%)
+              <input key={`${project.id}:input-drop:${inputLimit}`} className={inputClass} type="number" min="0.01" max="99.99" step="any"
+                defaultValue={inputLimit} onBlur={({ currentTarget }) => {
+                  if (currentTarget.validity.valid && currentTarget.valueAsNumber > 0) setStep({ inputMaxVoltageDropPercent: currentTarget.valueAsNumber });
+                  else currentTarget.value = String(inputLimit);
+                }} />
+            </label>
+            <p className="text-slate-500 dark:text-slate-400">Auto AWG uses the PSU voltage and converter input current, including conversion losses. Enter the one-way length on the cable.</p>
+          </div>}
           {step.enabled && <>
             {autoPsuOff && <p className="rounded bg-amber-50 p-2 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Turn on Automatic PSUs to plan step downs. Your settings are saved.</p>}
             <p className="text-slate-500 dark:text-slate-400">Each converter gets a matching PSU. Manual feeds and senders keep their own power. Only pixels powered through a controller or receiver count toward its load. Allow extra capacity for board logic.</p>

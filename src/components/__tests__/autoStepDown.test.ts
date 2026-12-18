@@ -34,6 +34,31 @@ function fixture() {
 }
 
 describe('automatic controller step downs', () => {
+  it('sizes a 40 ft PSU lead from the converter input load and independent drop budget', () => {
+    const project = fixture();
+    project.controllers = [];
+    project.assumptions.autoStepDown!.maxVoltageDropPercent = 1;
+    project.psus = [{ id: 'supply', label: '48 V', psuProductId: libraries.powerSupplies.find(p => p.voltage === 48)!.id }];
+    project.stepDowns = [{ id: 'stage', psuInstanceId: 'supply', label: 'Stage', ratedOutputWatts: 400, efficiencyPercent: 90 }];
+    project.runs = project.runs.map(run => ({ ...run, powerControllerId: undefined, controllerPowerOutput: undefined,
+      powerStepDownId: 'stage', pixelCount: 150, customWattsPerPixel: 0.8223 }));
+    const plan = () => calculateProjectPlan(project, libraries);
+    const feed = () => editorGraph({ project, libraries, plan: plan(), unitSystem: 'imperial' }).edges
+      .find(e => e.target === 'stepDown:stage' && e.data.kind === 'power')!;
+    const id = feed().id;
+    expect(feed().data.gauge).toBeUndefined();
+    project.cableLengthsMeters = { [id]: 12.192 };
+    expect(feed().data.stepDownWire?.amps).toBeCloseTo(5.71);
+    expect(feed().label).toBe('14 AWG');
+    expect(feed().data.stepDownWire?.drop).toBeCloseTo(1.154, 3);
+    project.assumptions.autoStepDown!.inputMaxVoltageDropPercent = 2;
+    expect(projectSchema.parse(project).assumptions.autoStepDown?.inputMaxVoltageDropPercent).toBe(2);
+    expect(feed().label).toBe('12 AWG');
+    project.cableGauges = { [id]: 16 };
+    expect(feed().label).toBe('16 AWG');
+    expect(plan().validationIssues.some(issue => issue.code === 'step-down-input-wire')).toBe(true);
+  });
+
   it('updates existing converter supplies and keeps manual copies on their original model', () => {
     const project = fixture();
     const original = libraries.powerSupplies.find(p => p.voltage === 48)!;
@@ -80,7 +105,7 @@ describe('automatic controller step downs', () => {
     expect(feed().data.gauge).toBeUndefined();
     project.cableLengthsMeters = { [id]: 12.192 };
     expect(feed().label).toBe('8 AWG');
-    expect(feed().data.receiverWire?.drop).toBeCloseTo(0.25824, 4);
+    expect(feed().data.stepDownWire?.drop).toBeCloseTo(0.25824, 4);
     project.assumptions.autoStepDown!.maxVoltageDropPercent = 4;
     expect(projectSchema.parse(project).assumptions.autoStepDown?.maxVoltageDropPercent).toBe(4);
     expect(feed().label).toBe('10 AWG');
@@ -100,10 +125,10 @@ describe('automatic controller step downs', () => {
     project.cableGauges = {};
     project.assumptions.autoStepDown!.maxVoltageDropPercent = 1;
     expect(feed().data.gauge).toBeUndefined();
-    expect(feed().data.receiverWire?.warning).toContain('No listed gauge');
+    expect(feed().data.stepDownWire?.warning).toContain('No listed gauge');
     project.runs = [];
     expect(feed().data.gauge).toBeUndefined();
-    expect(feed().data.receiverWire?.warning).toBeUndefined();
+    expect(feed().data.stepDownWire?.warning).toBeUndefined();
   });
 
   it('keeps independent generated labels through project reload without changing wiring', () => {

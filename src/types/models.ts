@@ -82,6 +82,7 @@ export interface CalculationAssumptions {
     inputVoltage: 24 | 48;
     outputVoltage: 5 | 12 | 24;
     maxVoltageDropPercent?: number;
+    inputMaxVoltageDropPercent?: number;
     shareControllers: boolean;
     ratedOutputWatts: number;
     efficiencyPercent: number;

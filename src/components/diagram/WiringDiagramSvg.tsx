@@ -1507,7 +1507,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <text x={left + 14} y={DISTRO_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN</text>
             <text x={left + 14} y={DISTRO_Y + 54} fill={colors.muted} fontFamily="sans-serif" fontSize="10">{stage.sourceVoltage ?? stage.stepDown.inputVoltage ?? '24/48'} V IN → {stage.outputVoltage} V OUT</text>
             <text x={left + 14} y={DISTRO_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{stage.outputWatts.toFixed(1)} / {stage.stepDown.ratedOutputWatts} W out · {stage.outputAmps.toFixed(2)} A</text>
-            <text x={left + 14} y={DISTRO_Y + 88} fill={colors.muted} fontFamily="monospace" fontSize="9.5">estimated {stage.inputWatts.toFixed(1)} W in</text>
+            <text x={left + 14} y={DISTRO_Y + 88} fill={colors.muted} fontFamily="monospace" fontSize="9.5">estimated {stage.inputWatts.toFixed(1)} W in{stage.inputWire?.awg ? ` · ${stage.inputWire.awg} AWG` : ''}</text>
             {terminalBadge(x - 18, DISTRO_Y, '-', colors.dcGround)}
             {terminalBadge(x + 18, DISTRO_Y, '+', colors.dcPositive)}
             <text x={left + 14} y={DISTRO_BOTTOM - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">{stage.outputVoltage} V OUT</text>

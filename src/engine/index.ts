@@ -7,9 +7,9 @@ import { calculateMainsPlan, type MainsPlan } from './mains';
 import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, planAutomaticPower, type CommonGroundPlan, type DistroPlan, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
 import { POWER_CAPACITY_EPSILON, type AutoDistroFallback } from './autoPowerAllocation';
 import { calculateControllerPowerPlans, type ControllerPowerPlan } from './controllerPower';
-import { calculateReceiverPowerPlans, sizeReceiverFeed, withReceiverFeeds, type ReceiverPowerPlan } from './receiverPower';
+import { calculateReceiverPowerPlans, withReceiverFeeds, type ReceiverPowerPlan } from './receiverPower';
 import { validUpstreamId } from './runChains';
-import { automaticStepDowns, calculateStepDownPlans, STEP_DOWN_OUTPUT_VOLTAGE, type StepDownPlan } from './stepDown';
+import { automaticStepDowns, calculateStepDownPlans, sizeStepDownWire, STEP_DOWN_OUTPUT_VOLTAGE, type StepDownPlan } from './stepDown';
 import { validateProjectPlan } from './validation';
 
 export interface PowerPlan {
@@ -202,6 +202,12 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     };
   });
   const stepDownPlans = [...calculateStepDownPlans(powerProject, libraries, runPowerPlans), ...automatic.stages];
+  for (const stage of stepDownPlans) {
+    const { psuInstanceId, id } = stage.stepDown;
+    if (!psuInstanceId || !stage.sourceVoltage || stage.inputAmps === undefined) continue;
+    stage.inputWire = sizeStepDownWire(project, `psu:${psuInstanceId}`, `stepDown:${id}`,
+      stage.sourceVoltage, stage.inputAmps, project.assumptions.autoStepDown?.inputMaxVoltageDropPercent);
+  }
   const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, allocatedPowerProject, libraries, receiverPlans, effectiveControllerPlans, stepDownPlans);
   // Finalize receiver input state against the actual resolved source: a PSU instance must
   // exist, and a distro must itself be fed — directly (product or upstream instance) or by
@@ -211,7 +217,8 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     const stage = stageByReceiver.get(receiver.id);
     if (stage) return {
       ...plan, inputVoltage: stage.outputVoltage, powered: stagePowered(stage), stepDownId: stage.stepDown.id,
-      stepDownWire: sizeReceiverFeed(project, stage.stepDown.id, receiver.id, stage.outputVoltage, plan.totalAmps),
+      stepDownWire: sizeStepDownWire(project, `stepDown:${stage.stepDown.id}`, `receiver:${receiver.id}`,
+        stage.outputVoltage, plan.totalAmps, project.assumptions.autoStepDown?.maxVoltageDropPercent),
     };
     if (receiver.powerPsuInstanceId) {
       const instance = project.psus.find((psu) => psu.id === receiver.powerPsuInstanceId);

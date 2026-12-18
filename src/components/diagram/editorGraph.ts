@@ -123,7 +123,7 @@ export type Cable = {
   injectionPositionMeters?: number;
   primaryInjection?: boolean;
   gauge?: number;
-  receiverWire?: ReceiverPowerPlan['stepDownWire'];
+  stepDownWire?: ReceiverPowerPlan['stepDownWire'];
   runFeed?: string;
   lengthMeters?: number;
   explicitMeters?: number;
@@ -247,7 +247,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   const rows: HardwareNode[][] = [[], [], [], []];
   const edges: CableEdge[] = [];
   const feeds = new Map(power.runPowerPlans.map(w => [w.runId, w]));
-  const receiverWires = new Map(power.receiverPlans.map(p => [nodeId('receiver', p.receiver.id), p.stepDownWire]));
+  const stepDownWires = new Map(power.receiverPlans.map(p => [nodeId('receiver', p.receiver.id), p.stepDownWire]));
+  for (const stage of power.stepDownPlans) stepDownWires.set(nodeId('stepDown', stage.stepDown.id), stage.inputWire);
   const outputs = new Map<string, number[]>();
   const runs = new Map(project.runs.map(run => [run.id, run]));
   const longRange = new Set(project.controllers.filter(c =>
@@ -286,8 +287,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     outputs.set(outputKey, used);
     const runFeed = type === 'power' && target.startsWith('run:') ? target.slice(4) : undefined;
     const id = JSON.stringify([source, target, type, injectionKey ?? null]);
-    const receiverWire = type === 'power' && source.startsWith('stepDown:') ? receiverWires.get(target) : undefined;
-    const gauge = runFeed ? feeds.get(runFeed)?.recommendedWire.awg : receiverWire?.awg ?? project.cableGauges?.[id];
+    const stepDownWire = type === 'power' ? stepDownWires.get(target) : undefined;
+    const gauge = runFeed ? feeds.get(runFeed)?.recommendedWire.awg : stepDownWire?.awg ?? project.cableGauges?.[id];
     const run = targetRun;
     const injection = injectionKey === undefined ? undefined : feeds.get(target.slice(4))?.injection;
     const positionIndex = injection && injectionKey !== undefined ? injection.pointKeys.indexOf(injectionKey) : -1;
@@ -299,7 +300,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const lengthMeters = explicitMeters ?? inheritedMeters;
     edges.push({
       id, source, target, type: 'cable',
-      data: { kind: type, output, injectionPixel, injectionKey, injectionPositionMeters, primaryInjection: primaryInjection || undefined, gauge, receiverWire, runFeed, lengthMeters, explicitMeters, inheritedMeters,
+      data: { kind: type, output, injectionPixel, injectionKey, injectionPositionMeters, primaryInjection: primaryInjection || undefined, gauge, stepDownWire, runFeed, lengthMeters, explicitMeters, inheritedMeters,
         lengthLabel: visible('length') && lengthMeters !== undefined ? length(lengthMeters) : undefined },
       sourceHandle: `${type}:${output}`,
       targetHandle: type === 'power' && injectionKey !== undefined ? `injection:${injectionKey}` : primaryInjection ? 'injection:primary' : type,

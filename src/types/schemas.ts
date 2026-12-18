@@ -42,6 +42,7 @@ export const calculationAssumptionsSchema = z.object({
     inputVoltage: z.union([z.literal(24), z.literal(48)]),
     outputVoltage: z.union([z.literal(5), z.literal(12), z.literal(24)]),
     maxVoltageDropPercent: z.number().positive().lt(100).optional(),
+    inputMaxVoltageDropPercent: z.number().positive().lt(100).optional(),
     shareControllers: z.boolean(),
     ratedOutputWatts: z.number().finite().positive(),
     efficiencyPercent: z.number().positive().max(100),

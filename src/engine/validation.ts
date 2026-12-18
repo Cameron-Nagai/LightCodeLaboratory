@@ -180,6 +180,10 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   }
   for (const stepDownPlan of plan.powerPlan.stepDownPlans) {
     const { stepDown } = stepDownPlan;
+    if (stepDownPlan.inputWire?.warning) {
+      issues.push(issue('warning', 'step-down-input-wire', `PSU feed to "${stepDown.label}": ${stepDownPlan.inputWire.warning}`,
+        'Check the cable length, conductor size and converter input load.', { stepDownId: stepDown.id, psuId: stepDown.psuInstanceId }));
+    }
     const hasLoad = stepDownPlan.runIds.length > 0 || stepDownPlan.automatic;
     if (stepDownPlan.sourceVoltage === undefined && stepDownPlan.automatic) {
       issues.push(issue('error', 'step-down-input-missing', `No matching ${project.assumptions.autoStepDown?.inputVoltage}V PSU for Step Down "${stepDown.label}".`, 'Check the PSU library, series and IP rating filters.', { stepDownId: stepDown.id }));
