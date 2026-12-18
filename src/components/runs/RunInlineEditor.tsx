@@ -302,12 +302,14 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
             <select id={`wattage-mode-${run.id}`} className={inputClass} value={run.wattageMode} onChange={(event) => update({ wattageMode: event.target.value as WattageMode })}>
               <option value="product_default">Product default</option>
               <option value="preset">Pixel wattage preset</option>
-              <option value="custom">Custom W/pixel</option>
+              <option value="custom_led">Custom W/physical LED</option>
+              <option value="custom">Custom W/addressable pixel</option>
             </select>
           </Field>
           <div className="rounded bg-white p-2 text-xs tabular-nums dark:bg-slate-900">
             <span className="block text-[10px] uppercase tracking-wide text-slate-500">W/pixel</span>
-            <strong>{(effectiveLoad?.effectiveWattsPerPixel ?? 0).toFixed(2)} W/px</strong>
+            <strong>{round(effectiveLoad?.effectiveWattsPerPixel ?? 0, 4)} W/px</strong>
+            {effectiveLoad && effectiveLoad.ledsPerPixel > 1 && <span className="block">{effectiveLoad.ledsPerPixel} LEDs x {round(effectiveLoad.effectiveWattsPerPixel / effectiveLoad.ledsPerPixel, 4)} W/LED</span>}
           </div>
           {run.wattageMode === 'preset' && (
             <Field label="Wattage preset" htmlFor={`wattage-preset-${run.id}`}>
@@ -315,6 +317,11 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
                 <option value="">Select preset…</option>
                 {Object.values(PIXEL_WATTAGE_PRESETS).map((preset) => <option key={preset.id} value={preset.id}>{preset.label} — {preset.wattsPerPixel} W/px</option>)}
               </select>
+            </Field>
+          )}
+          {run.wattageMode === 'custom_led' && (
+            <Field label="Watts per physical LED" htmlFor={`custom-led-watts-${run.id}`}>
+              <input id={`custom-led-watts-${run.id}`} type="number" min="0" step="any" className={inputClass} value={run.customWattsPerLed ?? ''} onChange={(event) => update({ customWattsPerLed: Number(event.target.value) || undefined })} />
             </Field>
           )}
           {run.wattageMode === 'custom' && (

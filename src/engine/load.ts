@@ -16,15 +16,27 @@ export interface RunLoad {
   pixelsPerMeter: number;
 }
 
-/** Applies optional per-run LED specification overrides without mutating the library product. */
-export function resolveEffectiveLedProduct(run: Run, product: LedProduct): LedProduct {
+/** Keep the estimated watts per physical LED constant when resizing a strip. */
+export function resizeLedProduct(product: LedProduct, pixelsPerUnit: number, ledsPerPixel: number): LedProduct {
+  if (pixelsPerUnit === product.pixelsPerUnit && ledsPerPixel === (product.ledsPerPixel ?? 1)) {
+    return { ...product, ledsPerPixel };
+  }
+  const ratedWatts = product.maxWattsPerPixel ?? product.maxWattsPerUnit / product.pixelsPerUnit;
+  const scale = product.type === 'strip' ? ledsPerPixel / (product.ledsPerPixel ?? 1) : 1;
+  const wattsPerPixel = ratedWatts * scale;
   return {
+    ...product, pixelsPerUnit, ledsPerPixel,
+    maxWattsPerPixel: product.maxWattsPerPixel === undefined ? undefined : wattsPerPixel,
+    maxWattsPerUnit: wattsPerPixel * pixelsPerUnit,
+  };
+}
+
+export function resolveEffectiveLedProduct(run: Run, product: LedProduct): LedProduct {
+  return resizeLedProduct({
     ...product,
     type: run.ledTypeOverride ?? product.type,
     voltage: run.voltageOverride ?? product.voltage,
-    pixelsPerUnit: run.pixelsPerMeterOverride ?? product.pixelsPerUnit,
-    ledsPerPixel: run.ledsPerPixelOverride ?? product.ledsPerPixel ?? 1,
-  };
+  }, run.pixelsPerMeterOverride ?? product.pixelsPerUnit, run.ledsPerPixelOverride ?? product.ledsPerPixel ?? 1);
 }
 
 /**
@@ -39,13 +51,18 @@ export function calculateRunLoad(run: Run, baseProduct: LedProduct): RunLoad {
   const pixelsPerMeter = product.pixelsPerUnit;
   const pixels = run.inputMode === 'pixels' ? run.pixelCount : Math.ceil(run.lengthMeters * pixelsPerMeter);
   const lengthMeters = run.inputMode === 'length' ? run.lengthMeters : run.lengthMeters || pixels / pixelsPerMeter;
-  const productWattsPerPixel = baseProduct.maxWattsPerPixel ?? baseProduct.maxWattsPerUnit / baseProduct.pixelsPerUnit;
-  let effectiveWattsPerPixel = productWattsPerPixel;
+  const ledsPerPixel = product.ledsPerPixel ?? 1;
+  let effectiveWattsPerPixel = product.maxWattsPerPixel ?? product.maxWattsPerUnit / pixelsPerMeter;
 
   if (run.wattageMode === 'preset') {
     const presetId = run.wattagePresetId ?? product.wattagePresetId;
     const preset = presetId ? PIXEL_WATTAGE_PRESETS[presetId] : undefined;
-    if (preset) effectiveWattsPerPixel = preset.wattsPerPixel;
+    if (preset) {
+      const scale = product.type === 'strip' ? ledsPerPixel / (preset.ledsPerPixel ?? 1) : 1;
+      effectiveWattsPerPixel = preset.wattsPerPixel * scale;
+    }
+  } else if (run.wattageMode === 'custom_led' && run.customWattsPerLed !== undefined) {
+    effectiveWattsPerPixel = run.customWattsPerLed * ledsPerPixel;
   } else if (run.wattageMode === 'custom' && run.customWattsPerPixel !== undefined) {
     effectiveWattsPerPixel = run.customWattsPerPixel;
   }
@@ -55,8 +72,8 @@ export function calculateRunLoad(run: Run, baseProduct: LedProduct): RunLoad {
   return {
     runId: run.id,
     pixels,
-    ledsPerPixel: product.ledsPerPixel ?? 1,
-    totalLeds: pixels * (product.ledsPerPixel ?? 1),
+    ledsPerPixel,
+    totalLeds: pixels * ledsPerPixel,
     lengthMeters,
     effectiveWattsPerPixel,
     maxWattsFullWhite,

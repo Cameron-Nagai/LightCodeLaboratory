@@ -6,6 +6,16 @@ import { createExampleProject } from '../exampleProject';
 import { createSeedLibraries, SEED_ACCESSORIES, SEED_CONTROLLERS, SEED_DISTROS, SEED_LED_PRODUCTS, SEED_POWER_SUPPLIES, SEED_RECEIVERS } from '../seedLibraries';
 
 describe('seed libraries', () => {
+  it('matches strip presets to the catalog group size and full-white W/m at catalog precision', () => {
+    for (const strip of SEED_LED_PRODUCTS.filter((led) => led.type === 'strip')) {
+      const preset = PIXEL_WATTAGE_PRESETS[strip.wattagePresetId!];
+      expect(preset, strip.name).toBeDefined();
+      expect(preset.ledsPerPixel ?? 1, strip.name).toBe(strip.ledsPerPixel);
+      expect(preset.voltage, strip.name).toBe(strip.voltage);
+      expect(preset.wattsPerPixel * strip.pixelsPerUnit, strip.name).toBeCloseTo(strip.maxWattsPerUnit, 1);
+    }
+  });
+
   it('provides the required product coverage and marks every item unverified/non-custom', () => {
     expect(SEED_LED_PRODUCTS.length).toBeGreaterThanOrEqual(10);
     expect(SEED_CONTROLLERS.length).toBeGreaterThanOrEqual(6);

@@ -208,7 +208,8 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
               <select id="wattage-mode" className={inputClass} value={draft.wattageMode} onChange={(event) => set('wattageMode', event.target.value as WattageMode)}>
                 <option value="product_default">Product default</option>
                 <option value="preset">Pixel wattage preset</option>
-                <option value="custom">Custom W/pixel</option>
+                <option value="custom_led">Custom W/physical LED</option>
+                <option value="custom">Custom W/addressable pixel</option>
               </select>
             </Field>
             {draft.wattageMode === 'preset' && (
@@ -218,6 +219,9 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
                   {Object.values(PIXEL_WATTAGE_PRESETS).map((preset) => <option key={preset.id} value={preset.id}>{preset.label} — {preset.wattsPerPixel} W/px</option>)}
                 </select>
               </Field>
+            )}
+            {draft.wattageMode === 'custom_led' && (
+              <Field label="Watts per physical LED" htmlFor="custom-led-watts"><input id="custom-led-watts" type="number" min="0" step="any" className={inputClass} value={draft.customWattsPerLed ?? ''} onChange={(event) => set('customWattsPerLed', Number(event.target.value) || undefined)} /></Field>
             )}
             {draft.wattageMode === 'custom' && (
               <Field label="Custom watts per pixel" htmlFor="custom-watts"><input id="custom-watts" type="number" min="0" step="0.01" className={inputClass} value={draft.customWattsPerPixel ?? ''} onChange={(event) => set('customWattsPerPixel', Number(event.target.value) || undefined)} /></Field>
@@ -316,7 +320,8 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
                 <div className="flex justify-between"><dt className="text-slate-500">Total LEDs</dt><dd>{load.totalLeds}</dd></div>
                 <div className="flex justify-between"><dt className="text-slate-500">Watts</dt><dd>{load.watts.toFixed(1)} W</dd></div>
                 <div className="flex justify-between"><dt className="text-slate-500">Amps</dt><dd>{load.amps.toFixed(2)} A</dd></div>
-                <div className="flex justify-between"><dt className="text-slate-500">W/pixel</dt><dd>{load.effectiveWattsPerPixel.toFixed(2)} W</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">W/pixel</dt><dd>{Number(load.effectiveWattsPerPixel.toFixed(4))} W</dd></div>
+                {load.ledsPerPixel > 1 && <div className="flex justify-between"><dt className="text-slate-500">Average W/LED</dt><dd>{Number((load.effectiveWattsPerPixel / load.ledsPerPixel).toFixed(4))} W</dd></div>}
               </dl>
             ) : <p className="mt-2 text-sm text-slate-500">Select an LED product.</p>}
             {led && !led.verified && <p className="mt-4 rounded bg-amber-100 p-2 text-xs text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">Verify against datasheet before ordering.</p>}

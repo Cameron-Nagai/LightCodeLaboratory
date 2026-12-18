@@ -37,6 +37,8 @@ export const WIRE_SPECS: WireSpec[] = [
 export const STANDARD_FUSE_RATINGS = [1, 2, 3, 5, 7.5, 10, 15, 20, 25, 30, 40, 50];
 
 export interface PixelWattagePreset {
+  /** Physical LEDs included in the strip rating; defaults to one. */
+  ledsPerPixel?: number;
   id: string;
   label: string;
   wattsPerPixel: number;
@@ -50,16 +52,17 @@ export const PIXEL_WATTAGE_PRESETS: Record<string, PixelWattagePreset> = {
   'sk6812-5v-rgbw': { id: 'sk6812-5v-rgbw', label: 'SK6812 5V RGBW', wattsPerPixel: 0.4, milliampsPerPixel: 80, voltage: 5 },
   'ws2811-12v-bullet-res': { id: 'ws2811-12v-bullet-res', label: 'WS2811 12V Bullet Node Resistor', wattsPerPixel: 0.6, milliampsPerPixel: 50, voltage: 12 },
   'ws2811-12v-bullet-reg': { id: 'ws2811-12v-bullet-reg', label: 'WS2811 12V Bullet Node Regulated', wattsPerPixel: 0.3, milliampsPerPixel: 25, voltage: 12 },
-  'ws2811-12v-3led-strip': { id: 'ws2811-12v-3led-strip', label: 'WS2811 12V 3-LED/px Strip', wattsPerPixel: 0.72, milliampsPerPixel: 60, voltage: 12 },
+  'ws2811-12v-3led-strip': { id: 'ws2811-12v-3led-strip', label: 'WS2811 12V 3-LED/px Strip', ledsPerPixel: 3, wattsPerPixel: 0.72, milliampsPerPixel: 60, voltage: 12 },
   'ws2815-12v-std': { id: 'ws2815-12v-std', label: 'WS2815 12V Dual-Data Strip', wattsPerPixel: 0.3, milliampsPerPixel: 25, voltage: 12 },
   'gs8208-12v-std': { id: 'gs8208-12v-std', label: 'GS8208 12V Dual-Data Strip', wattsPerPixel: 0.24, milliampsPerPixel: 20, voltage: 12 },
-  'ucs2904-24v-rgbw': { id: 'ucs2904-24v-rgbw', label: 'UCS2904 / TM1814 24V RGBW 6-LED/px', wattsPerPixel: 1.44, milliampsPerPixel: 60, voltage: 24 },
+  'ucs2904-24v-rgbw': { id: 'ucs2904-24v-rgbw', label: 'UCS2904 / TM1814 24V RGBW 6-LED/px', ledsPerPixel: 6, wattsPerPixel: 1.44, milliampsPerPixel: 60, voltage: 24 },
   'apa102-5v-std': { id: 'apa102-5v-std', label: 'APA102 5V SPI RGB', wattsPerPixel: 0.3, milliampsPerPixel: 60, voltage: 5 },
   'seed-pixel-5v': { id: 'seed-pixel-5v', label: '5V Seed / Pebble Pixel', wattsPerPixel: 0.15, milliampsPerPixel: 30, voltage: 5 },
   'seed-pixel-12v': { id: 'seed-pixel-12v', label: '12V Seed / Pebble Pixel', wattsPerPixel: 0.24, milliampsPerPixel: 20, voltage: 12 },
   'sk6812-5v-rgb': { id: 'sk6812-5v-rgb', label: 'SK6812 5V RGB', wattsPerPixel: 0.3, milliampsPerPixel: 60, voltage: 5 },
   'ws2813-5v-std': { id: 'ws2813-5v-std', label: 'WS2813 5V Dual-Data RGB', wattsPerPixel: 0.27, milliampsPerPixel: 54, voltage: 5 },
   'ws2816-5v-std': { id: 'ws2816-5v-std', label: 'WS2816 5V 16-Bit RGB', wattsPerPixel: 0.25, milliampsPerPixel: 50, voltage: 5 },
+  'lc8823-5v-std': { id: 'lc8823-5v-std', label: 'LC8823 5V SPI RGB', wattsPerPixel: 0.255, milliampsPerPixel: 51, voltage: 5 },
   'ws2815-12v-rgbw': { id: 'ws2815-12v-rgbw', label: 'WS2815B 12V RGBW', wattsPerPixel: 0.24, milliampsPerPixel: 20, voltage: 12 },
   'sk9822-5v-std': { id: 'sk9822-5v-std', label: 'SK9822 5V SPI RGB', wattsPerPixel: 0.3, milliampsPerPixel: 60, voltage: 5 },
   'hd107s-5v-std': { id: 'hd107s-5v-std', label: 'HD107S 5V High-Speed SPI RGB', wattsPerPixel: 0.27, milliampsPerPixel: 54, voltage: 5 },

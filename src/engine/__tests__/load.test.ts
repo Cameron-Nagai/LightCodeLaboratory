@@ -2,10 +2,54 @@ import { describe, expect, it } from 'vitest';
 import { librariesSchema } from '../../types/schemas';
 import { SEED_LED_PRODUCTS } from '../../data/seedLibraries';
 import { calculateProjectPlan } from '../index';
-import { calculateRunLoad, resolveEffectiveLedProduct } from '../load';
+import { calculateRunLoad, resizeLedProduct, resolveEffectiveLedProduct } from '../load';
 import { ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
 
 describe('calculateRunLoad', () => {
+  const ws2811 = SEED_LED_PRODUCTS.find((led) => led.id === 'led-ws2811-12v-60led-20px-strip')!;
+
+  it.each(['preset', 'product_default'] as const)('counts WS2811 groups once in %s mode', (wattageMode) => {
+    const run = testRun({ wattageMode, lengthMeters: 1 });
+    const rated = calculateRunLoad(run, ws2811);
+    expect(rated.pixels).toBe(20);
+    expect(rated.totalLeds).toBe(60);
+    expect(rated.watts).toBeCloseTo(14.4);
+    expect(rated.amps).toBeCloseTo(1.2);
+    const single = calculateRunLoad({ ...run, ledsPerPixelOverride: 1 }, ws2811);
+    expect(single.effectiveWattsPerPixel).toBeCloseTo(0.24);
+    expect(single.wattsPerMeter).toBeCloseTo(4.8);
+    const regrouped = calculateRunLoad({ ...run, ledsPerPixelOverride: 6, pixelsPerMeterOverride: 10 }, ws2811);
+    expect(regrouped.watts).toBeCloseTo(14.4);
+    expect(regrouped.pixels).toBe(10);
+  });
+
+  it('keeps the six-LED UCS2904 strip preset distinct from a complete puck', () => {
+    const products = SEED_LED_PRODUCTS.filter((led) => led.wattagePresetId === 'ucs2904-24v-rgbw');
+    const run = testRun({ wattageMode: 'preset', inputMode: 'pixels', pixelCount: 10, ledsPerPixelOverride: 3 });
+    expect(calculateRunLoad(run, products.find((led) => led.type === 'strip')!).watts).toBeCloseTo(7.2);
+    expect(calculateRunLoad(run, products.find((led) => led.type === 'fixture')!).watts).toBeCloseTo(14.4);
+  });
+
+  it('resizes library ratings without losing their entry units', () => {
+    const resized = resizeLedProduct({ ...ws2811, maxWattsPerPixel: 0.72 }, 30, 2);
+    expect(resized.maxWattsPerPixel).toBeCloseTo(0.48);
+    expect(resized.maxWattsPerUnit).toBeCloseTo(14.4);
+    const grouped = resizeLedProduct(ledProduct(), 60, 3);
+    expect(grouped.maxWattsPerPixel).toBeUndefined();
+    expect(grouped.maxWattsPerUnit).toBeCloseTo(54);
+  });
+
+  it('sums physical LED and addressable pixel measurements across runs after brightness caps', () => {
+    const base = testRun({ ledProductId: ws2811.id, inputMode: 'pixels', pixelCount: 20, feedWireLengthMeters: 0 });
+    const plan = calculateProjectPlan(testProject({ runs: [
+      { ...base, id: 'a', wattageMode: 'custom_led', customWattsPerLed: 0.24, brightnessCapPercent: 50 },
+      { ...base, id: 'b', wattageMode: 'custom', customWattsPerPixel: 0.72 },
+    ] }), testLibraries({ leds: [ws2811], powerSupplies: [psuProduct({ voltage: 12 })] }));
+    expect(plan.runLoads[0].watts).toBeCloseTo(7.2);
+    expect(plan.runLoads[1].watts).toBeCloseTo(14.4);
+    expect(plan.powerPlan.psuGroups.reduce((sum, group) => sum + group.groupWatts, 0)).toBeCloseTo(21.6);
+  });
+
   it('derives pixels and load from length using product default wattage', () => {
     const load = calculateRunLoad(testRun({ lengthMeters: 5 }), ledProduct());
     expect(load.pixels).toBe(300);

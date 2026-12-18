@@ -218,7 +218,11 @@ function withHlg48(libraries: Libraries): Libraries {
 }
 
 export function withStockCatalogAdditions(libraries: Libraries): Libraries {
-  return withHlg48(withSk6809(libraries));
+  const updated = withHlg48(withSk6809(libraries));
+  const legacy = updated.leds.find((led) => led.id === 'led-lc8823-5v-60-spi-strip' && !led.isCustom
+    && led.wattagePresetId === 'ws2816-5v-std' && led.pixelsPerUnit === 60 && led.maxWattsPerUnit === 15.3);
+  if (!legacy) return updated;
+  return { ...updated, leds: updated.leds.map((led) => led === legacy ? { ...led, wattagePresetId: 'lc8823-5v-std' } : led) };
 }
 
 function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries {

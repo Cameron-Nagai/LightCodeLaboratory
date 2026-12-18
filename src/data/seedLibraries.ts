@@ -336,7 +336,7 @@ export const SEED_LED_PRODUCTS: LedProduct[] = [
     name: 'LC8823 5V 60/m SPI Strip',
     type: 'strip', chip: 'LC8823', voltage: 5, protocol: 'spi', dataRateKhz: 4000,
     colorOrder: 'BGR', channelsPerPixel: 3, unitMode: 'per_meter', pixelsPerUnit: 60, ledsPerPixel: 1,
-    cutLengthMeters: 1 / 60, reelLengthMeters: 5, maxWattsPerUnit: 15.3, wattagePresetId: 'ws2816-5v-std',
+    cutLengthMeters: 1 / 60, reelLengthMeters: 5, maxWattsPerUnit: 15.3, wattagePresetId: 'lc8823-5v-std',
     stripResistanceOhmsPerMeter: 0.02, maxRunLengthBeforeInjectionMeters: 2.5,
     pricePerReelOrUnit: 45, supplierLink: 'https://www.aliexpress.com/wholesale?SearchText=LC8823+5v+60+spi+strip',
     notes: '27kHz PWM; 5050 package; datasheet-verified.',

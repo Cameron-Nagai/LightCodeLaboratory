@@ -43,7 +43,7 @@ export type ColorOrder = 'RGB' | 'GRB' | 'BRG' | 'BGR' | 'RGBW' | 'GRBW' | 'WRGB
 export type FeedPosition = 'start' | 'end' | 'center' | 'both';
 export type ArtNetIndexing = 'zero_based' | 'one_based';
 export type AutoControllerPortMode = 'daisyChain' | 'onePerOutput';
-export type WattageMode = 'product_default' | 'preset' | 'custom';
+export type WattageMode = 'product_default' | 'preset' | 'custom' | 'custom_led';
 export type InjectionMode = 'auto_voltage_drop' | 'common_rule' | 'custom_interval';
 export type RunInjectionMode = InjectionMode | 'manual';
 export type MeanWellSeries = 'LRS' | 'HLG' | 'ELG' | 'RSP' | 'SE' | 'Custom';
@@ -361,6 +361,7 @@ export interface Run {
   wattageMode: WattageMode;
   wattagePresetId?: string;
   customWattsPerPixel?: number;
+  customWattsPerLed?: number;
   feedPosition: FeedPosition;
   feedWireLengthMeters: number;
   dataWireLengthMeters?: number;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import type { AccessoryProduct, ControllerProduct, DistroProduct, LedProduct, PowerSupplyProduct, ReceiverProduct } from '../types/models';
 import { useAppStore } from '../store/useAppStore';
+import { resizeLedProduct } from '../engine/load';
 import { controllerProductSchema, distroProductSchema, ledProductSchema, powerSupplyProductSchema } from '../types/schemas';
 
 type LibraryCategory = 'leds' | 'controllers' | 'powerSupplies' | 'distros' | 'receivers' | 'accessories';
@@ -272,10 +273,14 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
     setDraft((current) => current ? setField(current, field, value) : current);
   };
 
-  const updateLedPower = (patch: Partial<Pick<LedProduct, 'pixelsPerUnit' | 'maxWattsPerUnit' | 'maxWattsPerPixel'>>) => {
+  const updateLedPower = (patch: Partial<Pick<LedProduct, 'pixelsPerUnit' | 'ledsPerPixel' | 'maxWattsPerUnit' | 'maxWattsPerPixel'>>) => {
     setDraft((current) => {
       if (!current || !('pixelsPerUnit' in current)) return current;
       const next = { ...current, ...patch };
+      if (current.type === 'strip' && ('ledsPerPixel' in patch || 'pixelsPerUnit' in patch)) {
+        if (!Number.isFinite(next.pixelsPerUnit) || next.pixelsPerUnit <= 0) return current;
+        return resizeLedProduct(current, next.pixelsPerUnit, next.ledsPerPixel ?? 1);
+      }
       // Preserve the equivalent per-unit rating when switching back from per-pixel entry.
       const wattsPerPixel = next.maxWattsPerPixel ?? current.maxWattsPerPixel;
       const maxWattsPerUnit = wattsPerPixel === undefined ? next.maxWattsPerUnit : wattsPerPixel * next.pixelsPerUnit;
@@ -366,11 +371,12 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                     <SelectInput label="Channels/pixel" value={draft.channelsPerPixel} options={[3, 4] as const} onChange={(value) => update('channelsPerPixel', value)} />
                     <SelectInput label="Unit mode" value={draft.unitMode} options={['per_meter', 'per_unit'] as const} onChange={(value) => update('unitMode', value)} />
                     <NumberInput label={draft.unitMode === 'per_meter' ? 'Pixel density (pixels/m)' : 'Pixels per unit'} value={draft.pixelsPerUnit} onChange={(pixelsPerUnit) => updateLedPower({ pixelsPerUnit })} />
-                    <NumberInput label="LEDs / pixel" value={draft.ledsPerPixel ?? 1} step="1" onChange={(value) => update('ledsPerPixel', Math.max(1, value))} />
+                    <NumberInput label="LEDs / pixel" value={draft.ledsPerPixel ?? 1} step="1" onChange={(value) => updateLedPower({ ledsPerPixel: Math.max(1, Math.round(value)) })} />
                     {draft.unitMode === 'per_meter' && (
                       <div className="rounded border border-slate-800 bg-slate-950 p-3 text-sm tabular-nums text-slate-300">
                         <span className="block text-xs text-slate-500">Computed LED density</span>
                         <strong>{(draft.pixelsPerUnit * (draft.ledsPerPixel ?? 1)).toFixed(1)} LEDs/m</strong>
+                        {draft.type === 'strip' && <span className="block text-xs">Estimated from {(draft.maxWattsPerUnit / draft.pixelsPerUnit / (draft.ledsPerPixel ?? 1)).toFixed(3)} W/LED. Enter the measured rating after changing density or grouping.</span>}
                       </div>
                     )}
                     <NumberInput label="Cut length (m)" value={draft.cutLengthMeters} onChange={(value) => update('cutLengthMeters', value)} />

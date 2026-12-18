@@ -1,10 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LocalStorageRepository, memoryRepository, normalizeImportedLibraries, withDinRailFusedDistros, withMk2Receiver } from '../repository';
+import { LocalStorageRepository, memoryRepository, normalizeImportedLibraries, withDinRailFusedDistros, withMk2Receiver, withStockCatalogAdditions } from '../repository';
 import { createExampleProject } from '../exampleProject';
 import { createSeedLibraries } from '../seedLibraries';
 import { SEED_DIN_RAIL_DISTROS } from '../dinRailDistroTemplates';
 import { librariesSchema } from '../../types/schemas';
 import type { DistroProduct } from '../../types/models';
+
+it('corrects the legacy LC8823 preset only for the stock rating', () => {
+  const libraries = createSeedLibraries();
+  const strip = libraries.leds.find((led) => led.chip === 'LC8823')!;
+  const legacy = { ...strip, wattagePresetId: 'ws2816-5v-std' };
+  const refresh = (led: typeof legacy) => withStockCatalogAdditions({ ...libraries, leds: [led] }).leds[0];
+  expect(refresh(legacy)).toEqual(strip);
+  expect(refresh({ ...legacy, isCustom: true }).wattagePresetId).toBe(legacy.wattagePresetId);
+  expect(refresh({ ...legacy, maxWattsPerUnit: 15 }).wattagePresetId).toBe(legacy.wattagePresetId);
+});
 
 function installLocalStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));

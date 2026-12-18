@@ -28,6 +28,7 @@ export function BulkEditModal({ open, onClose, project, libraries, initialSelect
   const [wattageMode, setWattageMode] = useState<WattageMode>('product_default');
   const [wattagePresetId, setWattagePresetId] = useState('');
   const [customWattsPerPixel, setCustomWattsPerPixel] = useState(0.3);
+  const [customWattsPerLed, setCustomWattsPerLed] = useState(0.3);
   const [feedEnabled, setFeedEnabled] = useState(false);
   const [feedPosition, setFeedPosition] = useState<FeedPosition>('start');
   const [groupEnabled, setGroupEnabled] = useState(false);
@@ -82,6 +83,7 @@ export function BulkEditModal({ open, onClose, project, libraries, initialSelect
       updates.wattageMode = wattageMode;
       updates.wattagePresetId = wattageMode === 'preset' ? wattagePresetId || undefined : undefined;
       updates.customWattsPerPixel = wattageMode === 'custom' ? customWattsPerPixel : undefined;
+      updates.customWattsPerLed = wattageMode === 'custom_led' ? customWattsPerLed : undefined;
     }
     if (feedEnabled) updates.feedPosition = feedPosition;
     if (groupEnabled) updates.group = groupName || undefined;
@@ -152,7 +154,8 @@ export function BulkEditModal({ open, onClose, project, libraries, initialSelect
                 <input type="checkbox" checked={wattageEnabled} onChange={(event) => setWattageEnabled(event.target.checked)} />
                 <span className="w-40 text-sm">Wattage mode</span>
                 <select aria-label="Bulk wattage mode" className={inputClass} value={wattageMode} disabled={!wattageEnabled} onChange={(event) => setWattageMode(event.target.value as WattageMode)}>
-                  <option value="product_default">Product default</option><option value="preset">Preset</option><option value="custom">Custom</option>
+                  <option value="product_default">Product default</option><option value="preset">Preset</option>
+                  <option value="custom_led">Custom W/physical LED</option><option value="custom">Custom W/addressable pixel</option>
                 </select>
               </label>
               {wattageEnabled && wattageMode === 'preset' && (
@@ -162,7 +165,10 @@ export function BulkEditModal({ open, onClose, project, libraries, initialSelect
                 </select>
               )}
               {wattageEnabled && wattageMode === 'custom' && (
-                <input aria-label="Bulk custom watts per pixel" type="number" step="0.01" className={`${inputClass} mt-2`} value={customWattsPerPixel} onChange={(event) => setCustomWattsPerPixel(Number(event.target.value))} />
+                <input aria-label="Bulk custom watts per pixel" type="number" min="0" step="any" className={`${inputClass} mt-2`} value={customWattsPerPixel} onChange={(event) => setCustomWattsPerPixel(Number(event.target.value))} />
+              )}
+              {wattageEnabled && wattageMode === 'custom_led' && (
+                <input aria-label="Bulk custom watts per LED" type="number" min="0" step="any" className={`${inputClass} mt-2`} value={customWattsPerLed} onChange={(event) => setCustomWattsPerLed(Number(event.target.value))} />
               )}
             </div>
 

@@ -258,7 +258,8 @@ describe('RunInlineEditor', () => {
     expect(markup).toContain('value="48"');
     expect(markup).toContain('Product default');
     expect(markup).toContain('Pixel wattage preset');
-    expect(markup).toContain('Custom W/pixel');
+    expect(markup).toContain('Custom W/addressable pixel');
+    expect(markup).toContain('Custom W/physical LED');
     expect(markup).toContain('Inherit project default');
     expect(markup).toContain('Auto voltage drop');
     expect(markup).toContain('Common pixel rule');
