@@ -64,7 +64,7 @@ const libraryItemBase = {
 export const ledProductSchema = z.object({
   ...libraryItemBase,
   type: z.enum(['strip', 'pixel_string', 'bullet_node', 'fixture', 'matrix_panel']),
-  chip: z.enum(['WS2811', 'WS2812B', 'SK6812', 'WS2815', 'APA102', 'TM1814', 'UCS2904', 'GS8208', 'APA102C', 'APA104', 'APA105', 'APA106', 'APA107', 'APA109', 'CS8812', 'HD107S', 'HD108', 'LC2823', 'LC8808B', 'LC8823', 'NS107S', 'NS108', 'NS108E', 'NS8808', 'PL9823', 'SK6813', 'SK6818', 'SK6822', 'SK9822', 'SK9826', 'WS2813', 'WS2816', 'WS2851', 'custom']),
+  chip: z.enum(['WS2811', 'WS2812B', 'SK6812', 'WS2815', 'APA102', 'TM1814', 'UCS2904', 'GS8208', 'APA102C', 'APA104', 'APA105', 'APA106', 'APA107', 'APA109', 'CS8812', 'HD107S', 'HD108', 'LC2823', 'LC8808B', 'LC8823', 'NS107S', 'NS108', 'NS108E', 'NS8808', 'PL9823', 'SK6809', 'SK6813', 'SK6818', 'SK6822', 'SK9822', 'SK9826', 'WS2813', 'WS2816', 'WS2851', 'custom']),
   voltage: voltageSchema,
   protocol: z.enum(['single_wire', 'spi']),
   dataRateKhz: z.number().positive(),

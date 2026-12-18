@@ -51,6 +51,22 @@ describe('LocalStorageRepository', () => {
     expect(repository.loadUiPrefs()).toEqual({ theme: 'light', unitSystem: 'metric', activeProjectId: 'p1' });
   });
 
+  it('adds SK6809 to v14 libraries without restoring other deleted LED products', () => {
+    const existing = createSeedLibraries();
+    existing.leds = existing.leds.slice(0, 1);
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '14',
+    });
+    const repository = new LocalStorageRepository();
+    const { leds } = repository.loadLibraries();
+    expect(leds).toHaveLength(2);
+    expect(leds[1]).toMatchObject({ chip: 'SK6809', voltage: 12, colorOrder: 'RGB', channelsPerPixel: 3,
+      pixelsPerUnit: 60, ledsPerPixel: 1, unitMode: 'per_meter', maxWattsPerUnit: 18 });
+    repository.saveLibraries(existing);
+    expect(repository.loadLibraries().leds).toHaveLength(1);
+  });
+
   it('adds the GS8208 seed product to existing libraries only once', () => {
     const existing = createSeedLibraries();
     existing.leds = existing.leds.filter((product) => product.id !== 'led-gs8208-12v-60-dual-data-strip');
@@ -547,7 +563,7 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
       isCustom: false,
     });
     expect(migrated.distros.some((product) => product.id === 'distro-quinled-dig-octa-power-7')).toBe(false);
-    expect(storage.get('led-install-planner:library-migration-version')).toBe('14');
+    expect(storage.get('led-install-planner:library-migration-version')).toBe('15');
 
     repository.saveLibraries({
       ...migrated,

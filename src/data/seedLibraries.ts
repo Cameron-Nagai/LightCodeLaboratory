@@ -402,6 +402,16 @@ export const SEED_LED_PRODUCTS: LedProduct[] = [
     notes: '8kHz PWM; UCS1903-compatible protocol; backup data; datasheet-verified.',
   }),
   led({
+    id: 'led-sk6809-12v-60-rgb-strip',
+    name: 'SK6809 12V 60/m RGB Strip',
+    type: 'strip', chip: 'SK6809', voltage: 12, protocol: 'single_wire', dataRateKhz: 800,
+    colorOrder: 'RGB', channelsPerPixel: 3, unitMode: 'per_meter', pixelsPerUnit: 60, ledsPerPixel: 1,
+    cutLengthMeters: 1 / 60, reelLengthMeters: 5, maxWattsPerUnit: 18, wattagePresetId: 'sk6809-12v-std',
+    stripResistanceOhmsPerMeter: 0.02, maxRunLengthBeforeInjectionMeters: 5,
+    pricePerReelOrUnit: 0, supplierLink: '',
+    notes: 'User-supplied strip specs. Verify protocol, cut and reel lengths, resistance and injection spacing. Set price before quoting.',
+  }),
+  led({
     id: 'led-sk6813-hv-12v-60-dual-data-strip',
     name: 'SK6813 HV 12V 60/m Dual-Data Strip',
     type: 'strip', chip: 'SK6813', voltage: 12, protocol: 'single_wire', dataRateKhz: 800,

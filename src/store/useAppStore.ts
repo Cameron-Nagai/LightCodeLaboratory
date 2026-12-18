@@ -37,7 +37,7 @@ import type {
 } from '../types/models';
 import { librariesSchema, projectBackupSchema, projectSchema, projectStepDownSchema } from '../types/schemas';
 import { createExampleProject } from '../data/exampleProject';
-import { localStorageRepository, normalizeImportedLibraries, refreshAuditedControllerSpecs, withLegacyControllerModes, type StorageRepository } from '../data/repository';
+import { localStorageRepository, normalizeImportedLibraries, refreshAuditedControllerSpecs, withLegacyControllerModes, withSk6809, type StorageRepository } from '../data/repository';
 import { createSeedLibraries } from '../data/seedLibraries';
 import { correctDroppedPositions, editSnapshot, sameWorkspaceValue, workspaceEdited, type DiagramDropCorrections, type WorkspaceEdit } from './workspaceHistory';
 
@@ -762,7 +762,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         return {
           ...workspace,
           projects,
-          libraries: refreshAuditedControllerSpecs(workspace.libraries),
+          libraries: withSk6809(refreshAuditedControllerSpecs(workspace.libraries)),
           activeProjectId: projects.find((project) => project.id === workspace.activeProjectId)?.id ?? projects[0]?.id,
           activeTab: 'setup',
           selectedRunId: undefined,

@@ -25,7 +25,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 14;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 15;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -203,6 +203,14 @@ export function withLegacyControllerModes(project: Project, priorLibraries: Libr
   return changed ? { ...project, controllers } : project;
 }
 
+export function withSk6809(libraries: Libraries): Libraries {
+  // Leave standalone backup libraries that do not use the stock LED catalog intact.
+  if (!libraries.leds.some(led => SEED_LED_PRODUCTS.some(seed => seed.id === led.id))) return libraries;
+  const strip = SEED_LED_PRODUCTS.find(led => led.id === 'led-sk6809-12v-60-rgb-strip');
+  if (!strip || libraries.leds.some(led => led.id === strip.id)) return libraries;
+  return { ...libraries, leds: [...libraries.leds, { ...strip }] };
+}
+
 function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries {
   let migrated = libraries;
   if (fromVersion < 1) {
@@ -362,6 +370,7 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
   if (fromVersion < 12) migrated = withF16v4ExpansionNotes(migrated);
   if (fromVersion < 13) migrated = withDinRailFusedDistros(migrated);
   if (fromVersion < 14) migrated = withDinRailReplacementFuseRating(migrated);
+  if (fromVersion < 15) migrated = withSk6809(migrated);
   return migrated;
 }
 
@@ -411,7 +420,7 @@ function patchOutdatedNotes<T extends { id: string; notes?: string }>(item: T, s
 
 /** Normalizes libraries imported from older backups: merges missing seed receivers and patches built-in long-range capability fields. */
 export function normalizeImportedLibraries(libraries: Libraries): Libraries {
-  libraries = withDinRailReplacementFuseRating(withDinRailFusedDistros(refreshAuditedControllerSpecs(libraries)));
+  libraries = withSk6809(withDinRailReplacementFuseRating(withDinRailFusedDistros(refreshAuditedControllerSpecs(libraries))));
   const patchedLongRange = patchLongRangeCapabilities(libraries.controllers);
   return {
     ...libraries,
@@ -424,7 +433,7 @@ export function memoryRepository(snapshot?: { projects?: Project[]; libraries?: 
   return {
     loadProjects: () => (snapshot?.projects ?? []).map((project) => withLegacyControllerModes(project, snapshot?.libraries ?? createSeedLibraries())),
     saveProjects: () => undefined,
-    loadLibraries: () => withDinRailReplacementFuseRating(withDinRailFusedDistros(withMk2Receiver(refreshAuditedControllerSpecs(snapshot?.libraries ?? createSeedLibraries())))),
+    loadLibraries: () => withSk6809(withDinRailReplacementFuseRating(withDinRailFusedDistros(withMk2Receiver(refreshAuditedControllerSpecs(snapshot?.libraries ?? createSeedLibraries()))))),
     saveLibraries: () => undefined,
     loadUiPrefs: () => snapshot?.prefs ?? { theme: 'dark', unitSystem: 'imperial' },
     saveUiPrefs: () => undefined,

@@ -29,6 +29,7 @@ export type ChipType =
   | 'NS108E'
   | 'NS8808'
   | 'PL9823'
+  | 'SK6809'
   | 'SK6813'
   | 'SK6818'
   | 'SK6822'

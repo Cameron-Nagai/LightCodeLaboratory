@@ -68,6 +68,7 @@ export const PIXEL_WATTAGE_PRESETS: Record<string, PixelWattagePreset> = {
   'ns8808-12v-std': { id: 'ns8808-12v-std', label: 'NS8808 12V Dual-Data RGB', wattsPerPixel: 0.143, milliampsPerPixel: 11.9, voltage: 12 },
   'apa102c-5v-std': { id: 'apa102c-5v-std', label: 'APA102C/APA107 5V SPI RGB', wattsPerPixel: 0.33, milliampsPerPixel: 66, voltage: 5 },
   'ws2851-12v-std': { id: 'ws2851-12v-std', label: 'WS2851 12V RGB', wattsPerPixel: 0.24, milliampsPerPixel: 20, voltage: 12 },
+  'sk6809-12v-std': { id: 'sk6809-12v-std', label: 'SK6809 12V RGB', wattsPerPixel: 0.3, milliampsPerPixel: 25, voltage: 12 },
   'sk6813-hv-12v-std': { id: 'sk6813-hv-12v-std', label: 'SK6813 HV 12V Dual-Data RGB', wattsPerPixel: 0.18, milliampsPerPixel: 15, voltage: 12 },
   'pl9823-5v-thruhole': { id: 'pl9823-5v-thruhole', label: 'PL9823 5V Thru-Hole RGB', wattsPerPixel: 0.28, milliampsPerPixel: 56, voltage: 5 },
 };

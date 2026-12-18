@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import type { AccessoryProduct, ControllerProduct, DistroProduct, LedProduct, PowerSupplyProduct, ReceiverProduct } from '../types/models';
 import { useAppStore } from '../store/useAppStore';
-import { controllerProductSchema, distroProductSchema, powerSupplyProductSchema } from '../types/schemas';
+import { controllerProductSchema, distroProductSchema, ledProductSchema, powerSupplyProductSchema } from '../types/schemas';
 
 type LibraryCategory = 'leds' | 'controllers' | 'powerSupplies' | 'distros' | 'receivers' | 'accessories';
 type Draft = LedProduct | ControllerProduct | PowerSupplyProduct | DistroProduct | ReceiverProduct | AccessoryProduct;
@@ -358,7 +358,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                   <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
                     <h4 className="col-span-full text-sm font-semibold text-slate-200">LED electrical and physical specifications</h4>
                     <SelectInput label="Type" value={draft.type} options={['strip', 'pixel_string', 'bullet_node', 'fixture', 'matrix_panel'] as const} onChange={(value) => update('type', value)} />
-                    <SelectInput label="Chip" value={draft.chip} options={['WS2811', 'WS2812B', 'SK6812', 'WS2815', 'APA102', 'TM1814', 'UCS2904', 'GS8208', 'APA102C', 'APA104', 'APA105', 'APA106', 'APA107', 'APA109', 'CS8812', 'HD107S', 'HD108', 'LC2823', 'LC8808B', 'LC8823', 'NS107S', 'NS108', 'NS108E', 'NS8808', 'PL9823', 'SK6813', 'SK6818', 'SK6822', 'SK9822', 'SK9826', 'WS2813', 'WS2816', 'WS2851', 'custom'] as const} onChange={(value) => update('chip', value)} />
+                    <SelectInput label="Chip" value={draft.chip} options={ledProductSchema.shape.chip.options} onChange={(value) => update('chip', value)} />
                     <SelectInput label="Voltage" value={draft.voltage} options={[5, 12, 24, 48] as const} onChange={(value) => update('voltage', value)} />
                     <SelectInput label="Protocol" value={draft.protocol} options={['single_wire', 'spi'] as const} onChange={(value) => update('protocol', value)} />
                     <NumberInput label="Data rate (kHz)" value={draft.dataRateKhz} onChange={(value) => update('dataRateKhz', value)} />
