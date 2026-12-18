@@ -1,9 +1,12 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { calculateProjectPlan, DEFAULT_AUTO_STEP_DOWN } from '../../engine';
 import { testProject, testRun } from '../../engine/__tests__/helpers';
 import { calculationAssumptionsSchema } from '../../types/schemas';
 import { editorGraph } from '../diagram/editorGraph';
+import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 
 const libraries = createSeedLibraries();
 
@@ -23,6 +26,49 @@ function fixture() {
 }
 
 describe('automatic controller step downs', () => {
+  it('connects the T8-S directly to mains and powers its receiver through a separate converter', () => {
+    const project = fixture();
+    const sender = project.controllers[2];
+    const board = { id: 'rx', label: 'Receiver 1', senderPort: 1, receiverProductId: 'rcvr-advatek-pixlite-r2f-s' };
+    project.controllers = [{ ...sender, receivers: [board] }];
+    project.runs = [{ ...project.runs[0], powerControllerId: undefined, controllerPowerOutput: undefined, powerReceiverId: board.id, receiverPowerOutput: 1 }];
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.stepDownPlans).toMatchObject([{ controllerIds: [], receiverIds: ['rx'], outputWatts: 45, inputWatts: 50 }]);
+    expect(plan.powerPlan.receiverPlans).toMatchObject([{ powered: true, inputVoltage: 12 }]);
+    expect(plan.powerPlan.psuInstancePlans).toMatchObject([{ totalWatts: 50, stepDownRunIds: ['run-a'] }]);
+    expect(plan.bom.lines.find(line => line.item === 'DC step-down converter')?.quantity).toBe(1);
+    expect(plan.validationIssues.some(issue => issue.code === 'receiver-power-missing')).toBe(false);
+    const { nodes, edges } = editorGraph({ project, plan, libraries, unitSystem: 'metric' });
+    const mains = nodes.find(node => node.data.kind === 'mains')!;
+    const ac = edges.find(edge => edge.target === 'controller:sender' && edge.data.kind === 'ac')!;
+    expect(ac.source).toBe(mains.id);
+    expect(mains.data.outputCount).toBeGreaterThanOrEqual(ac.data.output!);
+    const converter = `stepDown:${plan.powerPlan.stepDownPlans[0].stepDown.id}`;
+    expect(edges.filter(edge => edge.source === converter && edge.target === 'receiver:rx').map(edge => edge.data.kind).sort()).toEqual(['negative', 'power']);
+    const svg = renderToStaticMarkup(createElement(WiringDiagramSvg, { project, plan, libraries, unitSystem: 'metric', forPrint: true }));
+    expect(svg).toContain('data-receiver-power="rx"');
+    expect(svg).toContain('data-controller-ac="sender"');
+    expect(svg).not.toContain('data-controller-power="sender"');
+    project.disconnectedMains = ['controller:sender'];
+    expect(calculateProjectPlan(project, libraries).powerPlan.mains.feeds.find(feed => feed.key === 'controller:sender')?.mainId).toBeUndefined();
+  });
+
+  it('shares with a data-only receiver but skips manual, disconnected and voltage-incompatible boards', () => {
+    const project = fixture();
+    const board = { id: 'rx', label: 'Receiver 1', senderPort: 1, receiverProductId: 'rcvr-advatek-pixlite-r2f-s' };
+    project.controllers[2].receivers = [board, { ...board, id: 'manual', senderPort: 2, powerPsuInstanceId: 'pinned' },
+      { ...board, id: 'spare', senderPort: undefined }];
+    project.assumptions.autoStepDown!.shareControllers = true;
+    const power = calculateProjectPlan(project, libraries).powerPlan;
+    expect(power.stepDownPlans).toMatchObject([{ receiverIds: ['rx'], controllerIds: ['a', 'b'], outputWatts: 90 }]);
+    expect(power.receiverPlans[0].powered).toBe(true);
+    project.assumptions.autoStepDown!.outputVoltage = 5;
+    project.runs[0] = { ...project.runs[0], powerControllerId: undefined, controllerPowerOutput: undefined, powerReceiverId: board.id, receiverPowerOutput: 1 };
+    const incompatible = calculateProjectPlan(project, libraries).powerPlan;
+    expect(incompatible.stepDownPlans.flatMap(stage => stage.receiverIds)).toEqual([]);
+    expect(incompatible.receiverPlans[0].powered).toBe(false);
+  });
+
   it('plans one converter per controller, leaving the T8-S on AC and no duplicate DC feeds', () => {
     const project = fixture();
     project.assumptions = calculationAssumptionsSchema.parse(project.assumptions);

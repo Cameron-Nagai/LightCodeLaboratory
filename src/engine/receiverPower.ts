@@ -69,6 +69,7 @@ export interface ReceiverPowerPlan {
   totalWatts: number;
   /** Board has an effective local DC input (existing source that is itself fed). Finalized by the project plan once supply groups are sized. */
   powered: boolean;
+  stepDownId?: string;
   /** Voltage of the board's resolved supply input, when known. */
   inputVoltage?: Voltage;
   outputOverloaded: boolean;

@@ -8,6 +8,17 @@ import { DistroModelSelect } from './DistroModelSelect';
 
 const inputClass = 'mt-1 block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
+function OnOffButtons({ enabled, onChange }: { enabled: boolean | undefined; onChange: (value: boolean) => void }) {
+  return [true, false].map(value => (
+    <button key={String(value)} type="button" aria-pressed={enabled === value}
+      className={`rounded border px-2.5 py-1 text-xs font-medium ${enabled === value
+        ? 'border-sky-500 bg-sky-50 text-sky-700 dark:border-sky-600 dark:bg-sky-950/50 dark:text-sky-300'
+        : 'border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'}`}
+      onClick={() => onChange(value)}
+    >{value ? 'On' : 'Off'}</button>
+  ));
+}
+
 /** Automatic distro On/Off plus the project-wide preferred board model, mirroring Automatic PSUs. */
 export function AutoDistroSettings({ project, powerPlan, libraries }: { project: Project; powerPlan: PowerPlan; libraries: Libraries }) {
   const store = useWorkspaceStore();
@@ -25,22 +36,11 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
     ? libraries.distros.find((product) => product.id === project.assumptions.preferredDistroId)
     : undefined;
   const missingPreferred = Boolean(project.assumptions.preferredDistroId && !preferred);
-  const enableButton = (value: boolean, label: string) => (
-    <button
-      type="button"
-      aria-pressed={setting === value || (setting === undefined && !legacy && !value)}
-      className={`rounded border px-2.5 py-1 text-xs font-medium ${(setting === value || (setting === undefined && !legacy && !value))
-        ? 'border-sky-500 bg-sky-50 text-sky-700 dark:border-sky-600 dark:bg-sky-950/50 dark:text-sky-300'
-        : 'border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'}`}
-      onClick={() => update({ autoDistroEnabled: value })}
-    >{label}</button>
-  );
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Automatic distros">
         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Automatic Distros</span>
-        {enableButton(true, 'On')}
-        {enableButton(false, 'Off')}
+        <OnOffButtons enabled={setting ?? (legacy ? undefined : false)} onChange={autoDistroEnabled => update({ autoDistroEnabled })} />
       </div>
       {legacy && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Legacy default: new runs may use {legacy.label}. Choose On to plan distros by model, or Off to stop using the legacy default. Existing wiring is kept.</p>}
       {setting === true && <>
@@ -71,7 +71,7 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
   const store = useWorkspaceStore();
   const step = project.assumptions.autoStepDown ?? DEFAULT_AUTO_STEP_DOWN;
   const autoPsuOff = project.assumptions.autoPsuEnabled === false;
-  const stages = powerPlan.stepDownPlans.filter(stage => stage.controllerIds.length);
+  const stages = powerPlan.stepDownPlans.filter(stage => stage.automatic);
   const setStep = (patch: Partial<typeof step>) => {
     const current = store.getState().projects.find(candidate => candidate.id === project.id);
     if (!current) return;
@@ -82,18 +82,15 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
   };
   return (
     <section aria-label="Automatic Step Downs" className="min-w-0 space-y-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-semibold">Automatic Step Downs</h2>
-        <label className="flex items-center gap-2 text-xs font-medium">
-          <input type="checkbox" aria-label="Enable automatic step downs" checked={step.enabled} onChange={event => setStep({ enabled: event.target.checked })} />
-          Enabled
-        </label>
+        <OnOffButtons enabled={step.enabled} onChange={enabled => setStep({ enabled })} />
       </div>
       <div className="space-y-2 text-xs">
-          {!step.enabled && <p className="text-slate-500 dark:text-slate-400">Plan a step-down converter and matching PSU for DC controllers.</p>}
+          {!step.enabled && <p className="text-slate-500 dark:text-slate-400">Plan step-down converters and matching PSUs for DC controllers and receiver boards.</p>}
           {step.enabled && <>
             {autoPsuOff && <p className="rounded bg-amber-50 p-2 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Turn on Automatic PSUs to plan step downs. Your settings are saved.</p>}
-            <p className="text-slate-500 dark:text-slate-400">Each converter gets a matching PSU. Manual feeds, long-range senders and AC controllers keep their own power. Only pixels powered through the controller count toward its load; logic draw is not estimated.</p>
+            <p className="text-slate-500 dark:text-slate-400">Each converter gets a matching PSU. Manual feeds and senders keep their own power. Only pixels powered through a controller or receiver count toward its load. Allow extra capacity for board logic.</p>
             <div className="grid max-w-2xl grid-cols-2 gap-2">
               <label>PSU / input voltage
                 <select className={inputClass} value={step.inputVoltage} onChange={event => {
@@ -119,7 +116,7 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
                 </label>
               ))}
             </div>
-            <label className="flex flex-wrap items-center gap-2">Use multiple controllers for a single step down?
+            <label className="flex flex-wrap items-center gap-2">Share a step down across controllers and receivers?
               <select className={`${inputClass} !mt-0 !w-auto`} value={step.shareControllers ? 'yes' : 'no'} onChange={event => setStep({ shareControllers: event.target.value === 'yes' })}>
                 <option value="no">No</option><option value="yes">Yes, within load limits</option>
               </select>
@@ -127,13 +124,13 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
             {!autoPsuOff && <div className="space-y-1" aria-live="polite">
               {stages.map(stage => {
                 const psu = powerPlan.psuInstancePlans.find(p => p.psu.id === stage.stepDown.psuInstanceId);
-                const labels = stage.controllerIds.map(id => project.controllers.find(c => c.id === id)?.label);
+                const labels = stage.deviceLabels;
                 return <p key={stage.stepDown.id} className={`rounded bg-slate-50 p-2 dark:bg-slate-800 ${!psu || psu.overloaded || stage.overloaded ? 'text-amber-700 dark:text-amber-300' : ''}`}>
                   {psu?.product?.modelNumber ?? `No matching ${step.inputVoltage} V PSU`} &rarr; {step.inputVoltage} V to {step.outputVoltage} V ({stage.outputWatts.toFixed(1)} W) &rarr; {labels.join(', ')}
                   {(psu?.overloaded || stage.overloaded) && ' · Over capacity'}
                 </p>;
               })}
-              {!stages.length && <p>No compatible controllers on automatic power.</p>}
+              {!stages.length && <p>No compatible controllers or receivers on automatic power.</p>}
               {!!powerPlan.skippedStepDownControllerIds?.length && <p className="text-amber-700 dark:text-amber-300">Some controllers need a different voltage and kept normal power allocation. See validation.</p>}
             </div>}
           </>}

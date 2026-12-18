@@ -329,7 +329,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                               <ControllerPowerSourceSelect project={project} controller={controller} libraries={libraries} mains={plan.powerPlan.mains} className={`${inputClass} mt-1`} />
                             </label>
                             <FalconF16v4Settings project={project} libraries={libraries} controller={controller} />
-                            <ReceiverSettings project={project} libraries={libraries} controller={controller} />
+                            <ReceiverSettings project={project} libraries={libraries} controller={controller} receiverPlans={plan.powerPlan.receiverPlans} />
                           </div>
                         )}
                       </article>

@@ -247,7 +247,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
               </div>
 
               <FalconF16v4Settings project={project} libraries={libraries} controller={instance} />
-              <ReceiverSettings project={project} libraries={libraries} controller={instance} />
+              <ReceiverSettings project={project} libraries={libraries} controller={instance} receiverPlans={plan.powerPlan.receiverPlans} />
 
               <div className="mt-4">
                 <div className="flex justify-between text-xs tabular-nums"><span>Total pixel usage</span><strong className={overloaded ? 'text-red-500' : ''}>{usedPixels} / {maxPixels || '—'} px · {universes} universes</strong></div>

@@ -144,7 +144,8 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   );
   const receiverPlans = calculateReceiverPowerPlans(powerProject, libraries, runPowerPlans);
   const controllerPlans = calculateControllerPowerPlans(powerProject, libraries, runPowerPlans);
-  const automatic = automaticStepDowns(powerProject, libraries, controllerPlans);
+  const automatic = automaticStepDowns(powerProject, libraries, controllerPlans, receiverPlans);
+  const stageByReceiver = new Map(automatic.stages.flatMap(stage => stage.receiverIds.map(id => [id, stage] as const)));
   const stageByController = new Map(automatic.stages.flatMap(stage => stage.controllerIds.map(id => [id, stage] as const)));
   const supplyProject = automatic.stages.length ? {
     ...powerProject,
@@ -203,8 +204,10 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   // Finalize receiver input state against the actual resolved source: a PSU instance must
   // exist, and a distro must itself be fed — directly (product or upstream instance) or by
   // an automatic group. The distro's load voltage is NOT its supply voltage.
-  const finalizedReceiverPlans = receiverPlans.map((plan) => {
+  const resolveReceiver = (plan: ReceiverPowerPlan): ReceiverPowerPlan => {
     const receiver = plan.receiver;
+    const stage = stageByReceiver.get(receiver.id);
+    if (stage) return { ...plan, inputVoltage: stage.outputVoltage, powered: stagePowered(stage), stepDownId: stage.stepDown.id };
     if (receiver.powerPsuInstanceId) {
       const instance = project.psus.find((psu) => psu.id === receiver.powerPsuInstanceId);
       const product = instance ? libraries.powerSupplies.find((psuProduct) => psuProduct.id === instance.psuProductId) : undefined;
@@ -217,7 +220,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
       return { ...plan, powered: Boolean(supply), inputVoltage: supply?.voltage };
     }
     return { ...plan, powered: false, inputVoltage: undefined };
-  });
+  };
   const controllerProducts = new Map(libraries.controllers.map((product) => [product.id, product]));
   const controllerPlanById = new Map(effectiveControllerPlans.map((plan) => [plan.controller.id, plan]));
   const mains = calculateMainsPlan(project, psuGroups, psuInstancePlans, distroPlans, project.controllers.flatMap((controller) => {
@@ -233,6 +236,9 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
       runIds: plan?.runIds ?? [],
     }];
   }));
+  const stagePowered = (stage: StepDownPlan) => Boolean(stage.stepDown.psuInstanceId
+    && mains.feeds.some(feed => feed.key === `instance:${stage.stepDown.psuInstanceId}` && feed.mainId));
+  const finalizedReceiverPlans = receiverPlans.map(resolveReceiver);
   const finalizedControllerPlans = effectiveControllerPlans.map((plan) => {
     const controller = plan.controller;
     const product = controllerProducts.get(controller.controllerLibraryId);
@@ -247,7 +253,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     const stage = stageByController.get(controller.id);
     if (stage) return {
       ...plan, inputVoltage: stage.outputVoltage,
-      powered: Boolean(stage.stepDown.psuInstanceId && mains.feeds.some(feed => feed.key === `instance:${stage.stepDown.psuInstanceId}` && feed.mainId)),
+      powered: stagePowered(stage),
     };
     const fromSupply = (supply: PowerSupplyProduct | undefined, mainsKey: string | undefined) => ({
       ...plan,

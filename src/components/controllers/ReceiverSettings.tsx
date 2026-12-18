@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, isChainSender, localOutputCount, receiverCapacity, receiverChainSlots, receiverIdsForMode, senderHasCapacityFor, senderPortNumbers, usesT8LimitedPinout } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout } from '../../engine/falconF16v4';
-import { receiverPowerSpec } from '../../engine/receiverPower';
+import { receiverPowerSpec, type ReceiverPowerPlan } from '../../engine/receiverPower';
 import { useAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, ProjectController, ProjectReceiver } from '../../types/models';
 
@@ -13,12 +13,13 @@ interface ReceiverSettingsProps {
   controller: ProjectController;
   /** When set, renders only this receiver board (used by the diagram inspector). */
   receiverId?: string;
+  receiverPlans?: ReceiverPowerPlan[];
 }
 
 const shortName = (name: string) => name.replace(/^Advatek PixLite /, '');
 
 /** Compact receiver-board editor for long-range senders: connection, model, RJ45 port, and removal. */
-export function ReceiverSettings({ project, libraries, controller, receiverId }: ReceiverSettingsProps) {
+export function ReceiverSettings({ project, libraries, controller, receiverId, receiverPlans }: ReceiverSettingsProps) {
   const addReceiver = useAppStore((state) => state.addReceiver);
   const updateReceiver = useAppStore((state) => state.updateReceiver);
   const updateProjectController = useAppStore((state) => state.updateProjectController);
@@ -200,6 +201,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
         {(() => {
           const spec = receiverPowerSpec(board.receiverProductId);
           if (!spec) return null;
+          const dc = receiverPlans?.find(plan => plan.receiver.id === board.id);
           const inputValue = board.powerPsuInstanceId ? `psu:${board.powerPsuInstanceId}` : board.powerDistroInstanceId ? `distro:${board.powerDistroInstanceId}` : '';
           const fedRuns = project.runs.filter((run) => run.powerReceiverId === board.id);
           // Data outputs map onto power connectors in contiguous blocks (e.g. T8-expanded
@@ -228,7 +230,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
             <div className="mt-1.5 rounded border border-slate-200 p-1.5 dark:border-slate-700" data-testid={`receiver-power-${board.id}`}>
               <label className="text-[10px] font-medium text-slate-500">DC power in
                 <select aria-label={`DC power in for ${board.label}`} className={`${inputClass} mt-0.5`} value={inputValue} onChange={(event) => onInputChange(event.target.value)}>
-                  <option value="">None — not powered</option>
+                  <option value="">{dc?.stepDownId ? `Automatic step down (${dc.inputVoltage} V)` : project.assumptions.autoStepDown?.enabled ? 'Automatic' : 'None — not powered'}</option>
                   {project.psus.map((psu) => {
                     const psuProduct = libraries.powerSupplies.find((candidate) => candidate.id === psu.psuProductId);
                     return <option key={psu.id} value={`psu:${psu.id}`}>PSU: {psu.label}{psuProduct ? ` (${psuProduct.voltage} V)` : ''}</option>;
@@ -239,7 +241,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId }:
               <div className="mt-0.5 text-[10px] tabular-nums text-slate-500">
                 {spec.voltages.join(' / ')} V · max {spec.maxAmpsPerOutput} A per output · {spec.maxAmps} A total{dataOnly ? ' · data + DC ± (no clock)' : ' · data + clock, DC ±'}
               </div>
-              {!inputValue && (
+              {!inputValue && !dc?.powered && (
                 <p className="mt-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">No local DC input — data-only operation still requires board power; fed runs are unpowered.</p>
               )}
               <div className="mt-1 space-y-1">

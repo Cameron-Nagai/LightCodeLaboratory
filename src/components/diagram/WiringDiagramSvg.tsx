@@ -257,6 +257,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const distroPlans = plan.powerPlan.distroPlans;
   const stepDownPlans = plan.powerPlan.stepDownPlans;
   const stageByController = new Map(stepDownPlans.flatMap(stage => stage.controllerIds.map(id => [id, stage] as const)));
+  const stageByReceiver = new Map(stepDownPlans.flatMap(stage => stage.receiverIds.map(id => [id, stage] as const)));
   const hasDistros = distroPlans.length > 0;
   const hasPowerModules = hasDistros || stepDownPlans.length > 0;
   const groundTopology = plan.commonGround.topology;
@@ -327,7 +328,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       || (!source.powerDisconnected && autoGroupByController.has(controller.id)),
     );
   }).length;
-  const receiverInputCount = controllers.flatMap((controller) => controller.receivers ?? []).filter((board) => board.powerPsuInstanceId || board.powerDistroInstanceId).length;
+  const receiverInputCount = controllers.flatMap((controller) => controller.receivers ?? []).filter((board) => board.powerPsuInstanceId || board.powerDistroInstanceId || stageByReceiver.has(board.id)).length;
   const acControllerCount = controllers.filter((controller) => libraries.controllers.find((product) => product.id === controller.controllerLibraryId)?.acInput).length;
   const rightMargin = RIGHT_MARGIN + (validPoweredControllerCount > 0 ? Math.max(168, 48 + validPoweredControllerCount * 30) : 0) + (receiverInputCount > 0 ? 48 + receiverInputCount * 30 : 0) + (acControllerCount > 0 ? 48 + acControllerCount * 30 : 0);
   const runs = project.runs;
@@ -1073,7 +1074,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   interface ReceiverInputRoute {
     receiverId: string;
     sourceKey: string;
-    sourceKind: 'psu' | 'distro';
+    sourceKind: 'psu' | 'distro' | 'stepDown';
     output?: number;
     sourceX: number;
     sourceY: number;
@@ -1085,6 +1086,12 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     const board = controllers.flatMap((controller) => controller.receivers ?? []).find((candidate) => candidate.id === card.receiverId);
     const recX = receiverX.get(card.receiverId) ?? centerX;
     if (!board) return [];
+    const stage = stageByReceiver.get(board.id);
+    if (stage) return [{
+      receiverId: board.id, sourceKey: stage.stepDown.id, sourceKind: 'stepDown',
+      sourceX: stepDownX.get(stage.stepDown.id) ?? centerX, sourceY: DISTRO_BOTTOM - 40,
+      recX, laneIndex: 0, label: `${stage.outputVoltage} V RCVR PWR`,
+    }];
     if (board.powerPsuInstanceId && project.psus.some((psu) => psu.id === board.powerPsuInstanceId)) {
       const sourceKey = `instance:${board.powerPsuInstanceId}`;
       const sourceX = groupX.get(sourceKey);
@@ -1500,8 +1507,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             {terminalBadge(x - 18, DISTRO_Y, '-', colors.dcGround)}
             {terminalBadge(x + 18, DISTRO_Y, '+', colors.dcPositive)}
             <text x={left + 14} y={DISTRO_BOTTOM - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">{stage.outputVoltage} V OUT</text>
-            {!stage.controllerIds.length && terminalBadge(x - 18, DISTRO_BOTTOM, '-', colors.dcGround)}
-            {!stage.controllerIds.length && terminalBadge(x + 18, DISTRO_BOTTOM, '+', colors.dcPositive)}
+            {!stage.automatic && terminalBadge(x - 18, DISTRO_BOTTOM, '-', colors.dcGround)}
+            {!stage.automatic && terminalBadge(x + 18, DISTRO_BOTTOM, '+', colors.dcPositive)}
           </g>
         );
       })}
@@ -2001,14 +2008,15 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
               const spec = receiverPowerSpec(card.receiverProductId);
               if (!spec) return null;
               const board = controllers.flatMap((controller) => controller.receivers ?? []).find((candidate) => candidate.id === card.receiverId);
-              const inputLabel = board?.powerPsuInstanceId
+              const stage = stageByReceiver.get(card.receiverId);
+              const inputLabel = stage ? `PWR IN: ${stage.outputVoltage}V step down` : board?.powerPsuInstanceId
                 ? `PWR IN: ${truncate(project.psus.find((psu) => psu.id === board.powerPsuInstanceId)?.label ?? 'PSU', 14)}`
                 : board?.powerDistroInstanceId
                   ? `PWR IN: ${truncate(project.distros.find((distro) => distro.id === board.powerDistroInstanceId)?.label ?? 'distro', 14)}`
                   : 'PWR IN: none';
               return (
                 <g>
-                  <text x={left + 12} y={REC_Y + 74} fill={board?.powerPsuInstanceId || board?.powerDistroInstanceId ? colors.muted : '#b45309'} fontFamily="monospace" fontSize="8.5">{inputLabel} · ≤{spec.maxAmpsPerOutput}A/out</text>
+                  <text x={left + 12} y={REC_Y + 74} fill={stage || board?.powerPsuInstanceId || board?.powerDistroInstanceId ? colors.muted : '#b45309'} fontFamily="monospace" fontSize="8.5">{inputLabel} · ≤{spec.maxAmpsPerOutput}A/out</text>
                   {Array.from({ length: spec.outputs }, (_, index) => index + 1).map((output) => (
                     <g key={`${card.receiverId}-ppin-${output}`}>
                       {terminalBadge(powerPinXFor(card, output), REC_Y, `P${output}`, colors.dcPositive, 20, 13)}

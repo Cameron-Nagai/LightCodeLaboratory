@@ -257,9 +257,9 @@ export function HardwareInspector(props: Props) {
           );
         })()}
         <FalconF16v4Settings project={project} libraries={libraries} controller={ctrl} />
-        <ReceiverSettings project={project} libraries={libraries} controller={ctrl} />
+        <ReceiverSettings project={project} libraries={libraries} controller={ctrl} receiverPlans={plan.powerPlan.receiverPlans} />
       </>}
-      {receiverOwner && <ReceiverSettings project={project} libraries={libraries} controller={receiverOwner} receiverId={key} />}
+      {receiverOwner && <ReceiverSettings project={project} libraries={libraries} controller={receiverOwner} receiverId={key} receiverPlans={plan.powerPlan.receiverPlans} />}
       {group && <>
         <AutoSupplyGroup project={project} libraries={libraries} group={group} powerPlan={plan.powerPlan}/>
         <AutoSupplySettings project={project} libraries={libraries}/>

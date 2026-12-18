@@ -115,7 +115,9 @@ it('shows automatic step downs after the distro section even with automatic dist
   const plan = calculateProjectPlan(project, libraries);
   const markup = renderToStaticMarkup(<ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
   expect(markup).toMatch(/Power Distribution Boards.*?<\/section><section aria-label="Automatic Step Downs"/s);
-  expect(markup).toContain('aria-label="Enable automatic step downs"');
+  const section = markup.split('aria-label="Automatic Step Downs"')[1].split('</section>')[0];
+  expect(section).toMatch(/aria-pressed="false"[^>]*>On<\/button>/);
+  expect(section).toMatch(/aria-pressed="true"[^>]*>Off<\/button>/);
 });
 
 describe('ProjectSetupView run multi-selection markup', () => {

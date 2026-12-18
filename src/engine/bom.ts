@@ -117,7 +117,7 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
     lines.push(line(`psu:${id}`, 'power_supply', psu.name, psu.spec, psu.quantity, 'each', psu.price, psu.supplierLink, undefined, id));
   }
 
-  const converters = plan.stepDownPlans?.filter(stage => stage.controllerIds.length);
+  const converters = plan.stepDownPlans?.filter(stage => stage.automatic);
   const settings = project.assumptions.autoStepDown;
   if (settings && converters?.length) {
     const spec = `${settings.inputVoltage}V to ${settings.outputVoltage}V, ${settings.ratedOutputWatts}W`;

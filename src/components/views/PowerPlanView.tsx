@@ -548,12 +548,12 @@ function PsuInstanceSection({ project, plan, libraries }: { project: Project; pl
         ? <p className="mt-3 text-sm text-slate-500">No power supplies added yet. Add one to assign strips to it directly, or feed a distribution board from it. Runs left unassigned are grouped automatically below.</p>
         : <div className="mt-4 grid gap-3 lg:grid-cols-2">{plan.powerPlan.psuInstancePlans.map(instancePlan => {
           const { psu, product } = instancePlan;
-          const stage = plan.powerPlan.stepDownPlans.find(s => s.controllerIds.length && s.stepDown.psuInstanceId === psu.id);
+          const stage = plan.powerPlan.stepDownPlans.find(s => s.automatic && s.stepDown.psuInstanceId === psu.id);
           if (!stage) return <PsuInstanceCard key={psu.id} project={project} instancePlan={instancePlan} libraries={libraries} />;
           return <article key={psu.id} className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
             <h3 className="font-semibold">{psu.label} · {product?.modelNumber}</h3>
             <p className={instancePlan.overloaded ? 'text-red-600' : ''}>{instancePlan.totalWatts.toFixed(1)} W / {product?.wattage} W · {instancePlan.loadPercent.toFixed(1)}% load</p>
-            <p>Step Down {stage.stepDown.label} &rarr; {stage.outputVoltage} V · {stage.controllerIds.map(id => project.controllers.find(c => c.id === id)?.label).join(', ')}</p>
+            <p>Step Down {stage.stepDown.label} &rarr; {stage.outputVoltage} V · {stage.deviceLabels.join(', ')}</p>
           </article>;
         })}</div>}
     </section>

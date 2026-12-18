@@ -180,8 +180,8 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   }
   for (const stepDownPlan of plan.powerPlan.stepDownPlans) {
     const { stepDown } = stepDownPlan;
-    const hasLoad = stepDownPlan.runIds.length > 0 || stepDownPlan.controllerIds.length > 0;
-    if (stepDownPlan.sourceVoltage === undefined && stepDownPlan.controllerIds.length) {
+    const hasLoad = stepDownPlan.runIds.length > 0 || stepDownPlan.automatic;
+    if (stepDownPlan.sourceVoltage === undefined && stepDownPlan.automatic) {
       issues.push(issue('error', 'step-down-input-missing', `No matching ${project.assumptions.autoStepDown?.inputVoltage}V PSU for Step Down "${stepDown.label}".`, 'Check the PSU library, series and IP rating filters.', { stepDownId: stepDown.id }));
     } else if (stepDownPlan.sourceVoltage === undefined && (stepDown.psuInstanceId || hasLoad)) {
       issues.push(issue('error', 'step-down-input-missing', `Step Down "${stepDown.label}" has no connected input power supply.`, 'Connect exactly one 24V or 48V project power supply to the converter input.', { stepDownId: stepDown.id }));
@@ -417,7 +417,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       }
       const fedRunCount = project.runs.filter((run) => run.powerReceiverId === board.id).length;
       const boardInUse = Boolean(board.senderPort) || fedRunCount > 0;
-      if (spec && boardInUse && !board.powerPsuInstanceId && !board.powerDistroInstanceId) {
+      if (spec && boardInUse && !receiverPlan?.powered && !board.powerPsuInstanceId && !board.powerDistroInstanceId) {
         // Data-only outputs still need local DC — the RJ45 link carries no power.
         issues.push(issue(fedRunCount > 0 ? 'error' : 'warning', 'receiver-power-missing', `Receiver "${board.label}" has no local DC input; even data-only operation requires power at the receiver.`, 'Feed the receiver from a power supply or distribution board near it.', { controllerId: instance.id }));
       }

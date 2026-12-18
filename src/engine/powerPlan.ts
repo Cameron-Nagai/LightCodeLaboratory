@@ -665,7 +665,7 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
       directRunIds: directPlans.map((plan) => plan.runId),
       fedDistroIds: fedDistros.map((distro) => distro.id),
       fedStepDownIds: fedStepDowns.map(({ stepDown }) => stepDown.id),
-      stepDownRunIds: validStepDowns.flatMap(plan => [...plan.controllerRunIds, ...plan.runIds.filter(id => powerByRun.get(id)?.voltage === STEP_DOWN_OUTPUT_VOLTAGE)]),
+      stepDownRunIds: validStepDowns.flatMap(plan => [...plan.deviceRunIds, ...plan.runIds.filter(id => powerByRun.get(id)?.voltage === STEP_DOWN_OUTPUT_VOLTAGE)]),
       fedReceiverIds: fedReceivers.map((plan) => plan.receiver.id),
       poweredControllerIds,
       directWatts,
@@ -1208,6 +1208,7 @@ interface PowerPlanForGrounding {
 /** Analyzes whether any controller's data outputs span multiple DC supply domains. */
 export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlanForGrounding, dataPlan: DataPlan, libraries?: Libraries): CommonGroundPlan {
   const stageSources = new Map(powerPlan.stepDownPlans?.flatMap(stage => stage.controllerIds.map(id => [id, `stepDown:${stage.stepDown.id}`] as const)));
+  const receiverStageSources = new Map(powerPlan.stepDownPlans?.flatMap(stage => stage.receiverIds.map(id => [id, `stepDown:${stage.stepDown.id}`] as const)));
   const distroById = new Map(project.distros.map((distro) => [distro.id, distro]));
   const psuIds = new Set(project.psus.map((psu) => psu.id));
   const projectControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
@@ -1244,6 +1245,7 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
     }
     // Receiver-fed runs share the DC domain of the board's own upstream supply.
     if (run.powerReceiverId) {
+      if (receiverStageSources.has(run.powerReceiverId)) return { sourceId: receiverStageSources.get(run.powerReceiverId) };
       const board = receiverOwnerById.get(run.powerReceiverId);
       if (board?.powerDistroInstanceId) {
         const boardDistro = distroById.get(board.powerDistroInstanceId);
