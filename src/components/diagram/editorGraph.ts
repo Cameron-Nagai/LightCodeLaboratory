@@ -231,9 +231,9 @@ export function receiverSocketSlots(outputs: number, powerCount: number): Receiv
 
 export const cardWidth = (data: HardwareNode['data']) => {
   const sockets = (data.outputCount ?? 0) + (data.receiverPowerCount ?? 0) + (data.controllerPowerCount ?? 0) + (data.pixelGroundPortCount ?? 0);
-  // Receiver bottom rows carry spelled-out DATA n / PWR n labels (~38px each); other
-  // cards use compact index numbers. Pixel GND labels need the wider receiver-style socket.
-  const perSocket = data.kind === 'receiver' || data.controllerPowerCount || data.pixelGroundPortCount ? 40 : 18;
+  // Expanded controllers interleave numbered GND and DATA labels across 92% of
+  // the card. Allow ~48px between sockets for the 42px "DATA 32" label plus a gap.
+  const perSocket = data.pixelGroundPortCount ? 52 : data.kind === 'receiver' || data.controllerPowerCount ? 40 : 18;
   return Math.max(244, 24 + sockets * perSocket);
 };
 

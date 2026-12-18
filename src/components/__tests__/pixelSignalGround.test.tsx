@@ -4,7 +4,7 @@ import { createSeedLibraries } from '../../data/seedLibraries';
 import { calculateProjectPlan } from '../../engine';
 import { createAppStore } from '../../store/useAppStore';
 import type { CableEdge } from '../diagram/editorGraph';
-import { connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
+import { cardWidth, connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
 import { cableGrabAtSocket, reconnectCable } from '../diagram/reconnectCable';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 import { pixelGroundPortCount, resolvePixelSignalGround } from '../diagram/pixelSignalGround';
@@ -104,6 +104,12 @@ describe('pixel signal ground', () => {
     const controller = graph(expanded).nodes.find((node) => node.id === 'controller:ctrl-1')!;
     expect(controller.data.pixelGroundPortCount).toBe(16);
     expect(controller.data.outputCount).toBe(32);
+
+    // 92% usable card width must leave a ~48px pitch per socket so the 42px
+    // DATA/GND labels on the expanded E16 do not overlap (2px border allowance).
+    const sockets = (controller.data.outputCount ?? 0) + (controller.data.pixelGroundPortCount ?? 0) + (controller.data.controllerPowerCount ?? 0);
+    expect(sockets).toBe(48);
+    expect((cardWidth(controller.data) - 2) * 0.92 / sockets).toBeGreaterThanOrEqual(48);
   });
 
   it('round trips the run binding and resolves only valid project-controller ports', () => {
