@@ -71,7 +71,7 @@ export interface AppState {
 
   addRun: (projectId: string, run?: Partial<Run>) => string;
   updateRun: (projectId: string, runId: string, updates: Partial<Run>) => void;
-  duplicateRun: (projectId: string, runId: string) => string | undefined;
+  duplicateRun: (projectId: string, runId: string, options?: { disconnected: boolean }) => string | undefined;
   deleteRun: (projectId: string, runId: string) => void;
   reorderRuns: (projectId: string, fromIndex: number, toIndex: number) => void;
   bulkUpdateRuns: (projectId: string, runIds: string[], updates: Partial<Run>) => void;
@@ -80,7 +80,7 @@ export interface AppState {
   updateProjectController: (projectId: string, controllerId: string, updates: Partial<ProjectController>) => void;
   deleteProjectController: (projectId: string, controllerId: string) => void;
 
-  addReceiver: (projectId: string, controllerId: string, options?: { receiverProductId?: string }) => string | undefined;
+  addReceiver: (projectId: string, controllerId: string, options?: { receiverProductId?: string; disconnected?: boolean }) => string | undefined;
   convertControllerToReceiver: (projectId: string, controllerId: string, receiverProductId: string) => string | undefined;
   updateReceiver: (projectId: string, controllerId: string, receiverId: string, updates: Partial<ProjectReceiver>, targetControllerId?: string) => void;
   reorderChainReceiver: (projectId: string, controllerId: string, receiverId: string, delta: -1 | 1) => void;
@@ -954,17 +954,27 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         });
       },
 
-      duplicateRun: (projectId, runId) => {
+      duplicateRun: (projectId, runId, options) => {
         const source = get().projects.find((project) => project.id === projectId)?.runs.find((run) => run.id === runId);
         if (!source) return undefined;
         const copyId = id();
         mutateProject(projectId, (project) => {
+          const name = nextDuplicateRunName(source.name, project.runs);
+          if (options?.disconnected) {
+            // Copy configuration only, before any automatic hardware can be allocated.
+            const copy = defaultRun(projectId, get().libraries, {
+              ...runConfiguration(source), id: copyId, name, group: source.group, notes: source.notes,
+              preferredControllerId: source.preferredControllerId, preferredPsuId: source.preferredPsuId,
+              powerDisconnected: true, dataDisconnected: true,
+            });
+            return { ...project, runs: [...project.runs, copy] };
+          }
           const defaultDistro = defaultAutoDistro(project);
           const copy = {
             ...source,
             distroInstanceId: defaultDistro && source.distroInstanceId === defaultDistro.id ? undefined : source.distroInstanceId,
             id: copyId,
-            name: nextDuplicateRunName(source.name, project.runs),
+            name,
             distroOutput: undefined,
             psuOutput: undefined,
             injectionOutputs: undefined,
@@ -1061,7 +1071,11 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               ? { ...run, dataDisconnected: true }
               : run)
             : project.runs;
-          return { ...project, runs, controllers: [...project.controllers, instance] };
+          const disconnectAc = instance.powerDisconnected && get().libraries.controllers.find(p => p.id === instance.controllerLibraryId)?.acInput;
+          return {
+            ...project, runs, controllers: [...project.controllers, instance],
+            ...(disconnectAc ? setMainSource(project, `controller:${controllerId}`, 'off') : {}),
+          };
         });
         return controllerId;
       },
@@ -1180,7 +1194,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         if (!receiverProduct) return undefined;
         // Chain-aware capacity: point-to-point senders need a completely free RJ45 port,
         // chain senders need a chain with enough free slots for the board.
-        if (!senderHasCapacityFor(controller, product, receiverProduct, state.libraries)) return undefined;
+        const senderPort = options?.disconnected ? undefined : firstChainPortWithCapacity(controller, product, receiverProduct, state.libraries);
+        if (!options?.disconnected && senderPort === undefined) return undefined;
         const receiverId = id();
         mutateProject(projectId, (current) => ({
           ...current,
@@ -1193,7 +1208,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
                 id: receiverId,
                 label: nextReceiverLabel(boards),
                 receiverProductId: receiverProduct.id,
-                senderPort: firstChainPortWithCapacity(candidate, product, receiverProduct, state.libraries),
+                senderPort,
               }],
             };
           }),

@@ -353,13 +353,13 @@ describe('automatic controller instance creation', () => {
     expect(pair(copyId)).not.toBe(pair(first));
     expect(pair(copyId)).not.toBe(pair(dropped));
 
-    // Drop preferences do not override the project's duplicate allocator.
+    // Off must bypass the allocator even when every strip normally gets its own output.
     store.getState().updateProject(id, { autoConnectDroppedRuns: false });
     const offCopyId = duplicateDiagramHardware(store.getState(), props(), nodes().find((node) => node.id === nodeId('run', first))!, { x: 10, y: 10 }, nodes())!.split(':')[1];
     const offCopy = project().runs.find((run) => run.id === offCopyId)!;
-    expect(offCopy.dataDisconnected).toBeUndefined();
-    expect(offCopy.powerDisconnected).toBeUndefined();
-    expect(new Set([first, dropped, copyId, offCopyId].map(pair)).size).toBe(4);
+    expect(offCopy.dataDisconnected).toBe(true);
+    expect(offCopy.powerDisconnected).toBe(true);
+    expect(patches().some(entry => entry.runId === offCopyId)).toBe(false);
   });
 
   it('manual assignments are never rewritten and disconnected runs spawn nothing', () => {

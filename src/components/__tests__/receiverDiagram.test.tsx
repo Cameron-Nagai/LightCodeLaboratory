@@ -7,6 +7,8 @@ import { createAppStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
 import { connectionAction, disconnectCable, editorGraph, nodeId } from '../diagram/editorGraph';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
+import { addDiagramHardware } from '../diagram/addHardware';
+import { duplicateDiagramHardware } from '../diagram/duplicateHardware';
 
 const libraries = createSeedLibraries();
 const T8 = 'ctrl-advatek-pixlite-t8-s-mk3';
@@ -38,6 +40,26 @@ function graph(project: Project) {
 }
 
 describe('editorGraph long-range receivers', () => {
+  it('keeps a dropped AC sender and a copied receiver off mains, RJ45 and automatic converter feeds when off', () => {
+    const project = senderProject();
+    project.autoConnectDroppedRuns = false;
+    project.assumptions.preferredControllerId = T8;
+    project.assumptions.autoStepDown = { enabled: true, inputVoltage: 48, outputVoltage: 12, ratedOutputWatts: 200, efficiencyPercent: 90, shareControllers: false };
+    const store = createAppStore();
+    const id = store.getState().createProject(project);
+    const props = () => {
+      const current = store.getState().projects.find(p => p.id === id)!;
+      return { project: current, libraries, plan: calculateProjectPlan(current, libraries), unitSystem: 'metric' as const };
+    };
+    const sender = nodeId('controller', addDiagramHardware(store.getState(), props(), 'controller'));
+    const { nodes } = editorGraph(props());
+    const receiver = duplicateDiagramHardware(store.getState(), props(), nodes.find(n => n.data.kind === 'receiver')!, { x: 0, y: 0 }, nodes);
+    expect(receiver).toBeTruthy();
+    const after = editorGraph(props());
+    expect(after.nodes.some(n => n.id === receiver)).toBe(true);
+    for (const key of [sender, receiver]) expect(after.edges.filter(e => e.source === key || e.target === key)).toEqual([]);
+  });
+
   it('creates receiver nodes wired to the sender with rj45 links', () => {
     const { nodes, edges } = graph(senderProject());
     const receiver = nodes.find((node) => node.data.kind === 'receiver');

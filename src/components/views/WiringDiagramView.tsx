@@ -748,7 +748,7 @@ function Editor(props: DiagramProps) {
       {!preview && <>
         <span className="mx-1 hidden h-5 border-l border-slate-300 md:block dark:border-slate-700" />
         {addKinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
-        <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" title="Off: click or drag to add disconnected hardware. On: use automatic wiring, including chaining dragged runs when possible.">
+        <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" title="Off: new and duplicated modules start disconnected. On: use automatic wiring for drops and Project Setup allocation for duplicated runs.">
           <input type="checkbox" role="switch" className="peer sr-only" checked={project.autoConnectDroppedRuns === true}
             onChange={event => store.updateProject(project.id, { autoConnectDroppedRuns: event.target.checked })} />
           <span aria-hidden="true" className="relative h-4 w-7 rounded-full bg-slate-400 transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-3 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-sky-600 peer-checked:after:translate-x-3 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400" />

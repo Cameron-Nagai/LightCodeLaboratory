@@ -178,9 +178,23 @@ describe('copy drag gesture helpers', () => {
 });
 
 describe('run copy auto-connect parity', () => {
-  it.each([true, false])('matches Project Setup for repeated copies with drop auto-connect %s', autoConnectDroppedRuns => {
+  it.each([false, undefined])('leaves repeated run copies unwired with auto-connect %s', autoConnectDroppedRuns => {
     const { store, projectId, current, duplicate, props } = setup();
     store.getState().updateProject(projectId, { autoConnectDroppedRuns });
+    const source = current().runs[0];
+    const ids = [duplicate('run', source.id)!, duplicate('run', source.id)!];
+    const { edges } = editorGraph(props());
+    expect(edges.filter(edge => ids.includes(edge.source) || ids.includes(edge.target))).toEqual([]);
+    for (const copy of current().runs.slice(-2)) {
+      expect(copy).toMatchObject({ powerDisconnected: true, dataDisconnected: true, ledProductId: source.ledProductId });
+      expect(copy.controllerInstanceId).toBeUndefined();
+      expect(copy.distroInstanceId).toBeUndefined();
+    }
+  });
+
+  it('matches Project Setup for repeated copies with drop auto-connect enabled', () => {
+    const { store, projectId, current, duplicate, props } = setup();
+    store.getState().updateProject(projectId, { autoConnectDroppedRuns: true });
     const source = current().runs[0];
     const snapshot = (id: string) => {
       const run = current().runs.find(r => r.id === id)!;

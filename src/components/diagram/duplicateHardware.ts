@@ -1,5 +1,5 @@
 import type { XYPosition } from '@xyflow/react';
-import { appendAcMain, projectMains, setMainSource } from '../../engine/mains';
+import { appendAcMain, projectMains } from '../../engine/mains';
 import type { AppState } from '../../store/useAppStore';
 import { nodeId, type DiagramProps, type HardwareNode, type Kind } from './editorGraph';
 
@@ -33,10 +33,10 @@ function copyLabel(base: string, taken: Iterable<string>) {
   return label;
 }
 
-function addCopy(store: AppState, { project, libraries, plan }: DiagramProps, node: HardwareNode): { kind: Kind; key: string } | undefined {
+function addCopy(store: AppState, { project, plan }: DiagramProps, node: HardwareNode): { kind: Kind; key: string } | undefined {
   const { kind, key } = node.data;
   if (kind === 'run') {
-    const created = store.duplicateRun(project.id, key);
+    const created = store.duplicateRun(project.id, key, { disconnected: project.autoConnectDroppedRuns !== true });
     return created ? { kind, key: created } : undefined;
   }
   if (kind === 'psu') {
@@ -95,15 +95,15 @@ function addCopy(store: AppState, { project, libraries, plan }: DiagramProps, no
       powerDisconnected: true,
       receivers: [],
     }, plan.dataPlan.unassignedRunIds);
-    const product = libraries.controllers.find(candidate => candidate.id === source.controllerLibraryId);
-    if (product?.acInput) store.updateProject(project.id, setMainSource(project, `controller:${created}`, 'off'));
     return { kind, key: created };
   }
   if (kind === 'receiver') {
     const sender = node.data.senderId ? project.controllers.find(controller => controller.id === node.data.senderId) : undefined;
     const board = sender?.receivers?.find(receiver => receiver.id === key);
     if (!sender || !board) return undefined;
-    const created = store.addReceiver(project.id, sender.id, { receiverProductId: board.receiverProductId });
+    const created = store.addReceiver(project.id, sender.id, {
+      receiverProductId: board.receiverProductId, disconnected: project.autoConnectDroppedRuns !== true,
+    });
     return created ? { kind, key: created } : undefined;
   }
   if (kind === 'group' || kind === 'dedicated') {
@@ -138,7 +138,7 @@ function addCopy(store: AppState, { project, libraries, plan }: DiagramProps, no
 }
 
 /**
- * Runs follow Project Setup duplication; other hardware copies start unwired.
+ * Run copies follow Project Setup allocation only when auto-connect is enabled.
  * Returns the new diagram node id (`kind:key`), or undefined when the module cannot be copied.
  * Runs inside one batchEdits so undo restores the project and layout together.
  */
