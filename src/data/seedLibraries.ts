@@ -628,7 +628,7 @@ export const SEED_POWER_SUPPLIES: PowerSupplyProduct[] = [
     manufacturer: 'American Lighting', series: 'Custom', modelNumber: 'LED-DRJ-300-24',
     voltage: 24, wattage: 300, efficiency: 0.88, ipRating: 'IP66', price: 187,
     supplierLink: 'https://americanlighting.com/led-drj-300',
-    notes: '100-277V AC universal input; cULus listed for wet locations, 12.5A @ 24V, 30W minimum load; verify output current, minimum load, and price against datasheet',
+    notes: 'American Lighting REV2538: 100-277V AC, 3.4A input, PF 0.95; non-dimming 24V DC constant voltage, 12.5A, 30-300W load, efficiency >88%. cULus listed for wet locations; confirm IP66 and price with supplier.',
   }),
   emitever('PWR-G24V-080-66-U-D-J', 24, 80, 'IP66', 60),
   emitever('PWR-G24V-200-66-U-D-J', 24, 200, 'IP66', 110),

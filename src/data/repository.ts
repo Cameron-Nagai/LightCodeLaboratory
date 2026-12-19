@@ -25,7 +25,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 16;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 17;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -217,8 +217,15 @@ function withHlg48(libraries: Libraries): Libraries {
   return powerSupplies === libraries.powerSupplies ? libraries : { ...libraries, powerSupplies };
 }
 
+function withDrj24(libraries: Libraries): Libraries {
+  if (!libraries.powerSupplies.some(p => p.id === 'psu-led-drj-300-12')) return libraries;
+  if (libraries.powerSupplies.some(p => p.id === 'psu-led-drj-300-24' || p.modelNumber === 'LED-DRJ-300-24')) return libraries;
+  const driver = SEED_POWER_SUPPLIES.find(p => p.id === 'psu-led-drj-300-24');
+  return driver ? { ...libraries, powerSupplies: [...libraries.powerSupplies, { ...driver }] } : libraries;
+}
+
 export function withStockCatalogAdditions(libraries: Libraries): Libraries {
-  const updated = withHlg48(withSk6809(libraries));
+  const updated = withDrj24(withHlg48(withSk6809(libraries)));
   const legacy = updated.leds.find((led) => led.id === 'led-lc8823-5v-60-spi-strip' && !led.isCustom
     && led.wattagePresetId === 'ws2816-5v-std' && led.pixelsPerUnit === 60 && led.maxWattsPerUnit === 15.3);
   if (!legacy) return updated;
@@ -386,6 +393,7 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
   if (fromVersion < 14) migrated = withDinRailReplacementFuseRating(migrated);
   if (fromVersion < 15) migrated = withSk6809(migrated);
   if (fromVersion < 16) migrated = withHlg48(migrated);
+  if (fromVersion < 17) migrated = withDrj24(migrated);
   return migrated;
 }
 

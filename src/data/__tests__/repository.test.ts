@@ -61,6 +61,23 @@ describe('LocalStorageRepository', () => {
     expect(repository.loadUiPrefs()).toEqual({ theme: 'light', unitSystem: 'metric', activeProjectId: 'p1' });
   });
 
+  it('completes older DRJ catalogs without duplicating a user-supplied 24V model', () => {
+    const existing = createSeedLibraries();
+    existing.powerSupplies = existing.powerSupplies.filter(p => p.modelNumber !== 'LED-DRJ-300-24');
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '16',
+    });
+    for (const catalog of [new LocalStorageRepository().loadLibraries(), normalizeImportedLibraries(existing), withStockCatalogAdditions(existing)]) {
+      expect(catalog.powerSupplies.filter(p => p.modelNumber === 'LED-DRJ-300-24')).toMatchObject([
+        { manufacturer: 'American Lighting', voltage: 24, wattage: 300, efficiency: 0.88 },
+      ]);
+    }
+    const custom = { ...existing.powerSupplies[0], id: 'my-driver', modelNumber: 'LED-DRJ-300-24', price: 123, isCustom: true };
+    existing.powerSupplies.push(custom);
+    expect(withStockCatalogAdditions(existing).powerSupplies).toEqual(existing.powerSupplies);
+  });
+
   it('adds the 48V HLG range once to v15 stock libraries and keeps edits and unrelated deletions', () => {
     const existing = createSeedLibraries();
     const edited = { ...existing.powerSupplies.find(p => p.modelNumber === 'HLG-600H-48')!, price: 175 };
@@ -591,7 +608,7 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
       isCustom: false,
     });
     expect(migrated.distros.some((product) => product.id === 'distro-quinled-dig-octa-power-7')).toBe(false);
-    expect(storage.get('led-install-planner:library-migration-version')).toBe('16');
+    expect(storage.get('led-install-planner:library-migration-version')).toBe('17');
 
     repository.saveLibraries({
       ...migrated,
