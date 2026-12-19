@@ -14,7 +14,7 @@ import { resolvePortAssignments } from '../engine/dataPlan';
 import { chainRoot, sanitizeRunLinks } from '../engine/runChains';
 import { runConfiguration } from '../engine/runConfiguration';
 import { editMains, projectMains, setMainSource } from '../engine/mains';
-import { calculateProjectPlan } from '../engine';
+import { calculateProjectPlan, configuredInjections, editableInjectionGauges } from '../engine';
 import { defaultAutoDistro, withDefaultDistroForNewRun } from '../engine/autoDistro';
 import type {
   AcMain,
@@ -208,6 +208,7 @@ function defaultRun(projectId: string, libraries: Libraries, partial: Partial<Ru
     wattageMode: 'product_default',
     feedPosition: 'start',
     feedWireLengthMeters: 3,
+    ...(partial.feedWireGaugeAwg !== undefined ? { injectionGaugesAwg: {} } : {}),
     ...partial,
   };
 }
@@ -226,8 +227,13 @@ function nextDuplicateRunName(sourceName: string, runs: Run[]): string {
   return candidate;
 }
 
-function patchRun(run: Run, updates: Partial<Run>): Run {
+function patchRun(run: Run, updates: Partial<Run>, project: Project, libraries: Libraries): Run {
   const next = { ...run, ...updates, id: run.id, projectId: run.projectId };
+  const inputGaugeChanged = 'feedWireGaugeAwg' in updates && updates.feedWireGaugeAwg !== run.feedWireGaugeAwg;
+  const tapsChanged = 'manualInjectionPositionsMeters' in updates && !sameWorkspaceValue(run.manualInjectionPositionsMeters, next.manualInjectionPositionsMeters);
+  if (next.injectionGaugesAwg === undefined && (inputGaugeChanged || (tapsChanged && run.feedWireGaugeAwg !== undefined))) {
+    next.injectionGaugesAwg = editableInjectionGauges(run, project, libraries);
+  }
   if (updates.psuInstanceId || updates.distroInstanceId || updates.powerFromRunId || updates.powerReceiverId || updates.powerControllerId || updates.powerDisconnected) next.powerStepDownId = undefined;
   if (updates.psuInstanceId || updates.distroInstanceId || updates.powerDisconnected) {
     next.powerFromRunId = undefined;
@@ -311,6 +317,46 @@ function patchRun(run: Run, updates: Partial<Run>): Run {
   return next;
 }
 
+function patchProjectRuns(project: Project, ids: ReadonlySet<string>, updates: Partial<Run>, libraries: Libraries) {
+  let dcReturns = project.dcReturns;
+  const patched = project.runs.map(run => {
+    if (!ids.has(run.id)) return run;
+    const next = patchRun(run, updates, project, libraries);
+    if (!('manualInjectionPositionsMeters' in updates || 'omittedInjectionPixels' in updates)) return next;
+    const removedPositions = new Set(run.manualInjectionPositionsMeters?.filter(meters => !next.manualInjectionPositionsMeters?.includes(meters)));
+    const removed = new Set<string | number>();
+    for (const meters of removedPositions) removed.add(`manual:${meters}`);
+    // A measured tap that coincides with a suggested pixel retains its numeric cable key.
+    if (removedPositions.size && (run.injectionModeOverride ?? project.assumptions.injectionMode) !== 'manual') {
+      const injection = configuredInjections(run, project, libraries);
+      injection?.positionsMeters.forEach((meters, i) => {
+        if (removedPositions.has(meters)) removed.add(injection.pointKeys[i]);
+      });
+    }
+    for (const pixel of next.omittedInjectionPixels ?? []) {
+      if (!run.omittedInjectionPixels?.includes(pixel)) removed.add(pixel);
+    }
+    if (!removed.size) return next;
+    const lengths = { ...next.injectionLengthsMeters };
+    const gauges = editableInjectionGauges(next, project, libraries);
+    const outputs = { ...next.injectionOutputs };
+    for (const key of removed) {
+      delete lengths[key];
+      delete gauges[key];
+      delete outputs[key];
+      const returnId = JSON.stringify([`run:${run.id}`, key]);
+      if (dcReturns?.[returnId] !== undefined) {
+        if (dcReturns === project.dcReturns) dcReturns = { ...dcReturns };
+        delete dcReturns[returnId];
+      }
+    }
+    next.injectionLengthsMeters = Object.keys(lengths).length ? lengths : undefined;
+    next.injectionGaugesAwg = gauges; // An empty map keeps Auto independent of the input gauge.
+    next.injectionOutputs = Object.keys(outputs).length ? outputs : undefined;
+    return next;
+  });
+  return { runs: sanitizeProjectRuns(patched, libraries), dcReturns };
+}
 
 function automaticGroupKey(run: Run, libraries: Libraries, project?: Project): string | undefined {
   if (run.powerStepDownId) return undefined;
@@ -944,7 +990,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       updateRun: (projectId, runId, updates) => {
         mutateProject(projectId, (project) => {
           const before = project.runs.find((run) => run.id === runId);
-          const runs = sanitizeProjectRuns(project.runs.map((run) => run.id === runId ? patchRun(run, updates) : run), get().libraries);
+          const { runs, dcReturns } = patchProjectRuns(project, new Set([runId]), updates, get().libraries);
           const after = runs.find((run) => run.id === runId);
           // Only actual template-field edits mark the run as the drop template —
           // selection, name, wiring, notes, and no-ops don't count.
@@ -958,7 +1004,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             || before.psuGroupId !== after.psuGroupId
             || automaticGroupKey(before, get().libraries, project) !== automaticGroupKey(after, get().libraries, project)
           );
-          return withAutoControllers({ ...project, runs, ...(configChanged ? { lastConfiguredRunId: runId } : {}), ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) }, get().libraries);
+          return withAutoControllers({ ...project, runs, dcReturns, ...(configChanged ? { lastConfiguredRunId: runId } : {}), ...(powerChanged ? withoutAutoSupplyPins(project, [`run:${runId}`]) : {}) }, get().libraries);
         });
       },
 
@@ -1037,7 +1083,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       bulkUpdateRuns: (projectId, runIds, updates) => {
         const ids = new Set(runIds);
         mutateProject(projectId, (project) => {
-          const runs = sanitizeProjectRuns(project.runs.map((run) => ids.has(run.id) ? patchRun(run, updates) : run), get().libraries);
+          const { runs, dcReturns } = patchProjectRuns(project, ids, updates, get().libraries);
           let lastConfigured: string | undefined;
           const changedTargets = runIds.flatMap((runId) => {
             const before = project.runs.find((run) => run.id === runId);
@@ -1052,7 +1098,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               || automaticGroupKey(before, get().libraries, project) !== automaticGroupKey(after, get().libraries, project)
             ) ? [`run:${runId}`] : [];
           });
-          return withAutoControllers({ ...project, runs, ...(lastConfigured ? { lastConfiguredRunId: lastConfigured } : {}), ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) }, get().libraries);
+          return withAutoControllers({ ...project, runs, dcReturns, ...(lastConfigured ? { lastConfiguredRunId: lastConfigured } : {}), ...(changedTargets.length ? withoutAutoSupplyPins(project, changedTargets) : {}) }, get().libraries);
         });
       },
 

@@ -117,7 +117,8 @@ describe('automatic distros', () => {
     expect(kinds).toContain('child:injection');
     expect(kinds).not.toContain('child:primary');
     const rootPrimary = chainBoard.outputAssignments.find((output) => output.runId === 'root' && output.kind === 'primary')!;
-    expect(rootPrimary.amps).toBeCloseTo(2.5, 4);
+    expect(rootPrimary.amps).toBeCloseTo(11 / 12, 6);
+    expect(chainBoard.outputAssignments.find((output) => output.kind === 'injection')?.amps).toBeCloseTo(29 / 12, 6);
     expect(boards.find((board) => board.runIds.includes('extra'))?.runIds).toEqual(['extra']);
   });
 

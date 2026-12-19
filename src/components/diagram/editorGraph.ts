@@ -10,6 +10,7 @@ import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey } from '../../
 import { resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import { setMainSource, type MainsFeed } from '../../engine/mains';
 import { manualInjectionPixel, type InjectionPointKey, type RunPowerPlan, type sizePowerWire } from '../../engine/powerPlan';
+import { injectionGauge, runFeedEstimate, runFeedWarning, type RunFeedEstimate } from '../../engine/powerNetwork';
 import { usesAutomaticDistros } from '../../engine/autoPowerAllocation';
 import { dcGroundPair, dcGroundPairId, type DcGroundBond } from '../../engine/dcGround';
 import { isStepDownInputVoltage } from '../../engine/stepDown';
@@ -47,7 +48,7 @@ export type HardwareNode = Node<{
   outputCount?: number;
   usedOutputs?: number[];
   acOutputTargets?: Record<number, string>;
-  injectionTaps?: { key: InjectionPointKey; distance: string; connected: boolean; end?: boolean }[];
+  injectionTaps?: { key: InjectionPointKey; distance: string; connected: boolean; end?: boolean; stats?: string }[];
   /** Opens this run's manual-injection editor; populated by the live diagram editor only. */
   onAddInjection?: () => void;
   /** Eligible physical PSU/distro node for injection feeds to this run. */
@@ -126,10 +127,13 @@ export type Cable = {
   gauge?: number;
   inputWire?: ReturnType<typeof sizePowerWire>;
   runFeed?: string;
+  estimate?: RunFeedEstimate;
+  feedWarning?: string;
   lengthMeters?: number;
   explicitMeters?: number;
   inheritedMeters?: number;
   lengthLabel?: string;
+  currentLabel?: string;
   returnKey?: string;
   pairedSource?: string;
   pairedStepDown?: boolean;
@@ -290,7 +294,11 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const runFeed = type === 'power' && target.startsWith('run:') ? target.slice(4) : undefined;
     const id = JSON.stringify([source, target, type, injectionKey ?? null]);
     const inputWire = type === 'power' ? inputWires.get(target) : undefined;
-    const gauge = runFeed ? feeds.get(runFeed)?.recommendedWire.awg : inputWire?.awg ?? project.cableGauges?.[id];
+    const runPower = runFeed ? feeds.get(runFeed) : undefined;
+    const estimate = runPower && runFeedEstimate(runPower, injectionKey);
+    const gauge = runFeed ? estimate?.wire.awg ?? (targetRun && injectionKey !== undefined ? injectionGauge(targetRun, injectionKey) : targetRun?.feedWireGaugeAwg)
+      : inputWire?.awg ?? project.cableGauges?.[id];
+    const feedWarning = runPower && runFeedWarning(runPower, estimate, project.assumptions.feedDropBudgetRatio);
     const run = targetRun;
     const injection = injectionKey === undefined ? undefined : feeds.get(target.slice(4))?.injection;
     const positionIndex = injection && injectionKey !== undefined ? injection.pointKeys.indexOf(injectionKey) : -1;
@@ -302,7 +310,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const lengthMeters = explicitMeters ?? inheritedMeters;
     edges.push({
       id, source, target, type: 'cable',
-      data: { kind: type, output, injectionPixel, injectionKey, injectionPositionMeters, primaryInjection: primaryInjection || undefined, gauge, inputWire, runFeed, lengthMeters, explicitMeters, inheritedMeters,
+      data: { kind: type, output, injectionPixel, injectionKey, injectionPositionMeters, primaryInjection: primaryInjection || undefined, gauge, inputWire, runFeed, estimate, feedWarning, lengthMeters, explicitMeters, inheritedMeters,
+        currentLabel: visible('amps') && estimate ? `${estimate.amps.toFixed(2)} A` : undefined,
         lengthLabel: visible('length') && lengthMeters !== undefined ? length(lengthMeters) : undefined },
       sourceHandle: `${type}:${output}`,
       targetHandle: type === 'power' && injectionKey !== undefined ? `injection:${injectionKey}` : primaryInjection ? 'injection:primary' : type,
@@ -733,12 +742,16 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       }
     }
     const endPixel = load ? manualInjectionPixel(load.lengthMeters, load) : undefined;
-    const injectionTaps = wire?.injection.pointKeys.map((key, index) => ({
-      key,
-      distance: length(wire.injection.positionsMeters[index]),
-      connected: wiredInjectionHandles.has(`${nodeId('run', run.id)}:injection:${key}`),
-      end: load ? manualInjectionPixel(wire.injection.positionsMeters[index], load) === endPixel : false,
-    }));
+    const injectionTaps = wire?.injection.pointKeys.map((key, index) => {
+      const feed = wire.circuit?.injections[key];
+      return {
+        key,
+        distance: length(wire.injection.positionsMeters[index]),
+        connected: wiredInjectionHandles.has(`${nodeId('run', run.id)}:injection:${key}`),
+        end: load ? manualInjectionPixel(wire.injection.positionsMeters[index], load) === endPixel : false,
+        stats: feed && line({ amps: `${feed.amps.toFixed(2)} A`, gauge: `${feed.wire.awg} AWG` }),
+      };
+    });
     add(3, {
       kind: 'run', key: run.id, label: run.name, model: load ? {
         pixelType: led?.chip, voltage: `${load.voltage} V`, pixels: `${load.pixels} px`, stripLength: length(load.lengthMeters),
@@ -749,7 +762,12 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       primaryInjection: primaryInjectionRunIds.has(run.id) && load ? { distance: length(load.lengthMeters) } : undefined,
       powerDisconnected: run.powerDisconnected,
       outputCount: 1, voltage: load?.voltage,
-      detail: wire ? { watts: `${wire.watts.toFixed(1)} W`, gauge: `${wire.recommendedWire.awg} AWG`, fuse: `${wire.fuse.recommendedAmps} A fuse` } : { model: 'Check settings' },
+      detail: wire ? {
+        watts: `${wire.watts.toFixed(1)} W`,
+        amps: wire.circuit ? `${Math.abs(wire.circuit.input.amps).toFixed(2)} A ${wire.circuit.input.amps < 0 ? 'back' : 'in'}` : undefined,
+        gauge: wire.circuit ? `${wire.recommendedWire.awg} AWG` : undefined,
+        fuse: wire.circuit ? `${wire.fuse.recommendedAmps} A fuse` : wire.noFeed ? 'No feed' : 'Check wiring',
+      } : { model: 'Check settings' },
       error: plan.validationIssues.some(issue => issue.runId === run.id && issue.severity === 'error'),
     });
   }
@@ -1188,17 +1206,16 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
   if (!canDisconnectCable(target, cable)) return;
   const { key } = target;
   const id = project.id;
-  // Explicitly deleting a positive feed clears its custom negative returns so a reconnected feed pairs cleanly.
-  // Injections clear only their own pixel; deleting a main feed clears every override for that load.
-  const clearReturns = (injectionKey?: InjectionPointKey) => {
+  // Deleting the main feed clears every return override for that load.
+  const clearReturns = () => {
     if (!project.dcReturns) return;
     const targetNode = nodeId(target.kind, key);
     const dcReturns = { ...project.dcReturns };
     let changed = false;
     for (const k of Object.keys(dcReturns)) {
       try {
-        const [t, p] = JSON.parse(k) as [string, InjectionPointKey | null];
-        if (t === targetNode && (injectionKey === undefined || p === injectionKey)) { delete dcReturns[k]; changed = true; }
+        const [t] = JSON.parse(k) as [string];
+        if (t === targetNode) { delete dcReturns[k]; changed = true; }
       } catch { /* ignore malformed keys */ }
     }
     if (changed) store.updateProject(id, { dcReturns });
@@ -1232,17 +1249,10 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
     const run = project.runs.find(r => r.id === key);
     if (!run) return;
     const remaining = run.manualInjectionPositionsMeters?.filter(meters => meters !== cable.injectionPositionMeters);
-    const injectionLengthsMeters = { ...run.injectionLengthsMeters };
-    delete injectionLengthsMeters[cable.injectionKey];
-    const injectionOutputs = { ...run.injectionOutputs };
-    delete injectionOutputs[String(cable.injectionKey)];
     store.updateRun(id, key, {
       manualInjectionPositionsMeters: remaining?.length ? remaining : undefined,
-      injectionOutputs: Object.keys(injectionOutputs).length ? injectionOutputs : undefined,
       omittedInjectionPixels: typeof cable.injectionKey === 'number' ? [...new Set([...(run.omittedInjectionPixels ?? []), cable.injectionKey])] : run.omittedInjectionPixels,
-      injectionLengthsMeters: Object.keys(injectionLengthsMeters).length ? injectionLengthsMeters : undefined,
     });
-    clearReturns(cable.injectionKey);
   } else if (target.kind === 'stepDown' && cable.kind === 'power') {
     store.updateProjectStepDown(id, key, { psuInstanceId: undefined, psuOutput: undefined });
   } else if (target.kind === 'receiver' && cable.kind === 'power') {

@@ -181,6 +181,20 @@ describe('controller pixel-power capabilities', () => {
 });
 
 describe('controller upstream power resolution', () => {
+  it('requires the DC input return before crediting downstream controller feeds', () => {
+    const p = ruggedPoweredProject({ powerPsuInstanceId: 'psu-1' });
+    p.psus = [{ id: 'psu-1', psuProductId: 'psu-lrs-350-12', label: 'PSU 1' }];
+    p.bomIncludedCategories = ['wire', 'fuse'];
+    const key = JSON.stringify(['controller:ctrl-1', null]);
+    p.dcReturns = { [key]: null };
+    const plan = calculateProjectPlan(p, libraries);
+    expect(plan.powerPlan.controllerPlans[0].powered).toBe(false);
+    expect(plan.powerPlan.runPowerPlans.every(power => power.noFeed && !power.circuit)).toBe(true);
+    expect(plan.bom.lines.some(line => line.category === 'wire' || line.category === 'fuse')).toBe(false);
+    p.dcReturns = { [key]: 'psu:psu-1' };
+    expect(controllerPlanOf(p)?.powered).toBe(true);
+  });
+
   it('uses an explicit PSU instance as the controller DC input and counts the pixel load once upstream', () => {
     const p = ruggedPoweredProject({ powerPsuInstanceId: 'psu-1' });
     p.psus = [{ id: 'psu-1', psuProductId: 'psu-lrs-350-12', label: 'PSU 1' }];

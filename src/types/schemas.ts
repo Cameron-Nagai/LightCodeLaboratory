@@ -258,6 +258,7 @@ export const runSchema = z.object({
   feedWireLengthMeters: z.number().nonnegative(),
   dataWireLengthMeters: z.number().nonnegative().optional(),
   injectionLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
+  injectionGaugesAwg: z.record(z.number().int()).optional(),
   feedWireGaugeAwg: z.number().int().optional(),
   manualInjectionPositionsMeters: z.array(z.number().finite().positive()).optional(),
   injectionOutputs: z.record(z.object({

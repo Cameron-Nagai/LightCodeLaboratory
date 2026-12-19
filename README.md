@@ -313,7 +313,7 @@ feedDropBudget = totalBudget × feedDropBudgetRatio
 default feedDropBudgetRatio = 0.5
 ```
 
-Feed-wire drop uses round-trip resistance:
+For a single feed without additional taps, feed-wire drop uses round-trip resistance:
 
 ```text
 Vfeed = I × 2 × feedLengthMeters × wireOhmsPerMeter
@@ -338,15 +338,15 @@ Vtotal = Vfeed + Vstrip
 drop%  = Vtotal / nominalVoltage × 100
 ```
 
-This is a lumped approximation, not a node-by-node simulation. Injection topology, conductor routing, connector resistance, temperature, and real LED nonlinear behavior can change the result.
+For connected runs and injection leads, the planner solves the strip and cable resistances together from a common nominal DC source. Loads draw their planned current uniformly along each strip. Each span puts half its load at each terminal for the circuit solve; the voltage profile between terminals is quadratic, so the lowest voltage can be inside a span. A negative jumper current means power flows back toward the preceding strip. The **Both ends** setting models one feed cable tied to both ends; use a separate end tap to model two independent cables. Wire and strip columns describe local drops; the total is the worst loss from the common feed source, not their sum. PSU-to-distro and converter supply cables have separate budgets and are not added to the LED circuit.
 
 ### Automatic wire-gauge selection
 
-For each run, the engine tests conductors from the smallest conductor upward in the table and selects the first wire satisfying both:
+Starting at the smallest listed conductors, the planner increases failing automatic leads one size at a time and solves the new current distribution after each pass. Each input, jumper, and injection cable is checked at its normal current magnitude:
 
 ```text
-ampacity >= runAmps
-Vfeed    <= feedDropBudget
+ampacity >= max(abs(cableAmps), recommendedFuseAmps)
+Vfeed <= feedDropBudget
 ```
 
 If no table entry satisfies both constraints, the engine returns 8 AWG and sets `exceedsMaxGauge` rather than pretending a larger unavailable conductor solved the design. Manual gauge overrides are evaluated and flagged using the same resistance/ampacity checks.
@@ -370,7 +370,7 @@ Lmax = sqrt((2 × remainingStripBudget × nominalVoltage)
             / (wattsPerMeter × stripOhmsPerMeter))
 ```
 
-The interval is then capped by the product's `maxRunLengthBeforeInjectionMeters`. If feed drop alone exceeds the total budget, validation reports an error because injection cannot correct an undersized feed cable.
+The interval is then capped by the product's `maxRunLengthBeforeInjectionMeters`. The initial single-feed estimate sets the spacing. The final voltage checks use the actual connected leads and their shared currents.
 
 #### `common_rule`
 
@@ -401,7 +401,7 @@ positionPixels = ceil(positionMeters × pixelsPerMeter)
 The continuous-load fuse target is:
 
 ```text
-exactRequiredAmps = runAmps × fuseMultiplier
+exactRequiredAmps = abs(cableAmps) × fuseMultiplier
 default fuseMultiplier = 1.25 (125%)
 ```
 
@@ -418,6 +418,8 @@ recommendedFuseAmps > feedWireAmpacity
 ```
 
 because the fuse must protect the wire rather than merely carry the load.
+
+Sizing assumes the planned feeds are connected and operating normally. Check protection from both directions on jumpers carrying reverse current.
 
 ### Power-supply sizing
 
@@ -498,7 +500,7 @@ quantity = ceil(pixels / pixelsPerUnit)
 Per run and gauge:
 
 ```text
-physicalWire = feedWireLengthMeters × (1 + injectionCount)
+physicalWire = sum(one-way lengths of input, jumper and injection cables of this gauge)
 wireWithSlack = physicalWire × (1 + wireSlackFactor)
 default wireSlackFactor = 0.1 (+10%)
 ```
@@ -510,7 +512,7 @@ Wire is aggregated by AWG and rounded up to whole feet or metres according to th
 Fuse quantity per rating is:
 
 ```text
-1 initial feed fuse + 1 per injection point
+1 per input or jumper cable + 1 per connected injection cable, grouped by recommended rating
 ```
 
 Accessories use their configured quantity rule and multiplier, based on totals such as runs, injection points, controllers, PSUs, LED metres, wire length, or manual quantity. Positive accessory quantities are rounded up.
@@ -568,7 +570,7 @@ The planner does not replace manufacturer engineering data or electrical design 
 
 - temperature-dependent conductor resistance,
 - connector/contact resistance,
-- detailed injection topology,
+- alternate return paths, source imbalance, or transient fault currents,
 - LED nonlinear I/V behavior,
 - controller firmware refresh limitations,
 - network congestion or multicast behavior,

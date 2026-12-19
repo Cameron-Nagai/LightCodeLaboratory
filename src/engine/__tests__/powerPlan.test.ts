@@ -52,6 +52,7 @@ describe('recommendWireGauge and recommendFuse', () => {
   it('sizes a standalone feed for the configured fuse and flags fuses beyond the wire table', () => {
     const project = testProject({ runs: [testRun({
       inputMode: 'pixels', pixelCount: 100, wattageMode: 'custom', customWattsPerPixel: 0.84, feedWireLengthMeters: 0.1,
+      injectionModeOverride: 'manual',
     })] });
     const libraries = testLibraries({ leds: [ledProduct({ voltage: 12 })] });
     const feed = () => calculateProjectPlan(project, libraries).powerPlan.runPowerPlans[0];
@@ -269,13 +270,14 @@ describe('calculateDistroPlans', () => {
     };
   }
 
-  it('allocates one fused output per primary feed plus one per injection point', () => {
+  it('reserves injection outputs without assuming a current split on an unsolved plan', () => {
     const runs = [testRun({ id: 'run-a', distroInstanceId: 'distro-instance-1' })];
     const project = projectWithDistro(runs);
     const [plan] = calculateDistroPlans([injectedPower('run-a', 5, 45, 2)], project, libraries);
     expect(plan.outputAssignments).toHaveLength(3);
     expect(plan.outputAssignments.map((output) => [output.output, output.kind])).toEqual([[1, 'primary'], [2, 'injection'], [3, 'injection']]);
-    expect(plan.outputAssignments[0].amps).toBeCloseTo(3);
+    expect(plan.outputAssignments.map((output) => output.amps)).toEqual([9, 0, 0]);
+    expect(plan.outputAssignments.every((output) => output.unverified)).toBe(true);
     expect(plan.outputCountRequired).toBe(3);
     expect(plan.outputCountExceeded).toBe(false);
   });

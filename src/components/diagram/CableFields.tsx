@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { WIRE_SPECS } from '../../engine/constants';
+import { editableInjectionGauges } from '../../engine/powerPlan';
+import { injectionGauge } from '../../engine/powerNetwork';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, Run, UnitSystem } from '../../types/models';
@@ -27,11 +29,18 @@ export function RunGaugeOptions({ selected, auto }: { selected?: number; auto?: 
 export function CableGauge({ edge, project, run, className, ariaLabel = 'Cable gauge' }: FieldProps) {
   const store = useWorkspaceStore();
   const wire = edge.data.inputWire;
-  const selected = run ? run.feedWireGaugeAwg : project.cableGauges?.[edge.id];
-  const auto = run && !selected ? edge.data.gauge : wire?.autoAwg;
+  const key = edge.data.injectionKey;
+  const selected = run ? (key === undefined ? run.feedWireGaugeAwg : injectionGauge(run, key)) : project.cableGauges?.[edge.id];
+  const auto = run && selected === undefined ? edge.data.gauge : wire?.autoAwg;
   return <select aria-label={ariaLabel} className={className} value={selected ?? ''} onChange={event => {
     const gauge = Number(event.target.value) || undefined;
-    if (run) {
+    if (run && key !== undefined) {
+      const { updateRun, libraries } = store.getState();
+      const injectionGaugesAwg = editableInjectionGauges(run, project, libraries);
+      if (gauge === undefined) delete injectionGaugesAwg[key];
+      else injectionGaugesAwg[key] = gauge;
+      updateRun(project.id, run.id, { injectionGaugesAwg });
+    } else if (run) {
       store.getState().updateRun(project.id, run.id, { feedWireGaugeAwg: gauge });
     } else {
       const cableGauges = { ...project.cableGauges };

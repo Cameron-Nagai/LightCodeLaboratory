@@ -1,9 +1,10 @@
 import type { Libraries, Project, Run, Voltage } from '../types/models';
 import { calculateProjectPlan, type PowerPlan } from './index';
-import { explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
+import { distroRunFeeds, explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
 import { autoPsuScope } from './autoPsu';
 import { configuredMainSource } from './mains';
-import { resolveEffectiveLedProduct } from './load';
+import { calculateRunLoad, resolveEffectiveLedProduct } from './load';
+import { applyPowerChainSizing } from './powerPlan';
 import { receiverPowerSpec } from './receiverPower';
 
 function poweredBoards(project: Project, power: PowerPlan) {
@@ -13,6 +14,7 @@ function poweredBoards(project: Project, power: PowerPlan) {
   return power.distroPlans.flatMap((board) => {
     const { distro, product, autoPsu } = board;
     const supply = board.powerSupply ?? autoPsu?.powerSupply;
+    if (board.outputAssignments.some((feed) => feed.unverified)) return [];
     if (!supply || !product || !existingDistroIds.has(board.autoSplitFrom ?? distro.id)
       || board.mixedVoltage || board.unsupportedVoltage || board.psuVoltageMismatch || board.psuOverloaded
       || board.inputOverloaded || board.outputOverloaded || board.outputCountExceeded) return [];
@@ -106,6 +108,7 @@ export function withDefaultDistroForNewRun(project: Project, runs: Run[], runId:
     runs: runs.map((candidate) => candidate === run ? { ...candidate, distroInstanceId: distro.id } : candidate),
   };
   const nextPower = calculateProjectPlan(proposal, libraries).powerPlan;
+  if (nextPower.runPowerPlans.some((plan) => plan.runId === runId && plan.circuitWarning)) return added;
   const family = nextPower.distroPlans.filter((board) => board.distro.id === distro.id || board.autoSplitFrom === distro.id);
   const powered = new Map(poweredBoards(proposal, nextPower).map(({ id, voltage }) => [id, voltage]));
   // Custom negative inputs are diagram overrides; their return path is not capacity-checked.
@@ -126,11 +129,11 @@ export function planAutoDistroAssignments(project: Project, power: PowerPlan, li
   const useRunPreference = autoPsuScope(project) === 'perRun';
   const runById = new Map(project.runs.map((run) => [run.id, run]));
   const currentFeeds = automaticFeedsByNode(power);
-  const runs = power.runPowerPlans.filter(({ runId }) => {
+  const runs = power.runPowerPlans.filter(({ runId, circuitWarning }) => {
     const run = runById.get(runId);
     const node = `run:${runId}`;
     const feed = currentFeeds.get(node);
-    return run && (!feed || Boolean(feed.mainId))
+    return run && !circuitWarning && (!feed || Boolean(feed.mainId))
       && !chainRunIds.has(runId) && !explicitNodes.has(node)
       && !hasFixedRunPower(run, useRunPreference);
   }).sort((a, b) => b.watts - a.watts || b.injection.injectionCount - a.injection.injectionCount);
@@ -140,11 +143,23 @@ export function planAutoDistroAssignments(project: Project, power: PowerPlan, li
 
   const distroByRun = new Map<string, string>();
   for (const run of runs) {
-    const previous = currentFeeds.get(`run:${run.runId}`)?.key;
+    const node = `run:${run.runId}`;
+    const previous = currentFeeds.get(node)?.key;
+    let preview = run;
+    if ((run.noFeed || run.injection.injectionCount) && !currentFeeds.has(node)) {
+      const candidate = runById.get(run.runId);
+      const led = libraries.leds.find(({ id }) => id === candidate?.ledProductId);
+      if (candidate && led) {
+        preview = applyPowerChainSizing([{ ...run, noFeed: undefined }], [candidate], () => led, project.assumptions,
+          new Set([run.runId]), new Map([[run.runId, calculateRunLoad(candidate, led)]]), project.dcReturns)[0];
+      }
+    }
+    if (preview.circuitWarning) continue;
     const feeds = 1 + run.injection.injectionCount;
+    const peakAmps = distroRunFeeds(preview, false).reduce((max, feed) => Math.max(max, feed.amps), 0);
     const fits = (board: typeof boards[number]) => board.voltage === run.voltage && feeds <= board.freeOutputs
       && board.amps + run.amps <= board.inputLimit + POWER_CAPACITY_EPSILON
-      && run.amps / feeds <= board.outputLimit + POWER_CAPACITY_EPSILON
+      && peakAmps <= board.outputLimit + POWER_CAPACITY_EPSILON
       && (supplyLoads.get(board.sourceKey) ?? 0) + (board.sourceKey === previous ? 0 : run.watts) <= board.limitWatts + POWER_CAPACITY_EPSILON;
     const board = boards.find((candidate) => candidate.sourceKey === previous && fits(candidate)) ?? boards.find(fits);
     if (!board) continue;

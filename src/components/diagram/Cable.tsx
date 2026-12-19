@@ -80,9 +80,11 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const x = targetX + (top ? 0 : right ? tail : -tail) + tgtOff.x;
   const y = targetY - (top ? tail : 0) + tgtOff.y;
   const color = data.kind === 'power' && (data.injectionKey !== undefined || data.primaryInjection) ? injectionColor : wireColors[data.kind];
-  const lines = negative ? [] : [label, data.lengthLabel].filter(Boolean);
+  const lines = negative ? [] : [label, data.lengthLabel, data.currentLabel].filter(Boolean);
+  const warning = data.openReturn ? 'Open return' : data.feedWarning ?? data.inputWire?.warning;
+  const compact = lines.length === 3;
   const width = 46;
-  const height = lines.length === 2 ? 26 : 15;
+  const height = lines.length > 1 ? 26 : 15;
   const endX = targetX + tgtOff.x;
   const endY = targetY + tgtOff.y;
   const path = routed?.path ?? `${getBezierPath({ ...props, sourceX: sourceX + srcOff.x, sourceY: sourceY + srcOff.y, targetX: x, targetY: y })[0]} L${endX},${endY}`;
@@ -117,9 +119,11 @@ export function CablePath(props: EdgeProps<CableEdge>) {
     {/* The portal keeps clicks on this edge while drawing the badge above every cable. */}
     {badgeLayer && lines.length > 0 && createPortal(
       <g className="cable-badge nodrag nopan" data-edge-id={props.id} transform={`translate(${badgeX},${badgeY})`}>
-        <rect x={-width / 2} y={-height / 2} width={width} height={height} rx="5" stroke={color} strokeOpacity={selected || hovered ? 1 : 0.45} />
-        {lines.map((text, i) => <text key={i} y={3.2 + (i - (lines.length - 1) / 2) * 11} textAnchor="middle"
-          fontFamily="monospace" fontSize="9.5" fontWeight={i ? '400' : '600'}
+        {warning && <title>{warning}</title>}
+        <rect x={-width / 2} y={-height / 2} width={width} height={height} rx="5" stroke={warning ? '#d97706' : color}
+          strokeWidth={warning ? 1.75 : 1} strokeOpacity={warning || selected || hovered ? 1 : 0.45} />
+        {lines.map((text, i) => <text key={i} y={(compact ? 2.6 : 3.2) + (i - (lines.length - 1) / 2) * (compact ? 8 : 11)} textAnchor="middle"
+          fontFamily="monospace" fontSize={compact ? 8 : 9.5} fontWeight={i ? '400' : '600'}
           textLength={String(text).length > 7 ? 40 : undefined} lengthAdjust="spacingAndGlyphs">{text}</text>)}
       </g>, badgeLayer,
     )}
@@ -141,6 +145,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   const store = useWorkspaceStore().getState();
   const cable = edge.data;
   const wire = cable.inputWire;
+  const estimate = cable.estimate;
   const run = cable.kind === 'power' && cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
   const canRemove = canDisconnectCable(target, cable);
   const negative = cable.kind === 'negative';
@@ -169,7 +174,6 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     <div className="min-w-0">
       <div className="font-semibold" style={{ color: cable.kind === 'power' && (cable.injectionKey !== undefined || cable.primaryInjection) ? injectionColor : wireColors[cable.kind] }}>{description}</div>
       <div className="max-w-72 truncate">{source.label} {cable.dcGroundBond ? '↔' : '→'} {target.label}</div>
-      {run && !negative && <div className="mt-1 text-[10px] text-slate-500">Gauge applies to all feeds on this run.</div>}
       {run && !negative && cable.injectionKey === undefined && target.injectionTaps?.some((tap) => tap.connected) && !run.powerFromRunId &&
         <div className="text-[10px] text-amber-600">Removing the main feed disconnects its injections too.</div>}
       {cable.pairedStepDown && <div className="max-w-52 text-[10px] text-slate-500">+ and − are wired as a pair. Disconnect the positive lead to remove both.</div>}
@@ -193,6 +197,13 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     </label>}
     {editable && cable.kind !== 'rj45' && <CableGauge edge={edge} project={project} run={run}
       className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800" />}
+    {run && (estimate || cable.feedWarning) && <div className="max-w-56 text-[11px] tabular-nums">
+      {estimate && <>
+        <div>{Math.abs(estimate.amps).toFixed(2)} A{estimate.amps < 0 ? ' reverse' : ''} &middot; {estimate.fuse.recommendedAmps} A fuse</div>
+        <div>{estimate.wire.feedDropVolts.toFixed(3)} V drop &middot; {estimate.endVoltage >= 0 ? `${estimate.endVoltage.toFixed(2)} V at terminal` : 'Voltage out of range'}</div>
+      </>}
+      {cable.feedWarning && <div className="text-amber-700 dark:text-amber-300">{cable.feedWarning}</div>}
+    </div>}
     {wire && <div className="max-w-52 text-[11px] tabular-nums">
       <div>{wire.amps.toFixed(2)} A · {Number(wire.limitPercent.toFixed(2))}% max drop</div>
       {wire.drop !== undefined && <div>{wire.drop.toFixed(3)} V drop ({wire.dropPercent?.toFixed(2)}%)</div>}

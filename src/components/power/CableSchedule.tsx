@@ -9,7 +9,7 @@ const field = 'min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1.5 t
 const muted = 'text-xs text-slate-500 dark:text-slate-400';
 function voltageBadge(percent?: number, limit?: number) {
   if (percent === undefined || limit === undefined) return undefined;
-  return `inline-block rounded px-1.5 py-0.5 text-xs font-semibold ${percent > limit
+  return `inline-block rounded px-1.5 py-0.5 text-xs font-semibold ${percent > limit + 1e-8
     ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200'
     : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`;
 }
@@ -74,17 +74,19 @@ export function CableSchedule(props: DiagramProps) {
             {visible.map(row => {
               const { edge, from, to, type, run, voltage, amps, drop, percent, warning } = row;
               const name = `${from} to ${to}, ${type} ${row.detail}`;
-              const end = voltage !== undefined && drop !== undefined ? voltage - drop : undefined;
+              const end = row.endVoltage;
               const badge = voltageBadge(percent, row.limit);
+              const endBadge = voltageBadge(row.endPercent, row.endLimit);
               return <tr key={edge.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                 <td className="px-3 py-2">
                   <div className="break-words font-medium [overflow-wrap:anywhere]">{from} <span className="text-slate-400">&rarr;</span> {to}</div>
-                  <div className={muted}><span className={`font-semibold ${tones[type]}`}>{type}</span> &middot; {row.detail}{row.shared && ' · Shared AWG'}</div>
+                  <div className={muted}><span className={`font-semibold ${tones[type]}`}>{type}</span> &middot; {row.detail}</div>
                   {warning && <div className="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">{warning}</div>}
                 </td>
                 <td data-label="Load" className="whitespace-nowrap px-3 py-2">
                   {voltage ? `${voltage} V` : '—'}
-                  {amps !== undefined && <div className={muted}>{amps.toFixed(2)} A</div>}
+                  {amps !== undefined && <div className={muted}>{Math.abs(amps).toFixed(2)} A{amps < 0 ? ' reverse' : ''}</div>}
+                  {edge.data.estimate && amps !== undefined && <div className={muted}>{edge.data.estimate.fuse.recommendedAmps} A fuse</div>}
                 </td>
                 <td data-label={lengthLabel} className="px-3 py-2">
                   <CableLength key={unit} edge={edge} run={run} project={project} unitSystem={unitSystem}
@@ -100,14 +102,16 @@ export function CableSchedule(props: DiagramProps) {
                     <span className={`block ${badge ? '' : muted}`}>{percent.toFixed(2)}%{row.limit !== undefined && ` / ${Number(row.limit.toFixed(2))}%`}</span>
                   </span> : <span className={muted}>{row.note ?? (!voltage || warning ? '—' : row.length === undefined ? 'Set length' : !row.gauge ? 'Set AWG' : '—')}</span>}
                 </td>
-                <td data-label="At end" className="whitespace-nowrap px-3 py-2">{end !== undefined && end >= 0 ? <span className={badge}>{end.toFixed(2)} V</span> : '—'}</td>
+                <td data-label="At end" className="whitespace-nowrap px-3 py-2">{end === undefined ? '—' : end >= 0
+                  ? <span className={endBadge}>{end.toFixed(2)} V</span>
+                  : <span className="text-xs text-amber-700 dark:text-amber-300">Out of range</span>}</td>
               </tr>;
             })}
           </tbody>
         </table>
         {!visible.length && <p className={`${muted} p-4`}>No matching cables. <button type="button" className="text-sky-600 underline dark:text-sky-400" onClick={() => { setFilter('All'); setQuery(''); }}>Clear filters</button></p>}
       </div>
-      <p className={`${muted} px-4 py-3`}>Wire drop shows the estimate / limit for this cable only. End voltage excludes upstream losses. Shared AWG applies to all feeds on a run; current is split evenly across taps. AC estimates are resistive only. Board logic draw is not included.</p>
+      <p className={`${muted} px-4 py-3`}>Wire drop is local to each cable. LED terminal voltages include losses along the strip chain, starting at its nominal supply. Reverse current flows toward the preceding run. Other cables exclude upstream losses. AC estimates are resistive only. Board logic draw is not included.</p>
     </>)}
   </section>;
 }

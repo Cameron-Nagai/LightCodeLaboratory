@@ -348,7 +348,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
           <Field label={`Data wire length (${unitLabel})`} htmlFor={`data-wire-${run.id}`}>
             <input id={`data-wire-${run.id}`} type="number" min="0" step="any" className={inputClass} value={run.dataWireLengthMeters === undefined ? '' : round(toInput(run.dataWireLengthMeters))} placeholder="Same as feed" onChange={(event) => update({ dataWireLengthMeters: event.target.value === '' ? undefined : fromInput(Number(event.target.value)) })} />
           </Field>
-          <Field label="Manual wire gauge override (AWG, blank = Auto)" htmlFor={`wire-gauge-${run.id}`}>
+          <Field label="Manual wire gauge override (AWG, blank = Auto) - input only" htmlFor={`wire-gauge-${run.id}`}>
             <input id={`wire-gauge-${run.id}`} type="number" min="8" max="22" step="2" className={inputClass} value={run.feedWireGaugeAwg ?? ''} placeholder="Auto" onChange={(event) => update({ feedWireGaugeAwg: event.target.value === '' ? undefined : Number(event.target.value) })} />
           </Field>
           <Field label="Injection mode" htmlFor={`injection-mode-${run.id}`}>

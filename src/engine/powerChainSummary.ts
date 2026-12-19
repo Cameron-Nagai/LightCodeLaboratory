@@ -1,5 +1,5 @@
 import type { LedProduct, Run } from '../types/models';
-import { resolveEffectiveLedProduct, type RunLoad } from './load';
+import type { RunLoad } from './load';
 import type { FuseRecommendation, RunPowerPlan } from './powerPlan';
 import { validDownstreamRun, validUpstreamId } from './runChains';
 
@@ -26,6 +26,9 @@ export interface PowerChainSummary {
   limitVolts: number;
   exceedsLimit: boolean;
   tapCount: number;
+  multiFeed: boolean;
+  worstRunName: string;
+  worstPositionMeters?: number;
 }
 
 export interface PowerChainGroup {
@@ -33,30 +36,13 @@ export interface PowerChainGroup {
   summary?: PowerChainSummary;
 }
 
-/** Length of strip a pass-through current traverses when feeding downstream runs. */
-function passthroughLengthMeters(run: Run, load: RunLoad | undefined): number {
-  const length = load?.lengthMeters ?? run.lengthMeters;
-  if (run.feedPosition === 'both') return 0;
-  if (run.feedPosition === 'center') return length / 2;
-  return length;
-}
-
 /**
- * Orders per-run power rows for display: runs linked by valid same-voltage
- * powerFromRunId chains are grouped in upstream order (emitted at the position
- * of the chain's earliest member) and carry a chain subtotal summary;
- * everything else stays a singleton row.
+ * Groups valid same-voltage power chains in upstream order, emitted at the
+ * position of their earliest member. Everything else stays a singleton.
  */
-export function buildPowerChainGroups(
-  runs: Run[],
-  runPowerPlans: RunPowerPlan[],
-  runLoads: RunLoad[],
-  leds: LedProduct[],
-): PowerChainGroup[] {
+export function powerChainMembers(runs: Run[], runPowerPlans: RunPowerPlan[]): PowerChainMember[][] {
   const runById = new Map(runs.map((run) => [run.id, run]));
   const planByRun = new Map(runPowerPlans.map((power) => [power.runId, power]));
-  const loadByRun = new Map(runLoads.map((load) => [load.runId, load]));
-  const ledById = new Map(leds.map((led) => [led.id, led]));
 
   const linkable = (runId: string | undefined): runId is string => runId !== undefined && planByRun.has(runId);
   const upstreamFor = (run: Run): string | undefined => {
@@ -86,7 +72,7 @@ export function buildPowerChainGroups(
     }
   }
 
-  const groups: PowerChainGroup[] = [];
+  const groups: PowerChainMember[][] = [];
   const emitted = new Set<string>();
   for (const power of runPowerPlans) {
     if (emitted.has(power.runId)) continue;
@@ -95,35 +81,40 @@ export function buildPowerChainGroups(
       .flatMap((run) => (run ? [{ run, power: planByRun.get(run.id)! }] : []));
     for (const member of members) emitted.add(member.run.id);
     if (members.length === 0) continue;
-    groups.push({ members, summary: members.length > 1 ? summarize(members, loadByRun, ledById) : undefined });
+    groups.push(members);
   }
   return groups;
 }
 
-function summarize(
-  members: PowerChainMember[],
-  loadByRun: Map<string, RunLoad>,
-  ledById: Map<string, LedProduct>,
-): PowerChainSummary {
+export function buildPowerChainGroups(
+  runs: Run[],
+  runPowerPlans: RunPowerPlan[],
+  _runLoads?: RunLoad[],
+  _leds?: LedProduct[],
+): PowerChainGroup[] {
+  return powerChainMembers(runs, runPowerPlans).map((members) => ({ members, summary: members.length > 1 ? summarize(members) : undefined }));
+}
+
+function summarize(members: PowerChainMember[]): PowerChainSummary {
   const root = members[0];
   const voltage = root.power.voltage;
   let watts = 0;
   let amps = 0;
-  let feedDropVolts = 0;
-  let seriesStripDropVolts = 0;
   let tapCount = 0;
-  for (const { run, power } of members) {
+  for (const { power } of members) {
     watts += power.watts;
     amps += power.amps;
-    feedDropVolts += power.voltageDrop.feedDropVolts;
     tapCount += power.injection.injectionCount;
-    const downstreamPrimaryAmps = (power.chainInputAmps ?? power.amps) - (power.primaryAmps ?? power.amps);
-    const baseProduct = ledById.get(run.ledProductId);
-    const stripOhms = baseProduct ? resolveEffectiveLedProduct(run, baseProduct).stripResistanceOhmsPerMeter : 0;
-    seriesStripDropVolts += power.voltageDrop.stripDropVolts
-      + downstreamPrimaryAmps * stripOhms * passthroughLengthMeters(run, loadByRun.get(run.id));
   }
-  const totalDropVolts = feedDropVolts + seriesStripDropVolts;
+  const lowest = members.reduce((a, b) => b.power.voltageDrop.totalDropVolts > a.power.voltageDrop.totalDropVolts ? b : a);
+  const totalDropVolts = lowest.power.voltageDrop.totalDropVolts;
+  const multiFeed = members.some(({ power }) => power.circuit && Object.keys(power.circuit.injections).length > 0);
+  const feedDropVolts = members.reduce((sum, { power }) => multiFeed
+    ? Object.values(power.circuit?.injections ?? {}).reduce((max, feed) => Math.max(max, feed.wire.feedDropVolts), Math.max(sum, power.voltageDrop.feedDropVolts))
+    : sum + power.voltageDrop.feedDropVolts, 0);
+  const seriesStripDropVolts = multiFeed
+    ? members.reduce((max, { power }) => Math.max(max, power.voltageDrop.stripDropVolts), 0)
+    : Math.max(0, totalDropVolts - feedDropVolts);
   const limitVolts = root.power.voltageDrop.limitVolts;
   return {
     voltage,
@@ -142,5 +133,8 @@ function summarize(
     limitVolts,
     exceedsLimit: totalDropVolts > limitVolts,
     tapCount,
+    multiFeed,
+    worstRunName: lowest.run.name,
+    worstPositionMeters: lowest.power.circuit?.worstPositionMeters,
   };
 }

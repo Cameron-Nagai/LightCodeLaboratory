@@ -24,6 +24,7 @@ export function runConfiguration(run: Run): Partial<Run> {
     feedWireLengthMeters: run.feedWireLengthMeters,
     dataWireLengthMeters: run.dataWireLengthMeters,
     feedWireGaugeAwg: run.feedWireGaugeAwg,
+    injectionGaugesAwg: run.injectionGaugesAwg && { ...run.injectionGaugesAwg },
     manualInjectionPositionsMeters: run.manualInjectionPositionsMeters ? [...run.manualInjectionPositionsMeters] : undefined,
     injectionModeOverride: run.injectionModeOverride,
     customInjectionIntervalPixels: run.customInjectionIntervalPixels,

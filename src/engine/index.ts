@@ -4,12 +4,12 @@ import { calculateControllerPlan, type ControllerPlan } from './controllerPlan';
 import { calculateDataPlan, type DataPlan } from './dataPlan';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './load';
 import { calculateMainsPlan, type MainsPlan } from './mains';
-import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, planAutomaticPower, sizeDistroInputWire, type CommonGroundPlan, type DistroPlan, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
+import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, distroInputSource, hasPairedReturn, planAutomaticPower, sizeDistroInputWire, type CommonGroundPlan, type DistroPlan, type InjectionPointKey, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
 import { POWER_CAPACITY_EPSILON, type AutoDistroFallback } from './autoPowerAllocation';
 import { calculateControllerPowerPlans, type ControllerPowerPlan } from './controllerPower';
 import { calculateReceiverPowerPlans, withReceiverFeeds, type ReceiverPowerPlan } from './receiverPower';
 import { validUpstreamId } from './runChains';
-import { automaticStepDowns, calculateStepDownPlans, sizeStepDownWire, STEP_DOWN_OUTPUT_VOLTAGE, type StepDownPlan } from './stepDown';
+import { automaticStepDowns, calculateStepDownPlans, sizeStepDownWire, type StepDownPlan } from './stepDown';
 import { validateProjectPlan } from './validation';
 
 export interface PowerPlan {
@@ -124,25 +124,22 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const voltageByRun = new Map(runLoads.map((load) => [load.runId, load.voltage]));
   const rootByRun = new Map(project.runs.map((run) => [run.id, powerChainRootId(project, run.id, voltageByRun)]));
   const { project: powerProject, branches } = withReceiverFeeds(withInheritedPowerChains(project, rootByRun), libraries, dataPlan, baseRunPowerPlans, rootByRun);
-  const distroIds = new Set(project.distros.map((distro) => distro.id));
-  const psuInstanceIds = new Set(project.psus.map((psu) => psu.id));
-  const stepDownVoltages = new Map(project.stepDowns?.map(stage => [stage.id, stage.outputVoltage ?? STEP_DOWN_OUTPUT_VOLTAGE]));
-  const injectionFeedRunIds = new Set(powerProject.runs.filter((run) => {
-    if (run.powerStepDownId) {
-      const voltage = stepDownVoltages.get(run.powerStepDownId) ?? (project.assumptions.autoStepDown?.enabled && run.powerStepDownId.startsWith('auto-step-down-') ? project.assumptions.autoStepDown.outputVoltage : undefined);
-      return !run.powerDisconnected && voltage !== undefined && voltageByRun.get(run.id) === voltage;
-    }
-    return !run.powerDisconnected && !run.powerControllerId && !run.powerReceiverId && (
-      distroIds.has(run.distroInstanceId ?? '') || psuInstanceIds.has(run.psuInstanceId ?? '') || project.assumptions.autoPsuEnabled !== false
-    );
-  }).map((run) => run.id));
-  const runPowerPlans = applyPowerChainSizing(
-    baseRunPowerPlans,
+  // Size candidate leads before allocating hardware. Pixel outputs on a receiver
+  // or controller are not an independent supply for extra injection cables.
+  const injectionFeedRunIds = new Set(powerProject.runs.filter(run => !run.powerDisconnected
+    && !run.powerControllerId && !run.powerReceiverId && (run.powerStepDownId || run.psuInstanceId
+      || run.distroInstanceId || project.assumptions.autoPsuEnabled !== false)).map(run => run.id));
+  const sizeChains = (plans: RunPowerPlan[], unavailableTaps?: Map<string, Set<InjectionPointKey>>) => applyPowerChainSizing(
+    plans,
     project.runs,
     (run) => ledById.get(run.ledProductId),
     project.assumptions,
     injectionFeedRunIds,
+    loadByRun,
+    project.dcReturns,
+    unavailableTaps,
   );
+  const runPowerPlans = sizeChains(baseRunPowerPlans);
   const receiverPlans = calculateReceiverPowerPlans(powerProject, libraries, runPowerPlans);
   const controllerPlans = calculateControllerPowerPlans(powerProject, libraries, runPowerPlans);
   const automatic = automaticStepDowns(powerProject, libraries, controllerPlans, receiverPlans, branches, runPowerPlans);
@@ -154,8 +151,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   } : powerProject;
   const baseDistroPlans = calculateDistroPlans(runPowerPlans, powerProject, libraries, receiverPlans, controllerPlans);
   const instancePoweredRunIds = new Set(powerProject.runs.flatMap((run) => {
-    if (run.distroInstanceId && distroIds.has(run.distroInstanceId)) return [run.id];
-    if (run.psuInstanceId && psuInstanceIds.has(run.psuInstanceId)) return [run.id];
+    if (run.distroInstanceId || run.psuInstanceId) return [run.id];
     // Converter-fed runs are committed even when the converter reference is stale;
     // validation reports the missing module rather than falling back to automatic power.
     if (run.powerStepDownId) return [run.id];
@@ -203,12 +199,6 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   });
   const stepDownPlans = [...calculateStepDownPlans(powerProject, libraries, runPowerPlans, receiverPlans), ...automatic.stages];
   const stageByReceiver = new Map(stepDownPlans.flatMap(stage => stage.receiverIds.map(id => [id, stage] as const)));
-  for (const stage of stepDownPlans) {
-    const { psuInstanceId, id } = stage.stepDown;
-    if (!psuInstanceId || !stage.sourceVoltage || stage.inputAmps === undefined) continue;
-    stage.inputWire = sizeStepDownWire(project, `psu:${psuInstanceId}`, `stepDown:${id}`,
-      stage.sourceVoltage, stage.inputAmps, project.assumptions.autoStepDown?.inputMaxVoltageDropPercent);
-  }
   const psuInstancePlans = calculatePsuInstancePlans(runPowerPlans, distroPlans, allocatedPowerProject, libraries, receiverPlans, effectiveControllerPlans, stepDownPlans);
   // Finalize receiver input state against the actual resolved source: a PSU instance must
   // exist, and a distro must itself be fed — directly (product or upstream instance) or by
@@ -218,19 +208,21 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     const stage = stageByReceiver.get(receiver.id);
     if (stage) return {
       ...plan, inputVoltage: stage.outputVoltage, powered: stagePowered(stage), stepDownId: stage.stepDown.id,
-      stepDownWire: sizeStepDownWire(project, `stepDown:${stage.stepDown.id}`, `receiver:${receiver.id}`,
-        stage.outputVoltage, plan.totalAmps, project.assumptions.autoStepDown?.maxVoltageDropPercent),
+      stepDownWire: stagePowered(stage) ? sizeStepDownWire(project, `stepDown:${stage.stepDown.id}`, `receiver:${receiver.id}`,
+        stage.outputVoltage, plan.totalAmps, project.assumptions.autoStepDown?.maxVoltageDropPercent) : undefined,
     };
     if (receiver.powerPsuInstanceId) {
       const instance = project.psus.find((psu) => psu.id === receiver.powerPsuInstanceId);
       const product = instance ? libraries.powerSupplies.find((psuProduct) => psuProduct.id === instance.psuProductId) : undefined;
-      return { ...plan, powered: Boolean(product), inputVoltage: product?.voltage };
+      const powered = Boolean(product && liveMains.has(`instance:${receiver.powerPsuInstanceId}`)
+        && hasPairedReturn(project, `psu:${receiver.powerPsuInstanceId}`, `receiver:${receiver.id}`));
+      return { ...plan, powered, inputVoltage: product?.voltage };
     }
     if (receiver.powerDistroInstanceId) {
       const distroPlan = distroPlans.find((candidate) => candidate.distro.id === receiver.powerDistroInstanceId);
       if (!distroPlan) return { ...plan, powered: false, inputVoltage: undefined };
-      const supply = distroPlan.powerSupply ?? psuGroups.find((group) => group.fedDistroIds.includes(distroPlan.distro.id))?.powerSupply;
-      return { ...plan, powered: Boolean(supply), inputVoltage: supply?.voltage };
+      const supply = distroPlan.powerSupply ?? distroPlan.autoPsu?.powerSupply;
+      return { ...plan, powered: liveDistroDevices.has(`receiver:${receiver.id}`), inputVoltage: supply?.voltage };
     }
     return { ...plan, powered: false, inputVoltage: undefined };
   };
@@ -249,8 +241,50 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
       runIds: plan?.runIds ?? [],
     }];
   }));
-  const stagePowered = (stage: StepDownPlan) => Boolean(stage.stepDown.psuInstanceId
-    && mains.feeds.some(feed => feed.key === `instance:${stage.stepDown.psuInstanceId}` && feed.mainId));
+  const liveMains = new Set(mains.feeds.filter(feed => feed.mainId).map(feed => feed.key));
+  const liveDistroDevices = new Set<string>();
+  const liveRoots = new Set<string>();
+  const unavailableTaps = new Map<string, Set<InjectionPointKey>>();
+  for (const board of distroPlans) {
+    const input = distroInputSource(project, board);
+    const live = input && liveMains.has(input.mainsKey);
+    if (!live) board.inputWire = undefined;
+    for (const output of board.outputAssignments) {
+      const physical = output.output <= (board.product?.outputCount ?? 0);
+      if (output.runId) {
+        if (live && physical && output.kind === 'primary') liveRoots.add(output.runId);
+        if (live && !physical && output.injectionKey !== undefined) {
+          const keys = unavailableTaps.get(output.runId) ?? new Set<InjectionPointKey>();
+          keys.add(output.injectionKey);
+          unavailableTaps.set(output.runId, keys);
+        }
+        continue;
+      }
+      const target = output.receiverId ? `receiver:${output.receiverId}` : `controller:${output.controllerId}`;
+      if (live && physical && hasPairedReturn(project, `distro:${board.distro.id}`, target)) {
+        liveDistroDevices.add(target);
+      } else {
+        output.unverified = true;
+        output.amps = 0;
+      }
+    }
+  }
+  // A reservation beyond the board's physical sockets is not an injection source.
+  // Re-solve just the affected chains, keeping the reservations visible for repair.
+  const resized = new Map<string, RunPowerPlan>();
+  if (unavailableTaps.size) {
+    const roots = new Set([...unavailableTaps.keys()].map(id => rootByRun.get(id)));
+    const affected = baseRunPowerPlans.filter(p => roots.has(rootByRun.get(p.runId)));
+    for (const power of sizeChains(affected, unavailableTaps)) resized.set(power.runId, power);
+  }
+  for (const stage of stepDownPlans) {
+    const { psuInstanceId, id, inputVoltage } = stage.stepDown;
+    if (!psuInstanceId || stage.inputAmps === undefined || !stage.sourceVoltage || stage.sourceVoltage <= stage.outputVoltage
+      || (inputVoltage && inputVoltage !== stage.sourceVoltage) || !liveMains.has(`instance:${psuInstanceId}`)) continue;
+    stage.inputWire = sizeStepDownWire(project, `psu:${psuInstanceId}`, `stepDown:${id}`,
+      stage.sourceVoltage, stage.inputAmps, project.assumptions.autoStepDown?.inputMaxVoltageDropPercent);
+  }
+  const stagePowered = (stage: StepDownPlan) => stage.inputWire !== undefined;
   const finalizedReceiverPlans = receiverPlans.map(resolveReceiver);
   const finalizedControllerPlans = effectiveControllerPlans.map((plan) => {
     const controller = plan.controller;
@@ -268,33 +302,64 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
       ...plan, inputVoltage: stage.outputVoltage,
       powered: stagePowered(stage),
     };
-    const fromSupply = (supply: PowerSupplyProduct | undefined, mainsKey: string | undefined) => ({
+    const fromSupply = (supply: PowerSupplyProduct | undefined, mainsKey: string | undefined, source: string) => ({
       ...plan,
-      powered: Boolean(supply && mainsKey && mains.feeds.some((feed) => feed.key === mainsKey && feed.mainId)),
+      powered: Boolean(supply && mainsKey && liveMains.has(mainsKey) && hasPairedReturn(project, source, `controller:${controller.id}`)),
       inputVoltage: supply?.voltage,
     });
     const distroPlan = controller.powerDistroInstanceId
       ? distroPlans.find((candidate) => candidate.distro.id === controller.powerDistroInstanceId)
       : undefined;
     if (distroPlan) {
-      if (distroPlan.distro.psuInstanceId) {
-        const instance = project.psus.find((psu) => psu.id === distroPlan.distro.psuInstanceId);
-        const supply = instance ? libraries.powerSupplies.find((psuProduct) => psuProduct.id === instance.psuProductId) : undefined;
-        return fromSupply(supply, `instance:${distroPlan.distro.psuInstanceId}`);
-      }
-      if (distroPlan.distro.psuProductId) return fromSupply(distroPlan.powerSupply, `distro:${distroPlan.distro.id}`);
-      const group = psuGroups.find((candidate) => candidate.fedDistroIds.includes(distroPlan.distro.id));
-      return fromSupply(group?.powerSupply, group?.groupId);
+      const supply = distroPlan.powerSupply ?? distroPlan.autoPsu?.powerSupply;
+      return { ...plan, powered: liveDistroDevices.has(`controller:${controller.id}`), inputVoltage: supply?.voltage };
     }
     if (controller.powerPsuInstanceId) {
       const instance = project.psus.find((psu) => psu.id === controller.powerPsuInstanceId);
       const supply = instance ? libraries.powerSupplies.find((psuProduct) => psuProduct.id === instance.psuProductId) : undefined;
-      return fromSupply(supply, `instance:${controller.powerPsuInstanceId}`);
+      return fromSupply(supply, `instance:${controller.powerPsuInstanceId}`, `psu:${controller.powerPsuInstanceId}`);
     }
     const group = psuGroups.find((candidate) => candidate.poweredControllerIds.includes(controller.id));
-    return fromSupply(group?.powerSupply, group?.groupId);
+    return fromSupply(group?.powerSupply, group?.groupId, `group:${group?.groupId}`);
   });
-  const powerPlan = { runPowerPlans, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks, skippedStepDownControllerIds: automatic.skipped };
+  // Only a compatible, connected path in the allocated layout can supply a run.
+  // Keep LED demand and output reservations visible even on unpowered hardware.
+  const supplied = new Set<string>();
+  const supplyRuns = (ids: string[], voltage?: number) => {
+    if (voltage === undefined) return;
+    for (const id of ids) if (voltageByRun.get(id) === voltage) supplied.add(id);
+  };
+  for (const group of psuGroups) if (liveMains.has(group.groupId)) supplyRuns(group.runIds, group.powerSupply?.voltage);
+  for (const plan of psuInstancePlans) if (liveMains.has(`instance:${plan.psu.id}`)) supplyRuns(plan.directRunIds, plan.product?.voltage);
+  for (const board of distroPlans) supplyRuns(board.runIds.filter(id => liveRoots.has(rootByRun.get(id) ?? id)), board.voltage);
+  for (const stage of stepDownPlans) if (stagePowered(stage)) supplyRuns(stage.runIds, stage.outputVoltage);
+  for (const board of [...finalizedControllerPlans, ...finalizedReceiverPlans]) {
+    if (!board.powered || board.mixedVoltage) continue;
+    for (const output of board.outputs) {
+      if (output.output >= 1 && output.output <= board.spec.outputs) supplyRuns(output.runIds, board.inputVoltage);
+    }
+  }
+  for (const run of powerProject.runs) if (run.powerDisconnected) supplied.delete(run.id);
+  const finalizedRuns = runPowerPlans.map((power, i) => supplied.has(power.runId)
+    ? resized.get(power.runId) ?? power : { ...baseRunPowerPlans[i], noFeed: true });
+  for (const board of distroPlans) {
+    for (const output of board.outputAssignments) {
+      if (!output.runId) continue;
+      if (!supplied.has(output.runId) || output.output > (board.product?.outputCount ?? 0)) {
+        output.unverified = true;
+        output.amps = 0;
+      } else {
+        const power = resized.get(output.runId);
+        if (!power) continue;
+        const feed = output.injectionKey === undefined ? power.circuit?.input : power.circuit?.injections[output.injectionKey];
+        output.amps = feed?.amps ?? (output.kind === 'primary' ? power.chainInputAmps ?? power.amps : 0);
+        output.unverified = !feed;
+      }
+    }
+    board.maxEstimatedOutputAmps = board.outputAssignments.reduce((max, output) => Math.max(max, output.amps), 0);
+    board.outputOverloaded = !!board.product && board.maxEstimatedOutputAmps > board.product.outputMaxAmps + POWER_CAPACITY_EPSILON;
+  }
+  const powerPlan = { runPowerPlans: finalizedRuns, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks, skippedStepDownControllerIds: automatic.skipped };
   const commonGround = calculateCommonGroundPlan(allocatedPowerProject, powerPlan, dataPlan, libraries);
   const preValidationPlan = {
     runLoads,
@@ -305,7 +370,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     bom: { lines: [], summary: { partsSubtotal: 0, markupAmount: 0, laborCost: 0, taxableSubtotal: 0, taxAmount: 0, grandTotal: 0, depositAmount: 0 } },
     validationIssues: [],
   } satisfies ProjectPlan;
-  const bom = calculateBom(project, libraries, { runLoads, runPowerPlans, psuGroups, distroPlans, psuInstancePlans, controllerPlan, stepDownPlans });
+  const bom = calculateBom(project, libraries, { runLoads, runPowerPlans: finalizedRuns, psuGroups, distroPlans, psuInstancePlans, controllerPlan, stepDownPlans });
   const plan: ProjectPlan = { ...preValidationPlan, bom };
   return { ...plan, validationIssues: validateProjectPlan(project, libraries, plan) };
 }

@@ -52,12 +52,30 @@ describe('physical automatic PSU allocation', () => {
       run('root', 100, { manualInjectionPositionsMeters: [0.5] }),
       run('child', 90, { distroInstanceId: undefined, powerFromRunId: 'root', manualInjectionPositionsMeters: [0.5] }),
     ];
-    const { powerPlan } = calculateProjectPlan(testProject({ controllers: [], distros: [board], runs, assumptions }), libraries);
+    const project = testProject({ controllers: [], distros: [board], runs, assumptions });
+    // The downstream tap carries more than half of the load, even on its own board.
+    const rejected = calculateProjectPlan(project, libraries);
+    expect(rejected.powerPlan.distroPlans).toHaveLength(1);
+    expect(rejected.powerPlan.distroPlans[0].maxEstimatedOutputAmps).toBeCloseTo(10.8375, 6);
+    expect(rejected.powerPlan.distroPlans[0].outputOverloaded).toBe(true);
+    expect(rejected.validationIssues).toContainEqual(expect.objectContaining({ code: 'distro-output-overload', distroId: board.id }));
+    const { powerPlan } = calculateProjectPlan(project, { ...libraries, distros: [distroProduct({ outputMaxAmps: 12 })] });
     expect(powerPlan.distroPlans).toHaveLength(2);
     const [original, split] = powerPlan.distroPlans;
     expect(original.outputAssignments).toMatchObject([{ runId: 'pin', output: 8 }]);
     expect(split.runIds).toEqual(['root', 'child']);
     expect(split.outputAssignments.map(({ runId, kind }) => [runId, kind])).toEqual([['root', 'primary'], ['root', 'injection'], ['child', 'injection']]);
+  });
+
+  it('rates the distro using just the connected pair of feeds', () => {
+    const project = testProject({
+      controllers: [], distros: [board], assumptions, runs: [run('dual', 144, { manualInjectionPositionsMeters: [5] })],
+    });
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.distroPlans[0].maxEstimatedOutputAmps).toBeCloseTo(6);
+    expect(plan.powerPlan.distroPlans[0].outputOverloaded).toBe(false);
+    expect(plan.powerPlan.distroPlans[0].totalAmps).toBeCloseTo(12);
+    expect(plan.validationIssues.some((issue) => issue.code === 'distro-output-overload' || issue.code.startsWith('power-feed-loss'))).toBe(false);
   });
 
   it('warns for an oversized indivisible board instead of paralleling supplies or splitting the run', () => {

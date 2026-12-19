@@ -136,7 +136,7 @@ describe('last configured run template', () => {
       'ledProductId', 'ledTypeOverride', 'voltageOverride', 'pixelsPerMeterOverride', 'ledsPerPixelOverride',
       'inputMode', 'lengthMeters', 'pixelCount', 'brightnessCapPercent', 'wattageMode', 'wattagePresetId',
       'customWattsPerPixel', 'customWattsPerLed', 'feedPosition', 'feedWireLengthMeters', 'dataWireLengthMeters', 'feedWireGaugeAwg',
-      'manualInjectionPositionsMeters', 'injectionModeOverride', 'customInjectionIntervalPixels',
+      'injectionGaugesAwg', 'manualInjectionPositionsMeters', 'injectionModeOverride', 'customInjectionIntervalPixels',
       'customInjectionIntervalMeters',
     ];
     expect(Object.keys(config).filter((key) => (config as Record<string, unknown>)[key] !== undefined).every((key) => templateKeys.includes(key))).toBe(true);
@@ -147,5 +147,70 @@ describe('last configured run template', () => {
     const cloned = runConfiguration(withManual).manualInjectionPositionsMeters!;
     expect(cloned).toEqual([1, 4]);
     expect(cloned).not.toBe(withManual.manualInjectionPositionsMeters);
+  });
+
+  it('cleans up only removed tap settings, including the return, and restores them with undo', () => {
+    const { store, projectId, current } = setup();
+    const first = current().runs[0];
+    const off = JSON.stringify([`run:${first.id}`, 'manual:1']);
+    const main = JSON.stringify([`run:${first.id}`, null]);
+    const source = `distro:${first.distroInstanceId}`;
+    const configured = {
+      ...first, feedWireGaugeAwg: 14, injectionModeOverride: 'manual' as const, manualInjectionPositionsMeters: [1, 2],
+      injectionLengthsMeters: { 'manual:1': 7, 'manual:2': 3 }, injectionGaugesAwg: { 'manual:1': 16, 'manual:2': 12 },
+      injectionOutputs: { 'manual:1': { source, output: 2 }, 'manual:2': { source, output: 3 } },
+    };
+    store.getState().updateProject(projectId, { runs: [configured], dcReturns: { [off]: null, [main]: source } });
+    store.getState().updateRun(projectId, first.id, { manualInjectionPositionsMeters: [2] });
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.dcReturns).toEqual({ [main]: source });
+    expect(saved.runs[0].injectionLengthsMeters).toEqual({ 'manual:2': 3 });
+    expect(saved.runs[0].injectionGaugesAwg).toEqual({ 'manual:2': 12 });
+    expect(saved.runs[0].injectionOutputs).toEqual({ 'manual:2': { source, output: 3 } });
+    expect(store.getState().undo()).toBe(true);
+    expect(current().dcReturns?.[off]).toBeNull();
+    expect(current().runs[0].injectionLengthsMeters?.['manual:1']).toBe(7);
+    store.getState().bulkUpdateRuns(projectId, [first.id], { manualInjectionPositionsMeters: undefined });
+    expect(current().runs[0].injectionLengthsMeters).toBeUndefined();
+    expect(current().runs[0].injectionOutputs).toBeUndefined();
+    expect(current().runs[0].injectionGaugesAwg).toEqual({});
+    store.getState().updateRun(projectId, first.id, { manualInjectionPositionsMeters: [1] });
+    expect(current().runs[0].injectionGaugesAwg).toEqual({});
+    expect(current().dcReturns?.[off]).toBeUndefined();
+  });
+
+  it('clears overrides on the numeric key of an overlapping manual tap only', () => {
+    const { store, projectId, current, props } = setup();
+    const first = current().runs[0];
+    const run = { ...first, injectionModeOverride: 'custom_interval' as const, customInjectionIntervalMeters: 2, manualInjectionPositionsMeters: [2] };
+    store.getState().updateProject(projectId, { runs: [run] });
+    const [key, other] = props().plan.powerPlan.runPowerPlans[0].injection.pointKeys;
+    expect(typeof key).toBe('number');
+    expect(typeof other).toBe('number');
+    const ret = JSON.stringify([`run:${run.id}`, key]);
+    const source = `distro:${run.distroInstanceId}`;
+    store.getState().updateProject(projectId, { dcReturns: { [ret]: null }, runs: [{
+      ...run, injectionLengthsMeters: { [key]: 8, [other]: 2 }, injectionGaugesAwg: { [key]: 12, [other]: 18 },
+      injectionOutputs: { [key]: { source, output: 3 } },
+    }] });
+    store.getState().updateRun(projectId, run.id, { manualInjectionPositionsMeters: undefined });
+    expect(current().runs[0].injectionGaugesAwg).toEqual({ [other]: 18 });
+    expect(current().runs[0].injectionLengthsMeters).toEqual({ [other]: 2 });
+    expect(current().runs[0].injectionOutputs).toBeUndefined();
+    expect(current().dcReturns?.[ret]).toBeUndefined();
+  });
+
+  it('keeps manual taps from legacy projects on an independent input edit', () => {
+    const { store, projectId, current } = setup();
+    const [first] = current().runs;
+    const legacy = {
+      ...first, feedWireGaugeAwg: 16, injectionGaugesAwg: undefined,
+      injectionModeOverride: 'manual' as const, manualInjectionPositionsMeters: [1, 2],
+    };
+    store.getState().updateProject(projectId, { runs: [legacy, ...current().runs.slice(1)] });
+    store.getState().updateRun(projectId, first.id, { feedWireGaugeAwg: 12 });
+    expect(current().runs[0]).toMatchObject({ feedWireGaugeAwg: 12, injectionGaugesAwg: { 'manual:1': 16, 'manual:2': 16 } });
+    store.getState().bulkUpdateRuns(projectId, [first.id], { feedWireGaugeAwg: undefined });
+    expect(current().runs[0].injectionGaugesAwg).toEqual({ 'manual:1': 16, 'manual:2': 16 });
   });
 });

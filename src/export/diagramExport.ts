@@ -55,6 +55,14 @@ async function schematicCanvas(svg: SVGSVGElement) {
   }
 }
 
+export function normalizePdfText(svg: SVGSVGElement): void {
+  // jsPDF's built-in fonts lack Greek delta and semibold.
+  for (const text of svg.querySelectorAll('text')) {
+    if (text.getAttribute('font-weight') === '600') text.setAttribute('font-weight', '700');
+    if (/^ΔV \d/.test(text.textContent ?? '')) text.textContent = text.textContent!.replace(/^ΔV /, 'Drop ');
+  }
+}
+
 export async function downloadDiagram(source: HTMLElement | SVGSVGElement, projectName: string, format: DiagramFormat) {
   const schematic = source instanceof SVGSVGElement;
   const name = projectName.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'project';
@@ -70,12 +78,8 @@ export async function downloadDiagram(source: HTMLElement | SVGSVGElement, proje
     const x = (page.width - w) / 2, y = (page.height - h) / 2;
     if (output instanceof SVGSVGElement) {
       const { svg2pdf } = await import('svg2pdf.js');
-      // jsPDF's built-in fonts lack Greek delta and semibold. Keep the live SVG untouched.
       const printable = output.cloneNode(true) as SVGSVGElement;
-      for (const text of printable.querySelectorAll('text')) {
-        if (text.getAttribute('font-weight') === '600') text.setAttribute('font-weight', '700');
-        if (/^ΔV \d/.test(text.textContent ?? '')) text.textContent = text.textContent!.replace(/^ΔV /, 'Drop ');
-      }
+      normalizePdfText(printable);
       await svg2pdf(printable, doc, { x, y, width: w, height: h });
     } else {
       doc.addImage(output, 'PNG', x, y, w, h);

@@ -1,5 +1,6 @@
 import type { CalculationAssumptions, DistroProduct, Project, ProjectDistro, Run } from '../types/models';
 import type { DistroOutputAssignment, DistroPlan, RunPowerPlan } from './powerPlan';
+import { runFeedEstimate } from './powerNetwork';
 
 export const POWER_CAPACITY_EPSILON = 1e-8;
 
@@ -90,6 +91,7 @@ function runBundles(plans: RunPowerPlan[], rootOf: AllocationInput['rootOf']): R
 function splitBoard(plan: DistroPlan, { limitWatts, powerByRun, runById, rootOf }: AllocationInput): { watts: number; board: BoardPart }[] {
   const { distro, product } = plan;
   const original = [{ watts: plan.totalWatts, board: { distro, index: 1, runIds: plan.runIds } }];
+  if (plan.outputAssignments.some((feed) => feed.unverified)) return original;
   if (!product || !distro.autoSupply || plan.mixedVoltage || plan.unsupportedVoltage || plan.voltage !== distro.autoSupply.voltage) return original;
   if (plan.totalWatts <= limitWatts + POWER_CAPACITY_EPSILON && !plan.inputOverloaded && !plan.outputCountExceeded && !plan.outputOverloaded) return original;
 
@@ -198,17 +200,18 @@ export function allocateAutoPsuCircuits(input: AllocationInput) {
 
 export function distroRunFeeds(plan: RunPowerPlan, chainedPrimary: boolean): Omit<DistroOutputAssignment, 'output'>[] {
   const feedCount = 1 + plan.injection.injectionCount;
-  const ampsPerFeed = plan.amps / feedCount;
-  const chainSized = plan.chainInputAmps !== undefined;
   const feeds: Omit<DistroOutputAssignment, 'output'>[] = [];
   for (let feedIndex = chainedPrimary ? 1 : 0; feedIndex < feedCount; feedIndex += 1) {
+    const key = plan.injection.pointKeys[feedIndex - 1];
+    const estimate = feedIndex === 0 || key !== undefined ? runFeedEstimate(plan, key) : undefined;
     feeds.push({
       runId: plan.runId,
       feedIndex,
       kind: feedIndex === 0 ? 'primary' : 'injection',
-      amps: feedIndex === 0 && chainSized ? plan.chainInputAmps ?? ampsPerFeed : chainSized ? plan.primaryAmps ?? ampsPerFeed : ampsPerFeed,
+      amps: estimate?.amps ?? (feedIndex === 0 ? plan.chainInputAmps ?? plan.amps : 0),
+      ...(!estimate && (plan.circuitWarning || plan.injection.injectionCount) ? { unverified: true } : {}),
       pixelPosition: feedIndex === 0 ? undefined : plan.injection.pixelPositions[feedIndex - 1],
-      injectionKey: plan.injection.pointKeys[feedIndex - 1],
+      injectionKey: key,
       positionMeters: plan.injection.positionsMeters[feedIndex - 1],
     });
   }
@@ -236,12 +239,13 @@ export function planAutoDistroLoads(
   for (const members of runBundles(plans, rootOf)) {
     const rootId = rootOf(members[0].runId);
     const runIds = members.map(({ runId }) => runId);
-    if (!runIds.includes(rootId) || runIds.some((runId) => keepDirect.has(runId))) continue;
+    if (!runIds.includes(rootId) || members.some((plan) => plan.circuitWarning || keepDirect.has(plan.runId))) continue;
     if (!product) {
       fallbacks.push({ runId: rootId, reason: 'no-compatible-model' });
       continue;
     }
     const feeds = members.flatMap((plan) => distroRunFeeds(plan, plan.runId !== rootId));
+    if (feeds.some((feed) => feed.unverified)) continue;
     const load: FeedLoad = {
       runIds,
       watts: members.reduce((sum, plan) => sum + plan.watts, 0),

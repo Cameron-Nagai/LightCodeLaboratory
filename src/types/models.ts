@@ -373,6 +373,8 @@ export interface Run {
   feedWireLengthMeters: number;
   dataWireLengthMeters?: number;
   injectionLengthsMeters?: Record<string, number>;
+  /** Keyed by injection point. Absent on legacy runs whose manual gauge applies to all leads. */
+  injectionGaugesAwg?: Record<string, number>;
   feedWireGaugeAwg?: number;
   /** User-placed power taps, measured from the physical start of the strip. */
   manualInjectionPositionsMeters?: number[];

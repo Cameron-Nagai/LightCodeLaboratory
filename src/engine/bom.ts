@@ -170,18 +170,27 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
   const powerByRun = new Map(plan.runPowerPlans.map((power) => [power.runId, power]));
   const wireByAwg = new Map<number, number>();
   const fuseCounts = new Map<number, number>();
+  const addFeed = (awg: number, meters: number, rating: number) => {
+    const withSlack = meters * (1 + project.assumptions.wireSlackFactor);
+    wireByAwg.set(awg, (wireByAwg.get(awg) ?? 0) + withSlack);
+    fuseCounts.set(rating, (fuseCounts.get(rating) ?? 0) + 1);
+  };
   let injectionTotal = 0;
   for (const run of project.runs) {
     const power = powerByRun.get(run.id);
-    if (!power || run.powerDisconnected) continue;
-    injectionTotal += power.injection.injectionCount;
-    const physicalMeters = power.injection.pointKeys.reduce<number>(
-      (total, key) => total + (run.injectionLengthsMeters?.[key] ?? run.feedWireLengthMeters),
-      run.feedWireLengthMeters,
-    );
-    const withSlack = physicalMeters * (1 + project.assumptions.wireSlackFactor);
-    wireByAwg.set(power.recommendedWire.awg, (wireByAwg.get(power.recommendedWire.awg) ?? 0) + withSlack);
-    fuseCounts.set(power.fuse.recommendedAmps, (fuseCounts.get(power.fuse.recommendedAmps) ?? 0) + 1 + power.injection.injectionCount);
+    if (!power || power.noFeed || power.circuitWarning || run.powerDisconnected) continue;
+    addFeed(power.recommendedWire.awg, run.feedWireLengthMeters, power.fuse.recommendedAmps);
+    if (power.circuit) {
+      for (const feed of Object.values(power.circuit.injections)) {
+        addFeed(feed.wire.awg, feed.lengthMeters, feed.fuse.recommendedAmps);
+        injectionTotal++;
+      }
+    } else {
+      for (const key of power.injection.pointKeys) {
+        addFeed(power.recommendedWire.awg, run.injectionLengthsMeters?.[key] ?? run.feedWireLengthMeters, power.fuse.recommendedAmps);
+        injectionTotal++;
+      }
+    }
   }
 
   if (includedCategories.has('wire')) for (const [awg, meters] of wireByAwg) {

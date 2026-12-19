@@ -7,6 +7,7 @@ import { chainPortCount, controllerMaxPixelsPerPort, controllerOutputs, isChainS
 import { falconF16v4ChainPorts, falconF16v4Layout } from '../../engine/falconF16v4';
 import { receiverFedRuns, receiverPowerSpec } from '../../engine/receiverPower';
 import type { InjectionPointKey, PsuGroupPlan } from '../../engine/powerPlan';
+import { runFeedWarning } from '../../engine/powerNetwork';
 import { metersToFeet } from '../../engine/units';
 import type { DcGroundNodeId, Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
 import { commonGroundColor, returnKey } from './dcReturns';
@@ -1521,7 +1522,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       {laidOutRuns.map((run) => {
         const pos = runPositions.get(run.id);
         const power = plan.powerPlan.runPowerPlans.find((candidate) => candidate.runId === run.id);
-        if (!pos || !power) return null;
+        if (!pos || !power?.circuit) return null;
         const posX = pos.x - 138;
         const spec = `${power.recommendedWire.awg} AWG · ${len(run.feedWireLengthMeters).toFixed(1)}${lengthUnit} · ${power.voltage}V`;
         if (distroFedRunIds.has(run.id)) {
@@ -1566,7 +1567,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const prevRight = prevPos.x + RUN_W / 2;
         const positiveY = RUN_Y + 50;
         const negativeY = RUN_Y + 72;
-        const label = power ? `${power.recommendedWire.awg}AWG·${len(run?.feedWireLengthMeters ?? 0).toFixed(1)}${lengthUnit}·${power.fuse.recommendedAmps}A` : 'PWR OUT→IN';
+        const label = power?.circuit ? `${power.recommendedWire.awg}AWG·${len(run?.feedWireLengthMeters ?? 0).toFixed(1)}${lengthUnit}·${power.fuse.recommendedAmps}A` : 'Check wiring';
         if (hop.adjacent) {
           return (
             <g key={`${hop.prevRunId}-${hop.runId}-power-chain`} data-power-chain-hop={`${hop.prevRunId}->${hop.runId}`}>
@@ -1865,6 +1866,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const left = pos.x - RUN_W / 2;
         const right = pos.x + RUN_W / 2;
         const injectionPositions = power.injection.pixelPositions;
+        const checkWiring = power.circuitWarning || power.noFeed;
+        const inputWarning = runFeedWarning(power, power.circuit?.input, project.assumptions.feedDropBudgetRatio);
+        const dropColor = checkWiring ? colors.muted : power.voltageDrop.exceedsLimit ? colors.danger : colors.ok;
         return (
           <g key={`${run.id}-run`}>
             <g onClick={() => onRunClick?.(run.id)} cursor={onRunClick ? 'pointer' : undefined}>
@@ -1877,9 +1881,10 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                 </g>
               )}
               <text x={left + 20} y={RUN_Y + 48} fill={colors.muted} fontFamily="sans-serif" fontSize="10">{truncate(`${led.chip} · ${led.voltage}V · ${load.pixels}px · ${len(load.lengthMeters).toFixed(1)}${lengthUnit}`, 38)}</text>
-              <text x={left + 20} y={RUN_Y + 68} fill={colors.muted} fontFamily="monospace" fontSize="10">{power.watts.toFixed(1)}W · {power.amps.toFixed(2)}A</text>
-              <rect x={left + RUN_W - 82} y={RUN_Y + 54} width="66" height="18" rx="8" fill={power.voltageDrop.exceedsLimit ? '#fee2e2' : '#dcfce7'} stroke={power.voltageDrop.exceedsLimit ? colors.danger : colors.ok} strokeWidth="1" />
-              <text x={left + RUN_W - 49} y={RUN_Y + 67} fill={power.voltageDrop.exceedsLimit ? colors.danger : colors.ok} fontFamily="monospace" fontSize="9.5" fontWeight="700" textAnchor="middle">ΔV {power.voltageDrop.dropPercent.toFixed(1)}%</text>
+              {inputWarning && <title>{inputWarning}</title>}
+              <text x={left + 20} y={RUN_Y + 68} fill={inputWarning ? colors.danger : colors.muted} fontFamily="monospace" fontSize={power.circuit ? 8 : 10}>{power.watts.toFixed(1)}W · {power.amps.toFixed(2)}A{power.circuit ? ` · ${Math.abs(power.circuit.input.amps).toFixed(2)}A ${power.circuit.input.amps < 0 ? 'rev' : 'in'}` : ''}</text>
+              <rect x={left + RUN_W - 82} y={RUN_Y + 54} width="66" height="18" rx="8" fill={checkWiring ? colors.panel : power.voltageDrop.exceedsLimit ? '#fee2e2' : '#dcfce7'} stroke={dropColor} strokeWidth="1" />
+              <text x={left + RUN_W - 49} y={RUN_Y + 67} fill={dropColor} fontFamily="monospace" fontSize="9.5" fontWeight="700" textAnchor="middle">{checkWiring ? 'Check' : `ΔV ${power.voltageDrop.dropPercent.toFixed(1)}%`}</text>
               <line x1={left + 26} y1={stripY} x2={right - 26} y2={stripY} stroke={colors.dataB} strokeWidth="7" strokeLinecap="round" />
               <circle cx={left + 26} cy={stripY} r="4" fill="#ffffff" stroke={dataColor} strokeWidth="1.5" />
               <circle cx={right - 26} cy={stripY} r="4" fill="#ffffff" stroke={dataColor} strokeWidth="1.5" />
@@ -1897,11 +1902,14 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
               {power.injection.pointKeys.map((key, index) => {
                 const y = injectionTapY(index);
                 const cabled = hasInjectionCable(run.id);
+                const tap = power.circuit?.injections[key];
+                const warning = cabled ? runFeedWarning(power, tap, project.assumptions.feedDropBudgetRatio) : undefined;
                 const distance = Number(len(power.injection.positionsMeters[index]).toFixed(2));
                 return <g key={`tap-${key}`} data-injection-terminal={`${run.id}:${key}`}>
+                  {warning && <title>{warning}</title>}
                   {cabled && <line x1={injectionTrunkX(pos.x)} x2={right} y1={y} y2={y} stroke={colors.injection} strokeWidth="1.8" strokeDasharray="4 3" />}
                   <circle cx={right} cy={y} r="4" fill={cabled ? colors.injection : colors.panel} stroke={colors.injection} strokeWidth="1.4" />
-                  <text x={right - 12} y={y + 3} fill={colors.injection} fontFamily="monospace" fontSize="9" textAnchor="end">Injection at {distance} {lengthUnit}{cabled ? ' from start' : ' (no cable)'}</text>
+                  <text x={right - 12} y={y + 3} fill={warning ? colors.danger : colors.injection} fontFamily="monospace" fontSize={cabled && tap ? 7.5 : 9} textAnchor="end">Injection at {distance} {lengthUnit}{cabled ? ' from start' : ' (no cable)'}{cabled && tap ? ` · ${tap.amps.toFixed(2)}A · ${tap.wire.awg}AWG` : ''}</text>
                 </g>;
               })}
               <text x={left + 16} y={RUN_Y + 14} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN</text>

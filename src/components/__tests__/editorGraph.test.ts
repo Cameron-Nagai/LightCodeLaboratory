@@ -49,6 +49,7 @@ describe('Wiring editor', () => {
     run.injectionModeOverride = 'manual';
     run.manualInjectionPositionsMeters = [2.4384, 9.144];
     run.injectionLengthsMeters = { 'manual:2.4384': 0.6096 };
+    run.injectionGaugesAwg = { 'manual:2.4384': 16, 'manual:9.144': 12 };
     const saved = projectSchema.parse(JSON.parse(JSON.stringify(project)));
     const plan = calculateProjectPlan(saved, libraries);
     const { nodes, edges } = editorGraph({ project: saved, plan, libraries, unitSystem: 'imperial' });
@@ -64,9 +65,13 @@ describe('Wiring editor', () => {
     store.getState().createProject(saved);
     const cable = edges.find(edge => edge.target === target.id && edge.data.kind === 'power' && edge.data.injectionPixel !== undefined)!;
     expect(cable.data.lengthLabel).toBe('2 ft');
+    expect(cable.data.currentLabel).toMatch(/ A$/);
     expect(cable.data.injectionKey).toBe('manual:2.4384');
+    expect(graph({ ...saved, hiddenDiagramDetails: ['amps'] }).edges.find(edge => edge.id === cable.id)?.data.currentLabel).toBeUndefined();
     disconnectCable(store.getState(), saved, target.data, cable.data);
     expect(store.getState().projects.find(candidate => candidate.id === project.id)?.runs[0].manualInjectionPositionsMeters).toEqual([9.144]);
+    expect(store.getState().projects.find(candidate => candidate.id === project.id)?.runs[0].injectionGaugesAwg).toEqual({ 'manual:9.144': 12 });
+    expect(store.getState().projects.find(candidate => candidate.id === project.id)?.runs[0].injectionLengthsMeters).toBeUndefined();
 
     saved.runs[0] = { ...saved.runs[0], powerDisconnected: true, distroInstanceId: undefined };
     const unwiredPlan = calculateProjectPlan(saved, libraries);

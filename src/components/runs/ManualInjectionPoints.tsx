@@ -49,7 +49,7 @@ export function ManualInjectionPoints({ run, load, unitSystem, onChange, focusRe
   }
   return <div className="space-y-2 rounded border border-slate-200 bg-white/60 p-2.5 text-xs dark:border-slate-700 dark:bg-slate-900/60">
     <h4 className="font-semibold">Manual power injection</h4>
-    <p className="text-slate-500 dark:text-slate-400">Measure from the strip start, not along the power cable. Taps use the run's PSU or distro feed. Choose Manual points only to replace automatic suggestions.</p>
+    <p className="text-slate-500 dark:text-slate-400">Measure from the strip start, not along the power cable. Taps use the run's PSU or distro feed. Choose Manual points only to replace automatic suggestions. Edit each cable gauge in Power Plan or the Wiring Diagram.</p>
     <label htmlFor={id} className="block text-[11px] font-medium">Distance from strip start ({unit})</label>
     <div className="flex items-center gap-2">
       <input ref={inputRef} id={id} type="number" min="0" step="any" disabled={!ready} value={distance} aria-invalid={Boolean(error)}

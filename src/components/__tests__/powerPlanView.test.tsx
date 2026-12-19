@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { calculateProjectPlan } from '../../engine';
+import { ledProduct, psuProduct, testProject, testLibraries, testRun } from '../../engine/__tests__/helpers';
 import { createExampleProject } from '../../data/exampleProject';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { PowerPlanView } from '../views/PowerPlanView';
@@ -62,7 +63,7 @@ describe('Power Plan cable schedule', () => {
     expect(row().gauge).toBeUndefined();
     expect(row().warning).toContain('No listed gauge');
     project.dcReturns = { [edge.data.returnKey!]: null };
-    expect(row()).toMatchObject({ warning: 'Open return', drop: undefined });
+    expect(row()).toMatchObject({ warning: 'Open return', amps: undefined, drop: undefined, endVoltage: undefined });
     expect(row().edge.data.inputWire).toBeUndefined();
   });
 
@@ -83,6 +84,45 @@ describe('Power Plan cable schedule', () => {
     expect(row.drop).toBeCloseTo(assignment.amps * 20 * 1.588 / 1000, 5);
     expect(schedule.find(r => r.run === run && r.type === 'Power')?.length).toBe(run.feedWireLengthMeters);
     expect(schedule.find(r => r.type === 'Data')?.drop).toBeUndefined();
+  });
+
+  it('uses the solved terminal voltage, current direction and tap gauge in the schedule and diagram', () => {
+    const known = testLibraries({
+      leds: [ledProduct({ voltage: 12, stripResistanceOhmsPerMeter: 0.02 })],
+      powerSupplies: [psuProduct({ id: 'supply', voltage: 12, wattage: 500 })],
+    });
+    const runs = [14, 20, 22].map((awg, i) => testRun({
+      id: `r${i}`, name: `Ring ${i + 1}`, powerFromRunId: i ? `r${i - 1}` : undefined, distroInstanceId: i ? undefined : 'board',
+      inputMode: 'pixels', pixelCount: 153, lengthMeters: 1.524, feedWireLengthMeters: 1.524,
+      wattageMode: 'custom', customWattsPerPixel: 40.9 / 153, feedWireGaugeAwg: awg,
+      injectionModeOverride: 'manual', manualInjectionPositionsMeters: i === 2 ? [1.524] : undefined,
+    }));
+    const project = testProject({ controllers: [], runs, distros: [{ id: 'board', label: 'Board', distroLibraryId: 'distro-1', psuProductId: 'supply' }] });
+    const diagram = () => ({ project, libraries: known, plan: calculateProjectPlan(project, known), unitSystem: 'imperial' as const });
+    const initial = diagram();
+    const schedule = buildCableSchedule(initial);
+    const jumper = schedule.find(r => r.edge.source === 'run:r1' && r.edge.target === 'run:r2' && r.type === 'Power')!;
+    expect(jumper.amps).toBeCloseTo(-0.2288, 3);
+    expect(jumper.drop).toBeCloseTo(0.03693, 4);
+    expect(jumper.endVoltage).toBeCloseTo(11.354046, 6);
+    expect(jumper.endPercent).toBeGreaterThan(jumper.endLimit!);
+    expect(jumper.percent).toBeLessThan(jumper.limit!);
+    expect(jumper.edge.data.feedWarning).toBe('Low terminal voltage');
+    const tap = schedule.find(r => r.type === 'Injection')!;
+    expect(tap.amps).toBeCloseTo(3.6372, 3);
+    expect(tap.endVoltage).toBeCloseTo(11.412963, 6);
+    const markup = renderToStaticMarkup(<PowerPlanView {...initial} />);
+    expect(markup).toContain('0.23 A reverse');
+    expect(markup).toContain('11.32 V min');
+    runs[2].injectionGaugesAwg = { 'manual:1.524': 18 };
+    const updated = diagram();
+    const edges = editorGraph(updated).edges;
+    expect(edges.find(edge => edge.id === tap.edge.id)?.label).toBe('18 AWG');
+    expect(edges.find(edge => edge.id === jumper.edge.id)?.label).toBe('22 AWG');
+    expect(buildCableSchedule(updated).find(row => row.edge.id === tap.edge.id)?.amps).toBeGreaterThan(tap.amps!);
+    project.distros[0].psuProductId = undefined;
+    const unavailable = buildCableSchedule(diagram()).find(row => row.edge.id === tap.edge.id)!;
+    expect(unavailable).toMatchObject({ amps: undefined, drop: undefined, endVoltage: undefined, warning: 'No supply connected' });
   });
 
   it('calculates PSU load on each mains feed and omits an open DC return from drop estimates', () => {
@@ -209,7 +249,7 @@ describe('PowerPlanView voltage-drop breakdown', () => {
 });
 
 describe('PowerPlanView chain totals', () => {
-  it('renders a nonclickable chain subtotal row and the series-estimate note for linked runs', () => {
+  it('renders a nonclickable chain subtotal row and the injection recovery note for linked runs', () => {
     const example = createExampleProject();
     const [runA, runB] = example.runs;
     const project: Project = {
@@ -223,7 +263,8 @@ describe('PowerPlanView chain totals', () => {
     const markup = renderPowerPlan(project);
     expect(markup).toContain('Chain total');
     expect(markup).toContain('2 strips');
-    expect(markup).toContain('do not model voltage recovery from injection');
+    expect(markup).toContain('voltage recovery from injection');
+    expect(markup).not.toContain('Shared AWG');
     const plain = renderPowerPlan(example);
     expect(plain).not.toContain('Chain total');
   });

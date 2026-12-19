@@ -94,9 +94,29 @@ describe('validateProjectPlan', () => {
   });
 
   it('includes voltage-drop and unsafe fuse/wire issues where applicable', () => {
-    const project = testProject();
+    const project = testProject({ runs: [testRun({ injectionModeOverride: 'manual' })] });
     const issueList = calculateProjectPlan(project, testLibraries()).validationIssues;
     expect(issueList.some((issue) => issue.code === 'voltage-drop')).toBe(true);
+  });
+
+  it('reports an unsupported injection gauge without crediting that feed', () => {
+    const project = testProject({ runs: [testRun({
+      injectionModeOverride: 'manual', manualInjectionPositionsMeters: [5], injectionGaugesAwg: { 'manual:5': 19 },
+    })] });
+    const plan = calculateProjectPlan(project, testLibraries());
+    expect(plan.validationIssues.some((issue) => issue.code === 'power-sharing-unverified')).toBe(true);
+    expect(plan.powerPlan.runPowerPlans[0].chainInputAmps).toBeCloseTo(18);
+  });
+
+  it('does not credit a tap with an open return', () => {
+    const project = testProject({
+      runs: [testRun({ injectionModeOverride: 'manual', manualInjectionPositionsMeters: [5] })],
+      dcReturns: { [JSON.stringify(['run:run-1', 'manual:5'])]: null },
+    });
+    const plan = calculateProjectPlan(project, testLibraries());
+    expect(plan.powerPlan.runPowerPlans[0].circuit).toBeUndefined();
+    expect(plan.powerPlan.runPowerPlans[0].chainInputAmps).toBeCloseTo(18);
+    expect(plan.validationIssues).toContainEqual(expect.objectContaining({ code: 'power-sharing-unverified', runId: 'run-1' }));
   });
 
   it('requires a feeding PSU once runs are assigned to a distro', () => {
@@ -414,7 +434,7 @@ describe('explicit run chain validation', () => {
       ring(3, 2), ring(5, 4), ring(1), ring(4), ring(2, 1), ring(6, 5),
       testRun({ id: 'data-only', dataFromRunId: 'ring-3' }),
     ] });
-    const libraries = testLibraries({ leds: [ledProduct({ voltage: 12 })] });
+    const libraries = testLibraries({ leds: [ledProduct({ voltage: 12 })], powerSupplies: [psuProduct({ voltage: 12, wattage: 300 })] });
     const warnings = issuesFor(project, libraries).filter((issue) => issue.code === 'power-chain-pass-through-unrated');
     expect(warnings).toHaveLength(2);
     for (const start of [1, 4]) {
@@ -426,14 +446,14 @@ describe('explicit run chain validation', () => {
     }
   });
 
-  it('excludes separately injected current from the first strip pass-through estimate', () => {
+  it('reports reverse current from a downstream injection in the first strip pass-through estimate', () => {
     const project = testProject({ runs: [
       testRun({ id: 'a', lengthMeters: 1, injectionModeOverride: 'manual' }),
       testRun({ id: 'b', lengthMeters: 1, powerFromRunId: 'a', injectionModeOverride: 'manual', manualInjectionPositionsMeters: [0.5] }),
     ] });
     const warnings = issuesFor(project).filter((issue) => issue.code === 'power-chain-pass-through-unrated');
     expect(warnings).toHaveLength(1);
-    expect(warnings[0].message).toContain('5.40 A in, 1.80 A passed on');
+    expect(warnings[0].message).toContain('3.52 A in, 0.08 A flowing back from the next strip');
   });
 
   it('rejects power chains across effective voltage mismatches', () => {

@@ -310,6 +310,17 @@ describe('calculateReceiverPowerPlans', () => {
 });
 
 describe('receiver supply resolution edge cases', () => {
+  it('does not energize a receiver through a distro output with a disconnected return', () => {
+    const project = poweredProject([{}], { powerPsuInstanceId: undefined, powerDistroInstanceId: 'd' });
+    project.distros = [{ id: 'd', label: 'Distro', distroLibraryId: libraries.distros.find(d => d.supportedVoltages.includes(12))!.id, psuInstanceId: 'psu-instance-1' }];
+    project.dcReturns = { [JSON.stringify(['receiver:board-1', null])]: null };
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.receiverPlans[0].powered).toBe(false);
+    expect(plan.powerPlan.distroPlans[0].outputAssignments[0]).toMatchObject({ kind: 'receiver', unverified: true, amps: 0 });
+    expect(plan.powerPlan.runPowerPlans[0].noFeed).toBe(true);
+    expect(plan.validationIssues.some(issue => issue.code === 'receiver-input-unpowered')).toBe(true);
+  });
+
   it('flags a receiver-only distro missing its power supply', () => {
     const project = ledProject([{}]);
     const distroProduct = libraries.distros.find((candidate) => candidate.supportedVoltages.includes(12))!;

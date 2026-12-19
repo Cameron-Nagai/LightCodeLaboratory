@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { calculateProjectPlan } from '../index';
 import { buildPowerChainGroups } from '../powerChainSummary';
-import { ledProduct, testLibraries, testProject, testRun } from './helpers';
+import { ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
 import type { Project } from '../../types/models';
 
 function chainPlan(project: Project) {
-  const libraries = testLibraries({ leds: [ledProduct(), ledProduct({ id: 'led-12v', voltage: 12 })] });
+  const libraries = testLibraries({
+    leds: [ledProduct(), ledProduct({ id: 'led-12v', voltage: 12 })],
+    powerSupplies: [psuProduct(), psuProduct({ id: 'supply-12', voltage: 12, wattage: 300 })],
+  });
   const plan = calculateProjectPlan(project, libraries);
   const groups = buildPowerChainGroups(project.runs, plan.powerPlan.runPowerPlans, plan.runLoads, libraries.leds);
   return { plan, groups };
@@ -62,7 +65,7 @@ describe('buildPowerChainGroups', () => {
     expect(summary.feedDropVolts).toBeCloseTo(memberPowers.reduce((sum, power) => sum + power.voltageDrop.feedDropVolts, 0), 6);
     // Three identical end-fed strips with no taps: each strip's own drop (0.5·I·R·L)
     // plus pass-through current over the full strip — 9× one member's local drop.
-    expect(summary.seriesStripDropVolts).toBeCloseTo(9 * powerById.get('run-a')!.voltageDrop.stripDropVolts, 6);
+    expect(summary.seriesStripDropVolts).toBeCloseTo(9 * 0.5 * 3.6 * 0.02, 6);
     expect(summary.tapCount).toBe(0);
     expect(summary.stripCount).toBe(3);
   });
@@ -70,9 +73,9 @@ describe('buildPowerChainGroups', () => {
   it('flags combined drop against the root limit', () => {
     const project = testProject({
       runs: [
-        testRun({ id: 'run-a', lengthMeters: 5 }),
-        testRun({ id: 'run-b', lengthMeters: 5, powerFromRunId: 'run-a' }),
-        testRun({ id: 'run-c', lengthMeters: 5, powerFromRunId: 'run-b' }),
+        testRun({ id: 'run-a', lengthMeters: 5, injectionModeOverride: 'manual' }),
+        testRun({ id: 'run-b', lengthMeters: 5, powerFromRunId: 'run-a', injectionModeOverride: 'manual' }),
+        testRun({ id: 'run-c', lengthMeters: 5, powerFromRunId: 'run-b', injectionModeOverride: 'manual' }),
       ],
     });
     const { groups } = chainPlan(project);

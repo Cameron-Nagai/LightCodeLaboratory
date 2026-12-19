@@ -5,9 +5,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ProjectPlan } from '../engine';
 import type { BomLine } from '../engine/bom';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
-import { formatCurrency, formatLength, metersToFeet } from '../engine/units';
+import { formatCurrency, metersToFeet } from '../engine/units';
 import type { Libraries, Project, UnitSystem } from '../types/models';
 import { WiringDiagramSvg } from '../components/diagram/WiringDiagramSvg';
+import { normalizePdfText } from './diagramExport';
+import { ledFeedRows, ledVoltageSummary } from './ledFeedRows';
 
 const DISCLAIMER = 'Estimates for planning only. Verify against manufacturer datasheets and local electrical code before installation.';
 const MARGIN = 40;
@@ -122,6 +124,7 @@ async function addWiringDiagramPage(doc: jsPDF, project: Project, plan: ProjectP
     const scale = Math.min(availableWidth / rendered.sourceWidth, availableHeight / rendered.sourceHeight);
     const renderWidth = rendered.sourceWidth * scale;
     const renderHeight = rendered.sourceHeight * scale;
+    normalizePdfText(rendered.svg);
     await doc.svg(rendered.svg, {
       x: MARGIN + (availableWidth - renderWidth) / 2,
       y: 74,
@@ -185,20 +188,16 @@ function addPatchTable(doc: jsPDF, plan: ProjectPlan, startY: number, headingTex
   return ((doc as PdfWithAutoTable).lastAutoTable?.finalY ?? startY) + 12;
 }
 
-function powerRows(project: Project, plan: ProjectPlan, unitSystem: UnitSystem): string[][] {
-  return plan.powerPlan.runPowerPlans.map((power) => {
-    const run = project.runs.find((candidate) => candidate.id === power.runId);
-    return [
-      run?.name ?? power.runId,
-      `${power.voltage}V`,
-      power.watts.toFixed(1),
-      power.amps.toFixed(2),
-      `${power.recommendedWire.awg} AWG / ${formatLength(run?.feedWireLengthMeters ?? 0, unitSystem, 1)}`,
-      `${power.voltageDrop.totalDropVolts.toFixed(2)}V (${power.voltageDrop.dropPercent.toFixed(1)}%)`,
-      `${power.fuse.recommendedAmps}A`,
-      power.injection.injectionCount > 0 ? power.injection.positionsMeters.map(meters => formatLength(meters, unitSystem, 2)).join(', ') : 'None',
-    ];
+function addLedFeedTable(doc: jsPDF, project: Project, plan: ProjectPlan, unitSystem: UnitSystem, startY: number): number {
+  autoTable(doc, {
+    startY, margin: { left: MARGIN, right: MARGIN, bottom: MARGIN },
+    head: [['Run', 'Feed / position', 'Wire / length', 'Current', 'Fuse', 'Wire drop', 'At terminal', 'Check']],
+    body: ledFeedRows(project, plan, unitSystem),
+    theme: 'striped', rowPageBreak: 'avoid',
+    styles: { fontSize: 7.4, cellPadding: 3 },
+    headStyles: { fillColor: [71, 85, 105] },
   });
+  return ((doc as PdfWithAutoTable).lastAutoTable?.finalY ?? startY) + 12;
 }
 
 function addPowerTables(doc: jsPDF, project: Project, plan: ProjectPlan, unitSystem: UnitSystem, startY: number): number {
@@ -208,13 +207,18 @@ function addPowerTables(doc: jsPDF, project: Project, plan: ProjectPlan, unitSys
   autoTable(doc, {
     startY: startY + 8,
     margin: { left: MARGIN, right: MARGIN },
-    head: [['Run', 'DC', 'W', 'A', 'Wire / Feed', 'Voltage Drop', 'Fuse', 'Injection']],
-    body: powerRows(project, plan, unitSystem),
+    head: [['Run', 'DC', 'LED watts', 'LED amps', 'Worst drop', 'Minimum LED voltage / position']],
+    body: plan.powerPlan.runPowerPlans.map(power => [
+      project.runs.find(run => run.id === power.runId)?.name ?? power.runId, `${power.voltage}V`,
+      power.watts.toFixed(1), power.amps.toFixed(2), ...ledVoltageSummary(power, unitSystem),
+    ]),
+    rowPageBreak: 'avoid',
     theme: 'striped',
     styles: { fontSize: 7.3, cellPadding: 2.3 },
     headStyles: { fillColor: [220, 38, 38] },
   });
   let y = ((doc as PdfWithAutoTable).lastAutoTable?.finalY ?? startY) + 12;
+  y = addLedFeedTable(doc, project, plan, unitSystem, y);
   autoTable(doc, {
     startY: y,
     margin: { left: MARGIN, right: MARGIN },
@@ -497,22 +501,19 @@ function addInstallerPowerSheet(doc: jsPDF, project: Project, plan: ProjectPlan,
   autoTable(doc, {
     startY,
     margin: { left: MARGIN, right: MARGIN },
-    head: [['Run', 'Feed Wire', 'Fuse', 'Injection Positions', 'PSU Model', 'Mains']],
+    head: [['Run', 'Worst drop', 'Minimum LED voltage / position', 'PSU Model', 'Mains']],
+    rowPageBreak: 'avoid',
     body: project.runs.map((run) => {
       const power = plan.powerPlan.runPowerPlans.find((candidate) => candidate.runId === run.id);
       const group = plan.powerPlan.psuGroups.find((candidate) => candidate.runIds.includes(run.id));
       return [
         run.name,
-        power ? `${power.recommendedWire.awg} AWG · ${formatLength(run.feedWireLengthMeters, unitSystem, 1)}` : '—',
-        power ? `${power.fuse.recommendedAmps}A` : '—',
-        power && power.injection.injectionCount > 0
-          ? power.injection.positionsMeters.map(meters => formatLength(meters, unitSystem, 2)).join('; ')
-          : 'None',
+        ...ledVoltageSummary(power, unitSystem),
         plan.powerPlan.mains.feeds.find((feed) => feed.runIds.includes(run.id))?.model ?? group?.powerSupply?.modelNumber ?? '—',
         (() => {
           const feed = plan.powerPlan.mains.feeds.find((candidate) => candidate.runIds.includes(run.id));
           const main = feed?.mainId ? plan.powerPlan.mains.circuits.find((candidate) => candidate.id === feed.mainId) : undefined;
-          return main ? `${main.name} · ${main.voltage}V` : 'Disconnected';
+          return main ? `${main.name} · ${main.voltage}V` : feed ? 'Disconnected' : '-';
         })(),
       ];
     }),
@@ -520,6 +521,7 @@ function addInstallerPowerSheet(doc: jsPDF, project: Project, plan: ProjectPlan,
     styles: { fontSize: 7.2, cellPadding: 2.2 },
     headStyles: { fillColor: [220, 38, 38] },
   });
+  addLedFeedTable(doc, project, plan, unitSystem, ((doc as PdfWithAutoTable).lastAutoTable?.finalY ?? startY) + 12);
 }
 
 function addPullList(doc: jsPDF, plan: ProjectPlan, startY: number): void {

@@ -1,15 +1,38 @@
 import { describe, expect, it } from 'vitest';
 import { calculateProjectPlan } from '../../engine';
+import { testLibraries, testRun, ledProduct, testProject, psuProduct } from '../../engine/__tests__/helpers';
 import { createExampleProject } from '../../data/exampleProject';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { generateBomCsv, generatePatchTableCsv } from '../csvExport';
 import { generatePlainTextPatchList, generateWledJsonConfig } from '../configExport';
+import { ledFeedRows, ledVoltageSummary } from '../ledFeedRows';
 
 function fixture() {
   const project = createExampleProject();
   const libraries = createSeedLibraries();
   return { project, libraries, plan: calculateProjectPlan(project, libraries) };
 }
+
+describe('client and installer LED power tables', () => {
+  it('distinguishes jumper loss from terminal voltage and includes every injection lead', () => {
+    const libraries = testLibraries({ leds: [ledProduct({ voltage: 12 })], powerSupplies: [psuProduct({ voltage: 12, wattage: 500 })] });
+    const runs = [14, 20, 22].map((feedWireGaugeAwg, i) => testRun({
+      id: `r${i}`, name: `Ring ${i + 1}`, powerFromRunId: i ? `r${i - 1}` : undefined,
+      inputMode: 'pixels', pixelCount: 153, lengthMeters: 1.524, feedWireLengthMeters: 1.524,
+      wattageMode: 'custom', customWattsPerPixel: 40.9 / 153, feedWireGaugeAwg,
+      injectionModeOverride: 'manual', manualInjectionPositionsMeters: i === 2 ? [1.524] : undefined,
+    }));
+    const project = testProject({ controllers: [], runs });
+    const plan = calculateProjectPlan(project, libraries);
+    const rows = ledFeedRows(project, plan, 'imperial');
+    expect(rows).toHaveLength(4);
+    expect(rows[2]).toEqual(['Ring 3', 'Jumper', '22 AWG / 5.00 ft', '0.23 A reverse', '1 A', '0.037 V', '11.35 V', 'Low terminal voltage']);
+    expect(rows[3]).toEqual(['Ring 3', 'Tap at 5.00 ft', '22 AWG / 5.00 ft', '3.64 A', '5 A', '0.587 V', '11.41 V', 'Over drop limit']);
+    expect(ledVoltageSummary(plan.powerPlan.runPowerPlans[1], 'metric')).toEqual(['0.683 V (5.7%)', '11.32 V at 1.42 m']);
+    const unwired = calculateProjectPlan(project, { ...libraries, powerSupplies: [] });
+    expect(ledFeedRows(project, unwired, 'metric')[3]).toEqual(['Ring 3', 'Tap at 1.52 m', 'No feed', '-', '-', '-', '-', '']);
+  });
+});
 
 describe('CSV exports', () => {
   it('generates escaped BOM CSV, excludes hidden lines, and includes totals', () => {

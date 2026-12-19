@@ -1,6 +1,6 @@
 import type { Libraries, Project, ValidationIssue, Voltage } from '../types/models';
 import { autoPsuScope } from './autoPsu';
-import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS } from './constants';
+import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS, WIRE_SPECS } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
 import { buildPowerChainGroups } from './powerChainSummary';
@@ -30,10 +30,10 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   const powerByRun = new Map(plan.powerPlan.runPowerPlans.map((power) => [power.runId, power]));
   const patchByRun = new Map(plan.dataPlan.patchTable.map((patch) => [patch.runId, patch]));
   const injectionFeedRunIds = new Set([
-    ...plan.powerPlan.psuGroups.flatMap((group) => group.runIds),
+    ...plan.powerPlan.psuGroups.flatMap((group) => group.powerSupply ? group.runIds : []),
     ...plan.powerPlan.psuInstancePlans.flatMap((supply) => supply.directRunIds),
     ...plan.powerPlan.stepDownPlans.flatMap((stepDown) => stepDown.runIds.filter((id) => !stepDown.incompatibleRunIds.includes(id))),
-    ...plan.powerPlan.distroPlans.flatMap((distro) => distro.outputAssignments.flatMap((output) => output.kind === 'injection' && output.runId ? [output.runId] : [])),
+    ...plan.powerPlan.distroPlans.flatMap((distro) => distro.outputAssignments.flatMap((output) => output.kind === 'injection' && !output.unverified && output.runId ? [output.runId] : [])),
   ]);
   const chainedSecondaryRunIds = new Set(plan.dataPlan.portUsage.flatMap((usage) => usage.runIds.slice(1)));
   const effectiveControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
@@ -97,7 +97,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       if (new Set(validPixels).size < validPixels.length) {
         issues.push(issue('warning', 'duplicate-manual-injection', `Run "${run.name}" has multiple manual injection points at the same pixel.`, 'Review the distances under Wiring & Injection.', { runId: run.id }));
       }
-      if (!injectionFeedRunIds.has(run.id) && validPixels.length) {
+      if (validPixels.length && (powerByRun.get(run.id)?.noFeed || !injectionFeedRunIds.has(run.id))) {
         issues.push(issue('warning', 'manual-injection-unwired', `Run "${run.name}" has manual injection points without a power feed.`, 'Assign a PSU or distribution board if these taps should be wired in the plan.', { runId: run.id }));
       }
     }
@@ -142,21 +142,49 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
 
     const power = powerByRun.get(run.id);
     if (power) {
-      if (power.voltageDrop.exceedsLimit) {
+      const budget = power.voltageDrop.limitVolts * project.assumptions.feedDropBudgetRatio;
+      if (power.circuit && power.voltageDrop.exceedsLimit) {
         issues.push(issue('error', 'voltage-drop', `Run "${run.name}" voltage drop is ${power.voltageDrop.totalDropVolts.toFixed(2)}V, above its ${power.voltageDrop.limitVolts.toFixed(2)}V budget.`, 'Shorten the run, increase wire size, change feed position, or add power injection.', { runId: run.id }));
       }
-      if (power.recommendedWire.exceedsMaxGauge) {
+      if (run.feedWireGaugeAwg !== undefined && !WIRE_SPECS.some(({ awg }) => awg === run.feedWireGaugeAwg)) {
+        issues.push(issue('error', 'wire-gauge-capacity', `Run "${run.name}" uses an unsupported ${run.feedWireGaugeAwg} AWG input wire.`, 'Select a listed cable gauge.', { runId: run.id }));
+      } else if (power.circuit && power.recommendedWire.exceedsMaxGauge) {
         issues.push(issue('error', 'wire-gauge-capacity', `Run "${run.name}" requires more capacity than 8 AWG can provide.`, 'Split the load across more feeds or reduce the run current.', { runId: run.id }));
+      } else if (power.circuit && Math.abs(power.circuit.input.amps) > power.recommendedWire.ampacityAmps) {
+        issues.push(issue('error', 'wire-gauge-capacity', `Run "${run.name}" input current exceeds the selected wire ampacity.`, 'Use larger wire or split the load across more feeds.', { runId: run.id }));
       }
-      if (power.fuse.exceedsWireAmpacity) {
+      if (power.circuit && power.fuse.exceedsWireAmpacity) {
         issues.push(issue('error', 'fuse-exceeds-wire-ampacity', `Run "${run.name}" fuse rating ${power.fuse.recommendedAmps}A exceeds the selected wire ampacity.`, 'Use larger wire or split the circuit so the fuse protects the wire.', { runId: run.id }));
       }
       if (power.injection.modeUsed === 'custom_interval' && power.injection.intervalMeters <= 0) {
         issues.push(issue('error', 'invalid-injection-interval', `Run "${run.name}" has no usable custom injection interval.`, 'Set a positive custom interval in pixels or metres.', { runId: run.id }));
       }
-      if (power.injection.feedDropExceedsBudget) {
+      if (power.circuit && power.injection.feedDropExceedsBudget) {
         issues.push(issue('error', 'feed-drop-exceeds-budget', `Run "${run.name}" feed-wire drop alone exceeds the total voltage-drop budget.`, 'Shorten the feed wire or use a larger conductor before evaluating injection.', { runId: run.id }));
+      } else if (power.circuit && !power.recommendedWire.exceedsMaxGauge && power.recommendedWire.feedDropVolts > budget + 1e-9) {
+        issues.push(issue('warning', 'feed-drop-exceeds-budget', `Run "${run.name}" input wire exceeds its feed-drop budget.`, 'Shorten the feed wire or use a larger conductor.', { runId: run.id }));
       }
+      if (power.circuitWarning) {
+        issues.push(issue('error', 'power-sharing-unverified', `Run "${run.name}": ${power.circuitWarning}`, 'Use paired returns and listed cable gauges. Do not rely on injection sharing until verified.', { runId: run.id }));
+      }
+      if (power.circuit?.coincidentIdealFeeds) {
+        issues.push(issue('warning', 'ideal-feed-split', `Run "${run.name}": zero-resistance feeds at the same node are assumed to share equally.`, 'Enter measured feed lengths and check each branch independently.', { runId: run.id }));
+      }
+      power.injection.pointKeys.forEach((key, i) => {
+        const feed = power.circuit?.injections[key];
+        if (!feed) return;
+        const label = `Run "${run.name}" injection ${i + 1}`;
+        if (feed.wire.exceedsMaxGauge || feed.amps > feed.wire.ampacityAmps) {
+          issues.push(issue('error', 'wire-gauge-capacity', `${label} exceeds the selected wire capacity.`, 'Use larger wire or reduce the current on this feed.', { runId: run.id }));
+        }
+        if (feed.fuse.exceedsWireAmpacity) {
+          issues.push(issue('error', 'fuse-exceeds-wire-ampacity', `${label} fuse rating ${feed.fuse.recommendedAmps}A exceeds the selected wire ampacity.`,
+            'Use larger wire or split the circuit so the fuse protects the wire.', { runId: run.id }));
+        }
+        if (feed.wire.feedDropVolts > budget + 1e-9) {
+          issues.push(issue('error', 'feed-drop-exceeds-budget', `${label} exceeds its feed-drop budget.`, 'Shorten the feed wire or use a larger conductor.', { runId: run.id }));
+        }
+      });
     }
 
     const patch = patchByRun.get(run.id);
@@ -179,13 +207,14 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       if (!summary) continue;
       const first = members[0].run;
       const last = members[members.length - 1].run;
-      // The second strip's input is what the first passes on, excluding its own load.
-      const passedAmps = members[1].power.chainInputAmps;
+      const passedAmps = members[1].power.circuit?.input.amps;
       const estimate = passedAmps === undefined ? ''
-        : ` First strip estimate: ${summary.inputAmps.toFixed(2)} A in, ${passedAmps.toFixed(2)} A passed on.`;
+        : ` First strip estimate: ${summary.inputAmps.toFixed(2)} A in, ${Math.abs(passedAmps).toFixed(2)} A ${passedAmps < 0 ? 'flowing back from the next strip' : 'passed on'}.`;
       issues.push(issue('warning', 'power-chain-pass-through-unrated',
         `Power chain "${first.name}" to "${last.name}": wire gauge and length do not verify the current limits of the strips' copper traces or connectors.${estimate}`,
-        'Check each strip and connector with the supplier for the current it must carry, or use separate fused feeds.',
+        summary.multiFeed
+          ? 'Check strip and connector ratings. Verify protection at both ends of jumpers that can be energized from either direction.'
+          : 'Check each strip and connector with the supplier for the current it must carry, or use separate fused feeds.',
         { runId: first.id }));
     }
   }
@@ -200,7 +229,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('warning', 'step-down-input-wire', `PSU feed to "${stepDown.label}": ${stepDownPlan.inputWire.warning}`,
         'Check the cable length, conductor size and converter input load.', { stepDownId: stepDown.id, psuId: stepDown.psuInstanceId }));
     }
-    const hasLoad = stepDownPlan.runIds.length > 0 || stepDownPlan.automatic;
+    const hasLoad = stepDownPlan.runIds.length > 0 || stepDownPlan.receiverIds.length > 0 || stepDownPlan.automatic;
     if (stepDownPlan.sourceVoltage === undefined && stepDownPlan.automatic) {
       issues.push(issue('error', 'step-down-input-missing', `No matching ${project.assumptions.autoStepDown?.inputVoltage}V PSU for Step Down "${stepDown.label}".`, 'Check the PSU library, series and IP rating filters.', { stepDownId: stepDown.id }));
     } else if (stepDownPlan.sourceVoltage === undefined && (stepDown.psuInstanceId || hasLoad)) {
@@ -441,7 +470,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       }
       const fedRunCount = project.runs.filter((run) => run.powerReceiverId === board.id).length;
       const boardInUse = Boolean(board.senderPort) || fedRunCount > 0;
-      if (spec && boardInUse && !receiverPlan?.powered && !board.powerPsuInstanceId && !board.powerDistroInstanceId) {
+      if (spec && boardInUse && !receiverPlan?.powered && (board.powerPsuInstanceId || board.powerDistroInstanceId)) {
+        issues.push(issue('error', 'receiver-input-unpowered', `Receiver "${board.label}" has no verified DC input.`, 'Check the supply, output number and negative return.', { controllerId: instance.id }));
+      } else if (spec && boardInUse && !receiverPlan?.powered) {
         // Data-only outputs still need local DC — the RJ45 link carries no power.
         issues.push(issue(fedRunCount > 0 ? 'error' : 'warning', 'receiver-power-missing', `Receiver "${board.label}" has no local DC input; even data-only operation requires power at the receiver.`, 'Feed the receiver from a power supply or distribution board near it.', { controllerId: instance.id }));
       }
@@ -627,7 +658,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('error', 'distro-output-count-exceeded', `Power distro "${label}" needs ${distroPlan.outputCountRequired} fused feed output(s), above its ${distroPlan.product.outputCount}-output capacity.`, 'Reduce injection feeds, move runs to another distro, or use a board with more outputs.', { distroId: distro.id }));
     }
     if (distroPlan.outputOverloaded) {
-      issues.push(issue('error', 'distro-output-overload', `Power distro "${label}" has an estimated ${distroPlan.maxEstimatedOutputAmps.toFixed(1)}A feed, above its ${distroPlan.product.outputMaxAmps}A per-output rating.`, 'Split the load across more injection outputs or reduce the run current.', { distroId: distro.id }));
+      issues.push(issue('error', 'distro-output-overload', `Power distro "${label}" has an estimated ${distroPlan.maxEstimatedOutputAmps.toFixed(2)}A feed, above its ${distroPlan.product.outputMaxAmps}A per-output rating.`, 'Split the load across more injection outputs or reduce the run current.', { distroId: distro.id }));
     }
     if (distroPlan.powerSupply && distroPlan.psuOverloaded) {
       issues.push(issue('error', 'distro-psu-overload', `${distroPlan.powerSupply.name} feeding distro "${label}" is at ${distroPlan.psuLoadPercent.toFixed(1)}% of rated capacity.`, 'Use a higher-wattage PSU or move load to another PSU/distro pair.', { distroId: distro.id, psuId: distroPlan.powerSupply.id }));

@@ -87,7 +87,7 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
         {supply && <LoadBar percent={distroPlan.psuLoadPercent} limitPercent={psuLimitPercent} label={`${supply.modelNumber} load`} />}
       </div>
 
-      {distroPlan.outputOverloaded && product && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Heaviest feed is {distroPlan.maxEstimatedOutputAmps.toFixed(1)}A, above the {product.outputMaxAmps}A per-output rating.</p>}
+      {distroPlan.outputOverloaded && product && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Heaviest feed is {distroPlan.maxEstimatedOutputAmps.toFixed(2)}A, above the {product.outputMaxAmps}A per-output rating.</p>}
       {distroPlan.autoPsu?.powerSupply && distroPlan.psuOverloaded && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />This board exceeds one PSU's load limit. Use a larger supply or separate the loads onto another PSU and board.</p>}
       {distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !distro.autoSupply && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Runs are assigned but no power supply feeds this board.</p>}
 
@@ -129,12 +129,14 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
                 const run = project.runs.find((candidate) => candidate.id === output.runId);
                 const controller = project.controllers.find((candidate) => candidate.id === output.controllerId);
                 const receiverBoard = output.receiverId ? project.controllers.flatMap((candidate) => candidate.receivers ?? []).find((board) => board.id === output.receiverId) : undefined;
-                const overloaded = output.amps > product.outputMaxAmps;
+                const overloaded = output.amps > product.outputMaxAmps + 1e-8;
                 return (
                   <tr key={output.output}>
                     <td className="py-1 pr-2 font-medium">Out {output.output}</td>
                     <td className="py-1 pr-2">{output.kind === 'controller' ? `Controller "${controller?.label ?? output.controllerId}" — controller power` : output.kind === 'receiver' ? `Receiver "${receiverBoard?.label ?? output.receiverId}" — board + pixel power` : `${run?.name ?? output.runId} — ${output.kind}${output.positionMeters !== undefined ? ` at ${formatLength(output.positionMeters, unitSystem)} from start` : ''}`}</td>
-                    <td className={`py-1 text-right ${overloaded ? 'font-semibold text-red-500' : ''}`}>{output.amps.toFixed(1)} A</td>
+                    <td className={`py-1 text-right ${overloaded ? 'font-semibold text-red-500' : ''}`}>{output.unverified
+                      ? output.kind === 'primary' && output.amps > 0 ? `${output.amps.toFixed(2)} A (no sharing)` : 'Check wiring'
+                      : `${output.amps.toFixed(2)} A`}</td>
                   </tr>
                 );
               })}

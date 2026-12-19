@@ -308,10 +308,11 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
             title={`Primary power input via injection at ${data.primaryInjection.distance} from strip start`} />
           <span>Power input via injection at {data.primaryInjection.distance}</span>
         </div>}
-        {data.injectionTaps?.map(({ key, distance, connected }) => <div key={key} className="relative flex min-h-7 items-center px-4 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+        {data.injectionTaps?.map(({ key, distance, connected, stats }) => <div key={key} className="relative flex min-h-7 items-center px-4 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
           <Socket id={`injection:${key}`} side={Position.Right} type="target" unused={!connected}
             title={`Power injection at ${distance} from strip start${connected ? '' : ' (no cable)'}`} />
           <span>Injection at {distance}</span>
+          {connected && stats && <span className="ml-auto pl-1 text-right">{stats}</span>}
           {!connected && <span className="ml-auto text-slate-500">No cable</span>}
         </div>)}
         <div className="relative flex min-h-7 items-center gap-2 px-4 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">

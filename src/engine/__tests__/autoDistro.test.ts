@@ -81,6 +81,20 @@ describe('auto-assign strips to distros', () => {
     expect(updated.powerPlan.psuInstancePlans[0].totalWatts).toBeCloseTo(76);
   });
 
+  it('checks the highest actual feed when previewing an unassigned injected strip', () => {
+    const project = testProject({
+      controllers: [], assumptions, psus: [psu('s1')], distros: [distro('d1', 's1')],
+      runs: [run('unequal', 144, { manualInjectionPositionsMeters: [0.5] })],
+    });
+    const preview = () => planAutoDistroAssignments(project, calculateProjectPlan(project, libraries).powerPlan, libraries);
+    // The 0.5 m tap on a 5 m strip supplies 11.4 A, not 6 A.
+    const rejected = preview();
+    expect(rejected.distroByRun.size).toBe(0);
+    expect(rejected.layoutBlocked).toBeUndefined();
+    project.runs[0].manualInjectionPositionsMeters = [5];
+    expect(preview().distroByRun.get('unequal')).toBe('d1');
+  });
+
   it('rejects an oversized board input or individual output, even with PSU headroom', () => {
     const tight = { ...libraries, distros: [distroProduct({ inputCount: 1, inputMaxAmps: 3, outputMaxAmps: 2 })] };
     const project = testProject({
