@@ -1,3 +1,4 @@
+import { PlanExports } from '../PlanExports';
 import { AlertTriangle, Wand2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import type { Libraries, Project, ProtocolType, UnitSystem } from '../../types/models';
@@ -48,6 +49,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
 
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
+      <PlanExports title="Data Plan" projectName={project.name} />
       <section className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
         <div>
           <span className="mb-1 block text-xs font-medium text-slate-500">Channels / universe</span>

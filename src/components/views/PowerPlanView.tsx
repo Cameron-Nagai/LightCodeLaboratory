@@ -1,3 +1,4 @@
+import { PlanExports } from '../PlanExports';
 import { LibraryModelSelect } from '../LibraryModelSelect';
 import { Fragment, useState, type ReactNode } from 'react';
 import { autoPsuModuleLabel, autoPsuScope, selectedPsuSeries } from '../../engine/autoPsu';
@@ -170,6 +171,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
 
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
+      <PlanExports title="Power Plan" projectName={project.name} />
       <section className="grid gap-3 lg:grid-cols-3">
         <Card label="Total DC Load">
           <div className="space-y-1 text-sm tabular-nums">

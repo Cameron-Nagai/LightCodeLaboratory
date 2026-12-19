@@ -3,7 +3,7 @@ import { toCanvas } from 'html-to-image';
 export type DiagramFormat = 'PDF' | 'PNG';
 
 // Keep large projects within browser canvas dimension and memory limits.
-function pixelRatio(width: number, height: number) {
+export function pixelRatio(width: number, height: number) {
   return Math.min(2, 8192 / Math.max(width, height), Math.sqrt(16_000_000 / (width * height)));
 }
 
@@ -88,6 +88,10 @@ export async function downloadDiagram(source: HTMLElement | SVGSVGElement, proje
     return;
   }
   const image = output instanceof SVGSVGElement ? await schematicCanvas(output) : output;
+  await savePng(image, filename);
+}
+
+export async function savePng(image: HTMLCanvasElement, filename: string) {
   const blob = await new Promise<Blob | null>(resolve => image.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('Could not encode PNG.');
   const anchor = document.createElement('a');
