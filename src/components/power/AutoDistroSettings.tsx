@@ -87,7 +87,6 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
 export function AutoStepDownSection({ project, powerPlan }: { project: Project; powerPlan: PowerPlan }) {
   const store = useWorkspaceStore();
   const step = project.assumptions.autoStepDown ?? DEFAULT_AUTO_STEP_DOWN;
-  const dropLimit = step.maxVoltageDropPercent ?? DEFAULT_STEP_DOWN_DROP_PERCENT;
   const inputLimit = step.inputMaxVoltageDropPercent ?? DEFAULT_STEP_DOWN_DROP_PERCENT;
   const autoPsuOff = project.assumptions.autoPsuEnabled === false;
   const stages = powerPlan.stepDownPlans.filter(stage => stage.automatic);
@@ -115,7 +114,7 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
                   else currentTarget.value = String(inputLimit);
                 }} />
             </label>
-            <p className="text-slate-500 dark:text-slate-400">Auto AWG uses the PSU voltage and converter input current, including conversion losses. Enter the one-way length on the cable.</p>
+            <p className="text-slate-500 dark:text-slate-400">Input only. Outputs use project limits: {project.assumptions.voltageDropLimit5V} V for 5 V systems and {project.assumptions.voltageDropLimitPercent}% for 12 V and 24 V systems.</p>
           </div>}
           {step.enabled && <>
             {autoPsuOff && <p className="rounded bg-amber-50 p-2 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Turn on Automatic PSUs to plan step downs. Your settings are saved.</p>}
@@ -144,14 +143,6 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
                     }} />
                 </label>
               ))}
-              <label>Step-down max voltage drop (%)
-                <input key={`${project.id}:drop:${dropLimit}`} className={inputClass} type="number" min="0.01" max="99.99" step="any"
-                  defaultValue={dropLimit} onBlur={({ currentTarget }) => {
-                    if (currentTarget.validity.valid && currentTarget.valueAsNumber > 0) setStep({ maxVoltageDropPercent: currentTarget.valueAsNumber });
-                    else currentTarget.value = String(dropLimit);
-                  }} />
-              </label>
-              <p className="self-end text-slate-500 dark:text-slate-400">Auto AWG allows up to {(step.outputVoltage * dropLimit / 100).toFixed(3)} V drop from converter to receiver, including the return. Enter the one-way length on the cable.</p>
             </div>
             <label className="flex flex-wrap items-center gap-2">Share a step down across controllers and receivers?
               <select className={`${inputClass} !mt-0 !w-auto`} value={step.shareControllers ? 'yes' : 'no'} onChange={event => setStep({ shareControllers: event.target.value === 'yes' })}>

@@ -209,7 +209,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     if (stage) return {
       ...plan, inputVoltage: stage.outputVoltage, powered: stagePowered(stage), stepDownId: stage.stepDown.id,
       stepDownWire: stagePowered(stage) ? sizeStepDownWire(project, `stepDown:${stage.stepDown.id}`, `receiver:${receiver.id}`,
-        stage.outputVoltage, plan.totalAmps, project.assumptions.autoStepDown?.maxVoltageDropPercent) : undefined,
+        stage.outputVoltage, plan.totalAmps) : undefined,
     };
     if (receiver.powerPsuInstanceId) {
       const instance = project.psus.find((psu) => psu.id === receiver.powerPsuInstanceId);
@@ -282,7 +282,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     if (!psuInstanceId || stage.inputAmps === undefined || !stage.sourceVoltage || stage.sourceVoltage <= stage.outputVoltage
       || (inputVoltage && inputVoltage !== stage.sourceVoltage) || !liveMains.has(`instance:${psuInstanceId}`)) continue;
     stage.inputWire = sizeStepDownWire(project, `psu:${psuInstanceId}`, `stepDown:${id}`,
-      stage.sourceVoltage, stage.inputAmps, project.assumptions.autoStepDown?.inputMaxVoltageDropPercent);
+      stage.sourceVoltage, stage.inputAmps);
   }
   const stagePowered = (stage: StepDownPlan) => stage.inputWire !== undefined;
   const finalizedReceiverPlans = receiverPlans.map(resolveReceiver);

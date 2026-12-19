@@ -3,7 +3,7 @@ import { explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocatio
 import { autoPsuScope, selectedPsuSeries } from './autoPsu';
 import type { ControllerPowerPlan } from './controllerPower';
 import type { ReceiverPowerPlan } from './receiverPower';
-import { sizePowerWire, type RunPowerPlan } from './powerPlan';
+import { sizePowerWire, voltageDropLimitVolts, type RunPowerPlan } from './powerPlan';
 
 export const STEP_DOWN_OUTPUT_VOLTAGE = 12;
 export const DEFAULT_STEP_DOWN_DROP_PERCENT = 3;
@@ -24,7 +24,10 @@ export function isStepDownInputVoltage(voltage: Voltage | undefined): voltage is
   return voltage === 12 || voltage === 24 || voltage === 48;
 }
 
-export function sizeStepDownWire(project: Project, source: string, target: string, voltage: Voltage, amps: number, limitPercent = DEFAULT_STEP_DOWN_DROP_PERCENT) {
+export function sizeStepDownWire(project: Project, source: string, target: string, voltage: Voltage, amps: number) {
+  const limitPercent = source.startsWith('stepDown:')
+    ? voltageDropLimitVolts(voltage, project.assumptions) * 100 / voltage
+    : project.assumptions.autoStepDown?.inputMaxVoltageDropPercent ?? DEFAULT_STEP_DOWN_DROP_PERCENT;
   return sizePowerWire(project, source, target, voltage, amps, limitPercent);
 }
 

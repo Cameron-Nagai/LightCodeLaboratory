@@ -97,6 +97,8 @@ describe('automatic controller step downs', () => {
 
   it('sizes each receiver cable for round-trip drop, not the shared converter total', () => {
     const project = fixture();
+    project.assumptions.voltageDropLimitPercent = 3;
+    project.assumptions.autoStepDown!.inputMaxVoltageDropPercent = 1;
     project.assumptions.autoStepDown!.shareControllers = true;
     project.controllers = [{ ...project.controllers[2], receivers: [1, 2].map(senderPort => ({
       id: `rx${senderPort}`, label: `Receiver ${senderPort}`, senderPort, receiverProductId: 'rcvr-advatek-pixlite-r2f-s',
@@ -117,6 +119,8 @@ describe('automatic controller step downs', () => {
     expect(schedule.filter(row => row.type === 'RJ45')).toHaveLength(2);
     project.assumptions.autoStepDown!.maxVoltageDropPercent = 4;
     expect(projectSchema.parse(project).assumptions.autoStepDown?.maxVoltageDropPercent).toBe(4);
+    expect(feed().label).toBe('8 AWG');
+    project.assumptions.voltageDropLimitPercent = 4;
     expect(feed().label).toBe('10 AWG');
     const { nodes } = graph();
     const edge = feed();
@@ -130,9 +134,9 @@ describe('automatic controller step downs', () => {
     const plan = calculateProjectPlan(project, libraries);
     expect(feed().label).toBe('14 AWG');
     expect(plan.validationIssues.some(i => i.code === 'receiver-step-down-wire')).toBe(true);
-    expect(renderToStaticMarkup(createElement(AutoStepDownSection, { project, powerPlan: plan.powerPlan }))).toContain('Step-down max voltage drop (%)');
+    expect(renderToStaticMarkup(createElement(AutoStepDownSection, { project, powerPlan: plan.powerPlan }))).toContain('Outputs use project limits');
     project.cableGauges = {};
-    project.assumptions.autoStepDown!.maxVoltageDropPercent = 1;
+    project.assumptions.voltageDropLimitPercent = 1;
     expect(feed().data.gauge).toBeUndefined();
     expect(feed().data.inputWire?.warning).toContain('No listed gauge');
     project.runs = [];
