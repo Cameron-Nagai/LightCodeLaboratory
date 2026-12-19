@@ -146,7 +146,6 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const receiverPlans = calculateReceiverPowerPlans(powerProject, libraries, runPowerPlans);
   const controllerPlans = calculateControllerPowerPlans(powerProject, libraries, runPowerPlans);
   const automatic = automaticStepDowns(powerProject, libraries, controllerPlans, receiverPlans, branches, runPowerPlans);
-  const stageByReceiver = new Map(automatic.stages.flatMap(stage => stage.receiverIds.map(id => [id, stage] as const)));
   const stageByController = new Map(automatic.stages.flatMap(stage => stage.controllerIds.map(id => [id, stage] as const)));
   const supplyProject = automatic.stages.length ? {
     ...powerProject,
@@ -202,7 +201,8 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
       psuOverloaded: psu ? plan.totalWatts > psu.wattage * Math.min(1, project.assumptions.psuMaxLoadFactor) + POWER_CAPACITY_EPSILON : plan.psuOverloaded,
     };
   });
-  const stepDownPlans = [...calculateStepDownPlans(powerProject, libraries, runPowerPlans), ...automatic.stages];
+  const stepDownPlans = [...calculateStepDownPlans(powerProject, libraries, runPowerPlans, receiverPlans), ...automatic.stages];
+  const stageByReceiver = new Map(stepDownPlans.flatMap(stage => stage.receiverIds.map(id => [id, stage] as const)));
   for (const stage of stepDownPlans) {
     const { psuInstanceId, id } = stage.stepDown;
     if (!psuInstanceId || !stage.sourceVoltage || stage.inputAmps === undefined) continue;

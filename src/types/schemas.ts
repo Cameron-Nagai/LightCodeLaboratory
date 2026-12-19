@@ -40,7 +40,7 @@ export const calculationAssumptionsSchema = z.object({
   distroInputMaxVoltageDropPercent: z.number().positive().lt(100).optional(),
   autoStepDown: z.object({
     enabled: z.boolean(),
-    inputVoltage: z.union([z.literal(24), z.literal(48)]),
+    inputVoltage: z.union([z.literal(12), z.literal(24), z.literal(48)]),
     outputVoltage: z.union([z.literal(5), z.literal(12), z.literal(24)]),
     maxVoltageDropPercent: z.number().positive().lt(100).optional(),
     inputMaxVoltageDropPercent: z.number().positive().lt(100).optional(),
@@ -175,6 +175,7 @@ export const projectReceiverSchema = z.object({
   label: z.string(),
   receiverProductId: z.string().min(1),
   senderPort: z.number().int().positive().optional(),
+  powerStepDownId: z.string().optional(),
   powerPsuInstanceId: z.string().optional(),
   powerDistroInstanceId: z.string().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
@@ -215,7 +216,7 @@ export const projectPsuSchema = z.object({
 export const projectStepDownSchema = z.object({
   id: z.string().min(1),
   label: z.string(),
-  inputVoltage: z.union([z.literal(24), z.literal(48)]).optional(),
+  inputVoltage: z.union([z.literal(12), z.literal(24), z.literal(48)]).optional(),
   outputVoltage: z.union([z.literal(5), z.literal(12), z.literal(24)]).optional(),
   ratedOutputWatts: z.number().finite().positive(),
   efficiencyPercent: z.number().finite().min(1).max(100),

@@ -20,8 +20,8 @@ export const DEFAULT_AUTO_STEP_DOWN: NonNullable<CalculationAssumptions['autoSte
   ratedOutputWatts: 120, efficiencyPercent: 90,
 };
 
-export function isStepDownInputVoltage(voltage: Voltage | undefined): voltage is 24 | 48 {
-  return voltage === 24 || voltage === 48;
+export function isStepDownInputVoltage(voltage: Voltage | undefined): voltage is 12 | 24 | 48 {
+  return voltage === 12 || voltage === 24 || voltage === 48;
 }
 
 export function sizeStepDownWire(project: Project, source: string, target: string, voltage: Voltage, amps: number, limitPercent = DEFAULT_STEP_DOWN_DROP_PERCENT) {
@@ -47,7 +47,7 @@ export interface StepDownPlan {
   overloaded: boolean;
 }
 
-export function calculateStepDownPlans(project: Project, libraries: Libraries, runPowerPlans: RunPowerPlan[]): StepDownPlan[] {
+export function calculateStepDownPlans(project: Project, libraries: Libraries, runPowerPlans: RunPowerPlan[], receivers: ReceiverPowerPlan[] = []): StepDownPlan[] {
   const powerByRun = new Map(runPowerPlans.map((power) => [power.runId, power]));
   const psuById = new Map(project.psus.map((psu) => [psu.id, psu]));
   const productById = new Map(libraries.powerSupplies.map((psu) => [psu.id, psu]));
@@ -65,7 +65,8 @@ export function calculateStepDownPlans(project: Project, libraries: Libraries, r
     const sourceVoltage = psu ? productById.get(psu.psuProductId)?.voltage : undefined;
     const runIds = runsByStepDown.get(stepDown.id) ?? [];
     const incompatibleRunIds: string[] = [];
-    let outputWatts = 0;
+    const boards = receivers.filter(load => load.receiver.powerStepDownId === stepDown.id);
+    let outputWatts = boards.reduce((sum, load) => sum + load.totalWatts, 0);
     for (const runId of runIds) {
       const load = powerByRun.get(runId);
       if (!load) continue;
@@ -74,10 +75,13 @@ export function calculateStepDownPlans(project: Project, libraries: Libraries, r
     }
     const inputWatts = outputWatts / (stepDown.efficiencyPercent / 100);
     return {
-      stepDown, sourceVoltage, outputVoltage, controllerIds: [], receiverIds: [], deviceRunIds: [], deviceLabels: [], automatic: false,
+      stepDown, sourceVoltage, outputVoltage, controllerIds: [], automatic: false,
+      receiverIds: boards.map(load => load.receiver.id), deviceRunIds: boards.flatMap(load => load.runIds),
+      deviceLabels: boards.map(load => `${load.controllerLabel} / ${load.receiver.label}`),
       runIds, incompatibleRunIds, outputWatts, inputWatts,
       outputAmps: outputWatts / outputVoltage,
-      inputAmps: isStepDownInputVoltage(sourceVoltage) ? inputWatts / sourceVoltage : undefined,
+      inputAmps: isStepDownInputVoltage(sourceVoltage) && sourceVoltage > outputVoltage
+        && (sourceVoltage !== 12 || stepDown.inputVoltage === 12) ? inputWatts / sourceVoltage : undefined,
       overloaded: outputWatts > stepDown.ratedOutputWatts + POWER_CAPACITY_EPSILON,
     };
   });
@@ -153,7 +157,7 @@ export function automaticStepDowns(project: Project, libraries: Libraries, loads
   }
   for (const load of receivers) {
     const board = load.receiver;
-    if ((!board.senderPort && !load.runIds.length) || board.powerDistroInstanceId || board.powerPsuInstanceId
+    if ((!board.senderPort && !load.runIds.length) || board.powerStepDownId || board.powerDistroInstanceId || board.powerPsuInstanceId
       || board.psuOutput !== undefined || board.distroOutput !== undefined || pinned.has(`receiver:${board.id}`)) continue;
     if (!load.spec.voltages.includes(outputVoltage) || load.mixedVoltage || (load.voltage && load.voltage !== outputVoltage)) continue;
     const label = `${load.controllerLabel} / ${board.label}`;

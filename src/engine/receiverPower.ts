@@ -122,7 +122,7 @@ export function withReceiverFeeds(project: Project, libraries: Libraries, data: 
     if (!pin?.receiver || !ports || !port.runIds.length) continue;
     const board = pin.receiver;
     const plan = boards.get(board.id);
-    if (!plan || board.powerPsuInstanceId || board.powerDistroInstanceId || board.psuOutput !== undefined
+    if (!plan || board.powerStepDownId || board.powerPsuInstanceId || board.powerDistroInstanceId || board.psuOutput !== undefined
       || board.distroOutput !== undefined || pinned.has(`receiver:${board.id}`) || plan.mixedVoltage
       || !plan.spec.voltages.includes(step.outputVoltage) || (plan.voltage && plan.voltage !== step.outputVoltage)) continue;
     // Expanded data ports can share a single fused connector (e.g. R2F-S D1/D2 on P1).

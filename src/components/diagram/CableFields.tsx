@@ -16,6 +16,14 @@ interface FieldProps {
 const runGauges = WIRE_SPECS.map(w => w.awg);
 const otherGauges = Array.from({ length: 32 }, (_, i) => i + 1).filter(awg => !runGauges.includes(awg));
 
+export function RunGaugeOptions({ selected, auto }: { selected?: number; auto?: number }) {
+  return <>
+    <option value="">{selected === undefined && auto ? `Auto · ${auto} AWG` : 'Auto'}</option>
+    {selected && !runGauges.includes(selected) && <option value={selected}>{selected} AWG</option>}
+    {runGauges.map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}
+  </>;
+}
+
 export function CableGauge({ edge, project, run, className, ariaLabel = 'Cable gauge' }: FieldProps) {
   const store = useWorkspaceStore();
   const wire = edge.data.inputWire;
@@ -32,12 +40,14 @@ export function CableGauge({ edge, project, run, className, ariaLabel = 'Cable g
       store.getState().updateProject(project.id, { cableGauges });
     }
   }}>
-    <option value="">{auto ? `Auto · ${auto} AWG` : wire || run ? 'Auto' : 'Set AWG'}</option>
-    {selected && !runGauges.includes(selected) && (run || !otherGauges.includes(selected)) && <option value={selected}>{selected} AWG</option>}
+    {run ? <RunGaugeOptions selected={selected} auto={auto} /> : <>
+    <option value="">{auto ? `Auto · ${auto} AWG` : wire ? 'Auto' : 'Set AWG'}</option>
+    {selected && !runGauges.includes(selected) && !otherGauges.includes(selected) && <option value={selected}>{selected} AWG</option>}
     {runGauges.map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}
-    {!run && <optgroup label="Other gauges (no drop estimate)">
+    <optgroup label="Other gauges (no drop estimate)">
       {otherGauges.map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}
-    </optgroup>}
+    </optgroup>
+    </>}
   </select>;
 }
 

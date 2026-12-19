@@ -201,6 +201,28 @@ export function HardwareInspector(props: Props) {
         return <>
           <Field name="Label"><input value={stepDown.label} onChange={e => store.updateProjectStepDown(id, key, { label: e.target.value })} /></Field>
           <div className="grid grid-cols-2 gap-2 tabular-nums">
+            <Field name="Input voltage"><select value={stepDown.inputVoltage ?? ''} onChange={e => {
+              const inputVoltage = e.target.value === '48' ? 48 : e.target.value === '24' ? 24 : e.target.value === '12' ? 12 : undefined;
+              store.updateProjectStepDown(id, key, {
+                inputVoltage,
+                ...(inputVoltage === 12 ? { outputVoltage: 5 as const } : {}),
+                ...(inputVoltage && sourceProduct && sourceProduct.voltage !== inputVoltage
+                  ? { psuInstanceId: undefined, psuOutput: undefined } : {}),
+              });
+            }}>
+              <option value="" disabled={stepDownPlan.outputVoltage === 24}>Auto (24 / 48 V)</option>
+              <option value="12">12 V</option>
+              <option value="24" disabled={stepDownPlan.outputVoltage === 24}>24 V</option>
+              <option value="48">48 V</option>
+            </select></Field>
+            <Field name="Output voltage"><select value={stepDownPlan.outputVoltage} onChange={e => {
+              const outputVoltage = e.target.value === '5' ? 5 : e.target.value === '24' ? 24 : 12;
+              store.updateProjectStepDown(id, key, { outputVoltage });
+            }}>
+              <option value="5">5 V</option>
+              <option value="12" disabled={stepDown.inputVoltage === 12}>12 V</option>
+              <option value="24" disabled={stepDown.inputVoltage !== 48}>24 V (48 V in)</option>
+            </select></Field>
             <Field name="Rated output (W)"><input key={`w-${stepDown.ratedOutputWatts}`} type="number" min={0} step="any" defaultValue={stepDown.ratedOutputWatts} onBlur={e => numericCommit('ratedOutputWatts', e.currentTarget)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></Field>
             <Field name="Estimated efficiency (%)"><input key={`e-${stepDown.efficiencyPercent}`} type="number" min={1} max={100} step="any" defaultValue={stepDown.efficiencyPercent} onBlur={e => numericCommit('efficiencyPercent', e.currentTarget)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></Field>
           </div>

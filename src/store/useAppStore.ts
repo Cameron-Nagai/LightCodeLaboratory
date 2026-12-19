@@ -1292,6 +1292,12 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           // Reject cross-owner moves onto a sender without chain capacity for the board.
           if (crossOwner && !senderHasCapacityFor(target, targetProduct, movedProduct, libraries)) return project;
           const nextBoard: ProjectReceiver = { ...board, ...updates, id: board.id };
+          if (updates.powerStepDownId) {
+            nextBoard.powerPsuInstanceId = nextBoard.powerDistroInstanceId = undefined;
+            nextBoard.psuOutput = nextBoard.distroOutput = undefined;
+          } else if ('powerPsuInstanceId' in updates || 'powerDistroInstanceId' in updates) {
+            nextBoard.powerStepDownId = undefined;
+          }
           // Enforce a compatible target: the board model must be compatible with the owning sender.
           if (!compatibleReceivers(targetProduct, target, libraries).some((receiver) => receiver.id === nextBoard.receiverProductId)) {
             if (crossOwner) return project;
@@ -1497,9 +1503,12 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             runs: project.runs.map((run) => run.powerStepDownId === stepDownId
               ? { ...run, powerStepDownId: undefined, powerDisconnected: true }
               : run),
-            controllers: project.controllers.map((controller) => controller.signalGround === `stepDown:${stepDownId}`
-              ? { ...controller, signalGround: null }
-              : controller),
+            controllers: project.controllers.map(controller => ({
+              ...controller,
+              signalGround: controller.signalGround === `stepDown:${stepDownId}` ? null : controller.signalGround,
+              receivers: controller.receivers?.map(board => board.powerStepDownId === stepDownId
+                ? { ...board, powerStepDownId: undefined } : board),
+            })),
             ...(diagramPositions ? { diagramPositions: Object.keys(diagramPositions).length ? diagramPositions : undefined } : {}),
           };
         });

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { calculateProjectPlan } from '../index';
 import { ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
 
-function fixture(sourceVoltage: 24 | 48) {
+function fixture(sourceVoltage: 12 | 24 | 48) {
   const led = ledProduct({ voltage: 12 });
   const supply = psuProduct({ id: `psu-${sourceVoltage}`, voltage: sourceVoltage, wattage: 170, modelNumber: `LRS-170-${sourceVoltage}` });
   const libraries = testLibraries({ leds: [led], powerSupplies: [supply], controllers: [] });
@@ -29,6 +29,14 @@ function fixture(sourceVoltage: 24 | 48) {
 }
 
 describe('step-down converter power planning', () => {
+  it('sizes a 12 V to 5 V converter including conversion losses', () => {
+    const { project, libraries } = fixture(12);
+    Object.assign(project.stepDowns![0], { inputVoltage: 12, outputVoltage: 5 });
+    libraries.leds[0].voltage = 5;
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.powerPlan.stepDownPlans[0].inputAmps).toBeCloseTo(10);
+    expect(plan.validationIssues.some(issue => issue.code === 'step-down-input-voltage')).toBe(false);
+  });
   it.each([24, 48] as const)('counts chained 12V output once and input load on a %dV PSU', (voltage) => {
     const { project, libraries } = fixture(voltage);
     const plan = calculateProjectPlan(project, libraries);

@@ -8,6 +8,7 @@ import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { CalculationAssumptions, DcGroundTopology, InjectionMode, Libraries, MeanWellSeries, Project, UnitSystem } from '../../types/models';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { MainsSettings } from '../MainsSettings';
+import { RunGaugeOptions } from '../diagram/CableFields';
 import { DistroSection } from '../power/DistroSection';
 import { AutoStepDownSection } from '../power/AutoDistroSettings';
 import { LoadBar } from '../power/LoadBar';
@@ -215,7 +216,16 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                         <span className="text-xs text-slate-500">{lengthUnit}</span>
                       </div>
                     </td>
-                    <td className="px-3 py-2"><span className={power.recommendedWire.exceedsMaxGauge ? 'font-semibold text-red-500' : ''}>{power.recommendedWire.awg} AWG{run.feedWireGaugeAwg ? ' manual' : ' auto'}</span></td>
+                    <td className="px-3 py-2">
+                      <select
+                        aria-label={`${run.name} feed wire gauge`}
+                        className={`rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-sm focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 ${power.recommendedWire.exceedsMaxGauge ? 'font-semibold text-red-500' : 'text-slate-900 dark:text-slate-100'}`}
+                        value={run.feedWireGaugeAwg ?? ''}
+                        onChange={event => updateRun(project.id, run.id, { feedWireGaugeAwg: Number(event.target.value) || undefined })}
+                      >
+                        <RunGaugeOptions selected={run.feedWireGaugeAwg} auto={power.recommendedWire.awg} />
+                      </select>
+                    </td>
                     <td className="px-3 py-2">{drop.feedDropVolts.toFixed(2)}V ({(drop.feedDropVolts / power.voltage * 100).toFixed(1)}%)</td>
                     <td className="px-3 py-2">{drop.stripDropVolts.toFixed(2)}V ({(drop.stripDropVolts / power.voltage * 100).toFixed(1)}%)</td>
                     <td className="px-3 py-2"><span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${drop.exceedsLimit ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{drop.totalDropVolts.toFixed(2)}V ({drop.dropPercent.toFixed(1)}%)</span></td>

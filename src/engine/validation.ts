@@ -204,11 +204,13 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (stepDownPlan.sourceVoltage === undefined && stepDownPlan.automatic) {
       issues.push(issue('error', 'step-down-input-missing', `No matching ${project.assumptions.autoStepDown?.inputVoltage}V PSU for Step Down "${stepDown.label}".`, 'Check the PSU library, series and IP rating filters.', { stepDownId: stepDown.id }));
     } else if (stepDownPlan.sourceVoltage === undefined && (stepDown.psuInstanceId || hasLoad)) {
-      issues.push(issue('error', 'step-down-input-missing', `Step Down "${stepDown.label}" has no connected input power supply.`, 'Connect exactly one 24V or 48V project power supply to the converter input.', { stepDownId: stepDown.id }));
+      issues.push(issue('error', 'step-down-input-missing', `Step Down "${stepDown.label}" has no connected input power supply.`, `Connect one ${stepDown.inputVoltage ?? '24 or 48'} V supply to the converter input.`, { stepDownId: stepDown.id }));
     }
     if (stepDownPlan.sourceVoltage !== undefined && stepDown.inputVoltage && stepDown.inputVoltage !== stepDownPlan.sourceVoltage) {
       issues.push(issue('error', 'step-down-input-voltage', `Step Down "${stepDown.label}" requires ${stepDown.inputVoltage}V input.`, 'Select a matching power supply.', { stepDownId: stepDown.id }));
-    } else if (stepDownPlan.sourceVoltage !== undefined && stepDownPlan.sourceVoltage !== 24 && stepDownPlan.sourceVoltage !== 48) {
+    } else if (stepDownPlan.sourceVoltage !== undefined && stepDownPlan.sourceVoltage <= stepDownPlan.outputVoltage) {
+      issues.push(issue('error', 'step-down-input-voltage', `Step Down "${stepDown.label}" requires an input above ${stepDownPlan.outputVoltage}V.`, 'Choose a higher input voltage or lower output voltage.', { stepDownId: stepDown.id, psuId: stepDown.psuInstanceId }));
+    } else if (stepDownPlan.sourceVoltage !== undefined && !stepDown.inputVoltage && stepDownPlan.sourceVoltage !== 24 && stepDownPlan.sourceVoltage !== 48) {
       issues.push(issue('error', 'step-down-input-voltage', `Step Down "${stepDown.label}" is connected to a ${stepDownPlan.sourceVoltage}V supply; its input must be 24V or 48V.`, 'Use one 24V or 48V project supply for the converter input.', { stepDownId: stepDown.id, psuId: stepDown.psuInstanceId }));
     }
     if (stepDownPlan.inputAmps !== undefined && hasLoad) {

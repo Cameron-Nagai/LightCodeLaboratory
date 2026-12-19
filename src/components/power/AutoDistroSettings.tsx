@@ -123,15 +123,15 @@ export function AutoStepDownSection({ project, powerPlan }: { project: Project; 
             <div className="grid max-w-2xl grid-cols-2 gap-2">
               <label>PSU / input voltage
                 <select className={inputClass} value={step.inputVoltage} onChange={event => {
-                  const inputVoltage = Number(event.target.value) as 24 | 48;
-                  setStep({ inputVoltage, outputVoltage: step.outputVoltage < inputVoltage ? step.outputVoltage : 12 });
+                  const inputVoltage = Number(event.target.value) as 12 | 24 | 48;
+                  setStep({ inputVoltage, outputVoltage: inputVoltage === 12 ? 5 : step.outputVoltage < inputVoltage ? step.outputVoltage : 12 });
                 }}>
-                  <option value={24}>24 V</option><option value={48}>48 V</option>
+                  <option value={12}>12 V</option><option value={24}>24 V</option><option value={48}>48 V</option>
                 </select>
               </label>
               <label>Step-down output
                 <select className={inputClass} value={step.outputVoltage} onChange={event => setStep({ outputVoltage: Number(event.target.value) as 5 | 12 | 24 })}>
-                  <option value={5}>5 V</option><option value={12}>12 V</option>
+                  <option value={5}>5 V</option>{step.inputVoltage > 12 && <option value={12}>12 V</option>}
                   {step.inputVoltage === 48 && <option value={24}>24 V</option>}
                 </select>
               </label>

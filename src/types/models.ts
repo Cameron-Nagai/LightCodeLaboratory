@@ -81,7 +81,7 @@ export interface CalculationAssumptions {
   distroInputMaxVoltageDropPercent?: number;
   autoStepDown?: {
     enabled: boolean;
-    inputVoltage: 24 | 48;
+    inputVoltage: 12 | 24 | 48;
     outputVoltage: 5 | 12 | 24;
     maxVoltageDropPercent?: number;
     inputMaxVoltageDropPercent?: number;
@@ -277,6 +277,7 @@ export interface ProjectReceiver {
   /** 1-based RJ45 output on the owning sender; undefined means the board is not connected. */
   senderPort?: number;
   /** Optional explicit local DC input for the receiver board (data never arrives powered over RJ45). */
+  powerStepDownId?: string;
   powerPsuInstanceId?: string;
   powerDistroInstanceId?: string;
   /** 1-based pin on the feeding PSU instance / fused output on the feeding distro. */
@@ -326,7 +327,7 @@ export interface ProjectPsu {
 export interface ProjectStepDown {
   id: string;
   label: string;
-  inputVoltage?: 24 | 48;
+  inputVoltage?: 12 | 24 | 48;
   outputVoltage?: 5 | 12 | 24;
   ratedOutputWatts: number;
   efficiencyPercent: number;

@@ -676,7 +676,7 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
       if (plan.mixedVoltage) fedDistroMixed = true;
     }
     for (const plan of validStepDowns) {
-      if (plan.sourceVoltage === 24 || plan.sourceVoltage === 48) voltages.add(plan.sourceVoltage);
+      if (plan.sourceVoltage === 12 || plan.sourceVoltage === 24 || plan.sourceVoltage === 48) voltages.add(plan.sourceVoltage);
     }
     const mixedVoltage = voltages.size > 1 || fedDistroMixed;
     const voltage = mixedVoltage ? undefined : [...voltages][0];
