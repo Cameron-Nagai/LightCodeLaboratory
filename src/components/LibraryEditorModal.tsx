@@ -12,9 +12,9 @@ interface LibraryEditorModalProps {
   open: boolean;
   onClose: () => void;
   createModel?: {
-    kind: 'controller' | 'psu' | 'distro';
+    kind: 'controller' | 'psu' | 'distro' | 'led';
     label?: string;
-    onApply: (product: ControllerProduct | PowerSupplyProduct | DistroProduct, label: string) => void;
+    onApply: (product: ControllerProduct | PowerSupplyProduct | DistroProduct | LedProduct, label: string) => void;
   };
 }
 
@@ -173,7 +173,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
   useEffect(() => {
     if (!open) return;
     if (modelKind) {
-      const product = modelKind === 'controller' ? blankController() : modelKind === 'psu' ? blankPowerSupply() : blankDistro();
+      const product = modelKind === 'led' ? blankLed() : modelKind === 'controller' ? blankController() : modelKind === 'psu' ? blankPowerSupply() : blankDistro();
       setDraft({ ...product, name: '' });
       return;
     }
@@ -186,10 +186,12 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      onClose();
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [open, onClose]);
 
   if (!open) return null;
@@ -208,6 +210,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
         return setError('Select at least one protocol and one output voltage.');
       }
       const result = 'wattage' in product ? powerSupplyProductSchema.safeParse(product)
+        : 'pixelsPerUnit' in product ? ledProductSchema.safeParse(product)
         : 'outputCount' in product ? distroProductSchema.safeParse(product) : controllerProductSchema.safeParse(product);
       if (!result.success) {
         const issue = result.error.issues[0];
@@ -216,6 +219,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
       const model = result.data;
       batchEdits(() => {
         if ('wattage' in model) upsertPowerSupply(model);
+        else if ('pixelsPerUnit' in model) upsertLed(model);
         else if ('outputCount' in model) upsertDistro(model);
         else upsertController(model);
         createModel.onApply(model, label.trim() || name);
@@ -297,7 +301,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
       <section role="dialog" aria-modal="true" aria-labelledby="library-editor-title" className={`flex w-full flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl ${createModel ? 'max-h-[92dvh] max-w-3xl' : 'h-[85vh] max-w-6xl'}`}>
         <header className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div>
-            <h2 id="library-editor-title" className="text-lg font-semibold text-slate-100">{createModel ? `Add custom ${modelKind === 'psu' ? 'power supply' : modelKind === 'distro' ? 'distribution board' : 'controller'}` : 'Library Editor'}</h2>
+            <h2 id="library-editor-title" className="text-lg font-semibold text-slate-100">{createModel ? `Add custom ${modelKind === 'led' ? 'LED product' : modelKind === 'psu' ? 'power supply' : modelKind === 'distro' ? 'distribution board' : 'controller'}` : 'Library Editor'}</h2>
             <p className="text-xs text-slate-400">Seeded values are estimates. Confirm specifications before ordering or installation.</p>
           </div>
           <div className="flex items-center gap-2">

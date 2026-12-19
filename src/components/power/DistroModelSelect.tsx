@@ -31,10 +31,10 @@ export function DistroModelSelect({ products, value, onChange, label, className,
         }
         onChange(next === '' ? '' : next.slice('product:'.length));
       }}>
+        <option className="font-medium text-sky-700 dark:text-sky-300" value={addCustomValue}>+ Add custom distribution board...</option>
         {automaticLabel !== undefined && <option value="">{automaticLabel}</option>}
         {missing && <option value={productValue(value)}>{missingLabel ?? 'Missing product'}</option>}
         {products.map((product) => <option key={product.id} value={productValue(product.id)}>{formatProduct ? formatProduct(product) : product.name}</option>)}
-        <option value={addCustomValue}>+ Add custom distribution board...</option>
       </select>
       {creating && createPortal(
         <LibraryEditorModal open onClose={() => setCreating(false)} createModel={{

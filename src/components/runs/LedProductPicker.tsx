@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { autoUpdate, computePosition, flip, hide, offset, shift, size } from '@floating-ui/dom';
 import { Check, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import type { LedProduct } from '../../types/models';
+import { LibraryEditorModal } from '../LibraryEditorModal';
 
 export interface LedProductGroup {
   id: string;
@@ -51,16 +52,46 @@ function specText(led: LedProduct): string {
   return `${led.voltage}V · ${led.chip} · ${led.colorOrder} · ${led.channelsPerPixel === 4 ? 'RGBW' : 'RGB'}`;
 }
 
-export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, onChange, disabled = false, className = '', compact = false }: LedProductPickerProps) {
+export function LedProductPicker({ leds, ...props }: LedProductPickerProps) {
+  const groups = useMemo(() => groupLedProducts(leds).map(group => ({
+    ...group, products: group.products.map(led => ({
+      id: led.id, name: led.name, detail: specText(led),
+      badges: [`${led.voltage}V`, led.chip, led.protocol === 'spi' ? 'SPI' : '1-Wire'],
+      keywords: `${led.protocol} ${led.protocol === 'spi' ? 'spi clocked' : '1-wire single wire'} ${led.notes ?? ''}`,
+    })),
+  })), [leds]);
+  return <ProductPicker {...props} groups={groups} kind="led" />;
+}
+
+export interface PickerProduct {
+  id: string;
+  name: string;
+  detail: string;
+  badges: string[];
+  keywords?: string;
+  disabled?: boolean;
+}
+
+interface PickerProps extends Omit<LedProductPickerProps, 'leds' | 'onChange'> {
+  kind: 'led' | 'psu' | 'controller' | 'distro';
+  groups: { id: string; label: string; products: PickerProduct[] }[];
+  projectLabel?: string;
+  onChange: (id: string, label?: string) => void;
+}
+
+export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED product', value, onChange, disabled, className = '', compact = false }: PickerProps) {
+  const floating = kind !== 'led';
+  const noun = { led: 'LED product', psu: 'power supply', controller: 'controller', distro: 'distribution board' }[kind];
+  const plural = kind === 'psu' ? 'power supplies' : `${noun}s`;
   const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const groups = useMemo(() => groupLedProducts(leds), [leds]);
-  const selected = leds.find((led) => led.id === value);
-  const selectedGroupId = groups.find((group) => group.products.some((led) => led.id === value))?.id ?? groups[0]?.id ?? '';
+  const selected = groups.flatMap(group => group.products).find((product) => product.id === value);
+  const selectedGroupId = groups.find((group) => group.products.some((product) => product.id === value))?.id ?? groups[0]?.id ?? '';
   const [activeGroupId, setActiveGroupId] = useState(selectedGroupId);
 
   useEffect(() => {
@@ -76,7 +107,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
     return autoUpdate(trigger, menu, () => {
       if (compact) menu.style.width = `${trigger.offsetParent?.clientWidth ?? trigger.clientWidth}px`;
       void computePosition(trigger, menu, {
-        strategy: compact ? 'fixed' : 'absolute',
+        strategy: compact || floating ? 'fixed' : 'absolute',
         placement: compact ? 'bottom-end' : 'bottom-start',
         middleware: [
           offset(4),
@@ -96,7 +127,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
         Object.assign(menu.style, { left: `${x}px`, top: `${y}px`, opacity: '1' });
       });
     });
-  }, [open, compact]);
+  }, [open, compact, floating]);
 
   useEffect(() => {
     if (!open) return;
@@ -119,40 +150,34 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
     if (!normalizedQuery) return groups;
     return groups.map((group) => ({
       ...group,
-      products: group.products.filter((led) => [
-        led.name,
-        led.chip,
-        `${led.voltage}V`,
-        led.protocol,
-        led.protocol === 'spi' ? 'spi clocked' : '1-wire single wire',
-        led.colorOrder,
-        led.notes ?? '',
-      ].join(' ').toLowerCase().includes(normalizedQuery)),
+      products: group.products.filter(product => [group.label, product.name, product.detail, product.keywords].join(' ').toLowerCase().includes(normalizedQuery)),
     })).filter((group) => group.products.length > 0);
   }, [groups, normalizedQuery]);
   const activeGroup = groups.find((group) => group.id === activeGroupId) ?? groups[0];
   const visibleGroups = normalizedQuery ? filteredGroups : activeGroup ? [activeGroup] : [];
 
-  const renderProduct = (led: LedProduct) => (
+  const renderProduct = (product: PickerProduct) => (
     <button
-      key={led.id}
+      key={product.id}
+      disabled={product.disabled}
+      title={product.detail}
       type="button"
       role="option"
-      aria-selected={led.id === value}
-      className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-sky-50 dark:hover:bg-sky-950/40 ${led.id === value ? 'bg-sky-50 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200' : 'text-slate-700 dark:text-slate-200'}`}
+      aria-selected={product.id === value}
+      className={`flex w-full disabled:opacity-50 disabled:cursor-not-allowed items-center gap-2 px-3 py-2 text-left text-sm hover:bg-sky-50 dark:hover:bg-sky-950/40 ${product.id === value ? 'bg-sky-50 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200' : 'text-slate-700 dark:text-slate-200'}`}
       onClick={(event) => {
         event.stopPropagation();
         setOpen(false);
         setQuery('');
-        onChange(led.id);
+        onChange(product.id);
         triggerRef.current?.focus({ preventScroll: true });
       }}
     >
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{led.name}</span>
-        <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">{specText(led)}</span>
+        <span className="block truncate font-medium">{product.name}</span>
+        <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">{product.detail}</span>
       </span>
-      {led.id === value && <Check size={15} className="shrink-0 text-sky-600" />}
+      {product.id === value && <Check size={15} className="shrink-0 text-sky-600" />}
     </button>
   );
 
@@ -173,30 +198,40 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
         onClick={() => setOpen((current) => !current)}
       >
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{selected?.name ?? 'Select LED product'}</span>
+          <span className="block truncate font-medium">{selected?.name ?? `Select ${noun}`}</span>
           {selected && !compact && (
             <span className="mt-1 flex flex-wrap gap-1">
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{selected.voltage}V</span>
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{selected.chip}</span>
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{selected.protocol === 'spi' ? 'SPI' : '1-Wire'}</span>
+              {selected.badges.map((badge, index) => <span key={index} className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{badge}</span>)}
             </span>
           )}
         </span>
         <ChevronDown size={16} className={`shrink-0 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
+      {creating && createPortal(
+        <LibraryEditorModal open onClose={() => setCreating(false)} createModel={{
+          kind, label: projectLabel, onApply: (model, label) => onChange(model.id, label),
+        }} />,
+        document.body,
+      )}
       {open && (
-        <PickerLayer compact={compact}>
-        <div ref={menuRef} className={`left-0 top-0 z-50 flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white opacity-0 shadow-xl [container-type:inline-size] dark:border-slate-700 dark:bg-slate-900 ${compact ? 'fixed max-w-[min(42rem,calc(100vw-1rem))]' : 'absolute w-[min(42rem,calc(100vw-2rem))] [.diagram-run-editor_&]:w-full'}`}>
+        <PickerLayer compact={compact || floating}>
+        <div ref={menuRef} className={`left-0 top-0 z-50 flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white opacity-0 shadow-xl [container-type:inline-size] dark:border-slate-700 dark:bg-slate-900 ${floating ? 'fixed w-[min(42rem,calc(100vw-2rem))] text-slate-900 dark:text-slate-100' : compact ? 'fixed max-w-[min(42rem,calc(100vw-1rem))]' : 'absolute w-[min(42rem,calc(100vw-2rem))] [.diagram-run-editor_&]:w-full'}`}>
           <div className="shrink-0 border-b border-slate-200 p-2 dark:border-slate-800">
+            <button type="button" className="mb-2 block w-full rounded-md px-2 py-1.5 text-left text-sm font-medium text-sky-700 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-slate-800" onClick={event => {
+              event.stopPropagation();
+              setOpen(false);
+              setQuery('');
+              setCreating(true);
+            }}>+ Add custom {noun}...</button>
             <label className="relative block">
-              <span className="sr-only">Search LED products</span>
+              <span className="sr-only">Search {plural}</span>
               <Search size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 ref={searchRef}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search by chip, name, voltage, or SPI..."
+                placeholder={kind === 'led' ? 'Search by chip, name, voltage, or SPI...' : `Search ${plural} by name or specs...`}
                 className="w-full rounded-md border border-slate-300 bg-white py-2 pl-8 pr-2 text-sm text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </label>
@@ -210,7 +245,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
                   {group.products.map(renderProduct)}
                 </div>
               ))}
-              {visibleGroups.length === 0 && <div className="px-3 py-8 text-center text-sm text-slate-500">No LED products match.</div>}
+              {visibleGroups.length === 0 && <div className="px-3 py-8 text-center text-sm text-slate-500">No matching products.</div>}
             </div>
           ) : (
             <>
@@ -231,7 +266,7 @@ export function LedProductPicker({ id, ariaLabel = 'LED product', leds, value, o
               </div>
 
               <div className="hidden min-h-0 max-h-72 grid-cols-[190px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] [@container(min-width:30rem)]:grid">
-                <nav aria-label="LED categories" className="overflow-y-auto overscroll-contain border-r border-slate-200 p-1.5 dark:border-slate-800">
+                <nav aria-label={`${kind === 'led' ? 'LED' : noun} categories`} className="overflow-y-auto overscroll-contain border-r border-slate-200 p-1.5 dark:border-slate-800">
                   {groups.map((group) => (
                     <button
                       key={group.id}

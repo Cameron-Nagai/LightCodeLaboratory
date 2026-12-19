@@ -62,7 +62,8 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
 
   useEffect(() => {
     if (open) setDraft(run ? structuredClone(run) : defaultRun(project, libraries));
-  }, [open, run, project, libraries]);
+    // Saving a custom product changes the library, not the identity of this draft.
+  }, [open, run?.id, project.id]);
 
   useEffect(() => {
     if (!open) return;

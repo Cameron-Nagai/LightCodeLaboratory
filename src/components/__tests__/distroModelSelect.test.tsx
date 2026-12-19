@@ -27,7 +27,7 @@ function selectMarkup(markup: string, ariaLabel: string): string {
 }
 
 function optionValues(markup: string, ariaLabel: string): string[] {
-  return [...selectMarkup(markup, ariaLabel).matchAll(/<option value="([^"]*)"/g)].map((match) => match[1]);
+  return [...selectMarkup(markup, ariaLabel).matchAll(/<option\b[^>]*\bvalue="([^"]*)"/g)].map((match) => match[1]);
 }
 
 describe('distro model selectors', () => {
@@ -38,16 +38,16 @@ describe('distro model selectors', () => {
     expect(selectMarkup(markup, 'Distro board')).toContain('+ Add custom distribution board...');
     expect(selectMarkup(markup, 'Distro board')).toContain(`<option value="product:${modelId}" selected="">${libraries.distros[0].name} — ${libraries.distros[0].outputCount} outputs · ${libraries.distros[0].continuousAmps}A</option>`);
     expect(optionValues(markup, 'Distro board')).toEqual([
-      ...libraries.distros.map((product) => `product:${product.id}`),
       'action:add-custom-distro',
+      ...libraries.distros.map((product) => `product:${product.id}`),
     ]);
 
     expect(selectMarkup(markup, 'Preferred distro')).toContain('+ Add custom distribution board...');
     expect(selectMarkup(markup, 'Preferred distro')).toContain(`<option value="product:${modelId}" selected="">${libraries.distros[0].name} - ${libraries.distros[0].outputCount} outputs, ${libraries.distros[0].supportedVoltages.join('/')} V</option>`);
     expect(optionValues(markup, 'Preferred distro')).toEqual([
+      'action:add-custom-distro',
       '',
       ...libraries.distros.map((product) => `product:${product.id}`),
-      'action:add-custom-distro',
     ]);
   });
 
@@ -69,8 +69,8 @@ describe('distro model selectors', () => {
     expect(missingMarkup).toContain('The preferred distro is missing. A compatible library board is used if available.');
   });
 
-  it('offers custom creation with simple model names in the diagram board inspector', () => {
-    const { libraries, project, plan, modelId } = fixture();
+  it('uses the grouped picker with the selected model in the diagram board inspector', () => {
+    const { libraries, project, plan } = fixture();
     const board = project.distros[0];
     const markup = renderToStaticMarkup(
       <HardwareInspector
@@ -82,11 +82,7 @@ describe('distro model selectors', () => {
         close={() => undefined}
       />,
     );
-    expect(selectMarkup(markup, 'Board model')).toContain('+ Add custom distribution board...');
-    expect(selectMarkup(markup, 'Board model')).toContain(`<option value="product:${modelId}" selected="">${libraries.distros[0].name}</option>`);
-    expect(optionValues(markup, 'Board model')).toEqual([
-      ...libraries.distros.map((product) => `product:${product.id}`),
-      'action:add-custom-distro',
-    ]);
+    expect(markup).toContain('aria-label="Board model" aria-haspopup="listbox"');
+    expect(markup).toContain(libraries.distros[0].name);
   });
 });

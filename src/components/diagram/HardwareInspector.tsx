@@ -1,12 +1,13 @@
-import { useState, type ReactNode } from 'react';
+import { LibraryModelSelect } from '../LibraryModelSelect';
+import type { ReactNode } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
-import { LibraryEditorModal } from '../LibraryEditorModal';
+import { ProductPicker, type PickerProduct } from '../runs/LedProductPicker';
 import { RunInlineEditor } from '../runs/RunInlineEditor';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
-import { ControllerOptions } from '../controllers/ControllerOptions';
-import { confirmAndConvertControllerToReceiver, conversionHosts, isReceiverPick, receiverPickId } from '../controllers/receiverPick';
+import { receiverBrand } from '../controllers/ControllerOptions';
+import { confirmAndConvertControllerToReceiver, conversionHosts, isReceiverPick, receiverPickId, receiverPickValue } from '../controllers/receiverPick';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
@@ -16,7 +17,7 @@ import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
 import { InspectorPanel } from './InspectorPanel';
 import { autoPsuGroupLabel, autoPsuModuleLabel } from '../../engine/autoPsu';
 import { MainFields, MainsSourceSelect } from '../MainsSettings';
-import { DistroModelSelect } from '../power/DistroModelSelect';
+import { groupControllersByBrand } from '../controllers/controllerGroups';
 
 interface Props extends DiagramProps {
   item: HardwareNode['data'];
@@ -25,6 +26,30 @@ interface Props extends DiagramProps {
   remove?: () => void;
   injectionFocusRequest?: number;
   onInjectionFocusHandled?: () => void;
+}
+
+function groupProducts(products: (PickerProduct & { group: string })[]) {
+  const groups = new Map<string, PickerProduct[]>();
+  for (const product of products) {
+    if (!groups.has(product.group)) groups.set(product.group, []);
+    groups.get(product.group)!.push(product);
+  }
+  return Array.from(groups, ([label, products]) => ({ id: label, label, products }));
+}
+
+function controllerPickerGroups(libraries: Props['libraries'], unavailable: boolean) {
+  const brands = groupControllersByBrand(libraries.controllers);
+  const names = brands.map(group => group.brand);
+  return groupProducts([
+    ...brands.flatMap(({ brand, controllers }) => controllers.map(p => ({
+      id: p.id, name: p.name, group: brand, detail: `${p.ports} ports · ${p.protocolsSupported.join(', ')}`,
+      badges: [`${p.ports} ports`, ...p.protocolsSupported],
+    }))),
+    ...libraries.receivers.map(p => ({
+      id: receiverPickValue(p.id), name: p.name, group: `${receiverBrand(p, names)} receivers`, disabled: unavailable,
+      detail: unavailable ? 'Needs a free long-range sender' : 'Receiver board', badges: ['Receiver'],
+    })),
+  ]);
 }
 
 function Field({ name, children }: { name: string; children: ReactNode }) {
@@ -37,8 +62,8 @@ export function HardwareInspector(props: Props) {
   const autoOff = project.assumptions.autoPsuEnabled === false;
   const { kind, key } = item;
   const labelKey = nodeId(kind, key);
-  const [creating, setCreating] = useState(false);
-  const store = useWorkspaceStore().getState();
+  const workspace = useWorkspaceStore();
+  const store = workspace.getState();
   const id = project.id;
   const run = kind === 'run' && project.runs.find(r => r.id === key);
   const psu = kind === 'psu' && project.psus.find(p => p.id === key);
@@ -105,10 +130,13 @@ export function HardwareInspector(props: Props) {
       </div>}
       {psu && <>
         <Field name="Label"><input value={psu.label} onChange={e => store.updateProjectPsu(id, key, { label: e.target.value })} /></Field>
-        <Field name="Supply model"><select value={psu.psuProductId} onChange={e => e.target.value === 'new-model' ? setCreating(true) : store.updateProjectPsu(id, key, { psuProductId: e.target.value })}>
-          <option value="new-model">+ Add custom power supply...</option>
-          {libraries.powerSupplies.map(p => <option key={p.id} value={p.id}>{p.modelNumber} · {p.voltage} V / {p.wattage} W</option>)}
-        </select></Field>
+        <Field name="Supply model"><ProductPicker kind="psu" ariaLabel="Supply model" projectLabel={psu.label} value={psu.psuProductId}
+          groups={groupProducts(libraries.powerSupplies.map(p => ({
+            id: p.id, name: p.modelNumber, group: `${p.voltage}V`, keywords: p.name,
+            detail: `${p.manufacturer} · ${p.voltage}V · ${p.wattage}W`, badges: [`${p.voltage}V`, `${p.wattage}W`],
+          })))}
+          onChange={(psuProductId, label) => store.updateProjectPsu(id, key, { psuProductId, label: label ?? psu.label })}
+        /></Field>
         {(() => {
           const outputCount = item.outputCount ?? 1;
           const usedCount = new Set(item.usedOutputs ?? []).size;
@@ -130,28 +158,28 @@ export function HardwareInspector(props: Props) {
       {board && <>
         {kind === 'distro' && <>
           <Field name="Label"><input value={board.label} onChange={e => store.updateProjectDistro(id, key, { label: e.target.value })} /></Field>
-          <Field name="Board model"><DistroModelSelect
-            key={board.id}
-            label="Board model"
-            products={libraries.distros}
+          <Field name="Board model"><ProductPicker kind="distro" ariaLabel="Board model"
+            groups={groupProducts(libraries.distros.map(p => ({
+              id: p.id, name: p.name, group: `${p.outputCount} outputs`,
+              detail: `${p.supportedVoltages.join('/')}V · ${p.continuousAmps}A`, badges: [`${p.outputCount} outputs`, `${p.continuousAmps}A`],
+            })))}
             value={board.distroLibraryId}
             projectLabel={board.label}
-            missingLabel="Missing product"
             onChange={(productId, label) => store.updateProjectDistro(id, key, { distroLibraryId: productId, ...(label !== undefined ? { label } : {}) })}
           /></Field>
           <Field name="Associated controller"><select value={board.controllerInstanceId ?? ''} onChange={e => store.updateProjectDistro(id, key, { controllerInstanceId: e.target.value || undefined })}>
             <option value="">None</option>{project.controllers.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select></Field>
         </>}
-        <Field name="Feeding power supply"><select value={board.psuInstanceId ? `p:${board.psuInstanceId}` : board.psuProductId ? `m:${board.psuProductId}` : board.autoSupply ? `a:${board.autoSupply.groupId}` : ''} onChange={e => {
-          const value = e.target.value;
+        <Field name="Feeding power supply"><LibraryModelSelect kind="psu" productPrefix="m:" value={board.psuInstanceId ? `p:${board.psuInstanceId}` : board.psuProductId ? `m:${board.psuProductId}` : board.autoSupply ? `a:${board.autoSupply.groupId}` : ''} onPick={picked => {
+          const value = picked;
           if (!value.startsWith('a:')) store.updateProjectDistro(id, key, { psuInstanceId: value.startsWith('p:') ? value.slice(2) : undefined, psuProductId: value.startsWith('m:') ? value.slice(2) : undefined, autoSupply: undefined });
         }}>
           <option value="">Not connected</option>
           {board.autoSupply && <option value={`a:${board.autoSupply.groupId}`} disabled={autoOff}>{autoOff ? 'Unassigned (automatic PSUs off)' : `Auto supply — ${distroPlan?.autoPsu ? autoPsuModuleLabel(distroPlan.autoPsu, libraries) : autoPsuGroupLabel(board.autoSupply.groupId, libraries)} (${board.autoSupply.voltage}V)`}</option>}
           <optgroup label="Project supplies">{project.psus.map(p => <option key={p.id} value={`p:${p.id}`}>{p.label}</option>)}</optgroup>
           <optgroup label="Dedicated supply">{libraries.powerSupplies.map(p => <option key={p.id} value={`m:${p.id}`}>{p.modelNumber} · {p.voltage} V</option>)}</optgroup>
-        </select></Field>
+        </LibraryModelSelect></Field>
       </>}
       {(psu || (board && kind === 'distro')) && <>
         <Field name="Notes"><textarea rows={2} value={(psu ? psu.notes : board ? board.notes : undefined) ?? ''} onChange={e => {
@@ -248,18 +276,17 @@ export function HardwareInspector(props: Props) {
       })()}
       {ctrl && <>
         <Field name="Label"><input value={ctrl.label} onChange={e => updateCtrl({ label: e.target.value })} /></Field>
-        <Field name="Controller model"><select value={ctrl.controllerLibraryId} onChange={e => {
-          if (e.target.value === 'new-model') return setCreating(true);
-          if (isReceiverPick(e.target.value)) {
-            confirmAndConvertControllerToReceiver({ project, libraries, controller: ctrl, receiverProductId: receiverPickId(e.target.value), convertControllerToReceiver: store.convertControllerToReceiver });
-            return;
-          }
-          const product = libraries.controllers.find(p => p.id === e.target.value);
-          if (product) updateCtrl({ controllerLibraryId: product.id, protocol: product.protocolsSupported.includes(ctrl.protocol) ? ctrl.protocol : product.protocolsSupported[0] ?? 'Art-Net' });
-        }}>
-          <option value="new-model">+ Add custom controller...</option>
-          <ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} receiversUnavailableNote={conversionHosts(project, libraries, ctrl.id).length === 0 ? 'needs a free long-range sender' : undefined} />
-        </select></Field>
+        <Field name="Controller model"><ProductPicker kind="controller" ariaLabel="Controller model" projectLabel={ctrl.label} value={ctrl.controllerLibraryId}
+          groups={controllerPickerGroups(libraries, conversionHosts(project, libraries, ctrl.id).length === 0)}
+          onChange={(picked, label) => {
+            if (isReceiverPick(picked)) {
+              confirmAndConvertControllerToReceiver({ project, libraries, controller: ctrl, receiverProductId: receiverPickId(picked), convertControllerToReceiver: store.convertControllerToReceiver });
+              return;
+            }
+            const product = (label === undefined ? libraries : workspace.getState().libraries).controllers.find(p => p.id === picked);
+            if (product) updateCtrl({ label: label ?? ctrl.label, controllerLibraryId: product.id, protocol: product.protocolsSupported.includes(ctrl.protocol) ? ctrl.protocol : product.protocolsSupported[0] ?? 'Art-Net' });
+          }}
+        /></Field>
         <Field name="Power source"><ControllerPowerSourceSelect project={project} controller={ctrl} libraries={libraries} mains={plan.powerPlan.mains} /></Field>
         <details className="rounded border border-slate-200 px-2 py-1.5 dark:border-slate-800">
           <summary className="cursor-pointer text-xs font-medium text-slate-500 dark:text-slate-400">Automatic assignment preferences</summary>
@@ -307,17 +334,5 @@ export function HardwareInspector(props: Props) {
       </>}
       {remove && <button className="mt-1 flex items-center justify-center gap-2 rounded-lg border border-red-300 p-2 text-xs font-medium text-red-500" onClick={remove}><Trash2 size={14}/>Remove from project</button>}
     </div>
-    {creating && (kind === 'psu' || kind === 'controller') &&
-      <LibraryEditorModal open onClose={() => setCreating(false)} createModel={{
-        kind, label: item.label,
-        onApply: (model, label) => {
-          if ('wattage' in model) store.updateProjectPsu(id, key, { label, psuProductId: model.id });
-          else if ('outputCount' in model) return;
-          else if (ctrl) updateCtrl({
-            label, controllerLibraryId: model.id,
-            protocol: model.protocolsSupported.includes(ctrl.protocol) ? ctrl.protocol : model.protocolsSupported[0],
-          });
-        },
-      }} />}
   </InspectorPanel>;
 }

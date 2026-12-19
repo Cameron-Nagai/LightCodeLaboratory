@@ -1,3 +1,4 @@
+import { LibraryModelSelect } from '../LibraryModelSelect';
 import { Fragment, useState, type ReactNode } from 'react';
 import { autoPsuModuleLabel, autoPsuScope, selectedPsuSeries } from '../../engine/autoPsu';
 import { buildPowerChainGroups, type PowerChainSummary } from '../../engine/powerChainSummary';
@@ -513,10 +514,10 @@ function PsuInstanceCard({ project, instancePlan, libraries }: { project: Projec
     <article className={`rounded-lg border p-4 ${hasProblem ? 'border-red-300 dark:border-red-800' : 'border-slate-200 dark:border-slate-800'}`}>
       <div className="flex flex-wrap items-center gap-2">
         <input aria-label="Power supply label" className={`${inputClass} w-40 font-semibold`} value={psu.label} onChange={(event) => updateProjectPsu(project.id, psu.id, { label: event.target.value })} />
-        <select aria-label="Power supply product" className={`${inputClass} w-64`} value={psu.psuProductId} onChange={(event) => updateProjectPsu(project.id, psu.id, { psuProductId: event.target.value })}>
+        <LibraryModelSelect kind="psu" aria-label="Power supply product" className={`${inputClass} w-64`} value={psu.psuProductId} onPick={picked => updateProjectPsu(project.id, psu.id, { psuProductId: picked })}>
           {!libraries.powerSupplies.some((candidate) => candidate.id === psu.psuProductId) && <option value={psu.psuProductId}>Missing product</option>}
           {libraries.powerSupplies.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name} — {candidate.voltage}V {candidate.wattage}W</option>)}
-        </select>
+        </LibraryModelSelect>
         <button type="button" aria-label="Delete power supply" className="ml-auto rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/40" onClick={() => deleteProjectPsu(project.id, psu.id)}><Trash2 size={15} /></button>
       </div>
       {!product && <p className="mt-2 text-xs font-semibold text-red-500">Library product is missing — pick a power supply.</p>}

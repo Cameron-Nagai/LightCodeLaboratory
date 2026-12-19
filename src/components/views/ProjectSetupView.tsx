@@ -1,3 +1,4 @@
+import { LibraryModelSelect } from '../LibraryModelSelect';
 import { useEffect, useMemo, useState } from 'react';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
@@ -245,9 +246,9 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
             <div className="space-y-3 p-4">
               <AutoControllerPreferences project={project} libraries={libraries} plan={plan} />
               <div className="flex flex-wrap gap-2">
-                <select id="quick-controller-library" aria-label="Controller or receiver library" className={`${inputClass} min-w-0 flex-1`} value={quickControllerId} onChange={(event) => setQuickControllerId(event.target.value)}>
+                <LibraryModelSelect kind="controller" id="quick-controller-library" aria-label="Controller or receiver library" className={`${inputClass} min-w-0 flex-1`} value={quickControllerId} onPick={picked => setQuickControllerId(picked)}>
                   <ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} />
-                </select>
+                </LibraryModelSelect>
                 {quickReceiverPicked && quickSenders.length > 1 && (
                   <select aria-label="Sender for new receiver" className={`${inputClass} w-36`} value={quickChosenSender?.instance.id ?? ''} onChange={(event) => setQuickReceiverSenderId(event.target.value)}>
                     {quickSenders.map((sender) => (
@@ -301,17 +302,17 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                             )}
                             <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1`} value={controller.label} onChange={(event) => updateProjectController(project.id, controller.id, { label: event.target.value })} /></label>
                             <label className="text-xs font-medium text-slate-500">Library model
-                              <select className={`${inputClass} mt-1`} value={controller.controllerLibraryId} onChange={(event) => {
-                                if (isReceiverPick(event.target.value)) {
-                                  confirmAndConvertControllerToReceiver({ project, libraries, controller, receiverProductId: receiverPickId(event.target.value), convertControllerToReceiver });
+                              <LibraryModelSelect kind="controller" className={`${inputClass} mt-1`} value={controller.controllerLibraryId} onPick={picked => {
+                                if (isReceiverPick(picked)) {
+                                  confirmAndConvertControllerToReceiver({ project, libraries, controller, receiverProductId: receiverPickId(picked), convertControllerToReceiver });
                                   return;
                                 }
-                                const next = libraries.controllers.find((candidate) => candidate.id === event.target.value);
+                                const next = libraries.controllers.find((candidate) => candidate.id === picked);
                                 updateProjectController(project.id, controller.id, {
-                                  controllerLibraryId: event.target.value,
+                                  controllerLibraryId: picked,
                                   expandedMode: next?.supportsExpandedMode ? controller.expandedMode : undefined,
                                 });
-                              }}><ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} receiversUnavailableNote={conversionHosts(project, libraries, controller.id).length === 0 ? 'needs a free long-range sender' : undefined} /></select>
+                              }}><ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} receiversUnavailableNote={conversionHosts(project, libraries, controller.id).length === 0 ? 'needs a free long-range sender' : undefined} /></LibraryModelSelect>
                             </label>
                             <div className="grid grid-cols-2 gap-2">
                               <label className="text-xs font-medium text-slate-500">Protocol

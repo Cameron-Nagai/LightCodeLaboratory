@@ -1,3 +1,4 @@
+import { LibraryModelSelect } from '../LibraryModelSelect';
 import type { ProjectPlan } from '../../engine';
 import { autoControllerEnabled, autoControllerScope } from '../../engine/autoController';
 import { compatibleReceivers, isChainSender, localOutputCount } from '../../engine/receivers';
@@ -88,11 +89,11 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Separate-output mode leaves runs unassigned if no unused compatible output fits. Manual ports and explicit data chains are kept.</p>
         <div className="mt-2 max-w-md">
           <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred controller
-            <select aria-label="Preferred controller" className={inputClass} value={globalId ?? ''} onChange={(event) => update({ preferredControllerId: event.target.value || undefined })}>
+            <LibraryModelSelect kind="controller" aria-label="Preferred controller" className={inputClass} value={globalId ?? ''} onPick={picked => update({ preferredControllerId: picked || undefined })}>
               <option value="">Any compatible controller</option>
               {missingGlobal && <option value={globalId}>Missing product — choose replacement</option>}
               <ControllerOptions controllers={libraries.controllers} />
-            </select>
+            </LibraryModelSelect>
           </label>
           {missingGlobal && <p className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">The preferred controller is missing from the library. Choose another model to assign these runs.</p>}
           {globalProduct && (
@@ -151,11 +152,11 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
               return (
                 <div key={run.id} className="flex flex-wrap items-center gap-2">
                   <span title={run.name} className="w-36 truncate text-xs font-medium text-slate-600 dark:text-slate-300">{run.name}</span>
-                  <select aria-label={`Preferred controller for ${run.name}`} className={`${inputClass} mt-0 w-64 max-w-full min-w-0`} value={run.preferredControllerId ?? ''} onChange={(event) => store.getState().updateRun(project.id, run.id, { preferredControllerId: event.target.value || undefined })}>
+                  <LibraryModelSelect kind="controller" aria-label={`Preferred controller for ${run.name}`} className={`${inputClass} mt-0 w-64 max-w-full min-w-0`} value={run.preferredControllerId ?? ''} onPick={picked => store.getState().updateRun(project.id, run.id, { preferredControllerId: picked || undefined })}>
                     <option value="">Any compatible controller</option>
                     {run.preferredControllerId && !libraries.controllers.some((controller) => controller.id === run.preferredControllerId) && <option value={run.preferredControllerId}>Missing product</option>}
                     <ControllerOptions controllers={libraries.controllers} />
-                  </select>
+                  </LibraryModelSelect>
                   {patch && <span className="text-[11px] text-slate-500 dark:text-slate-400">→ {patch.controllerLabel} P{patch.port}{patch.receiverLabel ? ` · ${patch.receiverLabel} D${patch.receiverOutput}` : ''}</span>}
                 </div>
               );
@@ -251,10 +252,10 @@ export function RunControllerPreference({ id, project, libraries, run, chained, 
     );
   }
   return (
-    <select id={id} aria-label={`Preferred controller for ${run.name}`} className={inputClass} value={run.preferredControllerId ?? ''} onChange={(event) => onChange?.(event.target.value || undefined)}>
+    <LibraryModelSelect kind="controller" id={id} aria-label={`Preferred controller for ${run.name}`} className={inputClass} value={run.preferredControllerId ?? ''} onPick={picked => onChange?.(picked || undefined)}>
       <option value="">Any compatible controller</option>
       {run.preferredControllerId && !productFor(run.preferredControllerId) && <option value={run.preferredControllerId}>Missing product</option>}
       <ControllerOptions controllers={libraries.controllers} />
-    </select>
+    </LibraryModelSelect>
   );
 }

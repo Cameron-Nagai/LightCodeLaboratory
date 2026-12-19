@@ -1,3 +1,4 @@
+import { LibraryModelSelect } from '../LibraryModelSelect';
 import { useId } from 'react';
 import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
 import type { DistroPlan, PowerPlan } from '../../engine';
@@ -43,8 +44,8 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
 
       {!derived && <div className={`mt-3 grid gap-2 ${compact ? '' : 'sm:grid-cols-2'}`}>
         <label className="min-w-0 text-xs font-medium text-slate-500">Feeding power supply
-          <select className={`${inputClass} mt-1 block`} value={distro.psuInstanceId ? `inst:${distro.psuInstanceId}` : distro.psuProductId ? `prod:${distro.psuProductId}` : distro.autoSupply ? `auto:${distro.autoSupply.groupId}` : ''} onChange={(event) => {
-            const value = event.target.value;
+          <LibraryModelSelect kind="psu" productPrefix="prod:" className={`${inputClass} mt-1 block`} value={distro.psuInstanceId ? `inst:${distro.psuInstanceId}` : distro.psuProductId ? `prod:${distro.psuProductId}` : distro.autoSupply ? `auto:${distro.autoSupply.groupId}` : ''} onPick={picked => {
+            const value = picked;
             if (value.startsWith('inst:')) updateProjectDistro(project.id, distro.id, { psuInstanceId: value.slice(5), psuProductId: undefined, autoSupply: undefined });
             else if (value.startsWith('prod:')) updateProjectDistro(project.id, distro.id, { psuProductId: value.slice(5), psuInstanceId: undefined, autoSupply: undefined });
             else if (!value) updateProjectDistro(project.id, distro.id, { psuInstanceId: undefined, psuProductId: undefined, autoSupply: undefined });
@@ -64,7 +65,7 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
             <optgroup label="Library products">
               {libraries.powerSupplies.map((psu) => <option key={psu.id} value={`prod:${psu.id}`}>{psu.name} — {psu.voltage}V {psu.wattage}W</option>)}
             </optgroup>
-          </select>
+          </LibraryModelSelect>
         </label>
         <label className="min-w-0 text-xs font-medium text-slate-500">Associated controller
           <select className={`${inputClass} mt-1 block`} value={distro.controllerInstanceId ?? ''} onChange={(event) => updateProjectDistro(project.id, distro.id, { controllerInstanceId: event.target.value || undefined })}>

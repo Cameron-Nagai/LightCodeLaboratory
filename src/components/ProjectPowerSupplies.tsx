@@ -1,3 +1,4 @@
+import { LibraryModelSelect } from './LibraryModelSelect';
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2, Zap } from 'lucide-react';
 import type { ProjectPlan } from '../engine';
@@ -102,7 +103,7 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
 
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-52 flex-1 text-xs font-medium text-slate-500">Library model
-            <select aria-label="PSU library model" className={`${inputClass} mt-1`} value={selectedId} onChange={(event) => setQuickPsuId(event.target.value)}>
+            <LibraryModelSelect kind="psu" aria-label="PSU library model" className={`${inputClass} mt-1`} value={selectedId} onPick={picked => setQuickPsuId(picked)}>
               {voltages.map((voltage) => (
                 <optgroup key={voltage} label={`${voltage}V`}>
                   {libraries.powerSupplies.filter((psu) => psu.voltage === voltage).map((psu) => (
@@ -110,7 +111,7 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
                   ))}
                 </optgroup>
               ))}
-            </select>
+            </LibraryModelSelect>
           </label>
           <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50" disabled={!selectedId} onClick={quickAdd}>
             <Plus size={13} />Add PSU
@@ -136,10 +137,10 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
                       <input aria-label={`Label for ${psu.label}`} className={`${inputClass} mt-1`} value={psu.label} onChange={(event) => updateProjectPsu(project.id, psu.id, { label: event.target.value })} />
                     </label>
                     <label className="text-xs font-medium text-slate-500">Model
-                      <select aria-label={`Model for ${psu.label}`} className={`${inputClass} mt-1`} value={psu.psuProductId} onChange={(event) => updateProjectPsu(project.id, psu.id, { psuProductId: event.target.value })}>
+                      <LibraryModelSelect kind="psu" aria-label={`Model for ${psu.label}`} className={`${inputClass} mt-1`} value={psu.psuProductId} onPick={picked => updateProjectPsu(project.id, psu.id, { psuProductId: picked })}>
                         {!product && <option value={psu.psuProductId}>Missing product</option>}
                         {libraries.powerSupplies.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.modelNumber} · {candidate.voltage}V · {candidate.wattage}W</option>)}
-                      </select>
+                      </LibraryModelSelect>
                     </label>
                   </div>
                   <label className="text-xs font-medium text-slate-500">AC mains
