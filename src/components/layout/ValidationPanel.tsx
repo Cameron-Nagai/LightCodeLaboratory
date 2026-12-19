@@ -58,6 +58,13 @@ export function ValidationPanel({ issues }: { issues: ValidationIssue[] }) {
                 </div>
                 <p className="mt-2 text-xs leading-relaxed text-slate-700 dark:text-slate-300">{issue.message}</p>
                 {issue.suggestedFix && <p className="mt-2 rounded bg-slate-100 p-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"><strong>Fix:</strong> {issue.suggestedFix}</p>}
+                {issue.explanation && <details className="group mt-2">
+                  <summary className="flex cursor-pointer list-none items-center gap-1 text-xs font-medium text-sky-600 hover:text-sky-700 dark:text-sky-300 dark:hover:text-sky-200">
+                    <span>Learn more</span>
+                    <ChevronDown size={13} className="transition-transform group-open:rotate-180" />
+                  </summary>
+                  <p className="mt-2 rounded bg-sky-50 p-2 text-xs leading-relaxed text-slate-700 dark:bg-sky-950/40 dark:text-slate-300">{issue.explanation}</p>
+                </details>}
               </article>
             ))}
           </div>

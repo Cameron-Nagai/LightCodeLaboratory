@@ -12,8 +12,14 @@ import { receiverPowerSpec } from './receiverPower';
 import { canLink } from './runChains';
 import { metersToFeet } from './units';
 
-function issue(severity: ValidationIssue['severity'], code: string, message: string, suggestedFix?: string, ids: Partial<Pick<ValidationIssue, 'runId' | 'controllerId' | 'psuId' | 'distroId' | 'stepDownId' | 'port'>> = {}): ValidationIssue {
-  return { severity, code, message, suggestedFix, ...ids };
+function issue(severity: ValidationIssue['severity'], code: string, message: string, suggestedFix?: string, ids: Partial<Pick<ValidationIssue, 'runId' | 'controllerId' | 'psuId' | 'distroId' | 'stepDownId' | 'port'>> = {}, explanation?: string): ValidationIssue {
+  return { severity, code, message, suggestedFix, ...ids, ...(explanation ? { explanation } : {}) };
+}
+
+function fuseAmpacityExplanation(amps: number, multiplier: number, fuseAmps: number, awg: number, ampacityAmps: number): string {
+  const current = Math.abs(amps);
+  const target = current * multiplier;
+  return `The estimated normal current on this feed is ${current.toFixed(2)} A. The planner multiplies it by ${multiplier} (${current.toFixed(2)} A × ${multiplier} = ${target.toFixed(2)} A), then rounds up to a standard ${fuseAmps} A fuse. Its listed ampacity estimate for ${awg} AWG is ${ampacityAmps} A. Because the fuse rating is higher than that conductor estimate, an overload above the wire's ampacity may heat the wire before the fuse opens. This is a protection-coordination warning; it does not mean the estimated normal load will necessarily overheat the wire. Actual ampacity and required overcurrent protection depend on wire insulation and temperature rating, installation, ambient conditions, and applicable electrical code. Verify the wire and fuse against their datasheets and installation requirements.`;
 }
 
 /** Cross-checks source inputs and calculated plans, returning actionable issues instead of clamping unsafe values. */
@@ -154,7 +160,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         issues.push(issue('error', 'wire-gauge-capacity', `Run "${run.name}" input current exceeds the selected wire ampacity.`, 'Use larger wire or split the load across more feeds.', { runId: run.id }));
       }
       if (power.circuit && power.fuse.exceedsWireAmpacity) {
-        issues.push(issue('error', 'fuse-exceeds-wire-ampacity', `Run "${run.name}" fuse rating ${power.fuse.recommendedAmps}A exceeds the selected wire ampacity.`, 'Use larger wire or split the circuit so the fuse protects the wire.', { runId: run.id }));
+        const feed = power.circuit.input;
+        issues.push(issue('error', 'fuse-exceeds-wire-ampacity', `Run "${run.name}" fuse rating ${power.fuse.recommendedAmps}A exceeds the selected wire ampacity.`, 'Use larger wire or split the circuit so the fuse protects the wire.', { runId: run.id },
+          fuseAmpacityExplanation(feed.amps, project.assumptions.fuseMultiplier, power.fuse.recommendedAmps, feed.wire.awg, feed.wire.ampacityAmps)));
       }
       if (power.injection.modeUsed === 'custom_interval' && power.injection.intervalMeters <= 0) {
         issues.push(issue('error', 'invalid-injection-interval', `Run "${run.name}" has no usable custom injection interval.`, 'Set a positive custom interval in pixels or metres.', { runId: run.id }));
@@ -179,7 +187,8 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         }
         if (feed.fuse.exceedsWireAmpacity) {
           issues.push(issue('error', 'fuse-exceeds-wire-ampacity', `${label} fuse rating ${feed.fuse.recommendedAmps}A exceeds the selected wire ampacity.`,
-            'Use larger wire or split the circuit so the fuse protects the wire.', { runId: run.id }));
+            'Use larger wire or split the circuit so the fuse protects the wire.', { runId: run.id },
+            fuseAmpacityExplanation(feed.amps, project.assumptions.fuseMultiplier, feed.fuse.recommendedAmps, feed.wire.awg, feed.wire.ampacityAmps)));
         }
         if (feed.wire.feedDropVolts > budget + 1e-9) {
           issues.push(issue('error', 'feed-drop-exceeds-budget', `${label} exceeds its feed-drop budget.`, 'Shorten the feed wire or use a larger conductor.', { runId: run.id }));

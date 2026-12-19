@@ -35,7 +35,14 @@ describe('buildPowerChainGroups', () => {
     project.runs[0].feedWireGaugeAwg = 16;
     const manual = chainPlan(project);
     expect(manual.groups[0].summary!.feedWireAwg).toBe(16);
-    expect(manual.plan.validationIssues).toContainEqual(expect.objectContaining({ code: 'fuse-exceeds-wire-ampacity', runId: 'ring-1' }));
+    expect(manual.plan.validationIssues).toContainEqual(expect.objectContaining({
+      code: 'fuse-exceeds-wire-ampacity',
+      runId: 'ring-1',
+      explanation: expect.stringContaining('16 AWG'),
+    }));
+    expect(manual.plan.validationIssues.find(issue => issue.code === 'fuse-exceeds-wire-ampacity')?.explanation).toMatch(/overload above the wire's ampacity may heat the wire before the fuse opens/i);
+    expect(manual.plan.validationIssues.find(issue => issue.code === 'fuse-exceeds-wire-ampacity')?.explanation).toContain('10.21 A × 1.25 = 12.76 A');
+    expect(manual.plan.validationIssues.find(issue => issue.code === 'fuse-exceeds-wire-ampacity')?.explanation).toContain('16 AWG is 13 A');
   });
 
   it('groups a shuffled same-voltage chain in upstream order at its first occurrence', () => {

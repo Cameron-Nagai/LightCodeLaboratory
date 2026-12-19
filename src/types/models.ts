@@ -521,6 +521,7 @@ export interface ValidationIssue {
   code: string;
   message: string;
   suggestedFix?: string;
+  explanation?: string;
   runId?: string;
   controllerId?: string;
   psuId?: string;
