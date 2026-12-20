@@ -72,7 +72,9 @@ export function HardwareInspector(props: Props) {
   const distroSupplyIssues = distroPlan ? plan.validationIssues.filter((issue) => issue.distroId === key && (issue.code === 'multiple-distro-power-sources' || issue.code === 'distro-single-psu-overload')) : [];
   const ctrl = kind === 'controller' && project.controllers.find(c => c.id === key);
   const receiverOwner = kind === 'receiver' ? project.controllers.find(c => (c.receivers ?? []).some(r => r.id === key)) : undefined;
-  const group = kind === 'group' && plan.powerPlan.psuGroups.find(g => g.groupId === key);
+  const group = kind === 'group' ? plan.powerPlan.psuGroups.find(g => g.groupId === key) : undefined;
+  const autoVoltage = group ? group.voltage : kind === 'psu' && item.autoStepDownHardware ? item.voltage : undefined;
+  const overrideId = project.autoPsuOverrides?.[labelKey];
   const mainsCircuit = kind === 'mains' && plan.powerPlan.mains.circuits.find(main => main.id === key);
   const stepDown = kind === 'stepDown' ? project.stepDowns?.find(candidate => candidate.id === key) : undefined;
   const stepDownPlan = kind === 'stepDown' ? plan.powerPlan.stepDownPlans.find(candidate => candidate.stepDown.id === key) : undefined;
@@ -104,7 +106,35 @@ export function HardwareInspector(props: Props) {
           : <p>This separate board has its own supply. Add project supplies and boards to fix the wiring manually.</p>}
         <p className="mt-1">Runs: {distroPlan.runIds.map((id) => project.runs.find((run) => run.id === id)?.name ?? id).join(', ')}</p>
       </div>}
-      {item.autoStepDownHardware && <p className="text-xs">Automatically planned in Project Setup. Alt/Option-drag to make a manual copy without wiring.</p>}
+      {autoVoltage && !group?.mixedVoltage && (() => {
+        const compatible = libraries.powerSupplies.filter(p => p.voltage === autoVoltage);
+        const active = compatible.some(p => p.id === overrideId);
+        return <div className="space-y-1.5">
+          <Field name="Supply model">
+            <ProductPicker kind="psu" ariaLabel="Supply model" value={active ? overrideId! : 'auto'}
+              groups={groupProducts([
+                { id: 'auto', name: 'Automatic', group: `${autoVoltage}V`, detail: 'Use project PSU settings', badges: [`${autoVoltage}V`] },
+                ...compatible.map(p => ({
+                  id: p.id, name: p.modelNumber, group: `${autoVoltage}V`, keywords: p.name,
+                  detail: `${p.manufacturer} · ${p.voltage}V · ${p.wattage}W`, badges: ['Manual', `${p.voltage}V`, `${p.wattage}W`],
+                })),
+              ])}
+              onChange={picked => {
+                const overrides = { ...project.autoPsuOverrides };
+                if (picked === 'auto') delete overrides[labelKey];
+                else overrides[labelKey] = picked;
+                store.updateProject(id, { autoPsuOverrides: Object.keys(overrides).length ? overrides : undefined });
+              }}
+            />
+          </Field>
+          <p className="text-xs text-slate-500">
+            {overrideId && !active ? 'Saved model missing or incompatible. Using automatic sizing.' : active
+              ? 'Manual override for this supply only. Choose Automatic to restore project settings.'
+              : 'Choose a model to override automatic sizing for this supply only.'}
+          </p>
+        </div>;
+      })()}
+      {item.autoStepDownHardware && !autoVoltage && <p className="text-xs">Automatically planned in Project Setup. Alt/Option-drag to make a manual copy without wiring.</p>}
       {item.mainsKey && kind !== 'controller' && <Field name="AC mains"><MainsSourceSelect project={project} mains={plan.powerPlan.mains} supplyKey={item.mainsKey} /></Field>}
       {mainsCircuit && <>
         <MainFields project={project} mains={plan.powerPlan.mains} main={mainsCircuit} showAdd />

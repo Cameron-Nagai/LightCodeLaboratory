@@ -339,6 +339,7 @@ export const projectSchema = z.object({
   autoAssignDistroId: z.string().min(1).optional(),
   autoSupplyPins: z.record(z.string(), z.record(z.string(), z.number().int().positive().max(10000))).optional(),
   autoSupplyModels: z.record(z.string(), z.string()).optional(),
+  autoPsuOverrides: z.record(z.string(), z.string()).optional(),
   disconnectedMains: z.array(z.string()).optional(),
   acMains: acMainsSchema.optional(),
   mainsAssignments: z.record(z.string(), z.string()).optional(),

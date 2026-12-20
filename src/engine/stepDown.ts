@@ -186,9 +186,11 @@ export function automaticStepDowns(project: Project, libraries: Libraries, loads
     stage.outputAmps = stage.outputWatts / outputVoltage;
     stage.overloaded = stage.outputWatts > ratedOutputWatts + POWER_CAPACITY_EPSILON;
     stage.inputWatts = stage.outputWatts / (efficiencyPercent / 100);
-    const supply = supplies.find(p => p.wattage * Math.min(1, a.psuMaxLoadFactor) + POWER_CAPACITY_EPSILON >= stage.inputWatts) ?? largest;
-    if (!supply) continue;
     const id = `psu-${stage.stepDown.id}`;
+    const override = project.autoPsuOverrides?.[`psu:${id}`];
+    const supply = libraries.powerSupplies.find(p => p.id === override && p.voltage === inputVoltage)
+      ?? supplies.find(p => p.wattage * Math.min(1, a.psuMaxLoadFactor) + POWER_CAPACITY_EPSILON >= stage.inputWatts) ?? largest;
+    if (!supply) continue;
     psus.push({ id, label: `${stage.stepDown.label} · ${inputVoltage}V PSU`, psuProductId: supply.id });
     stage.stepDown.psuInstanceId = id;
     stage.sourceVoltage = inputVoltage;

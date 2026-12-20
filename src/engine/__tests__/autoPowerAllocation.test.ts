@@ -15,6 +15,22 @@ function run(id: string, watts: number, patch: Partial<Run> = {}) {
 }
 
 describe('physical automatic PSU allocation', () => {
+  it('overrides only the selected split PSU and warns instead of silently repacking it', () => {
+    const runs = Array.from({ length: 10 }, (_, i) => run(`run-${i}`, 32.16));
+    const project = testProject({ distros: [board], runs, assumptions, controllers: [] });
+    const small = { ...psu, id: 'small', wattage: 50 };
+    const products = { ...libraries, powerSupplies: [psu, small] };
+    const groups = () => calculateProjectPlan(project, products).powerPlan.psuGroups;
+    const original = groups();
+    expect(original).toHaveLength(2);
+    project.autoPsuOverrides = { [`group:${original[1].groupId}`]: small.id };
+    const result = groups();
+    expect(result[0]).toEqual(original[0]);
+    expect(result[1]).toMatchObject({ powerSupply: small, overloaded: true, runIds: original[1].runIds });
+    delete project.autoPsuOverrides;
+    expect(groups()).toEqual(original);
+  });
+
   it('splits 321.6 W across two independently supplied distros, with no duplicate loads or purchases', () => {
     const runs = Array.from({ length: 10 }, (_, i) => run(`run-${i + 1}`, 32.16));
     const [controller] = testProject().controllers;

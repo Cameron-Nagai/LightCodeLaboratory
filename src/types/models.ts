@@ -488,6 +488,8 @@ export interface Project {
   /** Negative return overrides keyed by [target node id, injection pixel]; absent paired, null disconnected, else alternate source node id. Diagram-only. */
   dcReturns?: Record<string, string | null>;
   autoSupplyModels?: Record<string, string>;
+  /** Exact library model per generated diagram PSU, independent of allocation preferences. */
+  autoPsuOverrides?: Record<string, string>;
   disconnectedMains?: string[];
   acMains?: AcMain[];
   /** Supply key to AC main id; absent means automatic assignment. */

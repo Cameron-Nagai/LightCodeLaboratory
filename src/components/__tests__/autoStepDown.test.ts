@@ -35,6 +35,17 @@ function fixture() {
 }
 
 describe('automatic controller step downs', () => {
+  it('keeps a single converter PSU override across project serialization', () => {
+    const project = fixture();
+    const supplies = calculateProjectPlan(project, libraries).powerPlan.psuInstancePlans;
+    const first = supplies[0];
+    const alternate = libraries.powerSupplies.find(p => p.voltage === first.product?.voltage && p.id !== first.product?.id)!;
+    project.autoPsuOverrides = { [`psu:${first.psu.id}`]: alternate.id };
+    const result = calculateProjectPlan(projectSchema.parse(project), libraries).powerPlan.psuInstancePlans;
+    expect(result[0].product?.id).toBe(alternate.id);
+    expect(result.slice(1).map(p => p.product?.id)).toEqual(supplies.slice(1).map(p => p.product?.id));
+  });
+
   it('sizes a 40 ft PSU lead from the converter input load and independent drop budget', () => {
     const project = fixture();
     project.controllers = [];

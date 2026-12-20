@@ -1220,6 +1220,19 @@ export function planAutomaticPower(
       }
     }
   }
+  // Override after packing so changing one module cannot move loads onto its siblings.
+  for (const group of result.psuGroups) {
+    const id = context?.project.autoPsuOverrides?.[`group:${group.groupId}`];
+    if (!id || group.mixedVoltage) continue;
+    const model = libraries.powerSupplies.find(p => p.id === id && p.voltage === group.voltage);
+    if (!model) continue;
+    group.powerSupply = model;
+    group.count = 1;
+    group.loadPercent = group.groupWatts / model.wattage * 100;
+    const limit = model.wattage * Math.min(1, assumptions.psuMaxLoadFactor);
+    group.overloaded = group.groupWatts > limit + POWER_CAPACITY_EPSILON;
+    group.reason = group.overloaded ? `${model.modelNumber} exceeds its configured ${limit.toFixed(1)} W limit.` : undefined;
+  }
   return result;
 }
 
