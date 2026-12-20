@@ -2,7 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { controllerOutputs } from '../../engine/receivers';
-import type { FeedPosition, Libraries, Project, Run, WattageMode } from '../../types/models';
+import type { FeedPosition, Libraries, Project, Run, UnitSystem, WattageMode } from '../../types/models';
+import { calculateRunLoad } from '../../engine/load';
+import { manualInjectionPixel } from '../../engine/powerPlan';
+import { canLink } from '../../engine/runChains';
+import { feetToMeters } from '../../engine/units';
+import { runSchema } from '../../types/schemas';
+import { BulkRunFields } from './BulkRunFields';
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
 
@@ -13,10 +19,14 @@ interface BulkEditModalProps {
   onClose: () => void;
   project: Project;
   libraries: Libraries;
+  unitSystem: UnitSystem;
   initialSelectedRunIds?: readonly string[];
 }
 
-export function BulkEditModal({ open, onClose, project, libraries, initialSelectedRunIds }: BulkEditModalProps) {
+export function BulkEditModal({ open, onClose, project, libraries, unitSystem, initialSelectedRunIds }: BulkEditModalProps) {
+  const [extra, setExtra] = useState<Partial<Run>>({});
+  const [points, setPoints] = useState<string>();
+  const [error, setError] = useState('');
   const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [groupFilter, setGroupFilter] = useState('all');
@@ -76,7 +86,11 @@ export function BulkEditModal({ open, onClose, project, libraries, initialSelect
   };
 
   const apply = () => {
-    const updates: Partial<Run> = {};
+    const updates: Partial<Run> = { ...extra };
+    if (points !== undefined) {
+      const positions = points.trim() ? points.split(',').map(value => unitSystem === 'imperial' ? feetToMeters(Number(value)) : Number(value)) : [];
+      updates.manualInjectionPositionsMeters = positions.length ? positions.sort((a, b) => a - b) : undefined;
+    }
     if (brightnessEnabled) updates.brightnessCapPercent = brightness;
     if (ledEnabled) updates.ledProductId = ledProductId;
     if (wattageEnabled) {
@@ -87,13 +101,44 @@ export function BulkEditModal({ open, onClose, project, libraries, initialSelect
     }
     if (feedEnabled) updates.feedPosition = feedPosition;
     if (groupEnabled) updates.group = groupName || undefined;
-    if (controllerMode === 'auto') {
+    if (controllerMode === 'auto' || controllerMode === 'off') {
+      updates.dataDisconnected = controllerMode === 'off' || undefined;
+      updates.dataFromRunId = undefined;
       updates.controllerInstanceId = undefined;
       updates.controllerPort = undefined;
     } else if (controllerMode !== 'unchanged') {
-      const [controllerId, port] = controllerMode.split(':');
-      updates.controllerInstanceId = controllerId;
-      updates.controllerPort = Number(port);
+      const separator = controllerMode.lastIndexOf(':');
+      updates.controllerInstanceId = controllerMode.slice(0, separator);
+      updates.controllerPort = Number(controllerMode.slice(separator + 1)) || undefined;
+    }
+    if (updates.dataFromRunId && controllerMode !== 'unchanged') return setError('Choose a data chain or a controller assignment, not both.');
+    if ((updates.dataFromRunId || updates.powerFromRunId) && liveSelectedIds.length !== 1) return setError('Select one run to connect a chain.');
+    if (wattageEnabled && wattageMode === 'preset' && !wattagePresetId) return setError('Choose a wattage preset.');
+    if (!Object.keys(updates).length) return setError('Choose at least one field to change.');
+    for (const run of project.runs.filter(r => selectedIds.has(r.id))) {
+      const next = { ...run, ...updates };
+      for (const key of ['powerFromRunId', 'dataFromRunId'] as const) {
+        const source = updates[key];
+        if (!source) continue;
+        if (!canLink(project.runs, source, run.id, key)) return setError('Choose a valid upstream run for this selection.');
+        if (key === 'powerFromRunId') {
+          const upstream = project.runs.find(r => r.id === source)!;
+          const voltage = (r: Run) => r.voltageOverride ?? libraries.leds.find(p => p.id === r.ledProductId)?.voltage;
+          if (!voltage(next) || voltage(upstream) !== voltage(next)) return setError('Power chains require matching voltages.');
+        }
+      }
+      const parsed = runSchema.safeParse(next);
+      if (!parsed.success) return setError(`${run.name}: ${parsed.error.issues[0].path.join(' ')} - ${parsed.error.issues[0].message}`);
+      if (updates.manualInjectionPositionsMeters) {
+        const led = libraries.leds.find(l => l.id === next.ledProductId);
+        if (!led) return setError(`${run.name}: choose an LED product first.`);
+        const load = calculateRunLoad(next, led);
+        const pixels = updates.manualInjectionPositionsMeters.map(m => manualInjectionPixel(m, load));
+        if (pixels.includes(undefined) || new Set(pixels).size !== pixels.length ||
+          (next.powerInputAtInjection && next.feedPosition === 'end' && pixels.includes(manualInjectionPixel(load.lengthMeters, load)))) {
+          return setError(`${run.name}: use distinct injection points within the run, excluding an occupied end feed.`);
+        }
+      }
     }
     bulkUpdateRuns(project.id, liveSelectedIds, updates);
     onClose();
@@ -110,7 +155,7 @@ export function BulkEditModal({ open, onClose, project, libraries, initialSelect
         </header>
 
         <div className="grid gap-5 p-5 md:grid-cols-[280px_1fr]">
-          <aside className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+          <aside className="self-start rounded-lg border border-slate-200 p-3 dark:border-slate-800 md:sticky md:top-3">
             <label htmlFor="group-filter" className="mb-1 block text-xs font-medium text-slate-500">Filter by group</label>
             <select id="group-filter" className={inputClass} value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}>
               <option value="all">All groups</option>
@@ -132,7 +177,8 @@ export function BulkEditModal({ open, onClose, project, libraries, initialSelect
             <p className="mt-3 text-xs text-slate-500">{liveSelectedIds.length} runs selected</p>
           </aside>
 
-          <div className="grid gap-3">
+          <div className="grid min-w-0 gap-3">
+            <p className="text-xs text-slate-500">Only checked fields and explicit assignments change. All other values stay individual to each run.</p>
             <label className="flex items-center gap-3 rounded border border-slate-200 p-3 dark:border-slate-800">
               <input type="checkbox" checked={brightnessEnabled} onChange={(event) => setBrightnessEnabled(event.target.checked)} />
               <span className="w-40 text-sm">Brightness cap</span>
@@ -190,14 +236,20 @@ export function BulkEditModal({ open, onClose, project, libraries, initialSelect
               <span className="w-40 text-sm">Controller assignment</span>
               <select aria-label="Bulk controller assignment" className={inputClass} value={controllerMode} onChange={(event) => setControllerMode(event.target.value)}>
                 <option value="unchanged">Leave unchanged</option>
+                <option value="off">Disconnect data</option>
+                {project.controllers.map(controller => <option key={controller.id} value={`${controller.id}:0`}>{controller.label} - Auto port</option>)}
                 <option value="auto" disabled={project.assumptions.autoControllerEnabled === false}>{project.assumptions.autoControllerEnabled === false ? 'Reset to Auto-assign (automatic off)' : 'Reset to Auto-assign'}</option>
                 {project.controllers.flatMap((controller) => controllerOutputs(controller, libraries).map((output) => <option key={`${controller.id}:${output.port}`} value={`${controller.id}:${output.port}`}>{controller.label} — Port {output.port}{output.receiver ? ` · ${output.label}` : ''}</option>))}
               </select>
             </label>
+            <BulkRunFields project={project} libraries={libraries} unitSystem={unitSystem} updates={extra} setUpdates={setExtra}
+              points={points} setPoints={setPoints} targetId={liveSelectedIds.length === 1 ? liveSelectedIds[0] : undefined}
+              ledId={ledEnabled ? ledProductId : undefined} />
           </div>
         </div>
 
-        <footer className="flex justify-end gap-2 border-t border-slate-200 px-5 py-4 dark:border-slate-800">
+        <footer className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
+          {error && <span role="alert" className="mr-auto text-xs text-red-500">{error}</span>}
           <button type="button" className="rounded border border-slate-300 px-4 py-2 text-sm dark:border-slate-700" onClick={onClose}>Cancel</button>
           <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={liveSelectedIds.length === 0} onClick={apply}>Apply to {liveSelectedIds.length} Runs</button>
         </footer>

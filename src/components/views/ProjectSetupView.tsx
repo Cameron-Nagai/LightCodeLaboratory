@@ -427,7 +427,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
         </section>
       </div>
 
-      <BulkEditModal open={bulkOpen} onClose={() => setBulkOpen(false)} project={project} libraries={libraries} initialSelectedRunIds={[...selectedIds]} />
+      {bulkOpen && <BulkEditModal key={project.id} open onClose={() => setBulkOpen(false)} project={project} libraries={libraries} unitSystem={unitSystem} initialSelectedRunIds={[...selectedIds]} />}
     </div>
   );
 }
