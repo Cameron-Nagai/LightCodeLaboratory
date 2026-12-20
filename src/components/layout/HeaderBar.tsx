@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Copy, Download, FileDown, FileJson, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
 import { calculateProjectPlan } from '../../engine';
+import version from '../../version.txt?raw';
 import { generateBomCsv, generatePatchTableCsv, downloadTextFile } from '../../export/csvExport';
 import { generatePlainTextPatchList, generateWledJsonConfig } from '../../export/configExport';
 import { useAppStore } from '../../store/useAppStore';
@@ -107,8 +108,11 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
       <div className="mr-2 flex items-center gap-2">
         <div className="rounded bg-sky-600 px-2 py-1 text-sm font-bold text-white">LC</div>
         <div>
-          <h1 className="text-sm font-semibold leading-tight">LightCode Laboratory</h1>
-          <p className="text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">Engineering estimate workspace</p>
+          <h1 className="text-sm font-semibold leading-tight">LightCode Labs</h1>
+          <p className="flex items-center gap-2 text-[10px] tracking-wide text-slate-500 dark:text-slate-400">
+            LED ENGINEERING WORKSPACE
+            <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">V{version.trim()}</span>
+          </p>
         </div>
       </div>
 

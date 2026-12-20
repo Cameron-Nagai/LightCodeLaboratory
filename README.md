@@ -56,6 +56,7 @@ A desktop-first engineering planner for addressable LED installations. It combin
 
 ```bash
 npm install
+git config --local core.hooksPath scripts/git-hooks
 npm run dev
 ```
 
