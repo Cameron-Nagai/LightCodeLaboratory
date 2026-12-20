@@ -488,6 +488,60 @@ describe('injection pair routing', () => {
     }
   });
 
+  function stackedPanels(reverse = false) {
+    const board = { id: reverse ? 'controller:1' : 'receiver:1', x: 0, y: 0, width: 344, height: 160 };
+    const panels = [0, 80, 150, 250].map((x, i) => ({
+      id: `run:${i}`, x: reverse ? 100 - x : x, y: 330 + 320 * i, width: 244, height: 216,
+    }));
+    const obstacles = [board, ...panels];
+    return panels.flatMap((panel, i) => {
+      const base = {
+        sourceId: board.id, targetId: panel.id, sourceX: 34 + (reverse ? 3 - i : i) * 79, sourceY: board.height + 7,
+        targetX: panel.x + 65, targetY: panel.y - 7, targetPosition: Position.Top, obstacles,
+      };
+      const pair = injectionPair(`p${i}`, base);
+      return [pair.positive, pair.negative, { ...base, edgeId: `d${i}`, isData: true, sourceX: base.sourceX + 40, targetX: panel.x + 179 }];
+    });
+  }
+
+  it.each(['orthogonal', 'rounded'] as const)('keeps power pairs and data in socket order around staggered panels (%s)', mode => {
+    for (const reverse of [false, true]) {
+      const requests = stackedPanels(reverse);
+      const routes = routeCables(requests, mode);
+      const reversed = routeCables([...requests].reverse(), mode);
+      const segments = requests.flatMap(({ edgeId, sourceX, sourceY, targetX, targetY, obstacles }) => {
+        const route = routes.get(edgeId)!;
+        expect(route.broken).not.toBe(true);
+        expect(route.path).toBe(reversed.get(edgeId)!.path);
+        expect(route.points[0]).toEqual({ x: sourceX, y: sourceY });
+        expect(route.points.at(-1)).toEqual({ x: targetX, y: targetY });
+        expect(targetY - route.points.at(-2)!.y).toBeGreaterThanOrEqual(32);
+        expect(orthogonal(route.points)).toBe(true);
+        expect(clearRoute(route.points, obstacles)).toBe(true);
+        return route.points.slice(1).map((b, i) => ({ edgeId, a: route.points[i], b }));
+      });
+      for (let i = 0; i < 4; i++) expectPairOffset(routes.get(`p${i}+`)!.points, routes.get(`p${i}-`)!.points);
+      // Check the actual geometry, including power-to-power overlaps, not just the crossing marks.
+      for (const { edgeId, a, b } of segments) {
+        const touching = segments.filter(({ edgeId: other, a: c, b: d }) => other !== edgeId
+          && Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)) <= Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x))
+          && Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y)) <= Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y)));
+        expect(touching).toEqual([]);
+      }
+    }
+  });
+
+  it('reroutes a stack when another card blocks its side lanes', () => {
+    const blocker = { id: 'other', x: 250, y: 390, width: 70, height: 100 };
+    const requests = stackedPanels().map(r => ({ ...r, obstacles: [...r.obstacles, blocker] }));
+    const routes = routeCables(requests, 'orthogonal');
+    for (const { edgeId, obstacles } of requests) {
+      const route = routes.get(edgeId)!;
+      expect(route.broken).not.toBe(true);
+      expect(clearRoute(route.points, obstacles)).toBe(true);
+    }
+  });
+
   it.each(['orthogonal', 'rounded'] as const)('nests dense distro feeds without crossing output 3 over later outputs (%s)', (mode) => {
     const board = { id: 'distro:2', x: 0, y: 0, width: 250, height: 140 };
     const targets = [-320, 26, 355, 685, 1015, 1345, 1675, 2005];
@@ -742,6 +796,23 @@ describe('data vs power separation', () => {
     expect(routes.get('outer')!.crossings).toBeUndefined();
     const inner = routes.get('inner')!;
     expect(inner.crossings).toEqual([{ x: 320, y: inner.points[1].y }]);
+  });
+
+  it.each(['orthogonal', 'rounded'] as const)('slides a data bend below a separate power feed to avoid crossing it (%s)', mode => {
+    const power = { edgeId: 'power', sourceX: 120, sourceY: 80, targetX: 480, targetY: 400, obstacles: [] };
+    const data = { edgeId: 'data', isData: true, sourceX: 20, sourceY: 0, targetX: 300, targetY: 400, obstacles: [] };
+    const routes = routeCables([power, data], mode);
+    const signal = routes.get('data')!;
+    const feed = routes.get('power')!;
+    expect(signal.points).toHaveLength(4);
+    expect(signal.points[1].y).toBeGreaterThan(feed.points[1].y);
+    expect(signal.crossings).toBeUndefined();
+    expectDataSeparated(signal.points, feed.points);
+
+    const obstacles = [{ id: 'blocker', x: 0, y: 60, width: 50, height: 120 }];
+    const blocked = routeCables([{ ...power, obstacles }, { ...data, obstacles }], mode).get('data')!;
+    expect(clearRoute(blocked.points, obstacles)).toBe(true);
+    expect(blocked.crossings).toHaveLength(1);
   });
 
   it.each(['orthogonal', 'rounded'] as const)('doglegs a data cable pinned parallel to a straight power trunk (%s)', (mode) => {
