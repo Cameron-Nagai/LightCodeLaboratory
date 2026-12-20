@@ -829,6 +829,23 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   // Derive negative returns after all positive allocation so they never consume outputs.
   const nodeIds = new Set(nodes.map(n => n.id));
   const byId = new Map(nodes.map(n => [n.id, n]));
+  // AC taps are virtual. Match their left-to-right order to the load sockets
+  // after layout, keeping the spare tap and the electrical assignments intact.
+  for (const [source, targets] of acOutputTargets) {
+    if (targets.size < 2 || connectionsOnly) continue;
+    const main = byId.get(source)!;
+    const center = (id: string) => {
+      const node = byId.get(id)!;
+      return node.position.x + cardWidth(node.data) / 2;
+    };
+    const feeds = edges.filter(edge => edge.source === source && edge.data.kind === 'ac');
+    feeds.sort((a, b) => center(a.target) - center(b.target));
+    feeds.forEach((edge, index) => {
+      edge.data.output = index + 1;
+      edge.sourceHandle = `ac:${index + 1}`;
+      main.data.acOutputTargets![index + 1] = edge.target;
+    });
+  }
   const validReturnSource = (source: string, target: string) => {
     const node = byId.get(source);
     return Boolean(node && source !== target && returnSourceKinds.includes(node.data.kind));

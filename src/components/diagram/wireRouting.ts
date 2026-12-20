@@ -1098,6 +1098,21 @@ export function routeCables(requests: (RouteRequest & { edgeId: string })[], mod
       continue;
     }
     let points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    // Outer AC taps turn first. Nest shorter spans below them rather than
+    // crossing a longer lead's vertical drop. Keep the obstacle-aware fallback.
+    if (request.sourceId?.startsWith('mains:') && base.length === 4 && base[1].y === base[2].y
+      && (request.sourcePosition ?? Position.Bottom) === Position.Bottom
+      && (request.targetPosition ?? Position.Top) === Position.Top && request.targetY > request.sourceY) {
+      const fan = `${request.sourceId}:${request.targetX > request.sourceX}`;
+      const first = nextBend.get(fan) ?? request.sourceY + FANOUT_STUB;
+      for (let y = first; y <= Math.min(request.targetY - 20, first + 12 * LANE_GAP); y += LANE_GAP) {
+        const nested = shiftedLane(base, 1, y - base[1].y, request, reserved);
+        if (!nested) continue;
+        points = nested;
+        break;
+      }
+      if (points.length === 4) nextBend.set(fan, Math.max(first, points[1].y + LANE_GAP));
+    }
     // Converter leads use distinct terminals, so fixed-offset pairing cannot
     // apply. Stagger even nearly touching bends where the two spans don't overlap.
     if ((request.sourceId?.startsWith('stepDown:') || request.targetId?.startsWith('stepDown:'))

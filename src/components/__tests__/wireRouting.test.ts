@@ -8,6 +8,17 @@ const sourceCard: RoutingObstacle = { id: 'source', x: 0, y: 0, width: 160, heig
 const targetCard: RoutingObstacle = { id: 'target', x: 260, y: 260, width: 170, height: 110 };
 const endpoints = [sourceCard, targetCard];
 
+it('turns the inner AC lead below the outer lead on both sides of a mains card', () => {
+  for (const sign of [-1, 1]) {
+    const routes = routeCables([1, 2].map(i => ({
+      edgeId: String(i), sourceId: 'mains:one', sourceX: sign * i * 40, sourceY: 80,
+      targetX: sign * i * 240, targetY: 400, obstacles: [],
+      sourcePosition: Position.Bottom, targetPosition: Position.Top,
+    })), 'orthogonal');
+    expect(routes.get('1')!.points[1].y).toBeGreaterThan(routes.get('2')!.points[1].y);
+  }
+});
+
 function request(obstacles: RoutingObstacle[] = [], overrides: Partial<RouteRequest> = {}): RouteRequest {
   return {
     sourceX: 80,

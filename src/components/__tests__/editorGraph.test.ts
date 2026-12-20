@@ -1374,6 +1374,19 @@ describe('DC negative returns', () => {
 
 
 describe('Multiple AC mains wiring', () => {
+  it('orders virtual mains taps by saved load positions, not creation order', () => {
+    const libraries = testLibraries();
+    const project = testProject({
+      controllers: [], runs: [],
+      psus: ['right', 'left', 'middle'].map(id => ({ id, label: id, psuProductId: 'psu-100-5' })),
+      diagramPositions: { 'psu:right': { x: 600, y: 300 }, 'psu:left': { x: 0, y: 300 }, 'psu:middle': { x: 300, y: 800 } },
+    });
+    const { nodes, edges } = editorGraph({ project, libraries, plan: calculateProjectPlan(project, libraries), unitSystem: 'metric' });
+    const main = nodes.find(n => n.data.kind === 'mains')!;
+    expect(main.data.acOutputTargets).toEqual({ 1: 'psu:left', 2: 'psu:middle', 3: 'psu:right' });
+    expect(edges.find(e => e.target === 'psu:middle' && e.data.kind === 'ac')?.sourceHandle).toBe('ac:2');
+  });
+
   it('draws multiple mains, supports manual AC reassignment, disconnecting, and automatic restore', () => {
     const localLibraries = testLibraries();
     const project = testProject({
