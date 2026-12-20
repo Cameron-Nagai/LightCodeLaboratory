@@ -1387,6 +1387,32 @@ describe('Multiple AC mains wiring', () => {
     expect(edges.find(e => e.target === 'psu:middle' && e.data.kind === 'ac')?.sourceHandle).toBe('ac:2');
   });
 
+  it('orders AC taps by the free drop beside a bank of controllers without changing the circuit or cable IDs', () => {
+    const project = testProject({
+      runs: [],
+      psus: ['near', 'behind'].map(id => ({ id, label: id, psuProductId: 'psu-hlg-600h-48' })),
+      controllers: ['a', 'b'].map(id => ({
+        ...testProject().controllers[0], id, controllerLibraryId: 'ctrl-advatek-pixlite-t8-s-mk3',
+      })),
+      diagramPositions: {
+        'mains:ac': { x: -122, y: 0 }, 'psu:near': { x: 109, y: 682 }, 'psu:behind': { x: 599, y: 792 },
+        'controller:a': { x: 439, y: 322 }, 'controller:b': { x: 709, y: 311 },
+      },
+    });
+    const classic = graph({ ...project, diagramRouting: 'classic' });
+    expect(classic.nodes.find(n => n.id === 'mains:ac')!.data.acOutputTargets?.[2]).toBe('controller:a');
+    const { nodes, edges } = graph(project);
+    const main = nodes.find(n => n.id === 'mains:ac')!;
+    expect(main.data.acOutputTargets).toEqual({ 1: 'psu:near', 2: 'psu:behind', 3: 'controller:a', 4: 'controller:b' });
+    expect(main.data.outputCount).toBe(5);
+    expect(edges.map(e => e.id)).toEqual(classic.edges.map(e => e.id));
+    for (const edge of edges.filter(e => e.data.kind === 'ac')) {
+      expect(edge.source).toBe(main.id);
+      expect(edge.sourceHandle).toBe(`ac:${edge.data.output}`);
+      expect(main.data.acOutputTargets![edge.data.output]).toBe(edge.target);
+    }
+  });
+
   it('draws multiple mains, supports manual AC reassignment, disconnecting, and automatic restore', () => {
     const localLibraries = testLibraries();
     const project = testProject({

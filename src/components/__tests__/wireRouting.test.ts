@@ -43,6 +43,17 @@ function orthogonal(points: { x: number; y: number }[]) {
   return points.slice(1).every((point, index) => point.x === points[index].x || point.y === points[index].y);
 }
 
+// Check the actual paths, including overlaps and corner touches, not just crossing marks.
+function expectDisjoint(routes: RoutedCable[]) {
+  const segments = routes.flatMap(({ points }, wire) => points.slice(1).map((b, i) => ({ wire, a: points[i], b })));
+  for (const { wire, a, b } of segments) {
+    const touching = segments.filter(({ wire: other, a: c, b: d }) => other > wire
+      && Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)) <= Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x))
+      && Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y)) <= Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y)));
+    expect(touching).toEqual([]);
+  }
+}
+
 describe('wire routing', () => {
   it('routes an unobstructed orthogonal cable on socket-facing stubs', () => {
     const route = routeCable({ ...request(), mode: 'orthogonal' });
@@ -220,6 +231,57 @@ describe('parallel cable spacing', () => {
       }
     }
   }
+
+  it.each(['orthogonal', 'rounded'] as const)('keeps the AC fan nested when a controller blocks a lower PSU (%s)', mode => {
+    for (const sign of [-1, 1]) {
+      const main = { id: 'mains:one', x: -122, y: 0, width: 244, height: 142 };
+      const load = (id: string, x: number, y: number) => ({ id, x: sign * x - 122, y, width: 244, height: 158 });
+      const supplies = [load('psu:1', -230, 643), load('psu:2', 231, 682), load('psu:3', 721, 792)];
+      const controllers = [load('controller:a', 561, 322), load('controller:b', 831, 311)];
+      const obstacles = [main, ...supplies, ...controllers];
+      // During a drag the old sockets can still be in use until the editor reorders the taps.
+      for (const taps of [[...supplies, ...controllers], [supplies[0], supplies[1], controllers[0], supplies[2], controllers[1]]]) {
+        const wires = taps.map((card, i) => ({
+          edgeId: card.id, sourceId: main.id, targetId: card.id, obstacles,
+          sourceX: sign * (i - 2.5) * 37, sourceY: 149, targetX: card.x + 122, targetY: card.y - 7,
+        }));
+        const routes = routeCables(wires, mode);
+        const reversed = routeCables([...wires].reverse(), mode);
+        const fan = wires.map(({ edgeId, sourceX, sourceY, targetX, targetY }) => {
+          const route = routes.get(edgeId)!;
+          expect(route.broken).not.toBe(true);
+          expect(route.path).toEqual(reversed.get(edgeId)!.path);
+          expect(route.points[0]).toEqual({ x: sourceX, y: sourceY });
+          expect(route.points.at(-1)).toEqual({ x: targetX, y: targetY });
+          expect(orthogonal(route.points)).toBe(true);
+          expect(clearRoute(route.points, obstacles)).toBe(true);
+          expect(targetY - route.points.at(-2)!.y).toBeGreaterThanOrEqual(48);
+          return route;
+        });
+        expectDisjoint(fan);
+        expectSpaced(fan);
+        expect(routes.get('psu:3')!.points).toHaveLength(6);
+        const bends = fan.slice(1).map(route => route.points[1].y);
+        expect(bends[0]).toBeLessThan(controllers[1].y);
+        expect(bends.slice(1).map((y, i) => bends[i] - y)).toEqual([12, 12, 12]);
+      }
+    }
+  });
+
+  it('keeps a clear AC drop simple and falls back safely if the turn into the PSU is blocked', () => {
+    const wire = { sourceId: 'mains:one', edgeId: 'ac', sourceX: 100, sourceY: 100, targetX: 480, targetY: 560 };
+    const controller = { id: 'controller:one', x: 490, y: 225, width: 225, height: 150 };
+    const clear = routeCables([{ ...wire, obstacles: [controller] }], 'orthogonal').get('ac')!;
+    expect(clear.points).toHaveLength(4);
+    expect(clear.points[1].y).toBeLessThan(controller.y);
+
+    const obstacles = [{ ...controller, x: 340 }, { id: 'wall', x: 300, y: 380, width: 40, height: 145 }];
+    const fallback = routeCables([{ ...wire, obstacles }], 'rounded').get('ac')!;
+    expect(fallback.broken).not.toBe(true);
+    expect(orthogonal(fallback.points)).toBe(true);
+    expect(clearRoute(fallback.points, obstacles)).toBe(true);
+    expect(fallback.points.at(-1)).toEqual({ x: wire.targetX, y: wire.targetY });
+  });
 
   it.each(['orthogonal', 'rounded'] as const)('spaces six overlapping distro outputs at least 12 units apart in %s mode', (mode) => {
     const requests = fanoutRequests();
@@ -509,7 +571,7 @@ describe('injection pair routing', () => {
       const requests = stackedPanels(reverse);
       const routes = routeCables(requests, mode);
       const reversed = routeCables([...requests].reverse(), mode);
-      const segments = requests.flatMap(({ edgeId, sourceX, sourceY, targetX, targetY, obstacles }) => {
+      for (const { edgeId, sourceX, sourceY, targetX, targetY, obstacles } of requests) {
         const route = routes.get(edgeId)!;
         expect(route.broken).not.toBe(true);
         expect(route.path).toBe(reversed.get(edgeId)!.path);
@@ -518,16 +580,9 @@ describe('injection pair routing', () => {
         expect(targetY - route.points.at(-2)!.y).toBeGreaterThanOrEqual(32);
         expect(orthogonal(route.points)).toBe(true);
         expect(clearRoute(route.points, obstacles)).toBe(true);
-        return route.points.slice(1).map((b, i) => ({ edgeId, a: route.points[i], b }));
-      });
-      for (let i = 0; i < 4; i++) expectPairOffset(routes.get(`p${i}+`)!.points, routes.get(`p${i}-`)!.points);
-      // Check the actual geometry, including power-to-power overlaps, not just the crossing marks.
-      for (const { edgeId, a, b } of segments) {
-        const touching = segments.filter(({ edgeId: other, a: c, b: d }) => other !== edgeId
-          && Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)) <= Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x))
-          && Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y)) <= Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y)));
-        expect(touching).toEqual([]);
       }
+      for (let i = 0; i < 4; i++) expectPairOffset(routes.get(`p${i}+`)!.points, routes.get(`p${i}-`)!.points);
+      expectDisjoint([...routes.values()]);
     }
   });
 

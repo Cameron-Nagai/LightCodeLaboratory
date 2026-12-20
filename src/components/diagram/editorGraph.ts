@@ -18,6 +18,7 @@ import { metersToFeet } from '../../engine/units';
 import type { AppState } from '../../store/useAppStore';
 import type { DcGroundNodeId, DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
+import { acDropColumns } from './acRouting';
 import { bondTargetKinds, commonGroundColor, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
 import { pixelGroundPortCount, resolvePixelSignalGround } from './pixelSignalGround';
 
@@ -829,18 +830,28 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   // Derive negative returns after all positive allocation so they never consume outputs.
   const nodeIds = new Set(nodes.map(n => n.id));
   const byId = new Map(nodes.map(n => [n.id, n]));
-  // AC taps are virtual. Match their left-to-right order to the load sockets
-  // after layout, keeping the spare tap and the electrical assignments intact.
+  // AC taps are virtual. Order by the drop beside any intervening loads, not
+  // the hidden input below them, without changing which main feeds a device.
   for (const [source, targets] of acOutputTargets) {
     if (targets.size < 2 || connectionsOnly) continue;
     const main = byId.get(source)!;
-    const center = (id: string) => {
-      const node = byId.get(id)!;
-      return node.position.x + cardWidth(node.data) / 2;
-    };
-    const feeds = edges.filter(edge => edge.source === source && edge.data.kind === 'ac');
-    feeds.sort((a, b) => center(a.target) - center(b.target));
-    feeds.forEach((edge, index) => {
+    const sourceX = main.position.x + cardWidth(main.data) / 2;
+    const feeds = edges.filter(edge => edge.source === source && edge.data.kind === 'ac').map(edge => {
+      const node = byId.get(edge.target)!;
+      const width = cardWidth(node.data);
+      const center = node.position.x + width / 2;
+      return { edge, ...node.position, width, center, drop: center };
+    });
+    if (project.diagramRouting !== 'classic') {
+      // Prefer the outside of a tight bank to threading between its output cables.
+      const bankClearance = 20;
+      for (const feed of feeds) {
+        const above = feeds.filter(card => card.y > main.position.y && card.y < feed.y);
+        feed.drop = acDropColumns(sourceX, feed.center, above, bankClearance)[0] ?? feed.center;
+      }
+    }
+    feeds.sort((a, b) => a.drop - b.drop || a.center - b.center);
+    feeds.forEach(({ edge }, index) => {
       edge.data.output = index + 1;
       edge.sourceHandle = `ac:${index + 1}`;
       main.data.acOutputTargets![index + 1] = edge.target;

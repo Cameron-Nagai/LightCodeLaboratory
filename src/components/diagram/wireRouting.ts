@@ -1,6 +1,7 @@
 import { Position } from '@xyflow/react';
 import { createContext } from 'react';
 import type { Project } from '../../types/models';
+import { acDropColumns } from './acRouting';
 
 export type DiagramRouting = NonNullable<Project['diagramRouting']>;
 export const DEFAULT_ROUTING: DiagramRouting = 'orthogonal';
@@ -1113,6 +1114,26 @@ function stackedRunRoutes(requests: SceneWire[], reserved: ReservedLanes) {
   return planned;
 }
 
+// A blocked drop needs two independent bends: one in the fan just below
+// the main, then a short turn back to the input below the obstructing card.
+function acBypass(request: SceneWire, y: number, reserved: ReservedLanes, padded: ReturnType<typeof createPaddingCache>) {
+  const { sourceX, sourceY, targetX, targetY, obstacles } = request;
+  const entry = targetY - INPUT_TAIL;
+  if (entry <= y) return;
+  const cards = obstacles.filter(card => card.y < entry && card.y + card.height > y);
+  const source = { x: sourceX, y: sourceY };
+  const start = { x: sourceX, y };
+  const end = { x: targetX, y: entry };
+  const target = { x: targetX, y: targetY };
+  if (!validEndStubs(source, start, end, target, request)) return;
+  for (const x of acDropColumns(sourceX, targetX, cards, LANE_GAP)) {
+    const path = [source, start, { x, y }, { x, y: entry }, end, target];
+    if (polylineIntersectsObstacles(path.slice(1, -1), padded(obstacles, 6)) || parallelLaneConflict(path, reserved.all)) continue;
+    if (path.slice(1).some((b, i) => reserved.all.some(lane => segmentsCross(path[i], b, lane.a, lane.b)))) continue;
+    return path;
+  }
+}
+
 export function routeCables(requests: SceneWire[], mode: DiagramRouting): Map<string, RoutedCable> {
   const result = new Map<string, RoutedCable>();
   const padded = createPaddingCache();
@@ -1240,22 +1261,25 @@ export function routeCables(requests: SceneWire[], mode: DiagramRouting): Map<st
       result.set(pair.negative.request.edgeId, renderRouted(negative, pair.negative.request, mode, padded));
       continue;
     }
-    let points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    let points: Point[] | undefined;
     // Outer AC taps turn first. Nest shorter spans below them rather than
     // crossing a longer lead's vertical drop. Keep the obstacle-aware fallback.
-    if (request.sourceId?.startsWith('mains:') && base.length === 4 && base[1].y === base[2].y
+    if (request.sourceId?.startsWith('mains:') && request.sourceX !== request.targetX
       && (request.sourcePosition ?? Position.Bottom) === Position.Bottom
       && (request.targetPosition ?? Position.Top) === Position.Top && request.targetY > request.sourceY) {
       const fan = `${request.sourceId}:${request.targetX > request.sourceX}`;
       const first = nextBend.get(fan) ?? request.sourceY + FANOUT_STUB;
-      for (let y = first; y <= Math.min(request.targetY - 20, first + 12 * LANE_GAP); y += LANE_GAP) {
-        const nested = shiftedLane(base, 1, y - base[1].y, request, reserved);
-        if (!nested) continue;
-        points = nested;
-        break;
+      points = acBypass(request, first, reserved, padded);
+      if (!points && base.length === 4 && base[1].y === base[2].y) {
+        for (let y = first; y <= Math.min(request.targetY - FANOUT_STUB, first + 12 * LANE_GAP); y += LANE_GAP) {
+          points = shiftedLane(base, 1, y - base[1].y, request, reserved);
+          if (points) break;
+        }
       }
-      if (points.length === 4) nextBend.set(fan, Math.max(first, points[1].y + LANE_GAP));
+      // Never let an independent fallback near the target pull the rest of the fan down.
+      nextBend.set(fan, (points?.[1].y ?? first) + LANE_GAP);
     }
+    points ??= spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
     // Converter leads use distinct terminals, so fixed-offset pairing cannot
     // apply. Stagger even nearly touching bends where the two spans don't overlap.
     if ((request.sourceId?.startsWith('stepDown:') || request.targetId?.startsWith('stepDown:'))
