@@ -65,7 +65,7 @@ export function MainFields({ project, mains, main, showAdd = false }: { project:
         </label>
       </div>
       <div className={`rounded-md px-2 py-1.5 font-mono text-[11px] tabular-nums ${over ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-200' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
-        {main.acWatts.toFixed(1)}{main.hasRatedVa ? ' VA est.' : ' W AC'} · {main.mainsAmps.toFixed(2)} A / {main.breakerLimitAmps.toFixed(1)} A continuous · {main.loadPercent.toFixed(0)}% · {feedCount} suppl{feedCount === 1 ? 'y' : 'ies'}
+        {main.acWatts.toFixed(1)}{main.hasRatedVa ? ' VA est.' : ' W AC'} · {main.mainsAmps.toFixed(2)} A / {main.breakerRatingAmps} A · {main.loadPercent.toFixed(1)}% ({Number((project.assumptions.breakerMaxLoadFactor * 100).toFixed(2))}% max, {main.breakerLimitAmps.toFixed(1)} A continuous) · {feedCount} suppl{feedCount === 1 ? 'y' : 'ies'}
       </div>
       <div className="flex gap-2">
         {showAdd && <button type="button" className={smallButtonClass} onClick={add}><Plus size={12} />Add AC mains</button>}

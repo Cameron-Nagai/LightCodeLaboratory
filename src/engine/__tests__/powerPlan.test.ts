@@ -379,7 +379,7 @@ describe('calculateMainsSummary', () => {
     expect(result.acWatts).toBeCloseTo(1200);
     expect(result.mainsAmps).toBeCloseTo(10);
     expect(result.breakerLimitAmps).toBeCloseTo(12);
-    expect(result.loadPercent).toBeCloseTo(83.333, 2);
+    expect(result.loadPercent).toBeCloseTo(66.667, 2);
     expect(result.circuitsNeeded).toBe(1);
     expect(result.overloaded).toBe(false);
   });

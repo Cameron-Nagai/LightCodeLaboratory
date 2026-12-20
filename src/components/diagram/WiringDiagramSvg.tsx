@@ -1350,9 +1350,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <rect x={left} y={MAINS_Y} width={mainWidth} height={MAINS_H} rx="10" fill="none" stroke={danger ? colors.danger : colors.mainsL} strokeWidth="2" />
             <text x={left + 16} y={MAINS_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="12" fontWeight="700">{truncate(main.name, 34)}</text>
             <rect x={left + mainWidth - 104} y={MAINS_Y + 5} width="88" height="17" rx="8" fill="#ffffff" stroke={danger ? colors.danger : '#d97706'} strokeWidth="1" />
-            <text x={left + mainWidth - 60} y={MAINS_Y + 17} fill={danger ? colors.danger : '#92400e'} fontFamily="sans-serif" fontSize="9" fontWeight="700" textAnchor="middle">{main.loadPercent.toFixed(0)}% cont.</text>
+            <text x={left + mainWidth - 60} y={MAINS_Y + 17} fill={danger ? colors.danger : '#92400e'} fontFamily="sans-serif" fontSize="9" fontWeight="700" textAnchor="middle">{main.loadPercent.toFixed(1)}% / {Number((project.assumptions.breakerMaxLoadFactor * 100).toFixed(2))}% max</text>
             <text x={left + 16} y={MAINS_Y + 50} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="600">{main.voltage}V · {main.breakerRatingAmps}A breaker</text>
-            <text x={left + 16} y={MAINS_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="10">{main.acWatts.toFixed(0)}{main.hasRatedVa ? ' VA est.' : 'W AC'} · {main.mainsAmps.toFixed(2)}A / {main.breakerLimitAmps.toFixed(1)}A</text>
+            <text x={left + 16} y={MAINS_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="10">{main.acWatts.toFixed(0)}{main.hasRatedVa ? ' VA est.' : 'W AC'} · {main.mainsAmps.toFixed(2)}A / {main.breakerRatingAmps}A</text>
             <text
               x={(routes.length > 0 ? Math.min(...routes.map((route) => route.exitX - 22)) : left + 78) - 12}
               y={MAINS_Y + 88}

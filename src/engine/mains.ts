@@ -153,6 +153,8 @@ export function calculateMainsPlan(
   }
 
   const automatic = feeds.filter((feed) => !feed.mainId && configuredMainSource(project, feed) !== 'off');
+  const balance = project.assumptions.autoMainsEnabled === true;
+  if (balance) automatic.sort((a, b) => apparentVa(b) - apparentVa(a));
   const manualCircuitStates = mains.map((main) => {
     const manualFeeds = assigned.get(main.id) ?? [];
     return {
@@ -191,7 +193,9 @@ export function calculateMainsPlan(
           }
         }
       });
-      let selected = forwardFit >= 0 ? forwardFit : earlierFit;
+      // The lowest projected utilization accounts for different breaker sizes and pinned loads.
+      let selected = balance ? (fallbackProjected <= 1 + 1e-9 ? fallbackIndex : -1)
+        : forwardFit >= 0 ? forwardFit : earlierFit;
       if (selected >= 0) {
         if (forwardFit >= 0) cursor = selected;
       } else if (options.spawnCapacity !== undefined && va / options.spawnCapacity <= 1 + 1e-9) {
@@ -214,7 +218,7 @@ export function calculateMainsPlan(
     },
   });
 
-  // Replay after each simulated spawn because a later circuit changes earlier forward-vs-backfill choices.
+  // Replay after each simulated spawn: extra capacity changes earlier assignments.
   const preferredCapacity = (project.assumptions.autoMainsVoltage ?? project.mainsVoltage)
     * (project.assumptions.autoMainsBreakerAmps ?? project.breakerRatingAmps) * project.assumptions.breakerMaxLoadFactor;
   let autoCircuitsNeeded = 0;

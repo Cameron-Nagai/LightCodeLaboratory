@@ -1402,7 +1402,7 @@ export function calculateMainsSummary(totalDcWatts: number, project: Project, di
   const acWatts = totalDcWatts / project.assumptions.psuEfficiency + directAcVa; // legacy display field, estimated apparent load when direct VA is known
   const mainsAmps = acWatts / project.mainsVoltage;
   const breakerLimitAmps = project.breakerRatingAmps * project.assumptions.breakerMaxLoadFactor;
-  const loadPercent = (mainsAmps / breakerLimitAmps) * 100;
+  const loadPercent = (mainsAmps / project.breakerRatingAmps) * 100;
   return {
     acWatts,
     hasRatedVa: directAcVa > 0,

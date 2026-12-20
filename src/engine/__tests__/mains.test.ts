@@ -37,7 +37,7 @@ function twoSupplyProject(overrides: Partial<Project> = {}): Project {
 }
 
 function orderedInstanceProject(wattages: number[], overrides: Partial<Project> = {}): Project {
-  const psuIds = ['psu-z', 'psu-m', 'psu-y', 'psu-a'];
+  const psuIds = wattages.map((_, i) => ['psu-z', 'psu-m', 'psu-y', 'psu-a'][i] ?? `psu-${i}`);
   return testProject({
     controllers: [],
     acMains: [
@@ -85,7 +85,20 @@ describe('AC mains planning', () => {
     expect(second.mainsAmps).toBeCloseTo(second.acWatts / 240, 5);
   });
 
-  it('assigns automatic feeds sequentially in project feed order rather than by load or ID', () => {
+  it('balances nine equal supplies across three breakers with automatic mains enabled', () => {
+    const project = orderedInstanceProject(Array(9).fill(274.14));
+    project.assumptions.autoMainsEnabled = true;
+    project.acMains!.push({ ...project.acMains![0], id: 'main-3', name: 'Main 3' });
+    const plan = calculateProjectPlan(project, testLibraries()).powerPlan.mains;
+    expect(plan.autoCircuitsNeeded).toBe(0);
+    for (const circuit of plan.circuits) {
+      expect(plan.feeds.filter(feed => feed.mainId === circuit.id)).toHaveLength(3);
+      expect(circuit.loadPercent).toBeCloseTo(51.92, 1);
+      expect(circuit.overloaded).toBe(false);
+    }
+  });
+
+  it('keeps sequential feed order when automatic mains is disabled', () => {
     expect(instanceMainIds(orderedInstanceProject([500, 600, 300, 500]))).toEqual(['main-1', 'main-1', 'main-2', 'main-2']);
   });
 
@@ -281,4 +294,3 @@ describe('automatic mains circuits', () => {
     expect(plan.autoCircuitsNeeded).toBe(0);
   });
 });
-

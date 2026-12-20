@@ -140,7 +140,8 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
   const runPowerGroups = buildPowerChainGroups(project.runs, plan.powerPlan.runPowerPlans, plan.runLoads, libraries.leds);
   const hasPowerChains = runPowerGroups.some((group) => group.summary !== undefined);
   const mains = plan.powerPlan.mains;
-  const mainsTone = mains.overloaded ? 'danger' : mains.loadPercent > 70 ? 'warning' : 'normal';
+  const breakerMax = project.assumptions.breakerMaxLoadFactor * 100;
+  const mainsTone = mains.overloaded ? 'danger' : mains.loadPercent > breakerMax * 0.9 ? 'warning' : 'normal';
 
   const numberAssumption = (key: keyof CalculationAssumptions, label: string, defaultValue: string, explanation: string, percent = false, step = 'any') => {
     const rawValue = project.assumptions[key];
@@ -192,7 +193,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
           <div className="grid grid-cols-2 gap-2 text-sm tabular-nums">
             <span>AC load</span><strong className="text-right">{mains.acWatts.toFixed(1)}{mains.hasRatedVa ? ' VA est.' : ' W'}</strong>
             <span>Configured mains</span><strong className="text-right">{mains.circuits.length}</strong>
-            <span>Peak continuous use</span><strong className="text-right">{mains.loadPercent.toFixed(1)}%</strong>
+            <span>Peak breaker load</span><strong className="text-right">{mains.loadPercent.toFixed(1)}% ({Number(breakerMax.toFixed(2))}% max)</strong>
             <span>Estimated circuits</span><strong className="text-right">{mains.circuitsNeeded}</strong>
           </div>
           {mains.overloaded && <p className="mt-2 flex gap-1 text-xs text-red-600 dark:text-red-300"><AlertTriangle size={13} />At least one configured mains exceeds its continuous-load limit.</p>}
