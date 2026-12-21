@@ -77,12 +77,13 @@ function TotalDropBadge({ volts, percent, exceedsLimit, status, title }: {
   </span>;
 }
 
-function ChainTotalRow({ summary, length, lengthUnit }: { summary: PowerChainSummary; length: (meters: number) => number; lengthUnit: string }) {
+function ChainTotalRow({ summary, totalLengthMeters, length, lengthUnit }: { summary: PowerChainSummary; totalLengthMeters: number; length: (meters: number) => number; lengthUnit: string }) {
   const inputDiffers = Math.abs(summary.inputAmps - summary.amps) > 0.005;
   const worstPosition = summary.worstPositionMeters;
   return (
     <tr className="border-t-2 border-slate-300 bg-slate-50 align-top text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
       <td className="px-3 py-2 pl-6 font-medium">Chain total <span className="text-xs font-normal text-slate-500">({summary.stripCount} strips)</span></td>
+      <td className="px-3 py-2">{Number(length(totalLengthMeters).toFixed(2))} {lengthUnit}</td>
       <td className="px-3 py-2">{summary.voltage}V</td>
       <td className="px-3 py-2">{summary.watts.toFixed(1)} W</td>
       <td className="px-3 py-2">{summary.amps.toFixed(2)} A{inputDiffers && worstPosition !== undefined && <div className="text-xs text-slate-500">input {summary.inputAmps.toFixed(2)} A</div>}</td>
@@ -212,7 +213,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         </header>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1580px] text-left text-sm tabular-nums">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Run</th><th className="px-3 py-2">Voltage</th><th className="px-3 py-2">Watts</th><th className="px-3 py-2">Amps</th><th className="px-3 py-2">Feed Length</th><th className="px-3 py-2">Wire Gauge</th><th className="px-3 py-2">Feed Wire Drop</th><th className="px-3 py-2">Strip Drop</th><th className="px-3 py-2">Total Voltage Drop</th><th className="px-3 py-2">Fuse</th><th className="px-3 py-2">Injection Points</th></tr></thead>
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Run</th><th className="px-3 py-2">Run Length</th><th className="px-3 py-2">Voltage</th><th className="px-3 py-2">Watts</th><th className="px-3 py-2">Amps</th><th className="px-3 py-2">Feed Length</th><th className="px-3 py-2">Wire Gauge</th><th className="px-3 py-2">Feed Wire Drop</th><th className="px-3 py-2">Strip Drop</th><th className="px-3 py-2">Total Voltage Drop</th><th className="px-3 py-2">Fuse</th><th className="px-3 py-2">Injection Points</th></tr></thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {runPowerGroups.map((group) => (
                 <Fragment key={group.members[0].run.id}>
@@ -221,6 +222,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                 const injection = power.injection;
                 const input = power.circuit?.input;
                 const minimum = power.voltage - drop.totalDropVolts;
+                const runLengthMeters = plan.runLoads.find((load) => load.runId === power.runId)?.lengthMeters ?? run.lengthMeters;
                 return (
                   <tr key={power.runId} className={`cursor-pointer align-top ${selectedRunId === power.runId ? 'bg-sky-50 dark:bg-sky-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'}`} onClick={() => setSelectedRunId(power.runId)}>
                     <td className="px-3 py-2 font-medium">
@@ -231,6 +233,18 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                         onClick={(event) => event.stopPropagation()}
                         onChange={(event) => updateRun(project.id, run.id, { name: event.target.value })}
                       />
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        <EditableLengthInput
+                          id={`power-plan-run-length-${run.id}`}
+                          ariaLabel={`${run.name} run length`}
+                          meters={runLengthMeters}
+                          length={length}
+                          onInputLength={(inputLength) => updateRun(project.id, run.id, { lengthMeters: fromInputLength(inputLength) })}
+                        />
+                        <span className="text-xs text-slate-500">{lengthUnit}</span>
+                      </div>
                     </td>
                     <td className="px-3 py-2">{power.voltage}V</td>
                     <td className="px-3 py-2">{power.watts.toFixed(1)} W</td>
@@ -283,7 +297,14 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                   </tr>
                 );
                   })}
-                  {group.summary && <ChainTotalRow summary={group.summary} length={length} lengthUnit={lengthUnit} />}
+                  {group.summary && (
+                    <ChainTotalRow
+                      summary={group.summary}
+                      totalLengthMeters={group.members.reduce((sum, { run, power }) => sum + (plan.runLoads.find((load) => load.runId === power.runId)?.lengthMeters ?? run.lengthMeters), 0)}
+                      length={length}
+                      lengthUnit={lengthUnit}
+                    />
+                  )}
                 </Fragment>
               ))}
             </tbody>
