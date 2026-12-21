@@ -1,7 +1,7 @@
 import { toCanvas } from 'html-to-image';
-import { pixelRatio, savePng, type DiagramFormat } from './diagramExport';
+import { pixelRatio, savePng, type DiagramFormat, type ExportQuality } from './diagramExport';
 
-export async function downloadPlan(view: HTMLElement, title: string, projectName: string, format: DiagramFormat) {
+export async function downloadPlan(view: HTMLElement, title: string, projectName: string, format: DiagramFormat, quality: ExportQuality = 'medium') {
   const filename = `${projectName.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'project'}-${title.toLowerCase().replace(' ', '-')}`;
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;right:110%;top:0;pointer-events:none';
@@ -38,7 +38,7 @@ export async function downloadPlan(view: HTMLElement, title: string, projectName
       if (overflow > 0) report.style.width = `${report.offsetWidth + overflow + 2}px`;
     }
     const width = report.scrollWidth, height = report.scrollHeight;
-    const canvas = await toCanvas(report, { width, height, pixelRatio: pixelRatio(width, height), skipFonts: true });
+    const canvas = await toCanvas(report, { width, height, pixelRatio: pixelRatio(width, height, quality), skipFonts: true });
     if (format === 'PNG') return await savePng(canvas, filename);
 
     const { jsPDF } = await import('jspdf');
