@@ -10,6 +10,7 @@ import type { FeedPosition, RunInjectionMode, LedType, Libraries, Project, Run, 
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
 import { RunChainFields } from './RunChainFields';
+import { RunCopperField } from './RunCopperField';
 import { RunPreferredPsuControl } from '../power/AutoPsuPreferences';
 import { ReceiverPowerPicker, receiverPowerOptions } from '../power/ReceiverPowerPicker';
 import { ControllerPowerPicker, controllerPowerOptions } from '../power/ControllerPowerPicker';
@@ -91,8 +92,9 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
     voltageOverride: undefined,
     pixelsPerMeterOverride: undefined,
     ledsPerPixelOverride: undefined,
+    stripCopperOzOverride: undefined,
   }));
-  const hasSpecOverrides = Boolean(draft.ledTypeOverride || draft.voltageOverride || draft.pixelsPerMeterOverride || draft.ledsPerPixelOverride);
+  const hasSpecOverrides = Boolean(draft.ledTypeOverride || draft.voltageOverride || draft.pixelsPerMeterOverride || draft.ledsPerPixelOverride || draft.stripCopperOzOverride);
   const assignmentValue = draft.dataDisconnected ? 'off' : draft.controllerInstanceId && draft.controllerPort ? `${draft.controllerInstanceId}:${draft.controllerPort}` : draft.controllerInstanceId ? `manual:${draft.controllerInstanceId}` : 'auto';
   const autoControllersOff = project.assumptions.autoControllerEnabled === false;
 
@@ -104,6 +106,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
       if (normalized.voltageOverride === led.voltage) normalized.voltageOverride = undefined;
       if (normalized.pixelsPerMeterOverride === led.pixelsPerUnit) normalized.pixelsPerMeterOverride = undefined;
       if (normalized.ledsPerPixelOverride === (led.ledsPerPixel ?? 1)) normalized.ledsPerPixelOverride = undefined;
+      if (effectiveLed?.type !== 'strip' || normalized.stripCopperOzOverride === led.stripCopperOz) normalized.stripCopperOzOverride = undefined;
     }
     if (run) updateRun(project.id, run.id, normalized);
     else addRun(project.id, normalized);
@@ -166,6 +169,12 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
                     }} />
                   </Field>
                 </div>
+                {effectiveLed.type === 'strip' && (
+                  <div className="mt-3">
+                    <RunCopperField product={led} override={draft.stripCopperOzOverride}
+                      onChange={value => set('stripCopperOzOverride', value)} />
+                  </div>
+                )}
                 <div className="mt-3 flex flex-wrap gap-2 text-xs tabular-nums">
                   <span className="rounded-full bg-white px-2.5 py-1 dark:bg-slate-900">LEDs/m: <strong>{(effectiveLed.pixelsPerUnit * (effectiveLed.ledsPerPixel ?? 1)).toFixed(1)}</strong></span>
                   <span className="rounded-full bg-white px-2.5 py-1 dark:bg-slate-900">Total LEDs: <strong>{load?.totalLeds ?? 0}</strong></span>

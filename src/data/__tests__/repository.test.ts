@@ -61,6 +61,27 @@ describe('LocalStorageRepository', () => {
     expect(repository.loadUiPrefs()).toEqual({ theme: 'light', unitSystem: 'metric', activeProjectId: 'p1' });
   });
 
+  it('calibrates legacy stock strips across local, cloud and imported libraries without replacing custom values', () => {
+    const existing = createSeedLibraries();
+    const stock = { ...existing.leds[0], stripCopperOz: undefined, stripResistanceOhmsPerMeter: 0.02, pricePerReelOrUnit: 42 };
+    const grouped = { ...existing.leds.find(led => led.id === 'led-ws2811-12v-60led-20px-strip')!,
+      stripCopperOz: undefined, stripResistanceOhmsPerMeter: 0.018 };
+    const edited = { ...existing.leds[1], stripCopperOz: undefined, stripResistanceOhmsPerMeter: 0.155 };
+    const custom = { ...stock, id: 'custom-strip', isCustom: true };
+    const manual = { ...existing.leds.find(led => led.chip === 'GS8208')!, stripCopperOz: 'custom' as const, stripResistanceOhmsPerMeter: 0.02 };
+    existing.leds = [stock, grouped, edited, custom, manual];
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '17',
+    });
+    const repository = new LocalStorageRepository();
+    for (const catalog of [repository.loadLibraries(), repository.loadLibraries(), memoryRepository({ libraries: existing }).loadLibraries(), normalizeImportedLibraries(existing)]) {
+      expect(catalog.leds[0]).toMatchObject({ stripCopperOz: 3, stripResistanceOhmsPerMeter: 0.325, pricePerReelOrUnit: 42 });
+      expect(catalog.leds[1]).toMatchObject({ stripCopperOz: 3, stripResistanceOhmsPerMeter: 0.325 });
+      expect(catalog.leds.slice(2, 5)).toEqual([edited, custom, manual]);
+    }
+  });
+
   it('completes older DRJ catalogs without duplicating a user-supplied 24V model', () => {
     const existing = createSeedLibraries();
     existing.powerSupplies = existing.powerSupplies.filter(p => p.modelNumber !== 'LED-DRJ-300-24');
@@ -608,7 +629,7 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
       isCustom: false,
     });
     expect(migrated.distros.some((product) => product.id === 'distro-quinled-dig-octa-power-7')).toBe(false);
-    expect(storage.get('led-install-planner:library-migration-version')).toBe('17');
+    expect(storage.get('led-install-planner:library-migration-version')).toBe('18');
 
     repository.saveLibraries({
       ...migrated,

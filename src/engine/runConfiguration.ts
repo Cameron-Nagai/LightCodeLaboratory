@@ -12,6 +12,7 @@ export function runConfiguration(run: Run): Partial<Run> {
     voltageOverride: run.voltageOverride,
     pixelsPerMeterOverride: run.pixelsPerMeterOverride,
     ledsPerPixelOverride: run.ledsPerPixelOverride,
+    stripCopperOzOverride: run.stripCopperOzOverride,
     inputMode: run.inputMode,
     lengthMeters: run.lengthMeters,
     pixelCount: run.pixelCount,

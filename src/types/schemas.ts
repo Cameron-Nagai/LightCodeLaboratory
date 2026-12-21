@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { diagramDetails, type DcGroundNodeId } from './models';
 
 const voltageSchema = z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]);
+const stripCopperOzSchema = z.union([z.literal(3), z.literal(2), z.literal(1)]);
 const protocolTypeSchema = z.enum(['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED']);
 const artNetIndexingSchema = z.enum(['zero_based', 'one_based']);
 const injectionModeSchema = z.enum(['auto_voltage_drop', 'common_rule', 'custom_interval']);
@@ -89,6 +90,7 @@ export const ledProductSchema = z.object({
   maxWattsPerUnit: z.number().nonnegative(),
   maxWattsPerPixel: z.number().finite().nonnegative().optional(),
   wattagePresetId: z.string().optional(),
+  stripCopperOz: stripCopperOzSchema.or(z.literal('custom')).optional(),
   stripResistanceOhmsPerMeter: z.number().nonnegative(),
   maxRunLengthBeforeInjectionMeters: z.number().positive(),
   pricePerReelOrUnit: z.number().nonnegative(),
@@ -246,6 +248,7 @@ export const runSchema = z.object({
   voltageOverride: voltageSchema.optional(),
   pixelsPerMeterOverride: z.number().positive().optional(),
   ledsPerPixelOverride: z.number().positive().optional(),
+  stripCopperOzOverride: stripCopperOzSchema.optional(),
   inputMode: z.enum(['length', 'pixels']),
   lengthMeters: z.number().nonnegative(),
   pixelCount: z.number().int().nonnegative(),

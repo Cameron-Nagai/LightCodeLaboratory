@@ -3,6 +3,7 @@ export type CurrencyCode = 'USD' | 'CAD' | 'EUR' | 'GBP';
 export type UnitSystem = 'imperial' | 'metric';
 export type ProtocolType = 'Art-Net' | 'sACN' | 'DDP' | 'E1.31' | 'WLED';
 export type LedType = 'strip' | 'pixel_string' | 'bullet_node' | 'fixture' | 'matrix_panel';
+export type StripCopperOz = 3 | 2 | 1;
 export type ChipType =
   | 'WS2811'
   | 'WS2812B'
@@ -132,6 +133,8 @@ export interface LedProduct {
   maxWattsPerUnit: number;
   maxWattsPerPixel?: number;
   wattagePresetId?: string;
+  /** Copper presets determine loop resistance. Custom and legacy products keep their numeric rating. */
+  stripCopperOz?: StripCopperOz | 'custom';
   stripResistanceOhmsPerMeter: number;
   maxRunLengthBeforeInjectionMeters: number;
   pricePerReelOrUnit: number;
@@ -361,6 +364,7 @@ export interface Run {
   voltageOverride?: Voltage;
   pixelsPerMeterOverride?: number;
   ledsPerPixelOverride?: number;
+  stripCopperOzOverride?: StripCopperOz;
   inputMode: 'length' | 'pixels';
   lengthMeters: number;
   pixelCount: number;

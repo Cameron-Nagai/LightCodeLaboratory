@@ -116,7 +116,10 @@ describe('Wiring editor', () => {
 
   it('shows fused outputs and injections as separate cables and honors the selected free fuse', () => {
     const store = createAppStore();
-    store.getState().loadExampleProject();
+    const example = createExampleProject();
+    // The calibrated example uses all 12 Power-5 outputs. Leave spare fuses for rewiring.
+    example.distros[0].distroLibraryId = 'distro-quinled-dig-octa-power-7';
+    store.getState().createProject(example);
     const project = store.getState().projects[0];
     const { nodes, edges } = graph(project);
     const source = nodeId('distro', project.distros[0].id);
@@ -125,17 +128,19 @@ describe('Wiring editor', () => {
     expect(new Set(feeds.map(e => e.sourceHandle)).size).toBe(feeds.length);
     expect(edges.filter(e => e.data.kind !== 'negative').every(e => String(e.label).endsWith(' AWG'))).toBe(true);
     const target = nodeId('run', project.runs[0].id);
-    const wire = { source, target, sourceHandle: 'power:12', targetHandle: 'power' };
+    const wire = { source, target, sourceHandle: 'power:16', targetHandle: 'power' };
     expect(connectionAction(project, nodes, { ...wire, sourceHandle: 'power:1' })).toBeUndefined();
-    connectionAction(project, nodes, wire)!(store.getState());
+    const connect = connectionAction(project, nodes, wire);
+    expect(connect).toBeDefined();
+    connect!(store.getState());
     const current = store.getState().projects[0];
-    expect(graph(current).edges.find(e => e.data.kind === 'power' && e.target === target && e.targetHandle === 'power')?.sourceHandle).toBe('power:12');
+    expect(graph(current).edges.find(e => e.data.kind === 'power' && e.target === target && e.targetHandle === 'power')?.sourceHandle).toBe(wire.sourceHandle);
     const injection = graph(current).edges.find(e => e.data.injectionPixel !== undefined)!;
     disconnectCable(store.getState(), current, nodes.find(n => n.id === injection.target)!.data, injection.data);
     const after = graph(store.getState().projects[0]).edges.filter(e => e.source === source && e.data.kind !== 'negative');
     expect(after).toHaveLength(feeds.length - 1);
     expect(after.some(e => e.id === injection.id)).toBe(false);
-    expect(after.some(e => e.sourceHandle === 'power:12')).toBe(true);
+    expect(after.some(e => e.sourceHandle === wire.sourceHandle)).toBe(true);
   });
 
   it('keeps deleted run cables disconnected after reload instead of auto-assigning replacements', () => {

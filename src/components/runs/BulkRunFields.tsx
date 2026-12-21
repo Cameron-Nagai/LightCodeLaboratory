@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { WIRE_SPECS } from '../../engine/constants';
 import { canLink, linkPatch } from '../../engine/runChains';
+import { STRIP_COPPER_WEIGHTS } from '../../engine/stripCopper';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { Libraries, Project, Run, UnitSystem } from '../../types/models';
 import { LibraryModelSelect } from '../LibraryModelSelect';
@@ -80,6 +81,7 @@ export function BulkRunFields({ project, libraries, unitSystem, updates, setUpda
       {choices('voltageOverride', 'Voltage', [['', 'Product default'], [5, '5 V'], [12, '12 V'], [24, '24 V'], [48, '48 V']])}
       {numeric('pixelsPerMeterOverride', 'Pixels per meter')}
       {numeric('ledsPerPixelOverride', 'LEDs per pixel')}
+      {choices('stripCopperOzOverride', 'Copper weight (strips only)', [['', 'Product default'], ...STRIP_COPPER_WEIGHTS.map(oz => [oz, `${oz} oz`] as [number, string])])}
       {choices('inputMode', 'Sizing mode', [['length', 'By length'], ['pixels', 'By pixel count']])}
       {numeric('lengthMeters', `Run length (${unit})`, true, 'Enter length', 0)}
       {numeric('pixelCount', 'Pixel count', false, 'Enter pixels', 0)}

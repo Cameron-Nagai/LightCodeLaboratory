@@ -229,6 +229,10 @@ function nextDuplicateRunName(sourceName: string, runs: Run[]): string {
 
 function patchRun(run: Run, updates: Partial<Run>, project: Project, libraries: Libraries): Run {
   const next = { ...run, ...updates, id: run.id, projectId: run.projectId };
+  if (next.stripCopperOzOverride !== undefined) {
+    const type = next.ledTypeOverride ?? libraries.leds.find(led => led.id === next.ledProductId)?.type;
+    if (type && type !== 'strip') delete next.stripCopperOzOverride;
+  }
   const inputGaugeChanged = 'feedWireGaugeAwg' in updates && updates.feedWireGaugeAwg !== run.feedWireGaugeAwg;
   const tapsChanged = 'manualInjectionPositionsMeters' in updates && !sameWorkspaceValue(run.manualInjectionPositionsMeters, next.manualInjectionPositionsMeters);
   if (next.injectionGaugesAwg === undefined && (inputGaugeChanged || (tapsChanged && run.feedWireGaugeAwg !== undefined))) {

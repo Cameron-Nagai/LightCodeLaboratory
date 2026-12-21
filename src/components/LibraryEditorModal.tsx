@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Copy, Plus, RotateCcw, Trash2, X } from 'l
 import type { AccessoryProduct, ControllerProduct, DistroProduct, LedProduct, PowerSupplyProduct, ReceiverProduct } from '../types/models';
 import { useAppStore } from '../store/useAppStore';
 import { resizeLedProduct } from '../engine/load';
+import { DEFAULT_STRIP_COPPER, ledResistance, STRIP_COPPER_WEIGHTS, stripCopperPreset } from '../engine/stripCopper';
 import { controllerProductSchema, distroProductSchema, ledProductSchema, powerSupplyProductSchema } from '../types/schemas';
 
 type LibraryCategory = 'leds' | 'controllers' | 'powerSupplies' | 'distros' | 'receivers' | 'accessories';
@@ -36,7 +37,7 @@ function blankLed(): LedProduct {
     id: newId('custom-led'), name: 'New Custom LED Product', type: 'strip', chip: 'custom', voltage: 12,
     protocol: 'single_wire', dataRateKhz: 800, colorOrder: 'RGB', channelsPerPixel: 3,
     unitMode: 'per_meter', pixelsPerUnit: 30, ledsPerPixel: 1, cutLengthMeters: 0.033, reelLengthMeters: 5,
-    maxWattsPerUnit: 9, stripResistanceOhmsPerMeter: 0.02, maxRunLengthBeforeInjectionMeters: 5,
+    maxWattsPerUnit: 9, ...DEFAULT_STRIP_COPPER, maxRunLengthBeforeInjectionMeters: 5,
     pricePerReelOrUnit: 0, supplierLink: '', notes: '', verified: false, isCustom: true,
   };
 }
@@ -299,7 +300,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
       if (event.target === event.currentTarget) onClose();
     }}>
       <section role="dialog" aria-modal="true" aria-labelledby="library-editor-title" className={`flex w-full flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl ${createModel ? 'max-h-[92dvh] max-w-3xl' : 'h-[85vh] max-w-6xl'}`}>
-        <header className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+        <header className="flex items-center justify-between gap-2 border-b border-slate-800 p-3 sm:px-5 sm:py-4">
           <div>
             <h2 id="library-editor-title" className="text-lg font-semibold text-slate-100">{createModel ? `Add custom ${modelKind === 'led' ? 'LED product' : modelKind === 'psu' ? 'power supply' : modelKind === 'distro' ? 'distribution board' : 'controller'}` : 'Library Editor'}</h2>
             <p className="text-xs text-slate-400">Seeded values are estimates. Confirm specifications before ordering or installation.</p>
@@ -312,9 +313,9 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1">
-          {!createModel && <aside className="flex w-80 flex-col border-r border-slate-800">
-            <div className="flex flex-wrap gap-1 border-b border-slate-800 p-3">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+          {!createModel && <aside className="flex h-52 shrink-0 flex-col border-b border-slate-800 lg:h-auto lg:w-80 lg:border-b-0 lg:border-r">
+            <div className="flex flex-wrap gap-1 border-b border-slate-800 p-2 lg:p-3">
               {categories.map((entry) => (
                 <button key={entry.id} type="button" onClick={() => setCategory(entry.id)} className={`rounded px-2 py-1 text-xs font-medium ${category === entry.id ? 'bg-sky-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}>
                   {entry.label}
@@ -336,7 +337,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
             </div>
           </aside>}
 
-          <main className="min-w-0 flex-1 overflow-y-auto p-5">
+          <main className="min-w-0 shrink-0 p-3 sm:p-5 lg:flex-1 lg:overflow-y-auto">
             {draft ? (
               <div className="space-y-5">
                 {!createModel && <div className="flex flex-wrap items-start justify-between gap-3">
@@ -344,7 +345,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                     <h3 className="text-xl font-semibold text-slate-100">{draft.name}</h3>
                     <div className="mt-2 flex items-center gap-2"><VerifiedBadge verified={draft.verified} />{draft.isCustom && <span className="rounded bg-slate-700 px-2 py-0.5 text-xs text-slate-300">Custom</span>}</div>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <button type="button" className="inline-flex items-center gap-1 rounded border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800" onClick={duplicateItem}><Copy size={15} />Duplicate</button>
                     <button type="button" className="inline-flex items-center gap-1 rounded border border-red-800 px-3 py-1.5 text-sm text-red-300 hover:bg-red-950" onClick={deleteItem}><Trash2 size={15} />Delete</button>
                     <button type="button" className="rounded bg-sky-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-sky-500" onClick={saveDraft}>Save</button>
@@ -366,7 +367,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                 {'pixelsPerUnit' in draft && (
                   <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
                     <h4 className="col-span-full text-sm font-semibold text-slate-200">LED electrical and physical specifications</h4>
-                    <SelectInput label="Type" value={draft.type} options={['strip', 'pixel_string', 'bullet_node', 'fixture', 'matrix_panel'] as const} onChange={(value) => update('type', value)} />
+                    <SelectInput label="Type" value={draft.type} options={['strip', 'pixel_string', 'bullet_node', 'fixture', 'matrix_panel'] as const} onChange={type => setDraft({ ...draft, type, ...ledResistance(draft, type) })} />
                     <SelectInput label="Chip" value={draft.chip} options={ledProductSchema.shape.chip.options} onChange={(value) => update('chip', value)} />
                     <SelectInput label="Voltage" value={draft.voltage} options={[5, 12, 24, 48] as const} onChange={(value) => update('voltage', value)} />
                     <SelectInput label="Protocol" value={draft.protocol} options={['single_wire', 'spi'] as const} onChange={(value) => update('protocol', value)} />
@@ -387,7 +388,29 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                     <NumberInput label="Reel length (m; 0 = not reeled)" value={draft.reelLengthMeters} onChange={(value) => update('reelLengthMeters', value)} />
                     <SelectInput label="Wattage units" value={draft.maxWattsPerPixel === undefined ? `Watts per ${ledWattsPer}` : 'Watts per pixel'} options={[`Watts per ${ledWattsPer}`, 'Watts per pixel']} onChange={(value) => updateLedPower({ maxWattsPerPixel: value === 'Watts per pixel' ? draft.maxWattsPerUnit / draft.pixelsPerUnit : undefined })} />
                     <NumberInput label={`Max watts per ${draft.maxWattsPerPixel === undefined ? ledWattsPer : 'pixel'}`} value={draft.maxWattsPerPixel ?? draft.maxWattsPerUnit} onChange={(value) => updateLedPower(draft.maxWattsPerPixel === undefined ? { maxWattsPerUnit: value } : { maxWattsPerPixel: value })} />
-                    <NumberInput label="Loop resistance (Ω/m)" value={draft.stripResistanceOhmsPerMeter} onChange={(value) => update('stripResistanceOhmsPerMeter', value)} />
+                    {draft.type === 'strip' && (
+                      <Field label="Copper weight">
+                        <select className={selectClass} value={draft.stripCopperOz ?? 'custom'} onChange={event => {
+                          const oz = STRIP_COPPER_WEIGHTS.find(weight => String(weight) === event.target.value);
+                          if (oz) setDraft({ ...draft, ...stripCopperPreset(oz) });
+                          else update('stripCopperOz', 'custom');
+                        }}>
+                          {STRIP_COPPER_WEIGHTS.map(oz => <option key={oz} value={oz}>{oz} oz {oz === 3 ? '(reference)' : '(estimated)'}</option>)}
+                          <option value="custom">Custom resistance</option>
+                        </select>
+                      </Field>
+                    )}
+                    <NumberInput label="Loop resistance (Ω/m)" value={ledResistance(draft, draft.type).stripResistanceOhmsPerMeter} onChange={value => {
+                      if (Number.isFinite(value) && value >= 0) setDraft({
+                        ...draft, stripResistanceOhmsPerMeter: value, stripCopperOz: draft.type === 'strip' ? 'custom' : undefined,
+                      });
+                    }} />
+                    {draft.type === 'strip' && (
+                      <p className="col-span-full text-xs text-slate-400">
+                        The 3 oz reference comes from a GS8208 strip at 60 LEDs/m. Estimates for 2 oz and 1 oz assume the same trace width.
+                        Enter your own loop resistance to use a custom value instead.
+                      </p>
+                    )}
                     <NumberInput label="Max length before injection (m)" value={draft.maxRunLengthBeforeInjectionMeters} onChange={(value) => update('maxRunLengthBeforeInjectionMeters', value)} />
                     <TextInput label="Wattage preset ID (optional)" value={draft.wattagePresetId ?? ''} onChange={(value) => update('wattagePresetId', value || undefined)} />
                   </section>

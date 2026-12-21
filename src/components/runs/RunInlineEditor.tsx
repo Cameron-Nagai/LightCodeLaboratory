@@ -10,6 +10,7 @@ import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
 import { RunChainFields } from './RunChainFields';
+import { RunCopperField } from './RunCopperField';
 import { RunPreferredPsuControl } from '../power/AutoPsuPreferences';
 import { ReceiverPowerPicker, receiverPowerOptions } from '../power/ReceiverPowerPicker';
 import { ControllerPowerPicker, controllerPowerOptions } from '../power/ControllerPowerPicker';
@@ -112,7 +113,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
   const fromInput = (value: number) => unitSystem === 'imperial' ? feetToMeters(value) : value;
   const round = (value: number, digits = 2) => Number(value.toFixed(digits));
   const update = (updates: Partial<Run>) => updateRun(project.id, run.id, updates);
-  const hasSpecOverrides = Boolean(run.ledTypeOverride || run.voltageOverride || run.pixelsPerMeterOverride || run.ledsPerPixelOverride);
+  const hasSpecOverrides = Boolean(run.ledTypeOverride || run.voltageOverride || run.pixelsPerMeterOverride || run.ledsPerPixelOverride || run.stripCopperOzOverride);
   const setOverride = <K extends 'ledTypeOverride' | 'voltageOverride' | 'pixelsPerMeterOverride' | 'ledsPerPixelOverride'>(field: K, value: NonNullable<Run[K]>, productValue: NonNullable<Run[K]>) => {
     update({ [field]: value === productValue ? undefined : value });
   };
@@ -252,7 +253,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
         open={openSections.spec}
         onToggle={() => toggleSection('spec')}
         action={hasSpecOverrides ? (
-          <button type="button" className="inline-flex items-center gap-1 rounded border border-sky-300 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:text-sky-300 dark:hover:bg-sky-950" onClick={() => update({ ledTypeOverride: undefined, voltageOverride: undefined, pixelsPerMeterOverride: undefined, ledsPerPixelOverride: undefined })}>
+          <button type="button" className="inline-flex items-center gap-1 rounded border border-sky-300 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:text-sky-300 dark:hover:bg-sky-950" onClick={() => update({ ledTypeOverride: undefined, voltageOverride: undefined, pixelsPerMeterOverride: undefined, ledsPerPixelOverride: undefined, stripCopperOzOverride: undefined })}>
             <RotateCcw size={10} />Reset specs
           </button>
         ) : undefined}
@@ -267,6 +268,10 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
               </Field>
               {quickEdit ? (run.inputMode === 'pixels' && pixelCountField) : <>{voltageField}{densityField}{ledsField}</>}
             </div>
+            {led.type === 'strip' && (
+              <RunCopperField product={baseLed} override={run.stripCopperOzOverride}
+                onChange={stripCopperOzOverride => update({ stripCopperOzOverride })} />
+            )}
             <div>
               <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500">Input mode</span>
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="Input mode">

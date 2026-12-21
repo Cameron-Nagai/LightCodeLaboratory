@@ -320,6 +320,16 @@ For a single feed without additional taps, feed-wire drop uses round-trip resist
 Vfeed = I × 2 × feedLengthMeters × wireOhmsPerMeter
 ```
 
+For LED strips, choose **Copper weight** in **LED Spec & Sizing** to override a run, or in the **Library Editor** to set the product default. The planner uses the same loop resistance (positive and return traces together) for voltage drop, automatic injection spacing and connected circuits.
+
+| Strip copper | Loop resistance | Basis |
+|---|---:|---|
+| 3 oz (default) | 0.325 Ω/m | GS8208 reference |
+| 2 oz | 0.4875 Ω/m | Estimated, 1.5× the reference |
+| 1 oz | 0.975 Ω/m | Estimated, 3× the reference |
+
+The reference is a single-end-fed 12 V GS8208 strip (60 LEDs/m, 7.3 ft) drawing 2.765 A on full red. Its pads measured 11.6 V at the start and 10.6 V at the end. For a uniform load, `loopOhmsPerMeter = 2 × (startVolts - endVolts) / (amps × lengthMeters)`. The thinner copper estimates assume the same trace width and layout. Actual strips vary; enter a measured **Loop resistance** in the Library Editor to use a custom value. Non-strip products retain their own resistance.
+
 Strip drop is approximated as a distributed load. For `start` or `end` feed positions:
 
 ```text

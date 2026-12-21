@@ -1,5 +1,6 @@
 import type { LedProduct, Run } from '../types/models';
 import { PIXEL_WATTAGE_PRESETS } from './constants';
+import { ledResistance } from './stripCopper';
 
 export interface RunLoad {
   runId: string;
@@ -32,9 +33,11 @@ export function resizeLedProduct(product: LedProduct, pixelsPerUnit: number, led
 }
 
 export function resolveEffectiveLedProduct(run: Run, product: LedProduct): LedProduct {
+  const type = run.ledTypeOverride ?? product.type;
   return resizeLedProduct({
     ...product,
-    type: run.ledTypeOverride ?? product.type,
+    ...ledResistance(product, type, run.stripCopperOzOverride),
+    type,
     voltage: run.voltageOverride ?? product.voltage,
   }, run.pixelsPerMeterOverride ?? product.pixelsPerUnit, run.ledsPerPixelOverride ?? product.ledsPerPixel ?? 1);
 }

@@ -6,6 +6,7 @@ import { buildPowerChainGroups, type PowerChainSummary } from '../../engine/powe
 import { AlertTriangle, ChevronDown, ChevronRight, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import type { ProjectPlan, PsuInstancePlan } from '../../engine';
+import { ledResistance } from '../../engine/stripCopper';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { CalculationAssumptions, DcGroundTopology, InjectionMode, Libraries, MeanWellSeries, Project, UnitSystem } from '../../types/models';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
@@ -223,6 +224,9 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                 const input = power.circuit?.input;
                 const minimum = power.voltage - drop.totalDropVolts;
                 const runLengthMeters = plan.runLoads.find((load) => load.runId === power.runId)?.lengthMeters ?? run.lengthMeters;
+                const product = libraries.leds.find(led => led.id === run.ledProductId);
+                const copper = product && (run.ledTypeOverride ?? product.type) === 'strip'
+                  ? ledResistance(product, 'strip', run.stripCopperOzOverride) : undefined;
                 return (
                   <tr key={power.runId} className={`cursor-pointer align-top ${selectedRunId === power.runId ? 'bg-sky-50 dark:bg-sky-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'}`} onClick={() => setSelectedRunId(power.runId)}>
                     <td className="px-3 py-2 font-medium">
@@ -274,7 +278,12 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                       </select>
                     </td>
                     <td className="px-3 py-2">{power.noFeed || power.circuitWarning ? '—' : <>{drop.feedDropVolts.toFixed(2)}V ({(drop.feedDropVolts / power.voltage * 100).toFixed(1)}%)</>}</td>
-                    <td className="px-3 py-2">{power.noFeed || power.circuitWarning ? '—' : <>{drop.stripDropVolts.toFixed(2)}V ({(drop.stripDropVolts / power.voltage * 100).toFixed(1)}%)</>}</td>
+                    <td className="px-3 py-2">
+                      {power.noFeed || power.circuitWarning ? '—' : <>{drop.stripDropVolts.toFixed(2)}V ({(drop.stripDropVolts / power.voltage * 100).toFixed(1)}%)</>}
+                      {copper && <div className="whitespace-nowrap text-xs text-slate-500" title="Change copper weight in LED Spec & Sizing">
+                        {typeof copper.stripCopperOz === 'number' ? `${copper.stripCopperOz} oz` : 'Custom'} · {copper.stripResistanceOhmsPerMeter} Ω/m
+                      </div>}
+                    </td>
                     <td className="px-3 py-2">
                       <TotalDropBadge volts={drop.totalDropVolts} percent={drop.dropPercent} exceedsLimit={drop.exceedsLimit}
                         status={power.noFeed ? 'No feed' : power.circuitWarning ? 'Check wiring' : undefined} title={power.circuitWarning} />

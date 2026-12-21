@@ -477,13 +477,16 @@ export function applyPowerChainSizing(
       });
       continue;
     }
-    const members: NetworkStrip[] = group.map(({ run, power }) => ({
-      run, power,
-      lengthMeters: loadByRun?.get(run.id)?.lengthMeters ?? run.lengthMeters,
-      ohmsPerMeter: baseProductForRun(run)?.stripResistanceOhmsPerMeter ?? NaN,
-      includeTaps: injectionFeedRunIds.has(run.id),
-      unavailableTaps: unavailableTaps?.get(run.id),
-    }));
+    const members: NetworkStrip[] = group.map(({ run, power }) => {
+      const product = baseProductForRun(run);
+      return {
+        run, power,
+        lengthMeters: loadByRun?.get(run.id)?.lengthMeters ?? run.lengthMeters,
+        ohmsPerMeter: product ? resolveEffectiveLedProduct(run, product).stripResistanceOhmsPerMeter : NaN,
+        includeTaps: injectionFeedRunIds.has(run.id),
+        unavailableTaps: unavailableTaps?.get(run.id),
+      };
+    });
     const budget = first.power.voltageDrop.limitVolts * assumptions.feedDropBudgetRatio;
     const fuseFor = (amps: number, awg: number) => recommendFuse(amps, assumptions.fuseMultiplier, awg);
     const customReturn = members.some(({ run, power, includeTaps, unavailableTaps }) => [null, ...(includeTaps ? power.injection.pointKeys : [])]

@@ -27,6 +27,19 @@ function setup() {
 }
 
 describe('last configured run template', () => {
+  it('keeps strip copper through bulk edits, save and repeated drops without applying it to nodes', () => {
+    const { store, projectId, current, dropRun } = setup();
+    const [nodes, , strip] = current().runs;
+    store.getState().bulkUpdateRuns(projectId, [strip.id, nodes.id], { stripCopperOzOverride: 2 });
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.runs[0].stripCopperOzOverride).toBeUndefined();
+    expect(saved.runs[2].stripCopperOzOverride).toBe(2);
+    expect(saved.lastConfiguredRunId).toBe(strip.id);
+    expect(dropRun().stripCopperOzOverride).toBe(2);
+    store.getState().updateRun(projectId, strip.id, { ledProductId: nodes.ledProductId });
+    expect(current().runs[2].stripCopperOzOverride).toBeUndefined();
+  });
+
   it('marks a run whose configuration changed and inherits it on click and drag', () => {
     const { store, projectId, current, dropRun } = setup();
     const [first, second] = current().runs;
@@ -133,7 +146,7 @@ describe('last configured run template', () => {
     const run = current().runs[0];
     const config = runConfiguration(run);
     const templateKeys = [
-      'ledProductId', 'ledTypeOverride', 'voltageOverride', 'pixelsPerMeterOverride', 'ledsPerPixelOverride',
+      'ledProductId', 'ledTypeOverride', 'voltageOverride', 'pixelsPerMeterOverride', 'ledsPerPixelOverride', 'stripCopperOzOverride',
       'inputMode', 'lengthMeters', 'pixelCount', 'brightnessCapPercent', 'wattageMode', 'wattagePresetId',
       'customWattsPerPixel', 'customWattsPerLed', 'feedPosition', 'feedWireLengthMeters', 'dataWireLengthMeters', 'feedWireGaugeAwg',
       'injectionGaugesAwg', 'manualInjectionPositionsMeters', 'injectionModeOverride', 'customInjectionIntervalPixels',

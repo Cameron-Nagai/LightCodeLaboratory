@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Libraries, Project, UnitSystem } from '../types/models';
 import { librariesSchema, projectSchema } from '../types/schemas';
 import { FALCON_F16V4_ID } from '../engine/falconF16v4';
+import { DEFAULT_STRIP_COPPER } from '../engine/stripCopper';
 import { createSeedLibraries, SEED_ACCESSORIES, SEED_CONTROLLERS, SEED_DISTROS, SEED_HLG_48V, SEED_LED_PRODUCTS, SEED_POWER_SUPPLIES, SEED_RECEIVERS } from './seedLibraries';
 import { SEED_DIN_RAIL_DISTROS } from './dinRailDistroTemplates';
 
@@ -25,7 +26,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 17;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 18;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -224,8 +225,22 @@ function withDrj24(libraries: Libraries): Libraries {
   return driver ? { ...libraries, powerSupplies: [...libraries.powerSupplies, { ...driver }] } : libraries;
 }
 
+/** Only replace the old per-model placeholders, never a user's resistance measurement. */
+function withStripCopperDefaults(libraries: Libraries): Libraries {
+  const stockStrips = new Set(SEED_LED_PRODUCTS.filter(led => led.type === 'strip').map(led => led.id));
+  let changed = false;
+  const leds = libraries.leds.map(led => {
+    if (led.type !== 'strip' || led.isCustom || led.stripCopperOz !== undefined || !stockStrips.has(led.id)) return led;
+    const oldResistance = led.id === 'led-ws2811-12v-60led-20px-strip' || led.id === 'led-ucs2904-24v-rgbw-architectural-strip' ? 0.018 : 0.02;
+    if (led.stripResistanceOhmsPerMeter !== oldResistance) return led;
+    changed = true;
+    return { ...led, ...DEFAULT_STRIP_COPPER };
+  });
+  return changed ? { ...libraries, leds } : libraries;
+}
+
 export function withStockCatalogAdditions(libraries: Libraries): Libraries {
-  const updated = withDrj24(withHlg48(withSk6809(libraries)));
+  const updated = withStripCopperDefaults(withDrj24(withHlg48(withSk6809(libraries))));
   const legacy = updated.leds.find((led) => led.id === 'led-lc8823-5v-60-spi-strip' && !led.isCustom
     && led.wattagePresetId === 'ws2816-5v-std' && led.pixelsPerUnit === 60 && led.maxWattsPerUnit === 15.3);
   if (!legacy) return updated;
@@ -394,6 +409,7 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
   if (fromVersion < 15) migrated = withSk6809(migrated);
   if (fromVersion < 16) migrated = withHlg48(migrated);
   if (fromVersion < 17) migrated = withDrj24(migrated);
+  if (fromVersion < 18) migrated = withStripCopperDefaults(migrated);
   return migrated;
 }
 
