@@ -5,6 +5,7 @@ import { createExampleProject } from '../../data/exampleProject';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { generateBomCsv, generatePatchTableCsv } from '../csvExport';
 import { generatePlainTextPatchList, generateWledJsonConfig } from '../configExport';
+import { EXPORT_QUALITY_OPTIONS, pixelRatio } from '../diagramExport';
 import { ledFeedRows, ledVoltageSummary } from '../ledFeedRows';
 
 function fixture() {
@@ -80,5 +81,23 @@ describe('controller exports', () => {
     expect(text).toContain('PORT 1');
     expect(text).toContain('Art-Net');
     expect(text).toContain('Estimates for planning only.');
+  });
+});
+
+describe('diagram export quality presets', () => {
+  it('exposes Low, Medium, High, and Max options with increasing scales', () => {
+    expect(EXPORT_QUALITY_OPTIONS.map((option) => option.label)).toEqual(['Low', 'Medium', 'High', 'Max']);
+    expect(pixelRatio(1000, 800, 'low')).toBe(1);
+    expect(pixelRatio(1000, 800, 'medium')).toBe(2);
+    expect(pixelRatio(1000, 800, 'high')).toBe(3);
+    expect(pixelRatio(1000, 800, 'max')).toBe(4);
+  });
+
+  it('clamps large diagrams within each quality preset canvas limit', () => {
+    const low = pixelRatio(6000, 6000, 'low');
+    const max = pixelRatio(6000, 6000, 'max');
+    expect(low).toBeLessThan(1);
+    expect(max).toBeGreaterThan(low);
+    expect(Math.ceil(6000 * max)).toBeLessThanOrEqual(16384);
   });
 });

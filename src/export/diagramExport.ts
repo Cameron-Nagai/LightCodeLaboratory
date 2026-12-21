@@ -1,13 +1,31 @@
 import { toCanvas } from 'html-to-image';
 
 export type DiagramFormat = 'PDF' | 'PNG';
+export type ExportQuality = 'low' | 'medium' | 'high' | 'max';
 
-// Keep large projects within browser canvas dimension and memory limits.
-export function pixelRatio(width: number, height: number) {
-  return Math.min(2, 8192 / Math.max(width, height), Math.sqrt(16_000_000 / (width * height)));
+export interface ExportQualityOption {
+  id: ExportQuality;
+  label: string;
+  description: string;
+  maxScale: number;
+  maxSide: number;
+  maxPixels: number;
 }
 
-async function editorCanvas(viewport: HTMLElement) {
+export const EXPORT_QUALITY_OPTIONS: readonly ExportQualityOption[] = [
+  { id: 'low', label: 'Low', description: '1x scale · Smallest file size, fastest export', maxScale: 1, maxSide: 4096, maxPixels: 8_000_000 },
+  { id: 'medium', label: 'Medium', description: '2x scale · Balanced clarity and file size', maxScale: 2, maxSide: 8192, maxPixels: 16_000_000 },
+  { id: 'high', label: 'High', description: '3x scale · Crisp labels for zooming and printing', maxScale: 3, maxSide: 12288, maxPixels: 36_000_000 },
+  { id: 'max', label: 'Max', description: '4x scale · Sharpest output (larger file, slower)', maxScale: 4, maxSide: 16384, maxPixels: 64_000_000 },
+];
+
+// Keep large projects within browser canvas dimension and memory limits.
+export function pixelRatio(width: number, height: number, quality: ExportQuality = 'medium') {
+  const preset = EXPORT_QUALITY_OPTIONS.find(option => option.id === quality) ?? EXPORT_QUALITY_OPTIONS[1];
+  return Math.min(preset.maxScale, preset.maxSide / Math.max(width, height), Math.sqrt(preset.maxPixels / (width * height)));
+}
+
+async function editorCanvas(viewport: HTMLElement, quality: ExportQuality) {
   // Measure paths too: a wire can curve outside the outermost cards.
   const origin = viewport.getBoundingClientRect();
   const zoom = new DOMMatrix(getComputedStyle(viewport).transform).a;
@@ -27,21 +45,22 @@ async function editorCanvas(viewport: HTMLElement) {
   const x = padding + (origin.left - left) / zoom;
   const y = padding + (origin.top - top) / zoom;
   return toCanvas(viewport, {
-    width, height, pixelRatio: pixelRatio(width, height),
+    width, height, pixelRatio: pixelRatio(width, height, quality),
     style: { transform: `translate(${x}px, ${y}px)`, transformOrigin: '0 0' },
     backgroundColor: viewport.closest('.dark') ? '#0f1e32' : '#f8fafc',
     filter: element => !element.classList?.contains('lucide-grip-vertical'),
   });
 }
 
-async function schematicCanvas(svg: SVGSVGElement) {
+async function schematicCanvas(svg: SVGSVGElement, quality: ExportQuality) {
   const { width, height } = svg.viewBox.baseVal;
-  const ratio = pixelRatio(width, height);
+  const ratio = pixelRatio(width, height, quality);
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(width * ratio);
   canvas.height = Math.ceil(height * ratio);
   const context = canvas.getContext('2d');
   if (!context) throw new Error('Canvas unavailable.');
+  context.imageSmoothingQuality = 'high';
   const source = new XMLSerializer().serializeToString(svg);
   const url = URL.createObjectURL(new Blob([source], { type: 'image/svg+xml' }));
   try {
@@ -63,11 +82,11 @@ export function normalizePdfText(svg: SVGSVGElement): void {
   }
 }
 
-export async function downloadDiagram(source: HTMLElement | SVGSVGElement, projectName: string, format: DiagramFormat) {
+export async function downloadDiagram(source: HTMLElement | SVGSVGElement, projectName: string, format: DiagramFormat, quality: ExportQuality = 'medium') {
   const schematic = source instanceof SVGSVGElement;
   const name = projectName.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'project';
   const filename = `${name}-${schematic ? 'wiring-schematic' : 'wiring-layout'}`;
-  const output = schematic ? source : await editorCanvas(source);
+  const output = schematic ? source : await editorCanvas(source, quality);
   if (format === 'PDF') {
     const { jsPDF } = await import('jspdf');
     const { width, height } = output instanceof SVGSVGElement ? output.viewBox.baseVal : output;
@@ -87,7 +106,7 @@ export async function downloadDiagram(source: HTMLElement | SVGSVGElement, proje
     doc.save(`${filename}.pdf`);
     return;
   }
-  const image = output instanceof SVGSVGElement ? await schematicCanvas(output) : output;
+  const image = output instanceof SVGSVGElement ? await schematicCanvas(output, quality) : output;
   await savePng(image, filename);
 }
 
