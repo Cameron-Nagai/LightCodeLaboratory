@@ -51,6 +51,15 @@
   background: transparent !important;
   border-color: currentColor;
 }
+.wiring-canvas.fast-edit .react-flow,
+.wiring-canvas.fast-edit .hardware-card {
+  background-image: none;
+}
+.wiring-canvas.fast-edit .hardware-card:not(.is-selected),
+.wiring-canvas.fast-edit .react-flow__handle:not(:hover):not(.valid) {
+  box-shadow: none;
+  transition: none;
+}
 .hardware-card .socket-index {
   position: absolute;
   bottom: 14px;

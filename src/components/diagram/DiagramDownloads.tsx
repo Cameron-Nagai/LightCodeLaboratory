@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { FileText, ImageDown, LoaderCircle } from 'lucide-react';
 import type { DiagramFormat, ExportQuality } from '../../export/diagramExport';
 import { ExportQualityDialog } from '../ExportQualityDialog';
@@ -6,9 +7,10 @@ import { ExportQualityDialog } from '../ExportQualityDialog';
 interface Props {
   projectName: string;
   getSource: () => HTMLElement | SVGSVGElement | null | undefined;
+  onExporting?: (exporting: boolean) => void;
 }
 
-export function DiagramDownloads({ projectName, getSource }: Props) {
+export function DiagramDownloads({ projectName, getSource, onExporting }: Props) {
   const [busy, setBusy] = useState<DiagramFormat>();
   const [pendingFormat, setPendingFormat] = useState<DiagramFormat>();
   const [error, setError] = useState('');
@@ -19,6 +21,8 @@ export function DiagramDownloads({ projectName, getSource }: Props) {
     setError('');
     try {
       const { downloadDiagram } = await import('../../export/diagramExport');
+      // Commit full routing and its layout effects before measuring the live viewport.
+      if (onExporting) flushSync(() => onExporting(true));
       const source = getSource();
       if (!source) throw new Error('Diagram unavailable.');
       await downloadDiagram(source, projectName, format, selectedQuality);
@@ -26,6 +30,7 @@ export function DiagramDownloads({ projectName, getSource }: Props) {
       console.error(cause);
       setError(`Could not export ${format}. Please retry once the diagram has loaded.`);
     } finally {
+      onExporting?.(false);
       setBusy(undefined);
     }
   }

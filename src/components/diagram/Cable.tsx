@@ -90,6 +90,10 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const endX = targetX + tgtOff.x;
   const endY = targetY + tgtOff.y;
   const path = routed?.path ?? `${getBezierPath({ ...props, sourceX: sourceX + srcOff.x, sourceY: sourceY + srcOff.y, targetX: x, targetY: y })[0]} L${endX},${endY}`;
+  // Keep the same hit area and paired wire offsets, but skip the SVG label portal.
+  if (routing.fastEdit && !selected && !warning) {
+    return <BaseEdge path={path} style={style} interactionWidth={props.interactionWidth} />;
+  }
   const badgeX = routed?.badge.x ?? x;
   const badgeY = routed ? routed.badge.y : y + (top ? 5 : 0);
   const crossings = routed?.crossings;

@@ -16,6 +16,7 @@ export interface RoutingObstacle {
 
 export interface RoutingScene {
   mode: DiagramRouting;
+  fastEdit?: boolean;
   obstacles: RoutingObstacle[];
   routes?: Map<string, RoutedCable>;
   register?: (request: CableEndpoints) => () => void;

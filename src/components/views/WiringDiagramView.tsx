@@ -71,7 +71,7 @@ function CableRoutingProvider({ scene, children }: { scene: RoutingScene; childr
     [revision, scene.mode, obstacles],
   );
   const value = useMemo<RoutingScene>(() => ({ mode: scene.mode, obstacles, routes, register }), [scene.mode, obstacles, routes, register]);
-  return <RoutingSceneContext.Provider value={value}>
+  return <RoutingSceneContext.Provider value={scene.mode === 'classic' ? scene : value}>
     <CableBadgeLayerContext.Provider value={badgeLayer}>
       {children}
       <EdgeLabelRenderer>
@@ -340,7 +340,10 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
 }
 
 const nodeTypes = { hardware: memo(Card, (a, b) => a.id === b.id && a.data === b.data && a.selected === b.selected) };
-const edgeTypes = { cable: CablePath };
+const edgeTypes = { cable: memo(CablePath) };
+const fastEditKey = 'led-install-planner:fast-edit';
+const fastScene: RoutingScene = { mode: 'classic', obstacles: [], fastEdit: true };
+const classicScene: RoutingScene = { mode: 'classic', obstacles: [] };
 
 function copyTargets(copy: CopyDragState & { sources: HardwareNode[] }, drop: XYPosition) {
   const dx = drop.x - copy.start.x;
@@ -353,6 +356,11 @@ function copyTargets(copy: CopyDragState & { sources: HardwareNode[] }, drop: XY
 function Editor(props: DiagramProps) {
   const { project, libraries } = props;
   const [recalculating, setRecalculating] = useState(false);
+  const [fastEdit, setFastEdit] = useState(() => {
+    try { return localStorage.getItem(fastEditKey) === 'true'; } catch { return false; }
+  });
+  const [exporting, setExporting] = useState(false);
+  const simplified = fastEdit && !exporting;
   const workspaceStore = useWorkspaceStore();
   const store = workspaceStore.getState();
   const theme = useAppStore(state => state.theme);
@@ -431,14 +439,14 @@ function Editor(props: DiagramProps) {
   const nodePresence = graph.nodes.map(node => node.id).join('|');
   const routingMode = project.diagramRouting ?? DEFAULT_ROUTING;
   const layoutMode = project.diagramLayout ?? 'classic';
-  const routingScene = useMemo(() => ({
+  const routingScene = useMemo<RoutingScene>(() => simplified ? fastScene : routingMode === 'classic' ? classicScene : ({
     mode: routingMode,
     obstacles: graph.nodes.map(node => {
       const dimensions = sizes[node.id] ?? { width: cardWidth(node.data), height: fallbackCardHeight(node.data.kind) };
       const position = drag[node.id] ?? node.position;
       return { id: node.id, x: position.x, y: position.y, width: dimensions.width, height: dimensions.height };
     }),
-  }), [routingMode, graph.nodes, sizes, drag]);
+  }), [simplified, routingMode, graph.nodes, sizes, drag]);
 
   useEffect(() => {
     setPendingLayout(undefined);
@@ -790,15 +798,25 @@ function Editor(props: DiagramProps) {
         </label>
         <button type="button" aria-pressed={selected==='auto-supply'} onClick={()=>inspect(selected==='auto-supply'?undefined:'auto-supply')}><Zap size={15}/>Auto supply</button>
         <button type="button" onClick={() => setRecalculating(true)}><RefreshCw size={15}/>Recalculate Auto Assignment</button>
+        <div role="group" aria-label="Diagram detail" className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-950">
+          {[true, false].map(fast => <button key={String(fast)} type="button" aria-pressed={fastEdit === fast}
+            disabled={exporting} className={fastEdit === fast ? 'mode' : ''}
+            title={fast ? 'Use simple curves and show cable labels only for warnings and selected wires. Exports keep full detail.' : 'Restore configured routing, crossings and cable labels.'}
+            onClick={() => {
+              setFastEdit(fast);
+              try { localStorage.setItem(fastEditKey, String(fast)); } catch { /* Session only. */ }
+            }}>{fast ? 'Fast Edit' : 'Full Detail'}</button>)}
+        </div>
         <DiagramDetails project={project} />
         <label className="flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
           Routing
           <select aria-label="Wire routing" className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
-            value={routingMode}
+            disabled={fastEdit} value={fastEdit ? 'fast' : routingMode}
             onChange={event => {
               const value = event.target.value as DiagramRouting;
               store.updateProject(project.id, { diagramRouting: value === DEFAULT_ROUTING ? undefined : value });
             }}>
+            {fastEdit && <option value="fast">Simple curves</option>}
             <option value="orthogonal">Orthogonal</option>
             <option value="rounded">Rounded</option>
             <option value="classic">Classic</option>
@@ -818,7 +836,7 @@ function Editor(props: DiagramProps) {
           </select>
         </label>
         <button title="Apply the selected layout and fit diagram" onClick={() => applyArrangement(layoutMode)}><LayoutGrid size={15}/>Arrange</button>
-        <DiagramDownloads projectName={project.name} getSource={() => canvas.current?.querySelector<HTMLElement>('.react-flow__viewport')} />
+        <DiagramDownloads projectName={project.name} onExporting={setExporting} getSource={() => canvas.current?.querySelector<HTMLElement>('.react-flow__viewport')} />
       </>}
       <button className={preview ? 'ml-auto' : ''} aria-label={expanded ? 'Exit full screen' : 'Full screen'} onClick={() => setExpanded(!expanded)}>
         {expanded ? <Minimize2 size={16}/> : <Expand size={16}/>}
@@ -826,7 +844,7 @@ function Editor(props: DiagramProps) {
     </div>
     {preview ? <SchematicPreview {...props} /> : <>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <div ref={canvas} tabIndex={-1} className="wiring-canvas relative min-h-0 min-w-0 flex-1" onDoubleClick={e => {
+        <div ref={canvas} tabIndex={-1} className={`wiring-canvas relative min-h-0 min-w-0 flex-1 ${simplified ? 'fast-edit' : ''}`} onDoubleClick={e => {
             const target = e.target as HTMLElement;
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
           }}>
@@ -1013,7 +1031,7 @@ function Editor(props: DiagramProps) {
               inspect(connection.target);
             }}
           >
-            <Background gap={20} size={1.2} color={theme === 'dark' ? '#33465c' : '#c0cfdf'} />
+            {!simplified && <Background gap={20} size={1.2} color={theme === 'dark' ? '#33465c' : '#c0cfdf'} />}
             <Controls showInteractive={false} fitViewOptions={fitOptions} />
             {copyGhosts.length > 0 && <ViewportPortal>
               {copyGhosts.map(copyGhost => <div key={copyGhost.node.id} aria-hidden className="pointer-events-none absolute rounded-xl border-2 border-dashed border-sky-400 bg-sky-200/40 dark:bg-sky-800/30"
