@@ -16,6 +16,39 @@ const planFor = (runs: Run[], patch: Parameters<typeof testProject>[0] = {}) =>
   calculateProjectPlan(testProject({ controllers: [], assumptions, runs, ...patch }), libraries);
 
 describe('automatic distros', () => {
+  it('accounts for a manually downsized automatic module during recalculation', () => {
+    const small = psuProduct({ id: 'small', voltage: 12, wattage: 100 });
+    const project = testProject({ controllers: [], assumptions, runs: numberedRuns(5),
+      optimizeAutoPower: true, autoPsuOverrides: { 'group:voltage:12': small.id } });
+    const { psuGroups } = calculateProjectPlan(project, { ...libraries, powerSupplies: [small, psu] }).powerPlan;
+    expect(psuGroups).toHaveLength(2);
+    expect(psuGroups[0].powerSupply?.id).toBe(small.id);
+    expect(psuGroups.every(group => !group.overloaded)).toBe(true);
+    expect(psuGroups.reduce((sum, group) => sum + group.groupWatts, 0)).toBe(200);
+  });
+
+  it('balances seven runs across the same two supplies and four two-fuse boards when recalculated', () => {
+    const runs = numberedRuns(7);
+    const power = planFor(runs, { optimizeAutoPower: true }).powerPlan;
+    expect(power.psuGroups.map(group => group.groupWatts)).toEqual([160, 120]);
+    expect(power.psuGroups.map(group => group.fedDistroIds.length)).toEqual([2, 2]);
+    expect(power.distroPlans.flatMap(board => board.runIds).sort()).toEqual(runs.map(r => r.id));
+    expect(power.distroPlans.every(board => !board.outputCountExceeded && !board.inputOverloaded)).toBe(true);
+  });
+
+  it('prefers fewer compatible modules to lower prices, and balances uneven boards', () => {
+    const runs = [90, 70, 50, 30].map((w, i) => run(String(i), w));
+    const project = testProject({ controllers: [], runs, assumptions: { ...assumptions, preferredPsuId: undefined, preferredDistroId: undefined } });
+    const catalog = { ...libraries, powerSupplies: [psuProduct({ id: 'small', voltage: 12, wattage: 150, price: 1 }), psu],
+      distros: [{ ...model, id: 'one', outputCount: 1 }, model] };
+    const before = calculateProjectPlan(project, catalog).powerPlan;
+    expect(before.psuGroups.length).toBeGreaterThan(1);
+    const after = calculateProjectPlan({ ...project, optimizeAutoPower: true }, catalog).powerPlan;
+    expect(after.psuGroups).toHaveLength(1);
+    expect(after.distroPlans.map(board => board.totalWatts)).toEqual([120, 120]);
+    expect(after.distroPlans.every(board => board.product?.id === model.id)).toBe(true);
+  });
+
   it('sizes each automatic distro lead using only its board load and cable length', () => {
     const runs = numberedRuns(6);
     const [group] = planFor(runs).powerPlan.psuGroups;

@@ -42,6 +42,7 @@ interface Load {
 
 interface Circuit {
   watts: number;
+  limit: number;
   loads: Load[];
 }
 
@@ -54,6 +55,9 @@ interface FeedLoad {
 }
 
 export interface AllocationInput {
+  optimize?: boolean;
+  moduleLimit?: (index: number) => number;
+  boardCount?: (loads: Load[]) => number;
   limitWatts: number;
   directRuns: RunPowerPlan[];
   controllers: { id: string; watts: number }[];
@@ -88,7 +92,7 @@ function runBundles(plans: RunPowerPlan[], rootOf: AllocationInput['rootOf']): R
   return [...byRoot.values()];
 }
 
-function splitBoard(plan: DistroPlan, { limitWatts, powerByRun, runById, rootOf }: AllocationInput): { watts: number; board: BoardPart }[] {
+function splitBoard(plan: DistroPlan, { limitWatts, powerByRun, runById, rootOf, optimize }: AllocationInput): { watts: number; board: BoardPart }[] {
   const { distro, product } = plan;
   const original = [{ watts: plan.totalWatts, board: { distro, index: 1, runIds: plan.runIds } }];
   if (plan.outputAssignments.some((feed) => feed.unverified)) return original;
@@ -131,20 +135,15 @@ function splitBoard(plan: DistroPlan, { limitWatts, powerByRun, runById, rootOf 
   // Don't propose a partial split that leaves an unsplittable board or chain overloaded.
   if (!fits(fixed) || movable.some((load) => !fits(load))) return original;
 
-  const parts = [fixed];
-  for (const load of movable) {
-    const index = parts.length - 1;
-    const combined = addFeeds(parts[index], load);
-    if (fits(combined)) parts[index] = combined;
-    else parts.push(load);
-  }
+  const parts = packBoards(movable, fits, optimize, fixed);
   if (parts.length <= 1) return original;
   return parts.map((part, index) => ({ watts: part.watts, board: { distro, index: index + 1, runIds: part.runIds } }));
 }
 
 export function allocateAutoPsuCircuits(input: AllocationInput) {
   const { directRuns, controllers, distros, limitWatts, orderedRunStarts, pins, rootOf } = input;
-  const circuits: Circuit[] = [{ watts: 0, loads: [] }];
+  const emptyCircuit = (index: number): Circuit => ({ watts: 0, loads: [], limit: input.moduleLimit?.(index) ?? limitWatts });
+  const circuits: Circuit[] = [emptyCircuit(0)];
   const loads: Load[] = [];
   const orderedSequences: Load[][] = [];
   let extraBoardCost = 0;
@@ -155,7 +154,7 @@ export function allocateAutoPsuCircuits(input: AllocationInput) {
     const orderedParts: Load[] = [];
     for (const part of parts) {
       const load = { ...part, pinned: part.board.index === 1 && pinned('distro', plan.distro.id) };
-      if (parts.length > 1 && !load.pinned) orderedParts.push(load);
+      if (!input.optimize && parts.length > 1 && !load.pinned) orderedParts.push(load);
       else loads.push(load);
     }
     if (orderedParts.length) orderedSequences.push(orderedParts);
@@ -167,7 +166,7 @@ export function allocateAutoPsuCircuits(input: AllocationInput) {
   for (const members of runBundles(directRuns, rootOf)) {
     const runIds = members.map((power) => power.runId);
     const load = { watts: members.reduce((sum, power) => sum + power.watts, 0), runIds, pinned: runIds.some((id) => pinned('run', id)) };
-    if (!load.pinned && orderedRunStarts?.has(runIds[0])) orderedRuns.push(load);
+    if (!input.optimize && !load.pinned && orderedRunStarts?.has(runIds[0])) orderedRuns.push(load);
     else loads.push(load);
   }
   const add = (circuit: Circuit, load: Load) => {
@@ -177,25 +176,50 @@ export function allocateAutoPsuCircuits(input: AllocationInput) {
   for (const load of loads.filter((candidate) => candidate.pinned)) add(circuits[0], load);
   // An oversized, indivisible load must stay on ONE supply and be flagged.
   // Zero-watt loads don't consume the capacity of an otherwise empty supply.
-  const fits = (circuit: Circuit, load: Load) => (circuit.watts === 0 || circuit.watts + load.watts <= limitWatts + POWER_CAPACITY_EPSILON
-    || Math.max(0, circuit.watts + load.watts - limitWatts) <= Math.max(0, circuit.watts - limitWatts) + POWER_CAPACITY_EPSILON)
+  const fits = (circuit: Circuit, load: Load) => (circuit.watts === 0 || circuit.watts + load.watts <= circuit.limit + POWER_CAPACITY_EPSILON
+    || load.watts <= POWER_CAPACITY_EPSILON)
     && (!load.board || !circuit.loads.some((other) => other.board?.distro.id === load.board?.distro.id));
-  for (const load of loads.filter((candidate) => !candidate.pinned).sort((a, b) => b.watts - a.watts)) {
+  const movable = loads.filter(candidate => !candidate.pinned).sort((a, b) => b.watts - a.watts);
+  for (const load of movable) {
     const circuit = circuits.find((candidate) => fits(candidate, load));
     if (circuit) add(circuit, load);
-    else circuits.push({ watts: load.watts, loads: [load] });
+    else {
+      const next = emptyCircuit(circuits.length);
+      add(next, load);
+      circuits.push(next);
+    }
   }
   // Reserve the other wiring first, then advance through circuits without backfilling a sequence.
   for (const sequence of [...orderedSequences, orderedRuns]) {
     let index = 0;
     for (const load of sequence) {
       while (index < circuits.length && !fits(circuits[index], load)) index++;
-      if (index === circuits.length) circuits.push({ watts: 0, loads: [] });
+      if (index === circuits.length) circuits.push(emptyCircuit(index));
       add(circuits[index], load);
     }
   }
-  const excessWatts = circuits.reduce((sum, circuit) => sum + Math.max(0, circuit.watts - limitWatts - POWER_CAPACITY_EPSILON), 0);
-  return { circuits, excessWatts, extraBoardCost };
+  const score = (bins: Circuit[]) => ({
+    circuits: bins,
+    excessWatts: bins.reduce((sum, circuit) => sum + Math.max(0, circuit.watts - circuit.limit - POWER_CAPACITY_EPSILON), 0),
+    boardCount: bins.reduce((sum, circuit) => sum + (input.boardCount?.(circuit.loads) ?? 0), 0),
+    extraBoardCost,
+  });
+  const packed = score(circuits);
+  if (!input.optimize || circuits.length < 2) return packed;
+  // Repack into the same number of modules, leaving pinned loads on the first.
+  const balanced = circuits.map((_, index) => emptyCircuit(index));
+  for (const load of loads) if (load.pinned) add(balanced[0], load);
+  for (const load of movable) {
+    let target: Circuit | undefined;
+    for (const bin of balanced) {
+      if ((!target || (bin.watts + load.watts) / bin.limit < (target.watts + load.watts) / target.limit) && fits(bin, load)) target = bin;
+    }
+    if (!target) return packed;
+    add(target, load);
+  }
+  const result = score(balanced.filter(bin => bin.loads.length));
+  if (result.circuits.length !== circuits.length) return packed;
+  return result.excessWatts <= packed.excessWatts && result.boardCount <= packed.boardCount ? result : packed;
 }
 
 export function distroRunFeeds(plan: RunPowerPlan, chainedPrimary: boolean): Omit<DistroOutputAssignment, 'output'>[] {
@@ -265,15 +289,28 @@ export function planAutoDistroLoads(
 }
 
 /** Pack eligible runs/chains in order into independent boards behind one PSU. */
-export function packAutoDistros(loads: FeedLoad[], product: DistroProduct): FeedLoad[] {
-  const boards: FeedLoad[] = [];
+export function packAutoDistros(loads: FeedLoad[], product: DistroProduct, optimize = false): FeedLoad[] {
   const inputLimit = distroInputLimitAmps(product);
-  for (const load of loads) {
-    const index = boards.length - 1;
-    const board = boards[index];
-    if (board && board.feeds + load.feeds <= product.outputCount && board.amps + load.amps <= inputLimit + POWER_CAPACITY_EPSILON) {
-      boards[index] = addFeeds(board, load);
-    } else boards.push(load);
+  return packBoards(loads, board => board.feeds <= product.outputCount && board.amps <= inputLimit + POWER_CAPACITY_EPSILON, optimize);
+}
+
+function packBoards(loads: FeedLoad[], fits: (combined: FeedLoad) => boolean, optimize = false, fixed?: FeedLoad): FeedLoad[] {
+  const boards = fixed ? [fixed] : [];
+  const ordered = optimize ? [...loads].sort((a, b) => b.watts - a.watts || b.feeds - a.feeds) : loads;
+  for (const load of ordered) {
+    const index = optimize ? boards.findIndex(board => fits(addFeeds(board, load))) : boards.length - 1;
+    if (index >= 0 && fits(addFeeds(boards[index], load))) boards[index] = addFeeds(boards[index], load);
+    else boards.push(load);
   }
-  return boards;
+  if (!optimize || boards.length < 2) return boards;
+  const balanced = boards.map((_, i) => i === 0 && fixed ? fixed : emptyFeed());
+  for (const load of ordered) {
+    let target = -1;
+    balanced.forEach((board, i) => {
+      if ((target < 0 || board.watts < balanced[target].watts) && fits(addFeeds(board, load))) target = i;
+    });
+    if (target < 0) return boards;
+    balanced[target] = addFeeds(balanced[target], load);
+  }
+  return balanced;
 }

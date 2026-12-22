@@ -57,6 +57,16 @@ function instanceMainIds(project: Project) {
 }
 
 describe('AC mains planning', () => {
+  it('retries fragmented loads before suggesting an unnecessary third AC circuit', () => {
+    const project = orderedInstanceProject([800, 700, 600, 500, 400].map(watts => watts * 0.8));
+    project.assumptions.autoMainsEnabled = true;
+    project.assumptions.psuEfficiency = 0.85;
+    const mainsPlan = calculateProjectPlan({ ...project, optimizeAutoPower: true }, testLibraries()).powerPlan.mains;
+    expect(mainsPlan.autoCircuitsNeeded).toBe(0);
+    expect(mainsPlan.overloaded).toBe(false);
+    for (const circuit of mainsPlan.circuits) expect(circuit.acWatts).toBeCloseTo(1200 / 0.85);
+  });
+
   it('uses the legacy project voltage and breaker as one automatic main', () => {
     const project = testProject({ controllers: [] });
     const plan = calculateProjectPlan(project, testLibraries()).powerPlan.mains;

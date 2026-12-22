@@ -985,18 +985,53 @@ export function planAutomaticPower(
     }
     const candidates = voltage !== undefined && !conflictReason ? matchingSupplies(voltage, preferredPsuId) : [];
     const generateDistros = useAutoDistros && !key.startsWith('manual:') && candidates.length > 0;
-    const distroProduct = !generateDistros || voltage === undefined ? undefined
-      : preferredDistro?.supportedVoltages.includes(voltage) ? preferredDistro
-        : libraries.distros.find((candidate) => candidate.supportedVoltages.includes(voltage));
-    const distroLoads = generateDistros ? planAutoDistroLoads(plans, distroProduct, rootOf, fixedRunIds) : undefined;
+    const optimize = context?.project.optimizeAutoPower === true;
+    const compatible = generateDistros && voltage !== undefined
+      ? libraries.distros.filter(candidate => candidate.supportedVoltages.includes(voltage)) : [];
+    const preferred = preferredDistro && compatible.includes(preferredDistro) ? preferredDistro : undefined;
+    let distroProduct = preferred ?? compatible[0];
+    let distroLoads = generateDistros ? planAutoDistroLoads(plans, distroProduct, rootOf, fixedRunIds) : undefined;
+    if (optimize && !preferred && distroLoads && compatible.length > 1) {
+      // Prefer covering all eligible feeds over saving a board by bypassing it.
+      let count = packAutoDistros(distroLoads.loads, distroProduct, true).length;
+      for (const candidate of compatible.slice(1)) {
+        const trial = planAutoDistroLoads(plans, candidate, rootOf, fixedRunIds);
+        const boards = packAutoDistros(trial.loads, candidate, true).length;
+        if (trial.fallbacks.length < distroLoads.fallbacks.length
+          || (trial.fallbacks.length === distroLoads.fallbacks.length && boards < count)) {
+          distroProduct = candidate;
+          distroLoads = trial;
+          count = boards;
+        }
+      }
+    }
     const distroLoadByRun = new Map(distroLoads?.loads.map((load) => [load.runIds[0], load] as const));
     const orderedRunStarts = new Set(distroLoadByRun.keys());
+    const boardsFor = (loads: { runIds?: string[] }[]) => distroProduct ? packAutoDistros(loads.flatMap(({ runIds }) => {
+      const load = runIds && distroLoadByRun.get(runIds[0]);
+      return load ? [load] : [];
+    }), distroProduct, optimize) : [];
 
+    const project = context?.project;
+    const maxAcWatts = optimize && project && assumptions.autoMainsEnabled
+      ? Math.max((assumptions.autoMainsVoltage ?? project.mainsVoltage) * (assumptions.autoMainsBreakerAmps ?? project.breakerRatingAmps),
+        ...(project.acMains ?? []).map(main => main.voltage * main.breakerRatingAmps))
+        * assumptions.breakerMaxLoadFactor * assumptions.psuEfficiency
+      : Infinity;
+    const loadFactor = Math.min(1, assumptions.psuMaxLoadFactor);
     let best: { psu: PowerSupplyProduct; allocation: ReturnType<typeof allocateAutoPsuCircuits>; cost: number; limitWatts: number } | undefined;
     for (const psu of candidates) {
-      const limitWatts = psu.wattage * Math.min(1, assumptions.psuMaxLoadFactor);
+      const limitWatts = psu.wattage * loadFactor;
       if (!(limitWatts > 0) || !Number.isFinite(limitWatts)) continue;
       const allocation = allocateAutoPsuCircuits({
+        optimize,
+        moduleLimit: optimize ? index => {
+          const moduleId = index === 0 ? key : `auto-unit:${encodeURIComponent(key)}:${index + 1}`;
+          const override = project?.autoPsuOverrides?.[`group:${moduleId}`];
+          const model = override ? libraries.powerSupplies.find(p => p.id === override && p.voltage === voltage) : undefined;
+          return Math.min((model ?? psu).wattage * loadFactor, maxAcWatts);
+        } : undefined,
+        boardCount: optimize ? loads => loads.filter(load => load.board).length + boardsFor(loads).length : undefined,
         limitWatts,
         directRuns: plans,
         distros: bucket.distros,
@@ -1006,10 +1041,11 @@ export function planAutomaticPower(
         pins: context?.project.autoSupplyPins?.[key],
       });
       const cost = allocation.circuits.length * psu.price + allocation.extraBoardCost;
-      if (!best || allocation.excessWatts < best.allocation.excessWatts
-        || (allocation.excessWatts === best.allocation.excessWatts && (cost < best.cost
-          || (cost === best.cost && (allocation.circuits.length < best.allocation.circuits.length
-            || (allocation.circuits.length === best.allocation.circuits.length && psu.wattage < best.psu.wattage)))))) {
+      // Default plans stay price-first. Recalculation favors fewer modules before price.
+      const compare = best && (allocation.excessWatts - best.allocation.excessWatts
+        || (optimize && (allocation.circuits.length - best.allocation.circuits.length || allocation.boardCount - best.allocation.boardCount))
+        || cost - best.cost || allocation.circuits.length - best.allocation.circuits.length || psu.wattage - best.psu.wattage);
+      if (compare === undefined || compare < 0) {
         best = { psu, allocation, cost, limitWatts };
       }
     }
@@ -1050,11 +1086,7 @@ export function planAutomaticPower(
       const circuitRunIds = new Set(circuit.loads.flatMap((load) => load.runIds ?? []));
       const generatedBoards: { distroId: string; runIds: string[]; usedOutputs: number; amps: number; product: DistroProduct }[] = [];
       if (distroProduct && circuitRunIds.size > 0) {
-        const circuitDistroLoads = circuit.loads.flatMap(({ runIds }) => {
-          const load = runIds ? distroLoadByRun.get(runIds[0]) : undefined;
-          return load ? [load] : [];
-        });
-        for (const [index, board] of packAutoDistros(circuitDistroLoads, distroProduct).entries()) {
+        for (const [index, board] of boardsFor(circuit.loads).entries()) {
           const id = claimId(distroIds, `auto-distro:${encodeURIComponent(groupId)}:${index + 1}`);
           const distro = {
             id,
@@ -1145,7 +1177,7 @@ export function planAutomaticPower(
         reason: overloaded ? `This circuit needs ${circuitWatts.toFixed(1)} W; one ${psu.modelNumber} can supply ${limitWatts.toFixed(1)} W at the configured limit.` : undefined,
       };
       result.psuGroups.push(groupPlan);
-      groupByOrdinal.set(circuitOrdinal, { group: groupPlan, limitWatts });
+      groupByOrdinal.set(circuitOrdinal, { group: groupPlan, limitWatts: circuit.limit });
       circuitOrdinal += 1;
     }
   }

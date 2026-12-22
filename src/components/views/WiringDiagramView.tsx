@@ -5,12 +5,13 @@ import {
 } from '@xyflow/react';
 import {
   AlertTriangle, ArrowDownToLine, Cable, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
-  LayoutGrid, Minimize2, Network, PlugZap, Plus, Sparkles, Workflow, Zap,
+  LayoutGrid, Minimize2, Network, PlugZap, Plus, RefreshCw, Sparkles, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
 import { HardwareInspector } from '../diagram/HardwareInspector';
 import { AutoSupplyInspector } from '../diagram/AutoSupplyInspector';
+import { RecalculateAutoPower } from '../diagram/RecalculateAutoPower';
 import { DiagramDownloads } from '../diagram/DiagramDownloads';
 import { DiagramDetails } from '../diagram/DiagramDetails';
 import { SchematicPreview } from '../diagram/SchematicPreview';
@@ -351,6 +352,7 @@ function copyTargets(copy: CopyDragState & { sources: HardwareNode[] }, drop: XY
 
 function Editor(props: DiagramProps) {
   const { project, libraries } = props;
+  const [recalculating, setRecalculating] = useState(false);
   const workspaceStore = useWorkspaceStore();
   const store = workspaceStore.getState();
   const theme = useAppStore(state => state.theme);
@@ -787,6 +789,7 @@ function Editor(props: DiagramProps) {
           Auto-connect on drop
         </label>
         <button type="button" aria-pressed={selected==='auto-supply'} onClick={()=>inspect(selected==='auto-supply'?undefined:'auto-supply')}><Zap size={15}/>Auto supply</button>
+        <button type="button" onClick={() => setRecalculating(true)}><RefreshCw size={15}/>Recalculate Auto Assignment</button>
         <DiagramDetails project={project} />
         <label className="flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
           Routing
@@ -1048,6 +1051,7 @@ function Editor(props: DiagramProps) {
         <span className="ml-auto hidden text-slate-500 xl:block">Layout saves with project</span>
       </footer>
     </>}
+    {recalculating && <RecalculateAutoPower {...props} close={() => setRecalculating(false)} />}
     <dialog ref={layoutDialog} className="w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-slate-300 bg-white p-0 text-slate-800 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
       aria-labelledby="layout-switch-title" onCancel={event => {
         event.preventDefault();
