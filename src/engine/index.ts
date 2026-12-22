@@ -11,7 +11,7 @@ import { calculateReceiverPowerPlans, withReceiverFeeds, type ReceiverPowerPlan 
 import { validUpstreamId } from './runChains';
 import { automaticStepDowns, calculateStepDownPlans, sizeStepDownWire, type StepDownPlan } from './stepDown';
 import { validateProjectPlan } from './validation';
-import { assignOutputs, outputKey } from './autoOutputPins';
+import { assignOutputs, heldPowerAllocation, outputKey } from './autoOutputPins';
 
 export interface PowerPlan {
   runPowerPlans: RunPowerPlan[];
@@ -162,7 +162,10 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     return [];
   }));
   for (const stage of automatic.stages) for (const id of stage.runIds) instancePoweredRunIds.add(id);
-  const { psuGroups, distroSplits, generatedDistros, autoDistroFallbacks, controllerDistroFeeds } = planAutomaticPower(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, {
+  const powerByRun = new Map(runPowerPlans.map(run => [run.runId, run]));
+  const { psuGroups, distroSplits, generatedDistros, autoDistroFallbacks, controllerDistroFeeds } = project.powerOverride
+    ? heldPowerAllocation(supplyProject, libraries, instancePoweredRunIds, powerByRun, rootByRun)
+    : planAutomaticPower(runPowerPlans, libraries, project.assumptions, powerProject.runs, instancePoweredRunIds, {
     project: supplyProject, distroPlans: baseDistroPlans, dataPlan, controllerPlans, rootByRun, stageByController,
   });
   const splitById = new Map(distroSplits.map((split) => [split.distro.id, split]));
@@ -187,6 +190,19 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   };
   const effectiveControllerPlans = !virtualLayout ? controllerPlans : calculateControllerPowerPlans(allocatedPowerProject, libraries, runPowerPlans);
   const partPlans = !virtualLayout ? baseDistroPlans : calculateDistroPlans(runPowerPlans, allocatedPowerProject, libraries, receiverPlans, effectiveControllerPlans);
+  if (project.powerOverride) {
+    for (const group of psuGroups) {
+      const direct = group.runIds.map(id => powerByRun.get(id)!);
+      const boards = partPlans.filter(board => group.fedDistroIds.includes(board.distro.id));
+      const controllers = effectiveControllerPlans.filter(c => group.poweredControllerIds.includes(c.controller.id));
+      const loads = [...boards, ...controllers];
+      group.groupWatts = direct.reduce((sum, run) => sum + run.watts, 0) + loads.reduce((sum, load) => sum + load.totalWatts, 0);
+      group.mixedVoltage = [...direct, ...loads].some(load => load.voltage !== undefined && load.voltage !== group.powerSupply?.voltage)
+        || loads.some(load => load.mixedVoltage);
+      group.loadPercent = group.powerSupply ? group.groupWatts / group.powerSupply.wattage * 100 : 0;
+      group.overloaded = group.loadPercent > project.assumptions.psuMaxLoadFactor * 100 + POWER_CAPACITY_EPSILON;
+    }
+  }
   const autoPsuByDistro = new Map(psuGroups.flatMap((group) => group.fedDistroIds.map((id) => [id, group] as const)));
   const distroPlans = partPlans.map((plan) => {
     const pins = project.autoOutputPins?.[`distro:${plan.distro.id}`];

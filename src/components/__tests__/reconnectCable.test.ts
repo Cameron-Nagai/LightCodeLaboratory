@@ -51,7 +51,19 @@ describe('automatic output overrides', () => {
     expect(after.plan.powerPlan.psuGroups.map(g => g.groupWatts)).toEqual(boards ? [72, 18] : [54, 36]);
     expect(after.edges.find(e => e.id === result.edgeId)?.source).toBe(last.source);
     expect(after.edges.find(e => e.data.kind === 'power' && e.target === last.target)?.source).toBe(first.source);
-    expect(reconnectCable(inputFor(project, last, { ...last, source: first.source, sourceHandle: 'power:3' }))).toBeUndefined();
+  });
+
+  it.each([true, false])('keeps a manual overload and reports it after reload (boards %s)', boards => {
+    const project = automatic(boards, [2, 1, 2]);
+    const before = graph(project);
+    const feeds = before.edges.filter(e => e.data.kind === 'power' && e.target.startsWith('run:'));
+    const dest = feeds.find(e => e.target === 'run:r0')!.source;
+    const cable = feeds.find(e => e.source !== dest)!;
+    const moved = reconnectCable(inputFor(project, cable, { ...cable, source: dest, sourceHandle: 'power:3' }))!;
+    const after = graph(projectSchema.parse(JSON.parse(JSON.stringify(patched(project, moved.patch)))));
+    expect(after.edges.find(e => e.id === moved.edgeId)?.source).toBe(dest);
+    expect(after.plan.powerPlan.psuGroups.some(group => group.overloaded)).toBe(true);
+    expect(after.plan.validationIssues.some(issue => issue.code === 'power-supply-overload')).toBe(true);
   });
 
   it('swaps PSU leads feeding generated boards with cable lengths following each board', () => {
@@ -63,6 +75,29 @@ describe('automatic output overrides', () => {
     expect(after.plan.powerPlan.psuGroups.map(g => g.groupWatts)).toEqual([36, 54]);
     expect(after.edges.find(e => e.id === result.edgeId)?.data.lengthMeters).toBe(2);
     expect(after.edges.find(e => e.data.kind === 'power' && e.target === b.target)?.data.lengthMeters).toBe(5);
+  });
+
+  it('holds the wiring through load changes and reload, then resumes sizing on demand', () => {
+    const project = automatic(true, [1, 1]);
+    project.assumptions.autoMainsEnabled = true;
+    const before = graph(project);
+    const a = before.edges.find(e => e.data.kind === 'power' && e.target === 'run:r0')!;
+    const result = reconnectCable(inputFor(project, a, { ...a, sourceHandle: 'power:2' }))!;
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(patched(project, result.patch))));
+    expect(saved.powerOverride).toBeDefined();
+    const store = createAppStore(memoryRepository({ projects: [saved], libraries }));
+    const current = () => store.getState().projects[0];
+    store.getState().bulkUpdateRuns(project.id, ['r0', 'r1'], { lengthMeters: 2.5 });
+    const held = graph(current());
+    expect(held.plan.powerPlan.psuGroups).toHaveLength(1);
+    expect(held.plan.powerPlan.psuGroups[0]).toMatchObject({ groupWatts: 90, overloaded: true });
+    expect(held.edges.find(e => e.id === a.id)?.sourceHandle).toBe('power:2');
+    expect(held.plan.powerPlan.mains.feeds[0].mainId).toBe(before.plan.powerPlan.mains.feeds[0].mainId);
+    store.getState().recalculateAutoPower(project.id, { enableAll: false, releasePins: false, reassignCables: true, includeLegacyMains: false });
+    expect(current().powerOverride).toBeUndefined();
+    expect(graph(current()).plan.powerPlan.psuGroups).toHaveLength(2);
+    store.getState().undo();
+    expect(graph(current()).plan.powerPlan.psuGroups).toHaveLength(1);
   });
 
   it('preserves overrides on recalculation, releases them on request, and restores them with undo', () => {
@@ -78,6 +113,15 @@ describe('automatic output overrides', () => {
     store.getState().recalculateAutoPower(project.id, options);
     expect(current().autoFeedSources?.[a.target]).toBe(b.source);
     expect(current().autoOutputPins).toEqual(result.patch.autoOutputPins);
+    store.getState().updateProject(project.id, {
+      autoPsuOverrides: { 'group:voltage:5': 'psu-100-5' }, mainsAssignments: { 'voltage:5': 'ac' },
+    });
+    store.getState().recalculateAutoPower(project.id, { ...options, reassignCables: true });
+    expect(current().autoFeedSources).toBeUndefined();
+    expect(current().autoOutputPins).toBeUndefined();
+    expect(current().autoPsuOverrides).toEqual({ 'group:voltage:5': 'psu-100-5' });
+    expect(current().mainsAssignments).toEqual({ 'voltage:5': 'ac' });
+    store.getState().undo();
     store.getState().recalculateAutoPower(project.id, { ...options, releasePins: true });
     expect(current().autoFeedSources).toBeUndefined();
     expect(current().autoOutputPins).toBeUndefined();

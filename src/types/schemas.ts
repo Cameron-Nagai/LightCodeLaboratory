@@ -345,6 +345,16 @@ export const projectSchema = z.object({
   autoSupplyPins: z.record(z.string(), z.record(z.string(), z.number().int().positive().max(10000))).optional(),
   autoOutputPins: z.record(z.string(), z.record(z.string(), z.number().int().positive().max(10000))).optional(),
   autoFeedSources: z.record(z.string(), z.string()).optional(),
+  powerOverride: z.object({
+    groups: z.array(z.object({
+      groupId: z.string(), productId: z.string().optional(), voltage: voltageSchema.optional(),
+      module: z.object({ groupId: z.string(), index: z.number().int().positive(), total: z.number().int().positive() }).optional(),
+      runIds: z.array(z.string()), fedDistroIds: z.array(z.string()), poweredControllerIds: z.array(z.string()),
+    })),
+    boards: z.array(z.object({ distro: projectDistroSchema, runIds: z.array(z.string()), fromDistroId: z.string().optional() })),
+    controllerFeeds: z.array(z.object({ controllerId: z.string(), distroId: z.string() })),
+    mains: z.record(z.string(), z.string()),
+  }).optional(),
   autoSupplyModels: z.record(z.string(), z.string()).optional(),
   autoPsuOverrides: z.record(z.string(), z.string()).optional(),
   disconnectedMains: z.array(z.string()).optional(),

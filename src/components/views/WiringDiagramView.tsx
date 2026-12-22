@@ -800,6 +800,10 @@ function Editor(props: DiagramProps) {
           Auto-connect on drop
         </label>
         <button type="button" aria-pressed={selected==='auto-supply'} onClick={()=>inspect(selected==='auto-supply'?undefined:'auto-supply')}><Zap size={15}/>Auto supply</button>
+        {project.powerOverride && <span role="status" title="Power assignments are paused. Recalculate Auto Assignment to resume."
+          className="rounded-md border border-amber-400 bg-amber-100 px-2 py-1.5 text-xs font-bold tracking-wide text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+          AUTO OVERRIDDEN
+        </span>}
         <button type="button" onClick={() => setRecalculating(true)}><RefreshCw size={15}/>Recalculate Auto Assignment</button>
         <div role="group" aria-label="Diagram detail" className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-950">
           {[true, false].map(fast => <button key={String(fast)} type="button" aria-pressed={fastEdit === fast}
@@ -852,7 +856,7 @@ function Editor(props: DiagramProps) {
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
           }}>
           {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice !== 'placed' ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
-            {dropNotice === 'move-failed' ? 'Cable not moved. Check module compatibility and capacity.'
+            {dropNotice === 'move-failed' ? 'Cable not moved. Check the connection type, voltage and output.'
               : dropNotice === 'copy-failed' ? "Couldn't duplicate one or more modules" : 'Placed nearby to avoid overlap'}
           </div>}
           {!dropNotice && boxSelectionCount > 0 && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 shadow dark:border-sky-700 dark:bg-slate-900 dark:text-sky-200">

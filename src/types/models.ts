@@ -494,6 +494,17 @@ export interface Project {
   /** Physical output choices on generated hardware, independent of automatic load grouping. */
   autoOutputPins?: Record<string, Record<string, number>>;
   autoFeedSources?: Record<string, string>;
+  /** Frozen topology only; electrical loads and warnings are always computed live. */
+  powerOverride?: {
+    groups: {
+      groupId: string; productId?: string; voltage?: Voltage;
+      module?: { groupId: string; index: number; total: number };
+      runIds: string[]; fedDistroIds: string[]; poweredControllerIds: string[];
+    }[];
+    boards: { distro: ProjectDistro; runIds: string[]; fromDistroId?: string }[];
+    controllerFeeds: { controllerId: string; distroId: string }[];
+    mains: Record<string, string>;
+  };
   /** Negative return overrides keyed by [target node id, injection pixel]; absent paired, null disconnected, else alternate source node id. Diagram-only. */
   dcReturns?: Record<string, string | null>;
   autoSupplyModels?: Record<string, string>;

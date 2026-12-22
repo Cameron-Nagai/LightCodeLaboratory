@@ -146,14 +146,15 @@ export function calculateMainsPlan(
   const liveMainIds = new Set(mains.map((main) => main.id));
   const assigned = new Map<string, MainsFeed[]>(mains.map((main) => [main.id, []]));
   for (const feed of feeds) {
-    const manual = configuredMainSource(project, feed);
+    const configured = configuredMainSource(project, feed);
+    const manual = configured === 'auto' && project.powerOverride ? project.powerOverride.mains[feed.key] : configured;
     if (manual !== 'off' && manual !== 'auto' && liveMainIds.has(manual)) {
       feed.mainId = manual;
       assigned.get(manual)?.push(feed);
     }
   }
 
-  const automatic = feeds.filter((feed) => !feed.mainId && configuredMainSource(project, feed) !== 'off');
+  const automatic = project.powerOverride ? [] : feeds.filter((feed) => !feed.mainId && configuredMainSource(project, feed) !== 'off');
   const balance = project.assumptions.autoMainsEnabled === true;
   if (balance) automatic.sort((a, b) => apparentVa(b) - apparentVa(a));
   const manualCircuitStates = mains.map((main) => {

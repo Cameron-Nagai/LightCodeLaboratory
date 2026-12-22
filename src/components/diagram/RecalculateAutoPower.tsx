@@ -20,12 +20,13 @@ export function RecalculateAutoPower({ project, libraries, plan, close }: Diagra
   const disabled = settings.autoPsuEnabled === false || !settings.autoDistroEnabled || !settings.autoMainsEnabled;
   const [enableAll, setEnableAll] = useState(false);
   const [releasePins, setReleasePins] = useState(false);
+  const [reassignCables, setReassignCables] = useState(Boolean(project.powerOverride));
   const [includeLegacyMains, setIncludeLegacyMains] = useState(false);
   const legacy = project.acMains?.slice(1).filter(legacyMain) ?? [];
   const preview = useMemo(() => {
-    const next = recalculateAutoPower(project, libraries, { enableAll, releasePins, includeLegacyMains });
+    const next = recalculateAutoPower(project, libraries, { enableAll, releasePins, reassignCables, includeLegacyMains });
     return calculateProjectPlan(next, libraries);
-  }, [project, libraries, enableAll, releasePins, includeLegacyMains]);
+  }, [project, libraries, enableAll, releasePins, reassignCables, includeLegacyMains]);
   const before = counts(plan.powerPlan);
   const after = counts(preview.powerPlan);
   const errors = preview.validationIssues.filter(issue => issue.severity === 'error').length;
@@ -37,6 +38,10 @@ export function RecalculateAutoPower({ project, libraries, plan, close }: Diagra
     <h2 id="recalculate-title" className="flex items-center gap-2 text-base font-semibold">
       <AlertTriangle size={19} className="text-amber-500" />Recalculate Auto Assignment?
     </h2>
+    {project.powerOverride && <p className="rounded-lg bg-amber-100 p-3 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+      <strong className="block">AUTO OVERRIDDEN</strong>
+      Resuming Auto clears manual cable moves and swaps on automatic modules. Cancel to keep your current wiring.
+    </p>}
     <p>Rebuild automatic power wiring from the current strip specs, injection points and manual loads. This project will favor fewer modules over lowest cost and balance loads within their limits.</p>
     <p>Automatic connections, models and the parts list may change. Unneeded automatic AC circuits may be removed. Manual hardware, direct wiring, disconnected runs and data assignments stay in place.</p>
     <div className="space-y-2 text-xs">
@@ -44,9 +49,15 @@ export function RecalculateAutoPower({ project, libraries, plan, close }: Diagra
         <input type="checkbox" checked={enableAll} onChange={event => setEnableAll(event.target.checked)} />
         Enable all three automatic systems. Otherwise only enabled systems are recalculated.
       </label>}
+      {!project.powerOverride && (enableAll || settings.autoPsuEnabled !== false) && (project.autoOutputPins || project.autoFeedSources) &&
+        <label className="flex items-start gap-2 rounded-lg border border-sky-500/50 bg-sky-500/10 p-3">
+          <input type="checkbox" checked={releasePins || reassignCables} disabled={releasePins} onChange={event => setReassignCables(event.target.checked)} />
+          <span><strong className="block">Return moved cables to Auto</strong>
+            Clear manual moves and swaps on automatic PSUs and distros. Otherwise, keep your overrides where possible.</span>
+        </label>}
       {(enableAll || settings.autoPsuEnabled !== false) && <label className="flex items-start gap-2">
         <input type="checkbox" checked={releasePins} onChange={event => setReleasePins(event.target.checked)} />
-        Release automatic PSU and distro cable overrides, individual PSU model overrides and their AC assignments.
+        Reset all automatic power overrides, including moved cables, pinned outputs, PSU models and AC assignments.
       </label>}
       {(enableAll || settings.autoMainsEnabled) && legacy.length > 0 && <label className="flex items-start gap-2">
         <input type="checkbox" checked={includeLegacyMains} onChange={event => setIncludeLegacyMains(event.target.checked)} />
@@ -66,7 +77,9 @@ export function RecalculateAutoPower({ project, libraries, plan, close }: Diagra
     <div className="flex justify-end gap-2">
       <button type="button" className="rounded-lg border border-slate-400 px-3 py-2" onClick={close}>Cancel</button>
       <button type="button" disabled={inactive} className="rounded-lg bg-sky-600 px-3 py-2 font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
-        onClick={() => { apply(project.id, { enableAll, releasePins, includeLegacyMains }); close(); }}>Recalculate</button>
+        onClick={() => { apply(project.id, { enableAll, releasePins, reassignCables, includeLegacyMains }); close(); }}>
+        {project.powerOverride ? 'Resume Auto & Recalculate' : 'Recalculate'}
+      </button>
     </div>
   </dialog>;
 }

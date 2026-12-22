@@ -47,7 +47,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   const dataMaxMeters = project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768;
   const DATA_LENGTH_EPS = 1e-4;
   for (const feed of plan.powerPlan.mains.feeds) {
-    if (configuredMainSource(project, feed) === 'off') {
+    if (configuredMainSource(project, feed) === 'off' || (project.powerOverride && !feed.mainId)) {
       issues.push(issue('error', 'disconnected-mains', `${feed.label} has no mains cable.`, 'Reconnect AC mains in the wiring editor.'));
     }
   }
@@ -59,7 +59,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   }
 
   for (const run of project.runs) {
-    if (run.powerDisconnected) {
+    if (run.powerDisconnected || (project.powerOverride && powerByRun.get(run.id)?.noFeed)) {
       issues.push(issue('error', 'disconnected-power', `Run "${run.name}" has no power feed.`, 'Connect a power source or restore automatic grouping.', { runId: run.id }));
     }
     if (run.omittedInjectionPixels?.length) {

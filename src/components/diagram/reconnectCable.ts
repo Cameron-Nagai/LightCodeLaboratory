@@ -1,6 +1,6 @@
 import type { Connection } from '@xyflow/react';
 import { calculateProjectPlan } from '../../engine';
-import { outputKey } from '../../engine/autoOutputPins';
+import { capturePowerOverride, outputKey } from '../../engine/autoOutputPins';
 import type { MainsFeed } from '../../engine/mains';
 import type { StorageRepository } from '../../data/repository';
 import { createAppStore } from '../../store/useAppStore';
@@ -459,10 +459,19 @@ export function reconnectCable(input: CableReconnectInput): CableReconnectResult
   const { edge } = prepared;
   const output = outputMove(input, prepared);
   if (output) {
+    const powerOverride = input.project.powerOverride
+      ?? capturePowerOverride(input.project, calculateProjectPlan(input.project, input.libraries).powerPlan);
     const dest = input.connection.source;
     const other = input.edges.find(candidate => candidate.source === dest && candidate.data.kind === 'power'
       && candidate.data.output === output);
     const autoOutputPins = { ...input.project.autoOutputPins };
+    if (!input.project.powerOverride) {
+      const automatic = new Set(input.nodes.filter(n => autoOutputLimit(n.data)).map(n => n.id));
+      for (const feed of input.edges) {
+        if (feed.data.kind !== 'power' || !automatic.has(feed.source)) continue;
+        autoOutputPins[feed.source] = { ...autoOutputPins[feed.source], [outputKey(feed.target, feed.data.injectionKey)]: feed.data.output };
+      }
+    }
     const pinAt = (source: string, pin: number, feed?: CableEdge) => {
       const pins = { ...autoOutputPins[source] };
       for (const [key, value] of Object.entries(pins)) if (value === pin) delete pins[key];
@@ -472,7 +481,7 @@ export function reconnectCable(input: CableReconnectInput): CableReconnectResult
     pinAt(edge.source, edge.data.output, other);
     pinAt(dest, output, edge);
     if (dest === edge.source) {
-      const patch: Partial<Project> = { autoOutputPins };
+      const patch: Partial<Project> = { autoOutputPins, powerOverride };
       if (dest.startsWith('distro:') && [edge, other].some(e => e?.target.startsWith('controller:'))) {
         patch.controllers = input.project.controllers.map(controller => {
           if (`distro:${controller.powerDistroInstanceId}` !== dest) return controller;
@@ -494,26 +503,19 @@ export function reconnectCable(input: CableReconnectInput): CableReconnectResult
     }
     const autoFeedSources = { ...input.project.autoFeedSources, [edge.target]: dest };
     if (other) autoFeedSources[other.target] = edge.source;
-    let next: Project = { ...input.project, autoOutputPins, autoFeedSources };
+    let next: Project = { ...input.project, autoOutputPins, autoFeedSources, powerOverride };
     const movedId = JSON.stringify([dest, edge.target, 'power', null]);
     next = moveKeyedCableMetadata(next, edge.id, movedId);
     if (other) next = moveKeyedCableMetadata(next, other.id, JSON.stringify([edge.source, other.target, 'power', null]));
     const plan = calculateProjectPlan(next, input.libraries);
-    if (plan.powerPlan.mains.overloaded) {
-      const previous = calculateProjectPlan(input.project, input.libraries).powerPlan.mains;
-      if (plan.powerPlan.mains.circuits.some(circuit => circuit.overloaded
-        && circuit.acWatts > (previous.circuits.find(old => old.id === circuit.id)?.acWatts ?? 0) + 1e-8)) return;
-    }
+    // Manual overrides may exceed ratings. Validation reports those loads; only
+    // reject the move if the planner cannot represent the requested wiring.
     const graph = editorGraph({ project: next, libraries: input.libraries, plan, unitSystem: input.unitSystem });
     const matches = (source: string, pin: number, target: string) => graph.edges.some(e =>
       e.source === source && e.data.kind === 'power' && e.data.output === pin && e.target === target);
     if (!matches(dest, output, edge.target) || (other && !matches(edge.source, edge.data.output, other.target))) return;
-    for (const nodeId of [dest, edge.source]) {
-      const board = plan.powerPlan.distroPlans.find(b => `distro:${b.distro.id}` === nodeId);
-      if (board && (board.inputOverloaded || board.outputOverloaded || board.outputCountExceeded)) return;
-      const group = board?.autoPsu ?? plan.powerPlan.psuGroups.find(g => `group:${g.groupId}` === nodeId);
-      if (group?.overloaded) return;
-    }
+    // Keep this placement even if a later length change adds injection taps.
+    next.powerOverride = capturePowerOverride(next, plan.powerPlan);
     return { patch: projectPatch(input.project, next), edgeId: movedId, targetId: edge.target };
   }
   const scratch = createReconnectScratch(input.project, input.libraries, input.unitSystem);

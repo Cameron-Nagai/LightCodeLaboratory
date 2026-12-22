@@ -578,7 +578,7 @@ function withAutoControllers(project: Project, libraries: Libraries): Project {
  * validation instead of spawning phantom circuits forever.
  */
 function withAutoMains(project: Project, libraries: Libraries): Project {
-  if (!project.assumptions.autoMainsEnabled) return project;
+  if (project.powerOverride || !project.assumptions.autoMainsEnabled) return project;
   const needed = calculateProjectPlan(project, libraries).powerPlan.mains.autoCircuitsNeeded;
   if (needed <= 0) return project;
   const existing = projectMains(project);
@@ -598,6 +598,7 @@ function withAutoMains(project: Project, libraries: Libraries): Project {
 
 export interface RecalculationOptions {
   releasePins: boolean;
+  reassignCables?: boolean;
   includeLegacyMains: boolean;
   enableAll: boolean;
 }
@@ -612,16 +613,19 @@ export function recalculateAutoPower(project: Project, libraries: Libraries, opt
     ? { ...project.assumptions, autoPsuEnabled: true, autoDistroEnabled: true, autoMainsEnabled: true }
     : project.assumptions;
   let next: Project = { ...project, assumptions, optimizeAutoPower: true };
-  if (options.releasePins && assumptions.autoPsuEnabled !== false) {
-    next.autoSupplyPins = undefined;
+  if (options.reassignCables || options.releasePins) {
+    next.powerOverride = undefined;
     next.autoOutputPins = undefined;
     next.autoFeedSources = undefined;
+  }
+  if (options.releasePins && assumptions.autoPsuEnabled !== false) {
+    next.autoSupplyPins = undefined;
     next.autoPsuOverrides = Object.fromEntries(Object.entries(project.autoPsuOverrides ?? {})
       .filter(([key]) => !key.startsWith('group:')));
     next.mainsAssignments = Object.fromEntries(Object.entries(project.mainsAssignments ?? {})
       .filter(([key]) => !/^(voltage|preferred|manual|auto-unit):/.test(key)));
   }
-  if (!assumptions.autoMainsEnabled) return next;
+  if (next.powerOverride || !assumptions.autoMainsEnabled) return next;
   const mains = projectMains(next);
   const pinned = new Set(Object.values(next.mainsAssignments ?? {}));
   const spare = mains.filter((main, index) => index > 0 && !pinned.has(main.id)

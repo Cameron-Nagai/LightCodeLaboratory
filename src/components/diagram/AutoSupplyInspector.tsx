@@ -27,6 +27,10 @@ export function AutoSupplySettings({ project, libraries: librariesProps }: { pro
   };
   return <fieldset className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
     <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Project settings</legend>
+    {project.powerOverride && <p className="mb-2 rounded-md bg-amber-100 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+      <strong className="block">AUTO OVERRIDDEN</strong>
+      PSU, distro and AC assignments are paused. Loads and warnings still update. Use Recalculate Auto Assignment to resume.
+    </p>}
     <p className="mb-2 text-[11px] text-slate-500 dark:text-slate-400">Global scope: applies to every automatic supply group in this project.</p>
     <div className="grid gap-2">
       <AutoPsuPreferences project={project} libraries={librariesProps}/>
