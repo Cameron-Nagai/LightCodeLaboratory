@@ -614,6 +614,8 @@ export function recalculateAutoPower(project: Project, libraries: Libraries, opt
   let next: Project = { ...project, assumptions, optimizeAutoPower: true };
   if (options.releasePins && assumptions.autoPsuEnabled !== false) {
     next.autoSupplyPins = undefined;
+    next.autoOutputPins = undefined;
+    next.autoFeedSources = undefined;
     next.autoPsuOverrides = Object.fromEntries(Object.entries(project.autoPsuOverrides ?? {})
       .filter(([key]) => !key.startsWith('group:')));
     next.mainsAssignments = Object.fromEntries(Object.entries(project.mainsAssignments ?? {})
@@ -640,6 +642,7 @@ export function recalculateAutoPower(project: Project, libraries: Libraries, opt
 /** Reference-equality guard: automatic mains materialization only needs recomputation when AC loads or capacities could have changed. */
 function acPowerRelevant(before: Project, after: Project): boolean {
   return before.optimizeAutoPower !== after.optimizeAutoPower
+    || before.autoFeedSources !== after.autoFeedSources
     || before.runs !== after.runs
     || before.psus !== after.psus
     || before.distros !== after.distros

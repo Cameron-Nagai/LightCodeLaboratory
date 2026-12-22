@@ -1,4 +1,5 @@
 import { defaultAutoDistro } from '../../engine/autoDistro';
+import { assignOutputs, outputKey } from '../../engine/autoOutputPins';
 import { usesSeparateAutoOutputs } from '../../engine/autoController';
 import type { Connection, Edge, Node } from '@xyflow/react';
 import type { ProjectPlan } from '../../engine';
@@ -494,6 +495,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
         });
       });
     }
+    const start = edges.length;
     group.runIds.forEach(key => direct(id, key, allocator.pinFor));
     group.fedDistroIds.forEach(key => {
       const target = nodeId('distro', key);
@@ -503,6 +505,16 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       const target = nodeId('controller', key);
       link(id, target, 'power', allocator.pinFor(target));
     });
+    const pins = project.autoOutputPins?.[id];
+    if (pins) {
+      const cables = edges.slice(start);
+      assignOutputs(cables, pins, 10000, edge => outputKey(edge.target, edge.data.injectionKey),
+        edge => edge.data.output, (edge, output) => {
+          edge.data.output = output;
+          edge.sourceHandle = `power:${output}`;
+        });
+      outputs.set(id, cables.map(edge => edge.data.output));
+    }
   }
   for (const stage of power.stepDownPlans) {
     const id = add(1, {

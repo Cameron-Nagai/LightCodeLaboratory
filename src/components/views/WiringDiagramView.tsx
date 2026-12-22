@@ -388,7 +388,7 @@ function Editor(props: DiagramProps) {
   const [frontId, setFrontId] = useState<string>();
   const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number; estimated: XYPosition }>());
   const dropSources = useRef<DropSources>({});
-  const [dropNotice, setDropNotice] = useState<'placed' | 'copy-failed'>();
+  const [dropNotice, setDropNotice] = useState<'placed' | 'copy-failed' | 'move-failed'>();
   const dropNoticeTimer = useRef<number>();
   const copyDrag = useRef<CopyDragState & { sources: HardwareNode[] }>();
   const [copyGhosts, setCopyGhosts] = useState<{ node: HardwareNode; position: XYPosition }[]>([]);
@@ -522,7 +522,7 @@ function Editor(props: DiagramProps) {
     return () => cancelAnimationFrame(frame);
   }, [flow, preview, returnViewport, graph.nodes, sizes]);
 
-  function showDropNotice(kind: 'placed' | 'copy-failed' = 'placed') {
+  function showDropNotice(kind: NonNullable<typeof dropNotice> = 'placed') {
     setDropNotice(kind);
     window.clearTimeout(dropNoticeTimer.current);
     dropNoticeTimer.current = window.setTimeout(() => setDropNotice(undefined), 2400);
@@ -734,7 +734,10 @@ function Editor(props: DiagramProps) {
       },
       mainsFeeds: props.plan.powerPlan.mains.feeds,
     });
-    if (!result) return false;
+    if (!result) {
+      showDropNotice('move-failed');
+      return false;
+    }
     store.updateProject(project.id, result.patch);
     select(undefined);
     setCableId(result.edgeId);
@@ -848,13 +851,17 @@ function Editor(props: DiagramProps) {
             const target = e.target as HTMLElement;
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
           }}>
-          {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice === 'copy-failed' ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
-            {dropNotice === 'copy-failed' ? "Couldn't duplicate one or more modules" : 'Placed nearby to avoid overlap'}
+          {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice !== 'placed' ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
+            {dropNotice === 'move-failed' ? 'Cable not moved. Check module compatibility and capacity.'
+              : dropNotice === 'copy-failed' ? "Couldn't duplicate one or more modules" : 'Placed nearby to avoid overlap'}
           </div>}
           {!dropNotice && boxSelectionCount > 0 && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 shadow dark:border-sky-700 dark:bg-slate-900 dark:text-sky-200">
             {boxSelectionCount} selected. Drag to move; Option/Alt-drag to copy; Esc to clear.
           </div>}
-          {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} remove={deleteSelected} close={() => setCableId(undefined)} />}
+          {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} edges={graph.edges}
+            onOutput={pin => applyCableReconnect(cable.id, {
+              source: source.id, sourceHandle: `power:${pin}`, target: target.id, targetHandle: cable.targetHandle ?? null,
+            })} remove={deleteSelected} close={() => setCableId(undefined)} />}
           <CableRoutingProvider scene={routingScene}>
           <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
@@ -1056,7 +1063,11 @@ function Editor(props: DiagramProps) {
       </div>
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
         <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-click or Shift-drag to toggle modules · Option/Alt-drag to copy selection · Backspace/Delete to remove</span>
-        {canReconnectSelected && <span className="font-medium text-sky-700 dark:text-sky-300">Drag either end grip of the selected cable to a compatible socket.</span>}
+        {canReconnectSelected && <span className="font-medium text-sky-700 dark:text-sky-300">
+          {cable?.data.kind === 'power' && (source?.data.kind === 'group' || source?.data.autoGeneratedDistro || source?.data.autoSplitFrom)
+            ? 'Drag the source to a free output to move, or an occupied output to swap.'
+            : 'Drag either end grip of the selected cable to a compatible socket.'}
+        </span>}
         <span className="flex items-center gap-2">Connect matching dots · drag a connected dot to move its cable
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>DC +
           <i className="h-2 w-2 rounded-full" style={{ background: wireColors.data }}/>Data

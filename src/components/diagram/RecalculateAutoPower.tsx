@@ -46,7 +46,7 @@ export function RecalculateAutoPower({ project, libraries, plan, close }: Diagra
       </label>}
       {(enableAll || settings.autoPsuEnabled !== false) && <label className="flex items-start gap-2">
         <input type="checkbox" checked={releasePins} onChange={event => setReleasePins(event.target.checked)} />
-        Release automatic PSU output pins, individual module model overrides and their AC assignments.
+        Release automatic PSU and distro cable overrides, individual PSU model overrides and their AC assignments.
       </label>}
       {(enableAll || settings.autoMainsEnabled) && legacy.length > 0 && <label className="flex items-start gap-2">
         <input type="checkbox" checked={includeLegacyMains} onChange={event => setIncludeLegacyMains(event.target.checked)} />

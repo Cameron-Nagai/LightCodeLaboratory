@@ -7,6 +7,7 @@ import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
 import { canDisconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
 import { returnKey, returnSourceKinds } from './dcReturns';
+import { autoOutputLimit } from './reconnectCable';
 import { injectionPairOffsets, routeCable, ROUTING_BLOCKED_MESSAGE, RoutingSceneContext } from './wireRouting';
 
 export const CableBadgeLayerContext = createContext<SVGSVGElement | null>(null);
@@ -143,17 +144,20 @@ interface Props {
   source: HardwareNode['data'];
   target: HardwareNode['data'];
   nodes?: HardwareNode[];
+  edges?: CableEdge[];
+  onOutput?: (pin: number) => void;
   remove: () => void;
   close: () => void;
 }
 
-export function CableInspector({ project, unitSystem, edge, source, target, nodes, remove, close }: Props) {
+export function CableInspector({ project, unitSystem, edge, source, target, nodes, edges, onOutput, remove, close }: Props) {
   const store = useWorkspaceStore().getState();
   const cable = edge.data;
   const wire = cable.inputWire;
   const estimate = cable.estimate;
   const run = cable.kind === 'power' && cable.runFeed ? project.runs.find(r => r.id === cable.runFeed) : undefined;
   const canRemove = canDisconnectCable(target, cable);
+  const limit = cable.kind === 'power' ? autoOutputLimit(source) : 0;
   const negative = cable.kind === 'negative';
   const editable = !negative || cable.pairedSource !== edge.source;
   const tap = target.injectionTaps?.find((candidate) => candidate.key === cable.injectionKey);
@@ -184,6 +188,19 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
         <div className="text-[10px] text-amber-600">Removing the main feed disconnects its injections too.</div>}
       {cable.pairedStepDown && <div className="max-w-52 text-[10px] text-slate-500">+ and − are wired as a pair. Disconnect the positive lead to remove both.</div>}
     </div>
+    {limit > 0 && onOutput && <label className="flex flex-col gap-1 font-medium">
+      Source output
+      <select className="w-52 rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
+        value={cable.output} onChange={event => onOutput(Number(event.target.value))}>
+        {Array.from({ length: limit }, (_, i) => {
+          const pin = i + 1;
+          const other = edges?.find(e => e.source === edge.source && e.data.kind === 'power' && e.data.output === pin);
+          const name = nodes?.find(n => n.id === other?.target)?.data.label;
+          return <option key={pin} value={pin}>{pin} · {pin === cable.output ? 'Current' : other
+            ? `Swap with ${name || other.target}${other.data.injectionKey !== undefined ? ' (injection)' : ''}` : 'Free'}</option>;
+        })}
+      </select>
+    </label>}
     {retKey && !cable.groundControllerId && <label className="flex flex-col gap-1 font-medium">
       Negative return
       <select aria-label="Negative return" className="w-44 rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"

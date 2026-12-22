@@ -1,5 +1,6 @@
 import type { CalculationAssumptions, DcGroundNodeId, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, RunInjectionMode, Voltage, AutoSupplyBinding } from '../types/models';
 import { planDcGroundBonds, type DcGroundBond } from './dcGround';
+import { applyFeedSources } from './autoOutputPins';
 import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './load';
@@ -1182,6 +1183,22 @@ export function planAutomaticPower(
     }
   }
 
+  if (context?.project.autoFeedSources) {
+    applyFeedSources(context.project, result, powerByRun, id => controllerPlanById.get(id)?.totalWatts ?? 0);
+    for (const board of result.generatedDistros) {
+      const entry = collectedBoards.find(b => b.distroId === board.distro.id);
+      if (!entry) continue;
+      entry.ordinal = result.psuGroups.findIndex(group => group.fedDistroIds.includes(board.distro.id));
+      const wired = context.project.controllers.filter(c => c.powerDistroInstanceId === board.distro.id && !c.powerDisconnected);
+      entry.usedOutputs = wired.length;
+      entry.amps = wired.reduce((sum, c) => sum + (controllerPlanById.get(c.id)?.totalAmps ?? 0), 0);
+      for (const id of board.runIds) {
+        const run = powerByRun.get(id)!;
+        entry.usedOutputs += distroRunFeeds(run, rootOf(id) !== id).length;
+        entry.amps += run.amps;
+      }
+    }
+  }
   // Global controller feed assignment: a controller belongs on the distro board that powers
   // the runs its data lines drive — the same physical enclosure — even when watt bin-packing
   // placed the controller in a different supply circuit. Whenever any compatible board carries

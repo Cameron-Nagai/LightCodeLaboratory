@@ -491,6 +491,9 @@ export interface Project {
   /** Saved project board to use for new runs without a fixed DC source. */
   autoAssignDistroId?: string;
   autoSupplyPins?: Record<string, Record<string, number>>;
+  /** Physical output choices on generated hardware, independent of automatic load grouping. */
+  autoOutputPins?: Record<string, Record<string, number>>;
+  autoFeedSources?: Record<string, string>;
   /** Negative return overrides keyed by [target node id, injection pixel]; absent paired, null disconnected, else alternate source node id. Diagram-only. */
   dcReturns?: Record<string, string | null>;
   autoSupplyModels?: Record<string, string>;

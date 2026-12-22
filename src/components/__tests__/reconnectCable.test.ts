@@ -3,6 +3,7 @@ import { createSeedLibraries } from '../../data/seedLibraries';
 import { memoryRepository } from '../../data/repository';
 import { calculateProjectPlan } from '../../engine';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
+import { projectSchema } from '../../types/schemas';
 import { testLibraries, testProject, testRun } from '../../engine/__tests__/helpers';
 import { createAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, ProjectController } from '../../types/models';
@@ -11,6 +12,80 @@ import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect } from '../diagram/reconnectCable';
 
 const libraries = testLibraries();
+
+describe('automatic output overrides', () => {
+  function automatic(autoDistroEnabled: boolean, lengths: number[]) {
+    return testProject({ controllers: [], assumptions: { ...DEFAULT_ASSUMPTIONS, autoPsuEnabled: true, autoDistroEnabled },
+      runs: lengths.map((lengthMeters, i) => testRun({ id: `r${i}`, lengthMeters, injectionModeOverride: 'manual' })) });
+  }
+
+  it.each([true, false])('moves and swaps primary and injection outputs without changing load grouping (boards %s)', boards => {
+    const project = automatic(boards, [1, 1]);
+    project.runs[0].manualInjectionPositionsMeters = [0.5];
+    const power = graph(project).edges.filter(e => e.data.kind === 'power' && e.target === 'run:r0');
+    const main = power.find(e => e.data.injectionKey === undefined)!;
+    const tap = power.find(e => e.data.injectionKey !== undefined)!;
+    const swap = reconnectCable(inputFor(project, main, { ...main, sourceHandle: tap.sourceHandle }));
+    expect(swap).toBeDefined();
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(patched(project, swap!.patch))));
+    const after = graph(saved);
+    expect(after.edges.find(e => e.id === main.id)?.sourceHandle).toBe(tap.sourceHandle);
+    expect(after.edges.find(e => e.id === tap.id)?.sourceHandle).toBe(main.sourceHandle);
+    expect(after.edges.find(e => e.data.kind === 'negative' && e.target === tap.target && e.data.injectionKey !== undefined)?.sourceHandle).toBe(main.sourceHandle);
+    if (boards) expect(after.plan.powerPlan.distroPlans[0].outputAssignments.find(a => a.kind === 'injection')?.output).toBe(main.data.output);
+    const move = reconnectCable(inputFor(saved, tap, { ...tap, sourceHandle: 'power:4' }))!;
+    expect(graph(patched(saved, move.patch)).edges.find(e => e.id === tap.id)?.data.output).toBe(4);
+    expect(reconnectCable(inputFor(saved, tap, { ...tap, sourceHandle: 'power:99' }))).toBeUndefined();
+    expect(saved.runs.map(r => r.distroInstanceId)).toEqual([undefined, undefined]);
+  });
+
+  it.each([true, false])('swaps single feeds between sibling modules and rechecks wattage (boards %s)', boards => {
+    const project = automatic(boards, [2, 1, 2]);
+    const before = graph(project);
+    const first = before.edges.find(e => e.data.kind === 'power' && e.target === 'run:r1')!;
+    const last = before.edges.find(e => e.data.kind === 'power' && e.target === 'run:r2')!;
+    expect(first.source).not.toBe(last.source);
+    const result = reconnectCable(inputFor(project, first, { ...first, source: last.source, sourceHandle: last.sourceHandle }))!;
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(patched(project, result.patch))));
+    const after = graph(saved);
+    expect(after.plan.powerPlan.psuGroups.map(g => g.groupWatts)).toEqual(boards ? [72, 18] : [54, 36]);
+    expect(after.edges.find(e => e.id === result.edgeId)?.source).toBe(last.source);
+    expect(after.edges.find(e => e.data.kind === 'power' && e.target === last.target)?.source).toBe(first.source);
+    expect(reconnectCable(inputFor(project, last, { ...last, source: first.source, sourceHandle: 'power:3' }))).toBeUndefined();
+  });
+
+  it('swaps PSU leads feeding generated boards with cable lengths following each board', () => {
+    const project = automatic(true, [2, 1, 2]);
+    const [a, b] = graph(project).edges.filter(e => e.data.kind === 'power' && e.target.startsWith('distro:'));
+    project.cableLengthsMeters = { [a.id]: 2, [b.id]: 5 };
+    const result = reconnectCable(inputFor(project, a, { ...a, source: b.source, sourceHandle: b.sourceHandle }))!;
+    const after = graph(patched(project, result.patch));
+    expect(after.plan.powerPlan.psuGroups.map(g => g.groupWatts)).toEqual([36, 54]);
+    expect(after.edges.find(e => e.id === result.edgeId)?.data.lengthMeters).toBe(2);
+    expect(after.edges.find(e => e.data.kind === 'power' && e.target === b.target)?.data.lengthMeters).toBe(5);
+  });
+
+  it('preserves overrides on recalculation, releases them on request, and restores them with undo', () => {
+    const project = automatic(true, [2, 1, 2]);
+    const store = createAppStore(memoryRepository({ projects: [project], libraries }));
+    const current = () => store.getState().projects[0];
+    const feeds = graph(current()).edges.filter(e => e.data.kind === 'power' && e.target.startsWith('run:'));
+    const a = feeds.find(e => e.target === 'run:r1')!;
+    const b = feeds.find(e => e.target === 'run:r2')!;
+    const result = reconnectCable(inputFor(current(), a, { ...a, source: b.source, sourceHandle: b.sourceHandle }))!;
+    store.getState().updateProject(project.id, result.patch);
+    const options = { enableAll: false, includeLegacyMains: false, releasePins: false };
+    store.getState().recalculateAutoPower(project.id, options);
+    expect(current().autoFeedSources?.[a.target]).toBe(b.source);
+    expect(current().autoOutputPins).toEqual(result.patch.autoOutputPins);
+    store.getState().recalculateAutoPower(project.id, { ...options, releasePins: true });
+    expect(current().autoFeedSources).toBeUndefined();
+    expect(current().autoOutputPins).toBeUndefined();
+    store.getState().undo();
+    expect(current().autoOutputPins).toEqual(result.patch.autoOutputPins);
+    expect(current().autoFeedSources).toEqual(result.patch.autoFeedSources);
+  });
+});
 
 function graph(project: Project, libs: Libraries = libraries) {
   const plan = calculateProjectPlan(project, libs);

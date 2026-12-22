@@ -11,6 +11,7 @@ import { calculateReceiverPowerPlans, withReceiverFeeds, type ReceiverPowerPlan 
 import { validUpstreamId } from './runChains';
 import { automaticStepDowns, calculateStepDownPlans, sizeStepDownWire, type StepDownPlan } from './stepDown';
 import { validateProjectPlan } from './validation';
+import { assignOutputs, outputKey } from './autoOutputPins';
 
 export interface PowerPlan {
   runPowerPlans: RunPowerPlan[];
@@ -188,6 +189,13 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const partPlans = !virtualLayout ? baseDistroPlans : calculateDistroPlans(runPowerPlans, allocatedPowerProject, libraries, receiverPlans, effectiveControllerPlans);
   const autoPsuByDistro = new Map(psuGroups.flatMap((group) => group.fedDistroIds.map((id) => [id, group] as const)));
   const distroPlans = partPlans.map((plan) => {
+    const pins = project.autoOutputPins?.[`distro:${plan.distro.id}`];
+    if (pins && plan.product && (generatedIds.has(plan.distro.id) || splitById.has(plan.distro.id))) {
+      assignOutputs(plan.outputAssignments, pins, plan.product.outputCount,
+        feed => outputKey(feed.runId ? `run:${feed.runId}` : feed.controllerId ? `controller:${feed.controllerId}` : `receiver:${feed.receiverId}`, feed.injectionKey),
+        feed => feed.output, (feed, output) => { feed.output = output; });
+      plan.outputAssignments.sort((a, b) => a.output - b.output);
+    }
     const autoPsu = autoPsuByDistro.get(plan.distro.id);
     const psu = autoPsu?.powerSupply;
     return {
