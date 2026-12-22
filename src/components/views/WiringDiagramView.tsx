@@ -431,6 +431,8 @@ function Editor(props: DiagramProps) {
   })), [graph.nodes, frontId, store]);
   const cards = useMemo(() => interactiveNodes.map(n => ({
     ...n,
+    // React Flow's nokey class prevents Shift + pointer jitter starting a marquee on a card.
+    className: 'nokey',
     measured: sizes[n.id], selected: boxSelection?.has(n.id) ?? (selected === n.id),
     zIndex: n.id === frontId ? 1 : 0,
     ariaLabel: `${titles[n.data.kind]}: ${n.data.label}`,
@@ -554,6 +556,20 @@ function Editor(props: DiagramProps) {
     setFrontId(undefined);
     select(undefined);
     setCableId(id);
+  }
+
+  function selectModule(id: string, additive: boolean) {
+    if (!additive) {
+      inspect(id);
+      return;
+    }
+    const next = new Set(boxSelectionRef.current ?? (active ? [active.id] : []));
+    if (!next.delete(id)) next.add(id);
+    select(undefined);
+    setFrontId(undefined);
+    setCableId(undefined);
+    setInjectionFocusRequest(undefined);
+    updateBoxSelection(next.size ? next : null);
   }
 
   // Once dropped cards have rendered, correct their estimated positions using measured dimensions
@@ -747,6 +763,13 @@ function Editor(props: DiagramProps) {
 
   function onEditorKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (preview || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLElement
+      && event.target.matches('.react-flow__node-hardware') && event.target.dataset.id) {
+      event.preventDefault();
+      event.stopPropagation();
+      selectModule(event.target.dataset.id, event.shiftKey);
+      return;
+    }
     if (event.key !== 'Escape' && event.key !== 'Delete' && event.key !== 'Backspace') return;
     if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
     const origin = event.nativeEvent.composedPath()[0] ?? event.target;
@@ -869,7 +892,7 @@ function Editor(props: DiagramProps) {
           <CableRoutingProvider scene={routingScene}>
           <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
-            defaultViewport={returnViewport} fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={2} autoPanOnNodeDrag autoPanSpeed={8}
+            defaultViewport={returnViewport} fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={4} nodeClickDistance={4} autoPanOnNodeDrag autoPanSpeed={8}
             selectionKeyCode="Shift" selectionMode={SelectionMode.Partial}
             multiSelectionKeyCode="Shift" deleteKeyCode={null}
             nodesConnectable={!selectingModules} autoPanOnNodeFocus={false} connectOnClick={!selectingModules}
@@ -888,15 +911,12 @@ function Editor(props: DiagramProps) {
               updateBoxSelection(selectionBeforeBox.current);
             }}
             onSelectionEnd={finishBoxSelection}
+            onPointerCancelCapture={() => { if (drawingBox.current) finishBoxSelection(); }}
             onNodesChange={changes => {
               const updates: Record<string, XYPosition> = {};
               const measurements: Record<string, Dimensions> = {};
-              const box = boxSelectionRef.current;
-              const { multiSelectionActive, userSelectionRect } = flowState.getState();
-              const additive = multiSelectionActive && !userSelectionRect && !drawingBox.current
-                ? new Set(box ?? nodes.filter(node => node.selected).map(node => node.id))
-                : null;
-              let additiveChanged = false;
+              // Clicks and marquee gestures own selection. React Flow also emits
+              // select changes before onNodeClick, which would toggle a card twice.
               let moving = false;
               for (const change of changes) {
                 if (change.type === 'dimensions' && change.dimensions) measurements[change.id] = change.dimensions;
@@ -914,17 +934,6 @@ function Editor(props: DiagramProps) {
                     moving ||= !!change.dragging;
                   }
                 }
-                if (change.type === 'select' && additive) {
-                  if (change.selected) additive.add(change.id);
-                  else additive.delete(change.id);
-                  additiveChanged = true;
-                } else if (change.type === 'select' && !box && !drawingBox.current && change.selected) inspect(change.id);
-              }
-              if (additiveChanged) {
-                select(undefined);
-                setCableId(undefined);
-                setInjectionFocusRequest(undefined);
-                updateBoxSelection(additive?.size ? additive : null);
               }
               if (Object.keys(measurements).length) setSizes(current => {
                 const changed = Object.entries(measurements).some(([id, size]) =>
@@ -944,7 +953,7 @@ function Editor(props: DiagramProps) {
             }}
             selectNodesOnDrag={false}
             onNodeClick={(event, node) => {
-              if (!event.shiftKey && !drawingBox.current && !boxSelectionRef.current) inspect(node.id);
+              selectModule(node.id, event.shiftKey);
               focusCanvas();
             }}
             onPaneClick={event => { if (!event.shiftKey) inspect(); focusCanvas(); }}

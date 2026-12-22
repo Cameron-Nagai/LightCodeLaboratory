@@ -14,8 +14,8 @@
 .wiring-canvas .react-flow__controls {
   @apply overflow-hidden rounded-lg border border-slate-200 shadow-md dark:border-slate-700;
 }
-/* Shift-click must reach the card underneath an existing group drag handle. */
-.wiring-canvas .react-flow__pane.selection .react-flow__nodesselection-rect {
+/* Drag the selected cards themselves; the group bounds must not cover other cards. */
+.wiring-canvas .react-flow__nodesselection-rect {
   pointer-events: none;
 }
 
