@@ -1,4 +1,5 @@
-import { BarChart3, CircuitBoard, ClipboardList, Database, SlidersHorizontal, Zap } from 'lucide-react';
+import { BarChart3, ChevronDown, CircuitBoard, ClipboardList, Database, SlidersHorizontal, Zap } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ProjectPlan } from '../../engine';
 import type { Libraries, Project, UnitSystem } from '../../types/models';
 import { useAppStore, type AppTab } from '../../store/useAppStore';
@@ -25,9 +26,102 @@ const tabs: Array<{ id: AppTab; label: string; icon: typeof Database }> = [
   { id: 'diagram', label: 'Wiring Diagram', icon: BarChart3 },
 ];
 
+function WorkspaceTabs({ activeTab }: { activeTab: AppTab }) {
+  const setActiveTab = useAppStore((state) => state.setActiveTab);
+  const measure = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const current = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const [open, setOpen] = useState(false);
+  const [widths, setWidths] = useState<number[]>([]);
+  const [available, setAvailable] = useState(0);
+  const base = 'flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 py-3 text-sm font-medium';
+
+  useLayoutEffect(() => {
+    const row = measure.current!;
+    const measureTabs = () => {
+      setAvailable(row.getBoundingClientRect().width);
+      setWidths(Array.from(row.children, child => child.getBoundingClientRect().width));
+    };
+    const observer = new ResizeObserver(measureTabs);
+    observer.observe(row);
+    for (const child of row.children) observer.observe(child);
+    measureTabs();
+    return () => observer.disconnect();
+  }, []);
+
+  // Measure the compact tabs even when hidden. The active view always gets first priority.
+  const total = widths.slice(0, tabs.length).reduce((sum, width) => sum + width, 0);
+  const compact = total + tabs.length * 16 > available;
+  const visible = new Set([activeTab]);
+  const activeIndex = tabs.findIndex(tab => tab.id === activeTab);
+  let remaining = available - widths[tabs.length] - widths[activeIndex];
+  for (const [index, tab] of tabs.entries()) {
+    if (tab.id === activeTab) continue;
+    if (total > available && widths[index] > remaining) break;
+    visible.add(tab.id);
+    remaining -= widths[index];
+  }
+  const hidden = tabs.filter(tab => !visible.has(tab.id));
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (!hidden.length) {
+      setOpen(false);
+      return;
+    }
+    const dismiss = (event: PointerEvent) => {
+      if (!more.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [open, hidden.length]);
+
+  return (
+    <nav aria-label="Workspace views" className="relative flex shrink-0 items-center border-b border-slate-200 bg-white px-2 dark:border-slate-800 dark:bg-slate-900">
+      <div ref={measure} aria-hidden="true" className="invisible absolute inset-x-2 top-0 flex h-px overflow-hidden">
+        {tabs.map(({ id, icon: Icon, label }) => <span key={id} className={`${base} px-2`}><Icon size={16} />{label}</span>)}
+        <span className={`${base} px-3`}>More<ChevronDown size={16} /></span>
+      </div>
+      {tabs.filter(tab => visible.has(tab.id)).map(({ id, icon: Icon, label }) => {
+        const active = id === activeTab;
+        return <button key={id} ref={active ? current : undefined} type="button" onClick={() => setActiveTab(id)}
+          className={`${base} ${compact ? 'px-2' : 'px-4'} ${active ? 'border-sky-500 text-sky-600 dark:text-sky-400' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'}`}
+          aria-current={active ? 'page' : undefined}>
+          <Icon size={16} />{label}
+        </button>;
+      })}
+      {hidden.length > 0 && <div ref={more} className="relative ml-auto"
+        onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && open) {
+            setOpen(false);
+            trigger.current?.focus();
+          }
+        }}>
+        <button ref={trigger} type="button" aria-expanded={open} aria-controls={menuId} onClick={() => setOpen(!open)}
+          className={`${base} border-transparent px-3 text-slate-600 hover:text-sky-600 aria-expanded:text-sky-600 dark:text-slate-300 dark:hover:text-sky-400 dark:aria-expanded:text-sky-400`}>
+          More<ChevronDown size={16} className={open ? 'rotate-180' : ''} />
+        </button>
+        <div hidden={!open} id={menuId} className="absolute right-0 top-full z-50 mt-1 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+          {hidden.map(({ id, label, icon: Icon }) => <button key={id} type="button"
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium hover:bg-sky-50 hover:text-sky-700 dark:hover:bg-slate-800 dark:hover:text-sky-400"
+            onClick={() => {
+              setOpen(false);
+              setActiveTab(id);
+              requestAnimationFrame(() => current.current?.focus({ preventScroll: true }));
+            }}>
+            <Icon size={16} />{label}
+          </button>)}
+        </div>
+      </div>}
+    </nav>
+  );
+}
+
 export function CenterWorkspace({ project, plan, libraries, unitSystem }: CenterWorkspaceProps) {
   const activeTab = useAppStore((state) => state.activeTab);
-  const setActiveTab = useAppStore((state) => state.setActiveTab);
 
   const content = activeTab === 'setup'
     ? <ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} />
@@ -43,17 +137,7 @@ export function CenterWorkspace({ project, plan, libraries, unitSystem }: Center
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-slate-50 dark:bg-slate-950">
-      <nav aria-label="Workspace views" className="flex overflow-x-auto border-b border-slate-200 bg-white px-2 dark:border-slate-800 dark:bg-slate-900">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)} className={`flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-medium ${active ? 'border-sky-500 text-sky-600 dark:text-sky-400' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'}`} aria-current={active ? 'page' : undefined}>
-              <Icon size={16} />{tab.label}
-            </button>
-          );
-        })}
-      </nav>
+      <WorkspaceTabs activeTab={activeTab} />
       <div className="min-h-0 flex-1 overflow-y-auto">{content}</div>
     </section>
   );

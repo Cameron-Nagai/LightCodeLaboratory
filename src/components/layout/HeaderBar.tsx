@@ -5,6 +5,7 @@ import version from '../../version.txt?raw';
 import { generateBomCsv, generatePatchTableCsv, downloadTextFile } from '../../export/csvExport';
 import { generatePlainTextPatchList, generateWledJsonConfig } from '../../export/configExport';
 import { useAppStore } from '../../store/useAppStore';
+import { FeedbackButton } from '../common/FeedbackButton';
 import { importFile } from '../common/importProjectFile';
 
 function exportFileName(name: string, extension: string): string {
@@ -167,6 +168,7 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
 
       <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
         {accountControls}
+        <FeedbackButton className={buttonClass} />
         <button type="button" className={buttonClass} onClick={() => setUnitSystem(unitSystem === 'imperial' ? 'metric' : 'imperial')} aria-label="Toggle measurement units">
           <Ruler size={14} />{unitSystem === 'imperial' ? 'Imperial (ft/AWG)' : 'Metric (m/mm²)'}
         </button>

@@ -34,8 +34,11 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Typecheck and build for /lew
+        env:
+          VITE_WEB3FORMS_KEY: ${{ vars.VITE_WEB3FORMS_KEY }}
         run: |
           [[ "$VITE_CLERK_PUBLISHABLE_KEY" == pk_live_* ]] || { echo "::error::Missing production Clerk public key"; exit 1; }
+          [[ -n "$VITE_WEB3FORMS_KEY" ]] || { echo "::error::Missing Web3Forms public form key"; exit 1; }
           npm run build:lew
       - name: Check that this is still the latest commit on main
         env:

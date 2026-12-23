@@ -18,6 +18,8 @@ const pages = {
       <p>We store guest projects, hardware libraries and preferences in your browser on this site. Signing in does not automatically upload them. You can copy a project and its library into your account. Export anything you want to keep before clearing site data.</p>
       <h2>Sign-in and Google data</h2>
       <p>Clerk manages sign-in and sessions. If you choose Google, we request your Google account identifier, email address and basic profile information to identify you and sign you in. We use your verified account identity to control access to your workspace. We do not request access to Gmail messages or Google Drive files.</p>
+      <h2>Feedback</h2>
+      <p>When you send feedback, Web3Forms forwards your topic, message, app version and optional reply email to LightCode Labs. No project files are attached. Please leave sensitive information out of your message.</p>
       <h2>Cloud storage and service providers</h2>
       <p>Cloudflare hosts the workspace service. Its database stores account identifiers, projects, notes, hardware libraries, preferences and previous workspace versions for sync and recovery. Avoid including sensitive personal details in project notes.</p>
       <p>Clerk and Cloudflare process technical information such as IP addresses and browser details to provide authentication, security and hosting.</p>

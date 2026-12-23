@@ -1,5 +1,6 @@
 import { SignInButton, SignUpButton } from '@clerk/react';
 import { ArrowRight } from 'lucide-react';
+import { FeedbackButton } from '../components/common/FeedbackButton';
 import { overview } from './overview';
 
 const link = 'text-[#82dafa] underline underline-offset-4 hover:text-white';
@@ -14,7 +15,8 @@ export function WorkspaceLanding() {
             <span aria-hidden="true" className="h-6 w-6" style={{ background: 'radial-gradient(circle,#74ebff 2px,transparent 3px) 0 0/8px 8px' }} />
             LightCode Labs
           </a>
-          <nav className="flex gap-5 text-[.94rem]">
+          <nav className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[.94rem]">
+            <FeedbackButton className={`${link} inline-flex items-center gap-1.5`} />
             <a className={link} href="/lew/privacy">Privacy policy</a>
             <a className={link} href="/lew/terms">Terms of service</a>
           </nav>

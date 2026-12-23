@@ -19,7 +19,10 @@ Cloudflare before retrying; a failed check does not roll back traffic.
 Under **Settings > Environments > lew-production**, allow only the `main`
 branch. Set environment variables `CLOUDFLARE_ACCOUNT_ID`, `LEW_D1_ID` (the
 production database UUID), and `VITE_CLERK_PUBLISHABLE_KEY` (production public
-key). Set the environment **secret** `CLOUDFLARE_API_TOKEN` to a dedicated
+key). Set `VITE_WEB3FORMS_KEY` to the same public form key used by the rental
+site. Web3Forms controls the recipient. For local and manual builds, set it
+in the ignored `.env.local` file. Never use a private API token in a `VITE_`
+variable. Set the environment **secret** `CLOUDFLARE_API_TOKEN` to a dedicated
 Cloudflare API token with Workers Scripts Edit for the production account,
 restricted to `lightcode-lew` where supported. Do not grant DNS, Pages, D1
 management or zone route permissions. If a token expires, replace the secret
