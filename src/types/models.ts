@@ -364,7 +364,7 @@ export interface Run {
   voltageOverride?: Voltage;
   pixelsPerMeterOverride?: number;
   ledsPerPixelOverride?: number;
-  stripCopperOzOverride?: StripCopperOz;
+  stripCopperOzOverride?: StripCopperOz | { loopOhmsPerMeter: number };
   inputMode: 'length' | 'pixels';
   lengthMeters: number;
   pixelCount: number;

@@ -1,4 +1,4 @@
-import type { LedProduct, LedType, StripCopperOz } from '../types/models';
+import type { LedProduct, LedType, Run, StripCopperOz } from '../types/models';
 
 export const STRIP_COPPER_WEIGHTS = [4, 3, 2, 1] as const;
 
@@ -17,11 +17,14 @@ export function stripCopperPreset(oz: StripCopperOz) {
 
 export const DEFAULT_STRIP_COPPER = stripCopperPreset(3);
 
-export function ledResistance(product: LedProduct, type: LedType, override?: StripCopperOz) {
+export function ledResistance(product: LedProduct, type: LedType, override?: Run['stripCopperOzOverride']) {
   if (type !== 'strip') {
     // Switching a strip to a different product type must not carry over an estimated PCB trace rating.
     const fromPreset = product.type === 'strip' && typeof product.stripCopperOz === 'number';
     return { stripCopperOz: undefined, stripResistanceOhmsPerMeter: fromPreset ? 0.02 : product.stripResistanceOhmsPerMeter };
+  }
+  if (typeof override === 'object') {
+    return { stripCopperOz: 'custom' as const, stripResistanceOhmsPerMeter: override.loopOhmsPerMeter };
   }
   const oz = override ?? (product.type === 'strip' ? product.stripCopperOz : DEFAULT_STRIP_COPPER.stripCopperOz);
   return typeof oz === 'number'

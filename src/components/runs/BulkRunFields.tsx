@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react';
 import { WIRE_SPECS } from '../../engine/constants';
 import { canLink, linkPatch } from '../../engine/runChains';
-import { STRIP_COPPER_WEIGHTS } from '../../engine/stripCopper';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import type { Libraries, Project, Run, UnitSystem } from '../../types/models';
 import { LibraryModelSelect } from '../LibraryModelSelect';
 import { ControllerOptions } from '../controllers/ControllerOptions';
 import { controllerPowerOptions } from '../power/ControllerPowerPicker';
 import { receiverPowerOptions } from '../power/ReceiverPowerPicker';
+import { RunCopperField } from './RunCopperField';
 
 const input = 'min-w-0 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950';
 const section = 'grid gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800';
@@ -81,7 +81,8 @@ export function BulkRunFields({ project, libraries, unitSystem, updates, setUpda
       {choices('voltageOverride', 'Voltage', [['', 'Product default'], [5, '5 V'], [12, '12 V'], [24, '24 V'], [48, '48 V']])}
       {numeric('pixelsPerMeterOverride', 'Pixels per meter')}
       {numeric('ledsPerPixelOverride', 'LEDs per pixel')}
-      {choices('stripCopperOzOverride', 'Copper weight (strips only)', [['', 'Product default'], ...STRIP_COPPER_WEIGHTS.map(oz => [oz, `${oz} oz`] as [number, string])])}
+      {field('stripCopperOzOverride', 'Copper weight (strips only)',
+        <RunCopperField override={updates.stripCopperOzOverride} onChange={value => change('stripCopperOzOverride', value)} />)}
       {choices('inputMode', 'Sizing mode', [['length', 'By length'], ['pixels', 'By pixel count']])}
       {numeric('lengthMeters', `Run length (${unit})`, true, 'Enter length', 0)}
       {numeric('pixelCount', 'Pixel count', false, 'Enter pixels', 0)}

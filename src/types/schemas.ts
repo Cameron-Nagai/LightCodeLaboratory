@@ -248,7 +248,7 @@ export const runSchema = z.object({
   voltageOverride: voltageSchema.optional(),
   pixelsPerMeterOverride: z.number().positive().optional(),
   ledsPerPixelOverride: z.number().positive().optional(),
-  stripCopperOzOverride: stripCopperOzSchema.optional(),
+  stripCopperOzOverride: stripCopperOzSchema.or(z.object({ loopOhmsPerMeter: z.number().finite().nonnegative() })).optional(),
   inputMode: z.enum(['length', 'pixels']),
   lengthMeters: z.number().nonnegative(),
   pixelCount: z.number().int().nonnegative(),
