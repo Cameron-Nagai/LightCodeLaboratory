@@ -74,7 +74,7 @@ export interface AppState {
 
   addRun: (projectId: string, run?: Partial<Run>) => string;
   updateRun: (projectId: string, runId: string, updates: Partial<Run>) => void;
-  duplicateRun: (projectId: string, runId: string, options?: { disconnected: boolean; name?: string }) => string | undefined;
+  duplicateRun: (projectId: string, runId: string, options?: { disconnected: boolean; name?: string; source?: Run }) => string | undefined;
   deleteRun: (projectId: string, runId: string) => void;
   reorderRuns: (projectId: string, fromIndex: number, toIndex: number) => void;
   bulkUpdateRuns: (projectId: string, runIds: string[], updates: Partial<Run>) => void;
@@ -1055,7 +1055,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       },
 
       duplicateRun: (projectId, runId, options) => {
-        const source = get().projects.find((project) => project.id === projectId)?.runs.find((run) => run.id === runId);
+        const source = options?.source ?? get().projects.find((project) => project.id === projectId)?.runs.find((run) => run.id === runId);
         if (!source) return undefined;
         const copyId = id();
         mutateProject(projectId, (project) => {

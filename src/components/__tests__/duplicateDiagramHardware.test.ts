@@ -28,6 +28,66 @@ function setup() {
 }
 
 describe('duplicateDiagramHardware', () => {
+  it('rebuilds only internal power, data, returns and mains, even with auto-connect enabled', () => {
+    const { store, projectId, current, props, nodes } = setup();
+    const state = store.getState();
+    const [, second] = current().runs;
+    state.updateProject(projectId, { autoConnectDroppedRuns: true });
+    const before = current();
+    const all = nodes();
+    const selection = all.filter(n => n.data.kind !== 'run' || n.data.key === second.id);
+    const targets = selection.map(node => ({ node, position: node.position }));
+    const ids = duplicateDiagramSelection(store.getState, props(), targets, all);
+    const edges = editorGraph(props()).edges.filter(e => ids.includes(e.source) || ids.includes(e.target));
+    expect(edges.every(e => ids.includes(e.source) && ids.includes(e.target))).toBe(true);
+    expect(edges.map(e => e.data.kind)).toEqual(expect.arrayContaining(['power', 'negative', 'data', 'ac']));
+    expect(current().runs.at(-1)).toMatchObject({
+      controllerInstanceId: current().controllers.at(-1)!.id, controllerPort: 2,
+      distroInstanceId: current().distros.at(-1)!.id,
+    });
+    const psu = ids[selection.findIndex(n => n.id === `psu:${before.psus[0].id}`)];
+    expect(`psu:${current().distros.at(-1)?.psuInstanceId}`).toBe(psu);
+    state.undo();
+    expect(current()).toEqual(before);
+  });
+
+  it('keeps strip-to-strip connections but excludes the source PSU and controller', () => {
+    const { store, projectId, current, props, nodes } = setup();
+    const [first, second] = current().runs;
+    store.getState().updateProject(projectId, { autoConnectDroppedRuns: true, runs: current().runs.map(run =>
+      run.id === second.id ? { ...run, controllerInstanceId: undefined, controllerPort: undefined, distroInstanceId: undefined,
+        dataFromRunId: first.id, powerFromRunId: first.id } : run) });
+    const all = nodes();
+    const targets = all.filter(n => [first.id, second.id].includes(n.data.key)).map(node => ({ node, position: node.position }));
+    const ids = duplicateDiagramSelection(store.getState, props(), targets, all);
+    const edges = editorGraph(props()).edges.filter(e => ids.includes(e.source) || ids.includes(e.target));
+    expect(edges.map(e => e.data.kind).sort()).toEqual(['data', 'negative', 'power']);
+    expect(edges.every(e => e.source === ids[0] && e.target === ids[1])).toBe(true);
+  });
+
+  it('pastes the captured settings after edits or deletion, using live names and one undo step', () => {
+    const { store, projectId, current, props, nodes } = setup();
+    const state = store.getState();
+    state.updateProject(projectId, { autoConnectDroppedRuns: false });
+    const original = props();
+    const strip = original.project.runs[0];
+    const psu = original.project.psus[0];
+    const copies = nodes().filter(node => node.id === `run:${strip.id}` || node.id === `psu:${psu.id}`)
+      .map(node => ({ node, position: { x: node.position.x + 500, y: node.position.y + 100 } }));
+    state.deleteRun(projectId, strip.id);
+    state.updateProjectPsu(projectId, psu.id, { label: 'Renamed panel', notes: 'Edited after copying' });
+    state.addRun(projectId, { name: `${strip.name} 2` });
+    const before = current();
+    const ids = duplicateDiagramSelection(store.getState, props(), copies, nodes(), original);
+    expect(ids).toHaveLength(2);
+    expect(current().runs.at(-1)).toMatchObject({ name: `${strip.name} 3`, pixelCount: strip.pixelCount, dataDisconnected: true });
+    expect(current().psus.at(-1)?.label).toBe('Garage LRS-350-13');
+    expect(current().psus.at(-1)?.notes).toBe(psu.notes);
+    expect(ids.map(id => current().diagramPositions?.[id])).toEqual(copies.map(copy => copy.position));
+    state.undo();
+    expect(current()).toEqual(before);
+  });
+
   it('keeps padding, skips occupied numbers and reserves names during a group drag', () => {
     const { store, projectId, current, props, nodes, duplicate } = setup();
     const state = store.getState();

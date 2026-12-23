@@ -374,7 +374,7 @@ const fastEditKey = 'led-install-planner:fast-edit';
 const fastScene: RoutingScene = { mode: 'classic', obstacles: [], fastEdit: true };
 const classicScene: RoutingScene = { mode: 'classic', obstacles: [] };
 
-function copyTargets(copy: CopyDragState & { sources: HardwareNode[] }, drop: XYPosition) {
+function copyTargets(copy: { start: XYPosition; sources: HardwareNode[] }, drop: XYPosition) {
   const dx = drop.x - copy.start.x;
   const dy = drop.y - copy.start.y;
   return copy.sources.map(node => ({
@@ -417,8 +417,10 @@ function Editor(props: DiagramProps) {
   const [frontId, setFrontId] = useState<string>();
   const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number; estimated: XYPosition }>());
   const dropSources = useRef<DropSources>({});
-  const [dropNotice, setDropNotice] = useState<'placed' | 'copy-failed' | 'move-failed'>();
+  const [dropNotice, setDropNotice] = useState<'placed' | 'copied' | 'copy-failed' | 'move-failed'>();
   const dropNoticeTimer = useRef<number>();
+  const clipboard = useRef<{ original: DiagramProps; sources: HardwareNode[]; start: XYPosition }>();
+  const pastePoint = useRef<XYPosition>();
   const copyDrag = useRef<CopyDragState & { sources: HardwareNode[] }>();
   const [copyGhosts, setCopyGhosts] = useState<{ node: HardwareNode; position: XYPosition }[]>([]);
   const [returnViewport, setReturnViewport] = useState<Viewport>();
@@ -727,6 +729,48 @@ function Editor(props: DiagramProps) {
     if (!canvas.current?.contains(document.activeElement)) canvas.current?.focus({ preventScroll: true });
   }
 
+  function duplicateAt(targets: ReturnType<typeof copyTargets>, original?: DiagramProps) {
+    const added = duplicateDiagramSelection(workspaceStore.getState, props, targets, nodes, original);
+    if (added.length !== targets.length) showDropNotice('copy-failed');
+    else setDropNotice(undefined);
+    if (!added.length) return false;
+    // Do not open an inspector over the clicked destination on keyboard paste.
+    if (targets.length === 1 && (!original || active)) {
+      inspect(added[0]);
+      setFrontId(added[0]);
+    } else {
+      inspect();
+      updateBoxSelection(new Set(added));
+    }
+    focusCanvas();
+    return true;
+  }
+
+  function clipboardShortcut(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.shiftKey || draggingNode.current || reconnectEdgeId.current || socketCableGrab.current) return;
+    const key = event.key.toLowerCase();
+    if (key === 'c') {
+      const sources = active ? [active] : selectedModules;
+      if (!sources.length || window.getSelection()?.toString()) return;
+      const bounds = flow.getNodesBounds(sources.map(node => node.id));
+      clipboard.current = {
+        original: props, sources,
+        start: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 },
+      };
+      showDropNotice('copied');
+    } else if (key === 'v' && clipboard.current) {
+      const copy = clipboard.current;
+      const offset = (point: XYPosition) => ({ x: point.x + 40, y: point.y + 40 });
+      const destination = pastePoint.current ?? offset(copy.start);
+      if (duplicateAt(copyTargets(copy, destination), copy.original)) {
+        // Repeated pastes without a new click should not hide the previous copy.
+        pastePoint.current = offset(destination);
+      }
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   function deleteSelected() {
     if (draggingNode.current || drawingBox.current || reconnectEdgeId.current) return;
     if (cable && target && canDisconnectCable(target.data, cable.data)) {
@@ -792,21 +836,23 @@ function Editor(props: DiagramProps) {
   }
 
   function onEditorKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (preview || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-    if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLElement
+    if (preview || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || event.altKey) return;
+    const shortcut = event.metaKey || event.ctrlKey;
+    if (!shortcut && (event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLElement
       && event.target.matches('.react-flow__node-hardware') && event.target.dataset.id) {
       event.preventDefault();
       event.stopPropagation();
       selectModule(event.target.dataset.id, event.shiftKey);
       return;
     }
-    if (event.key !== 'Escape' && event.key !== 'Delete' && event.key !== 'Backspace') return;
+    if (!shortcut && event.key !== 'Escape' && event.key !== 'Delete' && event.key !== 'Backspace') return;
     if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
     const origin = event.nativeEvent.composedPath()[0] ?? event.target;
     if (origin instanceof HTMLElement && origin.isContentEditable) return;
     if (!(origin instanceof Element) || origin.closest('input,textarea,select,[role="textbox"]')) return;
     if (!origin.closest('.wiring-canvas,[aria-label="Component properties"]')) return;
     if (drawingBox.current || (event.shiftKey && event.key === 'Backspace')) return;
+    if (shortcut) return clipboardShortcut(event);
     if (event.key === 'Escape') {
       if (reconnectEdgeId.current) {
         reconnectCancelled.current = true;
@@ -908,8 +954,9 @@ function Editor(props: DiagramProps) {
             const target = e.target as HTMLElement;
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
           }}>
-          {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice !== 'placed' ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
+          {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice.endsWith('failed') ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
             {dropNotice === 'move-failed' ? 'Cable not moved. Check the connection type, voltage and output.'
+              : dropNotice === 'copied' ? 'Copied. Click the canvas and press Cmd/Ctrl+V to paste.'
               : dropNotice === 'copy-failed' ? "Couldn't duplicate one or more modules" : 'Placed nearby to avoid overlap'}
           </div>}
           {!dropNotice && selectedModules.length > 0 && <BulkModuleEdit {...props} selection={selectedModules} />}
@@ -984,7 +1031,12 @@ function Editor(props: DiagramProps) {
               selectModule(node.id, event.shiftKey);
               focusCanvas();
             }}
-            onPaneClick={event => { if (!event.shiftKey) inspect(); focusCanvas(); }}
+            onPaneClick={event => {
+              pastePoint.current = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false });
+              if (dropNotice === 'copied') setDropNotice(undefined);
+              if (!event.shiftKey) inspect();
+              focusCanvas();
+            }}
             onNodeDragStart={(event, node, movingNodes) => {
               if (boxSelectionRef.current && !boxSelectionRef.current.has(node.id)) inspect();
               for (const movingNode of movingNodes) pendingDrops.current.delete(movingNode.id);
@@ -1002,17 +1054,7 @@ function Editor(props: DiagramProps) {
               copyDrag.current = undefined;
               setCopyGhosts([]);
               if (!copy || settleCopyDrag(copy, node) !== 'copy') return;
-              const added = duplicateDiagramSelection(workspaceStore.getState, props, copyTargets(copy, node.position), nodes);
-              if (added.length !== copy.sources.length) showDropNotice('copy-failed');
-              if (!added.length) return;
-              if (copy.sources.length === 1) {
-                inspect(added[0]);
-                setFrontId(added[0]);
-              } else {
-                inspect();
-                updateBoxSelection(new Set(added));
-                focusCanvas();
-              }
+              duplicateAt(copyTargets(copy, node.position));
             }}
             zoomOnDoubleClick={false}
             onEdgeClick={(_, edge) => {
@@ -1104,7 +1146,7 @@ function Editor(props: DiagramProps) {
           onInjectionFocusHandled={clearInjectionFocusRequest} />}
       </div>
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-        <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-click or Shift-drag to toggle modules · Option/Alt-drag to copy selection · Backspace/Delete to remove</span>
+        <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-click or Shift-drag to toggle modules · Option/Alt-drag to copy · Cmd/Ctrl+C, click canvas, Cmd/Ctrl+V to paste · Backspace/Delete to remove</span>
         {canReconnectSelected && <span className="font-medium text-sky-700 dark:text-sky-300">
           {cable?.data.kind === 'power' && (source?.data.kind === 'group' || source?.data.autoGeneratedDistro || source?.data.autoSplitFrom)
             ? 'Drag the source to a free output to move, or an occupied output to swap.'

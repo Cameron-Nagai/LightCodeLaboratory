@@ -8,7 +8,7 @@ import type { Project, ProjectController } from '../../types/models';
 import { connectionAction, disconnectCable, editorGraph, nodeId } from '../diagram/editorGraph';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 import { addDiagramHardware } from '../diagram/addHardware';
-import { duplicateDiagramHardware } from '../diagram/duplicateHardware';
+import { duplicateDiagramHardware, duplicateDiagramSelection } from '../diagram/duplicateHardware';
 
 const libraries = createSeedLibraries();
 const T8 = 'ctrl-advatek-pixlite-t8-s-mk3';
@@ -40,6 +40,25 @@ function graph(project: Project) {
 }
 
 describe('editorGraph long-range receivers', () => {
+  it('rebuilds RJ45, pixel data and local receiver power on the copied sender', () => {
+    const project = senderProject();
+    Object.assign(project.runs[0], { powerReceiverId: 'board-1', receiverPowerOutput: 2 });
+    const store = createAppStore();
+    const id = store.getState().createProject(project);
+    const props = () => {
+      const current = store.getState().projects.find(p => p.id === id)!;
+      return { project: current, libraries, plan: calculateProjectPlan(current, libraries), unitSystem: 'metric' as const };
+    };
+    const { nodes } = editorGraph(props());
+    const targets = nodes.filter(n => ['controller', 'receiver', 'run'].includes(n.data.kind))
+      .reverse().map(node => ({ node, position: node.position }));
+    const ids = duplicateDiagramSelection(store.getState, props(), targets, nodes);
+    const edges = editorGraph(props()).edges.filter(e => ids.includes(e.source) || ids.includes(e.target));
+    expect(edges.every(e => ids.includes(e.source) && ids.includes(e.target))).toBe(true);
+    expect(edges.map(e => e.data.kind)).toEqual(expect.arrayContaining(['rj45', 'data', 'power']));
+    expect(edges.find(e => e.data.kind === 'power')?.sourceHandle).toBe('power:2');
+  });
+
   it('keeps a dropped AC sender and a copied receiver off mains, RJ45 and automatic converter feeds when off', () => {
     const project = senderProject();
     project.autoConnectDroppedRuns = false;

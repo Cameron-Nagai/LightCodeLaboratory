@@ -11,6 +11,7 @@ import { projectSchema } from '../../types/schemas';
 import { addDiagramHardware } from '../diagram/addHardware';
 import { bulkModulePatch } from '../diagram/bulkModules';
 import { hardwareRemoval } from '../diagram/deleteHardware';
+import { duplicateDiagramSelection } from '../diagram/duplicateHardware';
 import { connectionAction, disconnectCable, editorGraph, nodeId } from '../diagram/editorGraph';
 import { reconnectCable } from '../diagram/reconnectCable';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
@@ -35,6 +36,33 @@ function setup() {
 }
 
 describe('generic lighting hardware', () => {
+  it('pastes the copied DMX and PWM ports and lead settings without bringing along external inputs', () => {
+    const { add, connect, current, props, store } = setup();
+    const external = add('gateway');
+    const gateway = add('gateway');
+    const decoder = add('decoder');
+    const panel = add('pwmLed');
+    expect(connect(external, 'artnet:1', gateway, 'artnet:in:1')).toBe(true);
+    expect(connect(gateway, 'dmx:2', decoder, 'dmx:in:1')).toBe(true);
+    expect(connect('psu:dc', 'power:2', decoder, 'power')).toBe(true);
+    expect(connect(decoder, 'pwm:3', panel, 'pwm:in:1')).toBe(true);
+    const lead = editorGraph(props()).edges.find(e => e.target === panel)!;
+    store.getState().updateProject(current().id, { cableLengthsMeters: { [lead.id]: 7 }, cableGauges: { [lead.id]: 16 } });
+    const original = props();
+    const nodes = editorGraph(original).nodes;
+    const targets = [panel, gateway, decoder].map(id => ({ node: nodes.find(n => n.id === id)!, position: { x: 200, y: 300 } }));
+    disconnectCable(store.getState(), current(), targets[0].node.data, lead.data);
+    const ids = duplicateDiagramSelection(store.getState, props(), targets, editorGraph(props()).nodes, original);
+    const edges = editorGraph(props()).edges.filter(e => ids.includes(e.source) || ids.includes(e.target));
+    expect(edges).toHaveLength(2);
+    expect(edges).toContainEqual(expect.objectContaining({ source: ids[1], target: ids[2], sourceHandle: 'dmx:2' }));
+    const pwm = edges.find(e => e.target === ids[0])!;
+    expect(pwm).toMatchObject({ source: ids[2], sourceHandle: 'pwm:3', targetHandle: 'pwm:in:1' });
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.cableLengthsMeters?.[pwm.id]).toBe(7);
+    expect(saved.cableGauges?.[pwm.id]).toBe(16);
+  });
+
   it('plugs a gateway into a spare AC socket, meters VA once and keeps data connected when unplugged', () => {
     const { add, connect, current, props, store } = setup();
     const gateway = add('gateway');
