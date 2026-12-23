@@ -103,6 +103,48 @@ describe('PWM decoder routing', () => {
   });
 });
 
+describe('DMX decoder chains', () => {
+  it.each(['orthogonal', 'rounded'] as const)('keeps the row return out of the PWM bundles and clears the intervening DMX links (%s)', mode => {
+    const obstacles: RoutingObstacle[] = [];
+    const wires: (RouteRequest & { edgeId: string })[] = [];
+    const boards = Array.from({ length: 8 }, (_, i) => ({
+      id: `decoder:${i}`, x: 190 + i % 4 * 700, y: 265 + Math.floor(i / 4) * 1050 - i % 4 * 7, width: 570, height: 160,
+    }));
+    for (const [i, board] of boards.entries()) {
+      obstacles.push(board);
+      for (let pin = 0; pin < 8; pin++) {
+        const id = `pwmLed:${i}-${pin}`;
+        const x = board.x + (pin < 4 ? 0 : 285);
+        const y = board.y + 250 + pin % 4 * 173;
+        obstacles.push({ id, x, y, width: 244, height: 140 });
+        wires.push({ edgeId: id, sourceId: board.id, targetId: id, obstacles,
+          sourceX: board.x + 95 + pin * 63, sourceY: board.y + 166, targetX: x + 122, targetY: y - 7 });
+      }
+      if (!i) continue;
+      const previous = boards[i - 1];
+      wires.push({ edgeId: `dmx:${i}`, sourceId: previous.id, targetId: board.id, obstacles, isData: true, isDmx: true,
+        sourceX: previous.x + 33, sourceY: previous.y + 166, targetX: board.x + 428, targetY: board.y - 7 });
+    }
+    const routes = routeCables(wires, mode);
+    const back = routes.get('dmx:4')!;
+    expect(back.broken).not.toBe(true);
+    expect(clearRoute(back.points, obstacles)).toBe(true);
+    expect(back.points.length).toBeLessThanOrEqual(6);
+    for (const [id, route] of routes) {
+      // The next lead doubles back over its own decoder. Allow that one
+      // signal crossing, but never cut through the eight PWM outputs.
+      if (id !== 'dmx:4' && id !== 'dmx:5') expectDisjoint([back, route]);
+      if (id.startsWith('pwmLed:')) expectDisjoint([routes.get('dmx:5')!, route]);
+    }
+    expect(routeCables(wires.reverse(), mode).get('dmx:4')!.path).toBe(back.path);
+    const trunk = back.points[2];
+    obstacles.push({ id: 'blocker', x: trunk.x - 30, y: 615, width: 60, height: 80 });
+    const detour = routeCables(wires, mode).get('dmx:4')!;
+    expect(detour.broken).not.toBe(true);
+    expect(clearRoute(detour.points, obstacles)).toBe(true);
+  });
+});
+
 describe('wire routing', () => {
   it('routes an unobstructed orthogonal cable on socket-facing stubs', () => {
     const route = routeCable({ ...request(), mode: 'orthogonal' });

@@ -54,6 +54,7 @@ export function CablePath(props: EdgeProps<CableEdge>) {
     injectionPairKey,
     injectionPairRole: pairRole,
     isData: data.kind === 'data' || data.kind === 'rj45' || data.kind === 'artnet' || data.kind === 'dmx',
+    isDmx: data.kind === 'dmx',
   }), [sourceX, sourceY, targetX, targetY, srcOff.x, srcOff.y, tgtOff.x, tgtOff.y, sourcePosition, targetPosition, props.source, props.target, props.id, laneBias, injectionPairKey, pairRole, data.kind]);
   useLayoutEffect(() => routing.mode === 'classic' ? undefined : routing.register?.(request), [routing.mode, routing.register, request]);
   const routed = routing.mode === 'classic' ? undefined : routing.routes?.get(props.id) ?? routeCable({ ...request, obstacles: routing.obstacles, mode: routing.mode });

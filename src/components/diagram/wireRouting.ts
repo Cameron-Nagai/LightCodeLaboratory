@@ -42,6 +42,7 @@ export interface RouteRequest {
   injectionPairRole?: 'positive' | 'negative';
   /** Data/RJ45 cables route after power so they can be separated or marked at crossings. */
   isData?: boolean;
+  isDmx?: boolean;
 }
 
 export type CableEndpoints = Omit<RouteRequest, 'obstacles'> & { edgeId: string };
@@ -927,6 +928,58 @@ function cableCrossings(points: Point[], reserved: ReservedSegment[]) {
   return crossings;
 }
 
+// DMX chains often double back across whole rows. Search the gaps between
+// bundles, not just the gaps between cards, before accepting a crossing.
+function tidyDmx(request: SceneWire, current: { points: Point[]; crossings: Point[] }, reserved: ReservedSegment[], power: ReservedSegment[], padded: ReturnType<typeof createPaddingCache>) {
+  if (!current.crossings.length || (request.sourcePosition ?? Position.Bottom) !== Position.Bottom
+    || (request.targetPosition ?? Position.Top) !== Position.Top) return current;
+  const { sourceX, sourceY, targetX, targetY } = request;
+  const source = { x: sourceX, y: sourceY };
+  const target = { x: targetX, y: targetY };
+  const start = { x: sourceX, y: sourceY + FANOUT_STUB };
+  // Leave space for the short links above the next row of decoders.
+  const tail = targetY - sourceY > 3 * INPUT_TAIL && request.sourceId?.startsWith('decoder:')
+    ? 2 * INPUT_TAIL : FANOUT_STUB;
+  const end = { x: targetX, y: targetY - tail };
+  if (tail > FANOUT_STUB && segmentBlocked(end, target, request.obstacles, request.targetId)) end.y = targetY - FANOUT_STUB;
+  if (!validEndStubs(source, start, end, target, request)) return current;
+  const length = routeLength(current.points);
+  const allowance = Math.min(320, 100 * current.crossings.length);
+  const margin = (length + allowance - Math.abs(sourceX - targetX) - Math.abs(sourceY - targetY)) / 2 + LANE_GAP;
+  const local = (rect: RoutingObstacle) => rect.x <= Math.max(sourceX, targetX) + margin
+    && rect.x + rect.width >= Math.min(sourceX, targetX) - margin
+    && rect.y <= Math.max(sourceY, targetY) + margin && rect.y + rect.height >= Math.min(sourceY, targetY) - margin;
+  const cards = padded(request.obstacles, LANE_GAP).filter(local).map(card => {
+    if (card.id !== request.sourceId) return card;
+    return { ...card, height: Math.max(card.height, start.y - card.y) };
+  });
+  const barriers = reserved.map(({ a, b }) => ({
+    id: 'wire', x: Math.min(a.x, b.x) - LANE_GAP, y: Math.min(a.y, b.y) - LANE_GAP,
+    width: Math.abs(a.x - b.x) + 2 * LANE_GAP, height: Math.abs(a.y - b.y) + 2 * LANE_GAP,
+  }));
+  // A single signal crossing can be preferable to cutting through a whole PWM fan.
+  let best = current;
+  for (const count of new Set([reserved.length, power.length])) {
+    const obstacles = cards.concat(barriers.slice(0, count).filter(local));
+    const signals = reserved.slice(count).filter((_, i) => local(barriers[count + i]));
+    const lanes = signals.length ? { h: signals.filter(s => s.axis === 'h'), v: signals.filter(s => s.axis === 'v'), gap: LANE_GAP } : undefined;
+    const axes = lanes && {
+      xs: lanes.v.flatMap(s => [s.a.x - LANE_GAP, s.a.x + LANE_GAP]),
+      ys: lanes.h.flatMap(s => [s.a.y - LANE_GAP, s.a.y + LANE_GAP]),
+    };
+    const middle = shortestOrthogonal(start, 'v', end, obstacles, 0, axes, lanes);
+    if (!middle) continue;
+    const points = simplify([source, ...middle, target]);
+    if (!stubsOutward(points, OUTWARD[Position.Bottom], OUTWARD[Position.Top])
+      || routeLength(points) > length + allowance || points.length > current.points.length + 4
+      || parallelLaneConflict(points, reserved)) continue;
+    const crossings = cableCrossings(points, reserved);
+    if (crossings.length < best.crossings.length) best = { points, crossings };
+    if (!best.crossings.length) break;
+  }
+  return best;
+}
+
 // A two-bend signal can often pass on the other side of a power feed at
 // exactly the same length. Prefer the nearest improvement, not a longer detour.
 function tidyDataBend(points: Point[], request: RouteRequest, reserved: ReservedLanes) {
@@ -1377,7 +1430,10 @@ export function routeCables(requests: SceneWire[], mode: DiagramRouting): Map<st
     result.set(request.edgeId, crossings.length ? { ...route, crossings } : route);
   }
   const fanRoute = dataFanLanes(dataEntries.map(entry => entry.request), powerReserved, padded);
-  for (const { request, points: base } of dataEntries) {
+  // Reserve row-to-row DMX drops before short links take the space above their inputs.
+  const rowLink = ({ request: r }: Entry) => r.isDmx && r.targetY - r.sourceY > INPUT_TAIL + FANOUT_STUB;
+  const dataOrder = [...dataEntries.filter(rowLink), ...dataEntries.filter(entry => !rowLink(entry))];
+  for (const { request, points: base } of dataOrder) {
     const lane = receiverLanes.get(request.edgeId);
     const nested = lane === undefined ? undefined : shiftedLane(base, 1, lane - base[1].y, request, reserved);
     const clearNested = nested && !cableCrossings(nested, reserved.all).length ? nested : undefined;
@@ -1385,7 +1441,8 @@ export function routeCables(requests: SceneWire[], mode: DiagramRouting): Map<st
     if (parallelLaneConflict(points, reserved.all)) {
       points = rerouteData(request, points, reserved.all, powerReserved, padded) ?? points;
     }
-    const tidy = points === clearNested ? { points, crossings: [] } : tidyDataBend(points, request, reserved);
+    const bend = points === clearNested ? { points, crossings: [] } : tidyDataBend(points, request, reserved);
+    const tidy = request.isDmx ? tidyDmx(request, bend, reserved.all, powerReserved, padded) : bend;
     const routed = renderRouted(tidy.points, request, mode, padded);
     reserved.addPath(tidy.points);
     result.set(request.edgeId, tidy.crossings.length ? { ...routed, crossings: tidy.crossings } : routed);
