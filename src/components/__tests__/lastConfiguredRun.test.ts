@@ -148,7 +148,7 @@ describe('last configured run template', () => {
     const templateKeys = [
       'ledProductId', 'ledTypeOverride', 'voltageOverride', 'pixelsPerMeterOverride', 'ledsPerPixelOverride', 'stripCopperOzOverride',
       'inputMode', 'lengthMeters', 'pixelCount', 'brightnessCapPercent', 'wattageMode', 'wattagePresetId',
-      'customWattsPerPixel', 'customWattsPerLed', 'feedPosition', 'feedWireLengthMeters', 'dataWireLengthMeters', 'feedWireGaugeAwg',
+      'customWattsPerPixel', 'customWattsPerLed', 'customWattsPerMeter', 'customAmpsPerPixel', 'feedPosition', 'feedWireLengthMeters', 'dataWireLengthMeters', 'feedWireGaugeAwg',
       'injectionGaugesAwg', 'manualInjectionPositionsMeters', 'injectionModeOverride', 'customInjectionIntervalPixels',
       'customInjectionIntervalMeters',
     ];

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { librariesSchema } from '../../types/schemas';
 import { SEED_LED_PRODUCTS } from '../../data/seedLibraries';
 import { calculateProjectPlan } from '../index';
-import { calculateRunLoad, resizeLedProduct, resolveEffectiveLedProduct } from '../load';
+import { calculateRunLoad, changeWattageMode, resizeLedProduct, resolveEffectiveLedProduct } from '../load';
 import { ledProduct, psuProduct, testLibraries, testProject, testRun } from './helpers';
 
 describe('calculateRunLoad', () => {
@@ -48,6 +48,27 @@ describe('calculateRunLoad', () => {
     expect(plan.runLoads[0].watts).toBeCloseTo(7.2);
     expect(plan.runLoads[1].watts).toBeCloseTo(14.4);
     expect(plan.powerPlan.psuGroups.reduce((sum, group) => sum + group.groupWatts, 0)).toBeCloseTo(21.6);
+  });
+
+  it('keeps current per addressable pixel independent of voltage and LED grouping', () => {
+    const run = testRun({ inputMode: 'pixels', pixelCount: 100, ledsPerPixelOverride: 3,
+      wattageMode: 'custom_amps', customAmpsPerPixel: 0.06, brightnessCapPercent: 50 });
+    expect(calculateRunLoad(run, ws2811).amps).toBeCloseTo(3);
+    const load = calculateRunLoad({ ...run, voltageOverride: 24 }, ws2811);
+    expect(load.amps).toBeCloseTo(3);
+    expect(load.watts).toBeCloseTo(72);
+    expect(changeWattageMode(run, 'custom', ws2811).customWattsPerPixel).toBeCloseTo(0.72);
+  });
+
+  it('converts W/m using the run density without multiplying grouped LEDs twice', () => {
+    const run = testRun({ inputMode: 'pixels', pixelCount: 40, pixelsPerMeterOverride: 20,
+      ledsPerPixelOverride: 3, brightnessCapPercent: 50, wattageMode: 'custom_meter', customWattsPerMeter: 14.4 });
+    const product = resolveEffectiveLedProduct(run, ws2811);
+    const perLed = { ...run, ...changeWattageMode(run, 'custom_led', product) };
+    expect(perLed.customWattsPerLed).toBeCloseTo(0.24);
+    expect(changeWattageMode(perLed, 'custom_meter', product).customWattsPerMeter).toBeCloseTo(14.4);
+    expect(calculateRunLoad(run, ws2811).watts).toBeCloseTo(14.4);
+    expect(calculateRunLoad({ ...run, pixelsPerMeterOverride: 40 }, ws2811).watts).toBeCloseTo(7.2);
   });
 
   it('derives pixels and load from length using product default wattage', () => {

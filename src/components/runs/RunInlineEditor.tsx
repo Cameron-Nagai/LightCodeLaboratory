@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
-import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
+import { calculateRunLoad, changeWattageMode, resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import type { PatchEntry } from '../../engine/dataPlan';
 import { controllerOutputs } from '../../engine/receivers';
 import { stepDownDescription } from '../../engine/stepDown';
@@ -305,10 +305,12 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
             </div>
           </div>
           <Field label="Wattage mode" htmlFor={`wattage-mode-${run.id}`}>
-            <select id={`wattage-mode-${run.id}`} className={inputClass} value={run.wattageMode} onChange={(event) => update({ wattageMode: event.target.value as WattageMode })}>
+            <select id={`wattage-mode-${run.id}`} className={inputClass} value={run.wattageMode} onChange={(event) => update(changeWattageMode(run, event.target.value as WattageMode, led))}>
               <option value="product_default">Product default</option>
               <option value="preset">Pixel wattage preset</option>
               <option value="custom_led">Custom W/physical LED</option>
+              <option value="custom_meter">Custom W/m</option>
+              <option value="custom_amps">Custom A/addressable pixel</option>
               <option value="custom">Custom W/addressable pixel</option>
             </select>
           </Field>
@@ -323,6 +325,17 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
                 <option value="">Select preset…</option>
                 {Object.values(PIXEL_WATTAGE_PRESETS).map((preset) => <option key={preset.id} value={preset.id}>{preset.label} — {preset.wattsPerPixel} W/px</option>)}
               </select>
+            </Field>
+          )}
+          {run.wattageMode === 'custom_amps' && (
+            <Field label="Amps per addressable pixel" htmlFor={`custom-amps-${run.id}`}>
+              <input id={`custom-amps-${run.id}`} type="number" min="0" step="any" placeholder="0.06 = 60 mA" className={inputClass}
+                value={run.customAmpsPerPixel ?? ''} onChange={({ target }) => update({ customAmpsPerPixel: target.valueAsNumber > 0 ? target.valueAsNumber : undefined })} />
+            </Field>
+          )}
+          {run.wattageMode === 'custom_meter' && (
+            <Field label="Watts per meter" htmlFor={`custom-meter-watts-${run.id}`}>
+              <input id={`custom-meter-watts-${run.id}`} type="number" min="0" step="any" className={inputClass} value={run.customWattsPerMeter ?? ''} onChange={({ target }) => update({ customWattsPerMeter: target.valueAsNumber > 0 ? target.valueAsNumber : undefined })} />
             </Field>
           )}
           {run.wattageMode === 'custom_led' && (

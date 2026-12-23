@@ -42,6 +42,23 @@ export function resolveEffectiveLedProduct(run: Run, product: LedProduct): LedPr
   }, run.pixelsPerMeterOverride ?? product.pixelsPerUnit, run.ledsPerPixelOverride ?? product.ledsPerPixel ?? 1);
 }
 
+export function changeWattageMode(run: Run, wattageMode: Run['wattageMode'], product?: LedProduct): Partial<Run> {
+  if (product && wattageMode === 'custom_amps' && run.wattageMode === 'custom' && run.customWattsPerPixel) {
+    return { wattageMode, customAmpsPerPixel: run.customWattsPerPixel / product.voltage };
+  }
+  if (product && wattageMode === 'custom' && run.wattageMode === 'custom_amps' && run.customAmpsPerPixel) {
+    return { wattageMode, customWattsPerPixel: run.customAmpsPerPixel * product.voltage };
+  }
+  const density = product && product.pixelsPerUnit * (product.ledsPerPixel ?? 1);
+  if (density && wattageMode === 'custom_meter' && run.wattageMode === 'custom_led') {
+    return { wattageMode, customWattsPerMeter: run.customWattsPerLed && run.customWattsPerLed * density };
+  }
+  if (density && wattageMode === 'custom_led' && run.wattageMode === 'custom_meter') {
+    return { wattageMode, customWattsPerLed: run.customWattsPerMeter && run.customWattsPerMeter / density };
+  }
+  return { wattageMode };
+}
+
 /**
  * Derives electrical load from pixel count and the product's per-pixel rating,
  * falling back to maxWattsPerUnit / pixelsPerUnit at the original library density
@@ -64,6 +81,10 @@ export function calculateRunLoad(run: Run, baseProduct: LedProduct): RunLoad {
       const scale = product.type === 'strip' ? ledsPerPixel / (preset.ledsPerPixel ?? 1) : 1;
       effectiveWattsPerPixel = preset.wattsPerPixel * scale;
     }
+  } else if (run.wattageMode === 'custom_amps' && run.customAmpsPerPixel !== undefined) {
+    effectiveWattsPerPixel = run.customAmpsPerPixel * product.voltage;
+  } else if (run.wattageMode === 'custom_meter' && run.customWattsPerMeter !== undefined) {
+    effectiveWattsPerPixel = run.customWattsPerMeter / pixelsPerMeter;
   } else if (run.wattageMode === 'custom_led' && run.customWattsPerLed !== undefined) {
     effectiveWattsPerPixel = run.customWattsPerLed * ledsPerPixel;
   } else if (run.wattageMode === 'custom' && run.customWattsPerPixel !== undefined) {

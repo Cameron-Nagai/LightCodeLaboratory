@@ -39,6 +39,8 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
   const [wattagePresetId, setWattagePresetId] = useState('');
   const [customWattsPerPixel, setCustomWattsPerPixel] = useState(0.3);
   const [customWattsPerLed, setCustomWattsPerLed] = useState(0.3);
+  const [customWattsPerMeter, setCustomWattsPerMeter] = useState<number>();
+  const [customAmpsPerPixel, setCustomAmpsPerPixel] = useState<number>();
   const [feedEnabled, setFeedEnabled] = useState(false);
   const [feedPosition, setFeedPosition] = useState<FeedPosition>('start');
   const [groupEnabled, setGroupEnabled] = useState(false);
@@ -98,6 +100,8 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
       updates.wattagePresetId = wattageMode === 'preset' ? wattagePresetId || undefined : undefined;
       updates.customWattsPerPixel = wattageMode === 'custom' ? customWattsPerPixel : undefined;
       updates.customWattsPerLed = wattageMode === 'custom_led' ? customWattsPerLed : undefined;
+      updates.customWattsPerMeter = wattageMode === 'custom_meter' ? customWattsPerMeter : undefined;
+      updates.customAmpsPerPixel = wattageMode === 'custom_amps' ? customAmpsPerPixel : undefined;
     }
     if (feedEnabled) updates.feedPosition = feedPosition;
     if (groupEnabled) updates.group = groupName || undefined;
@@ -201,6 +205,8 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
                 <span className="w-40 text-sm">Wattage mode</span>
                 <select aria-label="Bulk wattage mode" className={inputClass} value={wattageMode} disabled={!wattageEnabled} onChange={(event) => setWattageMode(event.target.value as WattageMode)}>
                   <option value="product_default">Product default</option><option value="preset">Preset</option>
+                  <option value="custom_meter">Custom W/m</option>
+                  <option value="custom_amps">Custom A/addressable pixel</option>
                   <option value="custom_led">Custom W/physical LED</option><option value="custom">Custom W/addressable pixel</option>
                 </select>
               </label>
@@ -212,6 +218,13 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
               )}
               {wattageEnabled && wattageMode === 'custom' && (
                 <input aria-label="Bulk custom watts per pixel" type="number" min="0" step="any" className={`${inputClass} mt-2`} value={customWattsPerPixel} onChange={(event) => setCustomWattsPerPixel(Number(event.target.value))} />
+              )}
+              {wattageEnabled && wattageMode === 'custom_amps' && (
+                <input aria-label="Bulk amps per addressable pixel" placeholder="0.06 = 60 mA" type="number" min="0" step="any" className={`${inputClass} mt-2`}
+                  value={customAmpsPerPixel ?? ''} onChange={({ target }) => setCustomAmpsPerPixel(target.valueAsNumber > 0 ? target.valueAsNumber : undefined)} />
+              )}
+              {wattageEnabled && wattageMode === 'custom_meter' && (
+                <input aria-label="Bulk custom watts per meter" placeholder="Watts per meter" type="number" min="0" step="any" className={`${inputClass} mt-2`} value={customWattsPerMeter ?? ''} onChange={({ target }) => setCustomWattsPerMeter(target.valueAsNumber > 0 ? target.valueAsNumber : undefined)} />
               )}
               {wattageEnabled && wattageMode === 'custom_led' && (
                 <input aria-label="Bulk custom watts per LED" type="number" min="0" step="any" className={`${inputClass} mt-2`} value={customWattsPerLed} onChange={(event) => setCustomWattsPerLed(Number(event.target.value))} />

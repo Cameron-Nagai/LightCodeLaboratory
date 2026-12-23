@@ -113,6 +113,12 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (run.brightnessCapPercent > 100) {
       issues.push(issue('warning', 'brightness-over-100', `Run "${run.name}" brightness cap is ${run.brightnessCapPercent}%.`, 'Use 100% or lower unless the extra value is intentional.', { runId: run.id }));
     }
+    if (run.wattageMode === 'custom_amps' && run.customAmpsPerPixel === undefined) {
+      issues.push(issue('warning', 'missing-custom-wattage', `Run "${run.name}" has no amps per pixel value.`, 'Enter amps per addressable pixel or choose another wattage mode.', { runId: run.id }));
+    }
+    if (run.wattageMode === 'custom_meter' && run.customWattsPerMeter === undefined) {
+      issues.push(issue('warning', 'missing-custom-wattage', `Run "${run.name}" has no watts per meter value.`, 'Enter watts per meter or choose another wattage mode.', { runId: run.id }));
+    }
     if (run.wattageMode === 'custom_led' && run.customWattsPerLed === undefined) {
       issues.push(issue('warning', 'missing-custom-wattage', `Run "${run.name}" has no watts per LED value.`, 'Enter watts per physical LED or choose another wattage mode.', { runId: run.id }));
     }

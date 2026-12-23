@@ -21,6 +21,8 @@ export function runConfiguration(run: Run): Partial<Run> {
     wattagePresetId: run.wattagePresetId,
     customWattsPerPixel: run.customWattsPerPixel,
     customWattsPerLed: run.customWattsPerLed,
+    customWattsPerMeter: run.customWattsPerMeter,
+    customAmpsPerPixel: run.customAmpsPerPixel,
     feedPosition: run.feedPosition,
     feedWireLengthMeters: run.feedWireLengthMeters,
     dataWireLengthMeters: run.dataWireLengthMeters,
