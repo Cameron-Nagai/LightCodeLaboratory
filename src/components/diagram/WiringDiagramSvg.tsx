@@ -1005,6 +1005,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       feeds.unshift(psu ? `${truncate(psu.label, 28)} ${module.psuOutput ?? ''} → DC` : 'No DC feed');
       spec = `${module.voltage} V in · ${module.pwmOut} PWM @ ${module.outputVoltage ?? module.voltage} V · ${load?.amps.toFixed(2)} A in`;
     } else {
+      const feed = mains.feeds.find(candidate => candidate.key === `gateway:${module.id}`);
+      const main = mains.circuits.find(candidate => candidate.id === feed?.mainId);
+      feeds.unshift(main ? `${truncate(main.name, 24)} · ${main.voltage} V AC · ${module.acVa ? `${module.acVa} VA` : 'VA unknown'}` : 'No AC feed');
       spec = `Art-Net ${module.artnetIn} in / ${module.artnetOut} out · DMX ${module.dmxIn} in / ${module.dmxOut} out`;
     }
     return (feeds.length ? feeds : ['No input connected']).map((feed, index) => ({

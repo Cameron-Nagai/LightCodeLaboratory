@@ -250,7 +250,7 @@ export function receiverSocketSlots(outputs: number, powerCount: number): Receiv
 
 export const cardWidth = (data: HardwareNode['data']) => {
   if (data.lighting) {
-    const inputs = lightingPorts(data.lighting, 'In').length + Number(data.kind === 'decoder');
+    const inputs = lightingPorts(data.lighting, 'In').length + Number(data.kind !== 'pwmLed');
     const spacing = data.lighting.kind !== 'pwmLed' && (data.lighting.dmxIn > 1 || data.lighting.dmxOut > 1) ? 70 : 60;
     return Math.max(244, 32 + spacing * Math.max(inputs, lightingPorts(data.lighting, 'Out').length));
   }
@@ -827,15 +827,21 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       });
     } else {
       const load = decoders.find(({ decoder }) => decoder.id === module.id);
-      add(load ? 2 : 1, { ...base, voltage: load?.decoder.voltage, lightingAmps: load?.amps,
+      const mainsKey = module.kind === 'gateway' ? nodeId('gateway', module.id) : undefined;
+      const feed = mainsKey ? mainsFeedByKey.get(mainsKey) : undefined;
+      const card = add(load ? 2 : 1, { ...base, mainsKey, voltage: load?.decoder.voltage, lightingAmps: load?.amps,
+        error: !!mainsKey && !feed?.mainId,
         model: { ports: `DMX ${module.dmxIn} in / ${module.dmxOut} out`, voltage: load && `${load.decoder.outputVoltage ?? load.decoder.voltage} V out` },
         detail: load ? { watts: `${load.watts.toFixed(2)} W`, amps: `${load.amps.toFixed(2)} A`, load: !load.decoder.psuInstanceId ? 'No DC feed' : undefined }
-          : { protocol: `Art-Net RJ45 ${module.artnetIn} in / ${module.artnetOut} out` },
+          : { protocol: `Art-Net RJ45 ${module.artnetIn} in / ${module.artnetOut} out`,
+            watts: !feed?.mainId ? 'No AC feed' : feed.acVa ? `${feed.acVa} VA` : 'AC rating unknown' },
       });
+      if (mainsKey) ac(card, mainsKey);
     }
   }
   // Fan out from a separate mains tier rather than drawing through adjacent supplies.
-  if (power.mains.circuits.length > 1 || rows[0].length > 2 || [...acOutputTargets.values()].some(targets => targets.size > 1)) {
+  if (power.mains.circuits.length > 1 || rows[0].length > 2 || modules.some(m => m.kind === 'gateway')
+    || [...acOutputTargets.values()].some(targets => targets.size > 1)) {
     for (const node of rows.flat()) {
       if (node.data.kind === 'mains' || node.data.mainsKey) node.data.verticalAc = true;
     }
@@ -1012,7 +1018,8 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if (!fromData || !toData || connection.source === connection.target) return;
   const sourceHandle = connection.sourceHandle ?? '';
   let targetHandle = connection.targetHandle ?? '';
-  if (fromData.lighting || toData.lighting) {
+  const gatewayAc = fromData.kind === 'mains' && toData.kind === 'gateway' && targetHandle === 'ac';
+  if ((fromData.lighting || toData.lighting) && !gatewayAc) {
     const modules = project.lightingModules ?? [];
     const signal = /^(dmx|artnet|pwm):(\d+)$/.exec(sourceHandle);
     if (signal && fromData.lighting && toData.lighting) {

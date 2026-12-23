@@ -36,9 +36,14 @@ export function projectMains(project: Project): AcMain[] {
   }];
 }
 
+function needsExplicitAuto(key: string) {
+  return key.startsWith('auto-unit:') || key.startsWith('gateway:');
+}
+
 export function configuredMainSource(project: Project, { key, inheritedMainsKey }: Pick<MainsFeed, 'key' | 'inheritedMainsKey'>): string {
   const saved = (id: string) => project.disconnectedMains?.includes(id) ? 'off' : project.mainsAssignments?.[id];
-  return saved(key) ?? (inheritedMainsKey ? saved(inheritedMainsKey) : undefined) ?? 'auto';
+  // Gateways in older diagrams had signal ports only. Never invent a mains cable.
+  return saved(key) ?? (inheritedMainsKey ? saved(inheritedMainsKey) : undefined) ?? (key.startsWith('gateway:') ? 'off' : 'auto');
 }
 
 /** Sets a single AC feed, preserving the current policy of any other physical modules. */
@@ -55,7 +60,7 @@ export function setMainSource(project: Project, key: string, mode: string, feeds
     if (feed.inheritedMainsKey !== key || disconnectedMains.has(feed.key) || mainsAssignments[feed.key] !== undefined) continue;
     write(feed.key, configuredMainSource(project, feed), true);
   }
-  write(key, mode, key.startsWith('auto-unit:'));
+  write(key, mode, needsExplicitAuto(key));
   return {
     disconnectedMains: disconnectedMains.size ? [...disconnectedMains] : undefined,
     mainsAssignments: Object.keys(mainsAssignments).length ? mainsAssignments : undefined,
@@ -66,7 +71,8 @@ export function setMainSource(project: Project, key: string, mode: string, feeds
 export function editMains(project: Project, mains: AcMain[]): Partial<Project> {
   if (mains.length === 0) return {};
   const liveIds = new Set(mains.map((main) => main.id));
-  const mainsAssignments = Object.fromEntries(Object.entries(project.mainsAssignments ?? {}).flatMap(([key, mainId]) => liveIds.has(mainId) ? [[key, mainId]] : key.startsWith('auto-unit:') ? [[key, 'auto']] : []));
+  const mainsAssignments = Object.fromEntries(Object.entries(project.mainsAssignments ?? {}).flatMap(([key, mainId]) =>
+    liveIds.has(mainId) ? [[key, mainId]] : needsExplicitAuto(key) ? [[key, 'auto']] : []));
   const diagramPositions = Object.fromEntries(Object.entries(project.diagramPositions ?? {}).filter(([key]) => {
     if (!key.startsWith('mains:')) return true;
     return liveIds.has(key.slice(6));
@@ -139,6 +145,10 @@ export function calculateMainsPlan(
       model: plan.powerSupply?.modelNumber,
     })),
     ...controllerFeeds,
+    ...(project.lightingModules ?? []).flatMap(module => module.kind === 'gateway' ? [{
+      key: `gateway:${module.id}`, label: module.label, model: 'Art-Net / DMX',
+      dcWatts: 0, acVa: module.acVa, runIds: [],
+    }] : []),
   ];
   const apparentVa = (feed: MainsFeed): number => feed.dcWatts / project.assumptions.psuEfficiency + (feed.acVa ?? 0);
 

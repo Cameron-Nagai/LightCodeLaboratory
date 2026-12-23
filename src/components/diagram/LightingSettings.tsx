@@ -45,6 +45,16 @@ export function LightingSettings({ project, module, unitSystem, pwmLead }: {
   const load = module.kind === 'pwmLed' ? pwmLoad(module) : undefined;
   return <>
     <label className={field}>Label<input value={module.label} onChange={e => save({ ...module, label: e.target.value })} /></label>
+    {module.kind === 'gateway' && <>
+      <label className={field}>Rated AC input (VA)
+        <input type="number" min="0.001" step="any" placeholder="Unknown" value={outputDraft ?? module.acVa ?? ''}
+          onChange={({ currentTarget: input }) => {
+            setOutputDraft(input.value);
+            if (input.validity.valid) save({ ...module, acVa: input.value === '' ? undefined : input.valueAsNumber });
+          }} onBlur={() => setOutputDraft(undefined)} />
+      </label>
+      <p className={field}>Use the device or adapter input rating. Check its voltage against the selected mains. Blank ratings are excluded from breaker totals.</p>
+    </>}
     {module.kind === 'pwmLed' && load && <>
       <label className={field}>Size by
         <select value={module.sizing} onChange={e => save({ ...module, sizing: e.target.value === 'length' ? 'length' : 'count',

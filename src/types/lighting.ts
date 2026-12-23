@@ -16,7 +16,7 @@ const board = base.extend({
   artnetIn: count, artnetOut: count, dmxIn: count, dmxOut: count,
 });
 export const lightingModuleSchema = z.discriminatedUnion('kind', [
-  board.extend({ kind: z.literal('gateway') }),
+  board.extend({ kind: z.literal('gateway'), acVa: positive.optional() }),
   board.extend({
     kind: z.literal('decoder'), pwmOut: count,
     voltage: z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]),

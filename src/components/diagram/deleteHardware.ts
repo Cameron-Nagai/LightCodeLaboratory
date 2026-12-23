@@ -53,7 +53,14 @@ export function hardwareRemoval(store: AppStore, projectId: string, items: Hardw
       const removedLighting = new Set(removable.filter(item => item.lighting).map(item => item.key));
       if (removedLighting.size) {
         const lightingModules = pruneLightingInputs((project.lightingModules ?? []).filter(m => !removedLighting.has(m.id)));
-        state.updateProject(projectId, { lightingModules });
+        const keys = new Set(removable.filter(item => item.kind === 'gateway').map(item => `gateway:${item.key}`));
+        state.updateProject(projectId, {
+          lightingModules,
+          ...(keys.size && {
+            mainsAssignments: project.mainsAssignments && Object.fromEntries(Object.entries(project.mainsAssignments).filter(([key]) => !keys.has(key))),
+            disconnectedMains: project.disconnectedMains?.filter(key => !keys.has(key)),
+          }),
+        });
       }
       const removedMains = new Set(removable.filter(item => item.kind === 'mains').map(item => item.key));
       for (const { kind, key, senderId } of removable) {

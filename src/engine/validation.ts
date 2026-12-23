@@ -49,6 +49,8 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   for (const feed of plan.powerPlan.mains.feeds) {
     if (configuredMainSource(project, feed) === 'off' || (project.powerOverride && !feed.mainId)) {
       issues.push(issue('error', 'disconnected-mains', `${feed.label} has no mains cable.`, 'Reconnect AC mains in the wiring editor.'));
+    } else if (feed.key.startsWith('gateway:') && feed.acVa === undefined) {
+      issues.push(issue('warning', 'missing-gateway-va', `${feed.label} has no AC rating. Its load is excluded from breaker totals.`, 'Enter the rated input VA in the Art-Net / DMX module settings.'));
     }
   }
 

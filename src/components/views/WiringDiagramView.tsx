@@ -176,11 +176,12 @@ function LightingSockets({ data }: { data: HardwareNode['data'] }) {
   return <>{(['In', 'Out'] as const).map(side => {
     const sockets = lightingPorts(module, side);
     const input = side === 'In';
-    const power = input && module.kind === 'decoder';
+    const power = input && module.kind !== 'pwmLed';
     const count = sockets.length + Number(power);
     const left = (index: number) => `${(index + 0.5) * 100 / count}%`;
     return <div key={side}>
-      {power && <Socket id="power" side={Position.Top} type="target" label={`${module.voltage}V DC`} left={left(0)} />}
+      {power && module.kind === 'decoder' && <Socket id="power" side={Position.Top} type="target" label={`${module.voltage}V DC`} left={left(0)} />}
+      {power && module.kind === 'gateway' && <Socket id="ac" side={Position.Top} type="target" label="AC IN" left={left(0)} />}
       {sockets.map(({ signal, port }, index) => {
         const handle = input ? `${signal}:in:${port}` : `${signal}:${port}`;
         const name = signal === 'dmx' ? `DMX ${side.toUpperCase()}` : signal === 'artnet' ? 'RJ45' : signalNames[signal];

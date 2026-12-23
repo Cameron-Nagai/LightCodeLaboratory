@@ -652,6 +652,7 @@ function acPowerRelevant(before: Project, after: Project): boolean {
     || before.distros !== after.distros
     || before.controllers !== after.controllers
     || before.stepDowns !== after.stepDowns
+    || before.lightingModules !== after.lightingModules
     || before.assumptions !== after.assumptions
     || before.acMains !== after.acMains
     || before.mainsAssignments !== after.mainsAssignments

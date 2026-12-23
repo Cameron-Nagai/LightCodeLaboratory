@@ -133,6 +133,7 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
         for (const port of ['dmxIn', 'dmxOut', 'artnetIn', 'artnetOut'] as const) {
           if (value(port)) next[port] = number(port);
         }
+        if (next.kind === 'gateway' && value('acVa')) next.acVa = number('acVa');
         if (next.kind === 'decoder') {
           if (value('pwmOut')) next.pwmOut = number('pwmOut');
           if (value('voltage')) next.voltage = number('voltage') as Voltage;

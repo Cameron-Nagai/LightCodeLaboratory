@@ -4,10 +4,12 @@ import { memoryRepository } from '../../data/repository';
 import { calculateProjectPlan } from '../../engine';
 import { psuProduct, testLibraries, testProject } from '../../engine/__tests__/helpers';
 import { pruneLightingInputs, pwmLoad } from '../../engine/lighting';
+import { editMains, projectMains } from '../../engine/mains';
 import { createAppStore } from '../../store/useAppStore';
 import type { LightingModule } from '../../types/lighting';
 import { projectSchema } from '../../types/schemas';
 import { addDiagramHardware } from '../diagram/addHardware';
+import { bulkModulePatch } from '../diagram/bulkModules';
 import { hardwareRemoval } from '../diagram/deleteHardware';
 import { connectionAction, disconnectCable, editorGraph, nodeId } from '../diagram/editorGraph';
 import { reconnectCable } from '../diagram/reconnectCable';
@@ -33,6 +35,61 @@ function setup() {
 }
 
 describe('generic lighting hardware', () => {
+  it('plugs a gateway into a spare AC socket, meters VA once and keeps data connected when unplugged', () => {
+    const { add, connect, current, props, store } = setup();
+    const gateway = add('gateway');
+    const decoder = add('decoder');
+    expect(connect(gateway, 'dmx:1', decoder, 'dmx:in:1')).toBe(true);
+    expect(editorGraph(props()).edges.some(e => e.target === gateway)).toBe(false);
+    expect(connect('mains:ac', 'ac:1', gateway, 'ac')).toBe(false);
+    expect(connect('mains:ac', 'ac:2', gateway, 'dmx:in:1')).toBe(false);
+    expect(connect('psu:dc', 'power:1', gateway, 'ac')).toBe(false);
+    expect(connect('mains:ac', 'ac:2', decoder, 'ac')).toBe(false);
+    expect(connect('mains:ac', 'ac:2', gateway, 'ac')).toBe(true);
+    expect(props().plan.validationIssues.some(i => i.code === 'missing-gateway-va')).toBe(true);
+    store.getState().updateProject(current().id, {
+      lightingModules: current().lightingModules?.map(m => m.kind === 'gateway' ? { ...m, acVa: 60 } : m),
+    });
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.mainsAssignments?.[gateway]).toBe('ac');
+    expect(saved.lightingModules?.[0]).toMatchObject({ acVa: 60 });
+    expect(props().plan.powerPlan.mains.circuits[0]).toMatchObject({ acWatts: 60, mainsAmps: 0.5, hasRatedVa: true });
+    expect(buildCableSchedule(props()).find(row => row.edge.target === gateway)).toMatchObject({ amps: 0.5, voltage: 120 });
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('120 V AC · 60 VA');
+    const graph = editorGraph(props());
+    const target = graph.nodes.find(n => n.id === gateway)!;
+    disconnectCable(store.getState(), current(), target.data, graph.edges.find(e => e.target === gateway)!.data);
+    expect(props().plan.powerPlan.mains.acWatts).toBe(0);
+    expect(editorGraph(props()).edges.some(e => e.source === gateway && e.target === decoder)).toBe(true);
+    hardwareRemoval(store, current().id, [target.data])!.apply();
+    expect(current().disconnectedMains ?? []).not.toContain(gateway);
+  });
+
+  it('supports automatic and bulk AC assignment, breaker warnings and changing circuits', () => {
+    const { add, props, current, store } = setup();
+    store.getState().updateProject(current().id, { autoConnectDroppedRuns: true });
+    const first = add('gateway');
+    add('gateway');
+    const gateways = editorGraph(props()).nodes.filter(n => n.data.kind === 'gateway');
+    expect(props().plan.powerPlan.mains.feeds.find(f => f.key === first)?.mainId).toBe('ac');
+    const fields = new FormData();
+    fields.set('mains', 'ac');
+    fields.set('acVa', '1000');
+    store.getState().updateProject(current().id, bulkModulePatch(props(), gateways, fields));
+    expect(props().plan.powerPlan.mains.circuits[0]).toMatchObject({ acWatts: 2000, overloaded: true });
+    store.getState().updateProject(current().id, editMains(current(), [
+      ...projectMains(current()), { id: 'other', name: 'Stage', voltage: 240, breakerRatingAmps: 20 },
+    ]));
+    const graph = editorGraph(props());
+    const spare = graph.nodes.find(n => n.id === 'mains:other')!.data.outputCount;
+    const moved = reconnectCable({ ...props(), ...graph, edgeId: graph.edges.find(e => e.target === first)!.id,
+      connection: { source: 'mains:other', sourceHandle: `ac:${spare}`, target: first, targetHandle: 'ac' } });
+    expect(moved).toBeDefined();
+    store.getState().updateProject(current().id, moved!.patch);
+    expect(props().plan.powerPlan.mains.circuits.map(c => c.acWatts)).toEqual([1000, 1000]);
+    expect(props().plan.powerPlan.mains.circuits[1].mainsAmps).toBeCloseTo(1000 / 240);
+  });
+
   it('routes Art-Net through DMX and PWM without allocating pixel data or counting a load on the upstream decoder', () => {
     const { add, connect, current, props, store } = setup();
     const network = add('gateway');

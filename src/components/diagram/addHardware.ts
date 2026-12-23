@@ -1,7 +1,7 @@
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { newLightingModule } from '../../engine/lighting';
 import type { LightingModule } from '../../types/lighting';
-import { appendAcMain } from '../../engine/mains';
+import { appendAcMain, setMainSource } from '../../engine/mains';
 import { runConfiguration } from '../../engine/runConfiguration';
 import type { AppState } from '../../store/useAppStore';
 import type { Run } from '../../types/models';
@@ -35,7 +35,10 @@ export function addDiagramHardware(store: AppState, { project, libraries, plan }
   if (kind === 'gateway' || kind === 'decoder' || kind === 'pwmLed') {
     const modules = project.lightingModules ?? [];
     const module = newLightingModule(kind, modules);
-    store.updateProject(id, { lightingModules: [...modules, module] });
+    store.updateProject(id, {
+      lightingModules: [...modules, module],
+      ...(kind === 'gateway' && project.autoConnectDroppedRuns && setMainSource(project, `gateway:${module.id}`, 'auto')),
+    });
     return module.id;
   }
   const automatic = project.autoConnectDroppedRuns === true;
