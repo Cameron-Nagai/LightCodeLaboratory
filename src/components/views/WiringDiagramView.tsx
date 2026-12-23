@@ -10,6 +10,7 @@ import {
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
 import { HardwareInspector } from '../diagram/HardwareInspector';
+import { BulkModuleEdit } from '../diagram/BulkModuleEdit';
 import { lightingPorts, signalNames } from '../../engine/lighting';
 import { AutoSupplyInspector } from '../diagram/AutoSupplyInspector';
 import { RecalculateAutoPower } from '../diagram/RecalculateAutoPower';
@@ -428,7 +429,7 @@ function Editor(props: DiagramProps) {
   const layoutNoButton = useRef<HTMLButtonElement>(null);
   const initialFitPending = useRef(true);
   const graph = useMemo(() => editorGraph(props), [project, libraries, props.plan, props.unitSystem]);
-  const boxSelectionCount = boxSelection ? graph.nodes.filter(node => boxSelection.has(node.id)).length : 0;
+  const selectedModules = useMemo(() => boxSelection ? graph.nodes.filter(node => boxSelection.has(node.id)) : [], [graph.nodes, boxSelection]);
   const selectingModules = boxSelection !== null;
   const active = graph.nodes.find(n => n.id === selected);
   const canRemoveActive = !!active && active.data.kind !== 'mains' && active.data.kind !== 'receiver' && isRemovableHardware(project, active.data);
@@ -910,9 +911,7 @@ function Editor(props: DiagramProps) {
             {dropNotice === 'move-failed' ? 'Cable not moved. Check the connection type, voltage and output.'
               : dropNotice === 'copy-failed' ? "Couldn't duplicate one or more modules" : 'Placed nearby to avoid overlap'}
           </div>}
-          {!dropNotice && boxSelectionCount > 0 && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 shadow dark:border-sky-700 dark:bg-slate-900 dark:text-sky-200">
-            {boxSelectionCount} selected. Drag to move; Option/Alt-drag to copy; Esc to clear.
-          </div>}
+          {!dropNotice && selectedModules.length > 0 && <BulkModuleEdit {...props} selection={selectedModules} />}
           {cable && source && target && <CableInspector key={`${cable.id}:${props.unitSystem}`} project={project} unitSystem={props.unitSystem} edge={cable} source={source.data} target={target.data} nodes={graph.nodes} edges={graph.edges}
             onOutput={pin => applyCableReconnect(cable.id, {
               source: source.id, sourceHandle: `power:${pin}`, target: target.id, targetHandle: cable.targetHandle ?? null,

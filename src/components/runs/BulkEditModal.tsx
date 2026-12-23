@@ -21,14 +21,17 @@ interface BulkEditModalProps {
   libraries: Libraries;
   unitSystem: UnitSystem;
   initialSelectedRunIds?: readonly string[];
+  selectionOnly?: boolean;
 }
 
-export function BulkEditModal({ open, onClose, project, libraries, unitSystem, initialSelectedRunIds }: BulkEditModalProps) {
+export function BulkEditModal({ open, onClose, project, libraries, unitSystem, initialSelectedRunIds, selectionOnly }: BulkEditModalProps) {
   const [extra, setExtra] = useState<Partial<Run>>({});
   const [points, setPoints] = useState<string>();
   const [error, setError] = useState('');
   const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [checkedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const selectedIds = useMemo(() => selectionOnly ? new Set(initialSelectedRunIds) : checkedIds,
+    [selectionOnly, initialSelectedRunIds, checkedIds]);
   const [groupFilter, setGroupFilter] = useState('all');
   const [brightnessEnabled, setBrightnessEnabled] = useState(false);
   const [brightness, setBrightness] = useState(100);
@@ -48,14 +51,15 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
   const [controllerMode, setControllerMode] = useState<'unchanged' | 'auto' | string>('unchanged');
 
   const groups = useMemo(() => [...new Set(project.runs.map((run) => run.group).filter((group): group is string => Boolean(group)))], [project.runs]);
-  const visibleRuns = groupFilter === 'all' ? project.runs : project.runs.filter((run) => run.group === groupFilter);
+  const visibleRuns = selectionOnly ? project.runs.filter(run => selectedIds.has(run.id))
+    : groupFilter === 'all' ? project.runs : project.runs.filter((run) => run.group === groupFilter);
   const liveSelectedIds = useMemo(() => {
     const liveIds = new Set(project.runs.map((run) => run.id));
     return [...selectedIds].filter((id) => liveIds.has(id));
   }, [selectedIds, project.runs]);
 
   useEffect(() => {
-    if (open) {
+    if (open && !selectionOnly) {
       // Seed once per open/project switch so mid-modal checkbox and group controls are not overwritten.
       const requested = initialSelectedRunIds ?? [];
       const seeded = requested.length > 0
@@ -65,7 +69,7 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
       setGroupFilter('all');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, project.id]);
+  }, [open, project.id, selectionOnly]);
 
   useEffect(() => {
     if (!open) return;
@@ -160,19 +164,21 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
 
         <div className="grid gap-5 p-5 md:grid-cols-[280px_1fr]">
           <aside className="self-start rounded-lg border border-slate-200 p-3 dark:border-slate-800 md:sticky md:top-3">
-            <label htmlFor="group-filter" className="mb-1 block text-xs font-medium text-slate-500">Filter by group</label>
-            <select id="group-filter" className={inputClass} value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}>
-              <option value="all">All groups</option>
-              {groups.map((group) => <option key={group} value={group}>{group}</option>)}
-            </select>
-            <div className="mt-3 flex gap-2 text-xs">
-              <button type="button" className="rounded border px-2 py-1 dark:border-slate-700" onClick={() => setSelectedIds(new Set(visibleRuns.map((run) => run.id)))}>Select visible</button>
-              <button type="button" className="rounded border px-2 py-1 dark:border-slate-700" onClick={() => setSelectedIds(new Set())}>Clear</button>
-            </div>
+            {selectionOnly ? <h3 className="text-sm font-semibold">Diagram selection</h3> : <>
+              <label htmlFor="group-filter" className="mb-1 block text-xs font-medium text-slate-500">Filter by group</label>
+              <select id="group-filter" className={inputClass} value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}>
+                <option value="all">All groups</option>
+                {groups.map((group) => <option key={group} value={group}>{group}</option>)}
+              </select>
+              <div className="mt-3 flex gap-2 text-xs">
+                <button type="button" className="rounded border px-2 py-1 dark:border-slate-700" onClick={() => setSelectedIds(new Set(visibleRuns.map((run) => run.id)))}>Select visible</button>
+                <button type="button" className="rounded border px-2 py-1 dark:border-slate-700" onClick={() => setSelectedIds(new Set())}>Clear</button>
+              </div>
+            </>}
             <div className="mt-3 max-h-72 space-y-1 overflow-y-auto">
               {visibleRuns.map((run) => (
                 <label key={run.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800">
-                  <input type="checkbox" checked={selectedIds.has(run.id)} onChange={() => toggle(run.id)} />
+                  {!selectionOnly && <input type="checkbox" checked={selectedIds.has(run.id)} onChange={() => toggle(run.id)} />}
                   <span className="min-w-0 flex-1 truncate">{run.name}</span>
                   {run.group && <span className="rounded bg-slate-200 px-1.5 text-[10px] dark:bg-slate-700">{run.group}</span>}
                 </label>
