@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import { create, useStore } from 'zustand';
+import { nextDuplicateName } from './nextDuplicateName';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { DEFAULT_AUTO_STEP_DOWN } from '../engine/stepDown';
 import { withoutDcGroundBonds } from '../engine/dcGround';
@@ -73,7 +74,7 @@ export interface AppState {
 
   addRun: (projectId: string, run?: Partial<Run>) => string;
   updateRun: (projectId: string, runId: string, updates: Partial<Run>) => void;
-  duplicateRun: (projectId: string, runId: string, options?: { disconnected: boolean }) => string | undefined;
+  duplicateRun: (projectId: string, runId: string, options?: { disconnected: boolean; name?: string }) => string | undefined;
   deleteRun: (projectId: string, runId: string) => void;
   reorderRuns: (projectId: string, fromIndex: number, toIndex: number) => void;
   bulkUpdateRuns: (projectId: string, runIds: string[], updates: Partial<Run>) => void;
@@ -82,7 +83,7 @@ export interface AppState {
   updateProjectController: (projectId: string, controllerId: string, updates: Partial<ProjectController>) => void;
   deleteProjectController: (projectId: string, controllerId: string) => void;
 
-  addReceiver: (projectId: string, controllerId: string, options?: { receiverProductId?: string; disconnected?: boolean }) => string | undefined;
+  addReceiver: (projectId: string, controllerId: string, options?: { receiverProductId?: string; disconnected?: boolean; label?: string }) => string | undefined;
   convertControllerToReceiver: (projectId: string, controllerId: string, receiverProductId: string) => string | undefined;
   updateReceiver: (projectId: string, controllerId: string, receiverId: string, updates: Partial<ProjectReceiver>, targetControllerId?: string) => void;
   reorderChainReceiver: (projectId: string, controllerId: string, receiverId: string, delta: -1 | 1) => void;
@@ -212,20 +213,6 @@ function defaultRun(projectId: string, libraries: Libraries, partial: Partial<Ru
     ...(partial.feedWireGaugeAwg !== undefined ? { injectionGaugesAwg: {} } : {}),
     ...partial,
   };
-}
-
-function nextDuplicateRunName(sourceName: string, runs: Run[]): string {
-  const name = sourceName.trim() || 'Strip';
-  const digits = name.match(/\d+$/)?.[0];
-  const prefix = digits ? name.slice(0, -digits.length) : `${name} `;
-  const usedNames = new Set(runs.map((run) => run.name.trim()));
-  let number = BigInt(digits ?? '1');
-  let candidate: string;
-  do {
-    number += 1n;
-    candidate = `${prefix}${number.toString().padStart(digits?.length ?? 0, '0')}`;
-  } while (usedNames.has(candidate));
-  return candidate;
 }
 
 function patchRun(run: Run, updates: Partial<Run>, project: Project, libraries: Libraries): Run {
@@ -1072,7 +1059,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         if (!source) return undefined;
         const copyId = id();
         mutateProject(projectId, (project) => {
-          const name = nextDuplicateRunName(source.name, project.runs);
+          const name = options?.name ?? nextDuplicateName(source.name.trim() || 'Strip', new Set(project.runs.map(run => run.name.trim())));
           if (options?.disconnected) {
             // Copy configuration only, before any automatic hardware can be allocated.
             const copy = defaultRun(projectId, get().libraries, {
@@ -1319,7 +1306,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               ...candidate,
               receivers: [...boards, {
                 id: receiverId,
-                label: nextReceiverLabel(receiverLabels(current)),
+                label: options?.label ?? nextReceiverLabel(receiverLabels(current)),
                 receiverProductId: receiverProduct.id,
                 senderPort,
               }],

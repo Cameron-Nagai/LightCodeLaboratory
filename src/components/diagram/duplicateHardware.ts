@@ -1,7 +1,8 @@
 import type { XYPosition } from '@xyflow/react';
 import { appendAcMain, projectMains } from '../../engine/mains';
+import { nextDuplicateName } from '../../store/nextDuplicateName';
 import type { AppState } from '../../store/useAppStore';
-import { nodeId, type DiagramProps, type HardwareNode, type Kind } from './editorGraph';
+import { nodeId, titles, type DiagramProps, type HardwareNode, type Kind } from './editorGraph';
 
 /** The grabbed module anchors the translation for the entire selection. */
 export interface CopyDragState {
@@ -22,24 +23,17 @@ export function settleCopyDrag(drag: CopyDragState | undefined, node: HardwareNo
   return node.position.x !== drag.start.x || node.position.y !== drag.start.y ? 'copy' : 'cancelled';
 }
 
-function copyLabel(base: string, taken: Iterable<string>) {
-  const names = new Set(taken);
-  let label = `${base} copy`;
-  let suffix = 2;
-  while (names.has(label)) {
-    label = `${base} copy ${suffix}`;
-    suffix += 1;
-  }
-  return label;
+function copyKind(kind: Kind): Kind {
+  return kind === 'group' || kind === 'dedicated' ? 'psu' : kind;
 }
 
-function addCopy(store: AppState, { project, plan }: DiagramProps, node: HardwareNode, copiedSenderId?: string): { kind: Kind; key: string } | undefined {
+function addCopy(store: AppState, { project, plan }: DiagramProps, node: HardwareNode, label: string, copiedSenderId?: string): { kind: Kind; key: string } | undefined {
   const { kind, key } = node.data;
   if (node.data.lighting) {
     const modules = project.lightingModules ?? [];
     const source = node.data.lighting;
     const id = crypto.randomUUID();
-    const copy = { ...source, id, inputs: [], label: copyLabel(source.label, modules.map(m => m.label)) };
+    const copy = { ...source, id, inputs: [], label };
     if (copy.kind === 'decoder') {
       delete copy.psuInstanceId;
       delete copy.psuOutput;
@@ -48,7 +42,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, node: Hardwar
     return { kind, key: id };
   }
   if (kind === 'run') {
-    const created = store.duplicateRun(project.id, key, { disconnected: project.autoConnectDroppedRuns !== true });
+    const created = store.duplicateRun(project.id, key, { name: label, disconnected: project.autoConnectDroppedRuns !== true });
     return created ? { kind, key: created } : undefined;
   }
   if (kind === 'psu') {
@@ -57,7 +51,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, node: Hardwar
     if (!source) return undefined;
     const created = store.addProjectPsu(project.id, {
       psuProductId: source.psuProductId,
-      label: copyLabel(source.label, project.psus.map(psu => psu.label)),
+      label,
       notes: source.notes,
       outputCount: source.outputCount,
     }, true);
@@ -70,7 +64,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, node: Hardwar
     if (!distroLibraryId) return undefined;
     const created = store.addProjectDistro(project.id, {
       distroLibraryId,
-      label: copyLabel(source?.label ?? planned?.distro.label ?? 'Distro', project.distros.map(distro => distro.label)),
+      label,
       notes: source?.notes,
     });
     return { kind, key: created };
@@ -81,7 +75,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, node: Hardwar
     if (!source) return undefined;
     const created = store.addProjectStepDown(project.id);
     store.updateProjectStepDown(project.id, created, {
-      label: copyLabel(source.label, (project.stepDowns ?? []).map(stepDown => stepDown.label)),
+      label,
       inputVoltage: source.inputVoltage,
       outputVoltage: source.outputVoltage,
       ratedOutputWatts: source.ratedOutputWatts,
@@ -94,7 +88,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, node: Hardwar
     if (!source) return undefined;
     const created = store.addProjectController(project.id, {
       controllerLibraryId: source.controllerLibraryId,
-      label: copyLabel(source.label, project.controllers.map(controller => controller.label)),
+      label,
       protocol: source.protocol,
       ipAddress: '',
       startUniverse: source.startUniverse,
@@ -114,7 +108,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, node: Hardwar
     const board = sender?.receivers?.find(receiver => receiver.id === key);
     if (!sender || !board) return undefined;
     const created = store.addReceiver(project.id, copiedSenderId ?? sender.id, {
-      receiverProductId: board.receiverProductId, disconnected: project.autoConnectDroppedRuns !== true,
+      label, receiverProductId: board.receiverProductId, disconnected: project.autoConnectDroppedRuns !== true,
     });
     return created ? { kind, key: created } : undefined;
   }
@@ -125,7 +119,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, node: Hardwar
     if (!supply) return undefined;
     const created = store.addProjectPsu(project.id, {
       psuProductId: supply.id,
-      label: copyLabel(supply.name, project.psus.map(psu => psu.label)),
+      label,
     }, true);
     return { kind: 'psu', key: created };
   }
@@ -134,7 +128,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, node: Hardwar
     if (!source) return undefined;
     const added = appendAcMain(project);
     const acMains = (added.patch.acMains ?? []).map(main => main.id === added.id
-      ? { ...main, voltage: source.voltage, breakerRatingAmps: source.breakerRatingAmps }
+      ? { ...main, name: label, voltage: source.voltage, breakerRatingAmps: source.breakerRatingAmps }
       : main);
     // Pin every feed to its current main so the new circuit never rebalances existing wiring.
     const mainsAssignments = { ...added.patch.mainsAssignments };
@@ -178,14 +172,25 @@ export function duplicateDiagramSelection(
     };
     const addedIds: string[] = [];
     const senders = new Map<string, string>();
+    // Include displayed names of generated hardware and reserve each successful copy in this drag.
+    const labels = new Map<Kind, Set<string>>();
+    for (const { data } of nodes) {
+      const kind = copyKind(data.kind);
+      if (!labels.has(kind)) labels.set(kind, new Set());
+      labels.get(kind)!.add(data.label.trim());
+    }
     // Copy hosts first so selected receivers belong to their new sender, not the original.
     const ordered = [...copies].sort((a, b) => Number(a.node.data.kind === 'receiver') - Number(b.node.data.kind === 'receiver'));
     for (const { node, position } of ordered) {
       const project = getState().projects.find(candidate => candidate.id === props.project.id);
       if (!project) break;
       const senderId = node.data.senderId && senders.get(node.data.senderId);
-      const added = addCopy(store, { ...props, project }, node, senderId);
+      const kind = copyKind(node.data.kind);
+      const used = labels.get(kind)!;
+      const label = nextDuplicateName(node.data.label.trim() || (kind === 'run' ? 'Strip' : titles[kind]), used);
+      const added = addCopy(store, { ...props, project }, node, label, senderId);
       if (!added) continue;
+      used.add(label);
       if (added.kind === 'controller') senders.set(node.data.key, added.key);
       const id = nodeId(added.kind, added.key);
       positions[id] = { ...position };

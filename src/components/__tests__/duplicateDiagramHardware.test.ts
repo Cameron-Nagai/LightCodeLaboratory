@@ -28,6 +28,20 @@ function setup() {
 }
 
 describe('duplicateDiagramHardware', () => {
+  it('keeps padding, skips occupied numbers and reserves names during a group drag', () => {
+    const { store, projectId, current, props, nodes, duplicate } = setup();
+    const state = store.getState();
+    const original = current().psus[0];
+    state.updateProjectPsu(projectId, original.id, { label: 'Stage-009' });
+    state.addProjectPsu(projectId, { label: 'Stage-010', psuProductId: original.psuProductId });
+    const all = nodes();
+    const copies = all.filter(node => node.data.kind === 'psu').map(node => ({ node, position: node.position }));
+    duplicateDiagramSelection(store.getState, props(), copies, all);
+    expect(current().psus.map(p => p.label)).toEqual(['Stage-009', 'Stage-010', 'Stage-011', 'Stage-012']);
+    duplicate('psu', current().psus[3].id);
+    expect(current().psus[4].label).toBe('Stage-013');
+  });
+
   it('duplicates mixed selections without replacing earlier copies and undoes the group in one step', () => {
     const { store, projectId, current, props, nodes } = setup();
     const state = store.getState();
@@ -64,7 +78,7 @@ describe('duplicateDiagramHardware', () => {
     // Original wiring untouched.
     expect(after.runs.find(run => run.id === source.id)).toEqual(source);
     const copy = after.runs.find(run => run.id === addedKey)!;
-    expect(copy.name).not.toBe(source.name);
+    expect(copy.name).toBe(`${source.name} 2`);
     expect(copy.ledProductId).toBe(source.ledProductId);
     expect(copy.pixelCount).toBe(source.pixelCount);
     expect(copy.group).toBe(source.group);
@@ -92,7 +106,7 @@ describe('duplicateDiagramHardware', () => {
     const copy = after.psus.find(psu => psu.id === addedKey)!;
     expect(copy.psuProductId).toBe(source.psuProductId);
     expect(copy.notes).toBe(source.notes);
-    expect(copy.label).toBe(`${source.label} copy`);
+    expect(copy.label).toBe('Garage LRS-350-13');
     expect(after.disconnectedMains).toContain(`instance:${addedKey}`);
     expect(after.psus.find(psu => psu.id === source.id)).toEqual(source);
     expect(store.getState().undo()).toBe(true);
@@ -110,7 +124,7 @@ describe('duplicateDiagramHardware', () => {
     const copy = after.distros.find(distro => distro.id === addedKey)!;
     expect(copy.distroLibraryId).toBe(source.distroLibraryId);
     expect(copy.notes).toBe(source.notes);
-    expect(copy.label).toBe(`${source.label} copy`);
+    expect(copy.label).toBe('Garage Power-6');
     expect(copy.psuInstanceId).toBeUndefined();
     expect(copy.controllerInstanceId).toBeUndefined();
     expect(store.getState().undo()).toBe(true);
@@ -129,7 +143,7 @@ describe('duplicateDiagramHardware', () => {
     const copy = after.stepDowns!.find(stepDown => stepDown.id === addedKey)!;
     expect(copy.ratedOutputWatts).toBe(240);
     expect(copy.efficiencyPercent).toBe(94);
-    expect(copy.label).toBe('Bench converter copy');
+    expect(copy.label).toBe('Bench converter 2');
     expect(copy.psuInstanceId).toBeUndefined();
     expect(store.getState().undo()).toBe(true);
     // Undo covers the duplicate only; the seeded converter stays.
@@ -148,7 +162,7 @@ describe('duplicateDiagramHardware', () => {
     const copy = after.controllers.find(controller => controller.id === addedKey)!;
     expect(copy.controllerLibraryId).toBe(source.controllerLibraryId);
     expect(copy.protocol).toBe(source.protocol);
-    expect(copy.label).toBe(`${source.label} copy`);
+    expect(copy.label).toBe(`${source.label} 2`);
     expect(copy.ipAddress).toBe('');
     expect(copy.powerDisconnected).toBe(true);
     expect(copy.powerPsuInstanceId).toBeUndefined();
@@ -170,6 +184,7 @@ describe('duplicateDiagramHardware', () => {
     const mains = projectMains(after);
     expect(mains).toHaveLength(2);
     const copy = mains.find(main => main.id === addedKey)!;
+    expect(copy.name).toBe(`${source.name} 2`);
     expect(copy.voltage).toBe(source.voltage);
     expect(copy.breakerRatingAmps).toBe(source.breakerRatingAmps);
     // Existing feeds stay on their current mains; nothing is moved to the new circuit.
@@ -206,6 +221,7 @@ describe('run copy auto-connect parity', () => {
     store.getState().updateProject(projectId, { autoConnectDroppedRuns });
     const source = current().runs[0];
     const ids = [duplicate('run', source.id)!, duplicate('run', source.id)!];
+    expect(current().runs.slice(-2).map(run => run.name)).toEqual([`${source.name} 2`, `${source.name} 3`]);
     const { edges } = editorGraph(props());
     expect(edges.filter(edge => ids.includes(edge.source) || ids.includes(edge.target))).toEqual([]);
     for (const copy of current().runs.slice(-2)) {
