@@ -3,7 +3,7 @@ export type CurrencyCode = 'USD' | 'CAD' | 'EUR' | 'GBP';
 export type UnitSystem = 'imperial' | 'metric';
 export type ProtocolType = 'Art-Net' | 'sACN' | 'DDP' | 'E1.31' | 'WLED';
 export type LedType = 'strip' | 'pixel_string' | 'bullet_node' | 'fixture' | 'matrix_panel';
-export type StripCopperOz = 3 | 2 | 1;
+export type StripCopperOz = 4 | 3 | 2 | 1;
 export type ChipType =
   | 'WS2811'
   | 'WS2812B'

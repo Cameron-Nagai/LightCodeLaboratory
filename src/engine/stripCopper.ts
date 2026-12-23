@@ -1,10 +1,11 @@
 import type { LedProduct, LedType, StripCopperOz } from '../types/models';
 
-export const STRIP_COPPER_WEIGHTS = [3, 2, 1] as const;
+export const STRIP_COPPER_WEIGHTS = [4, 3, 2, 1] as const;
 
 // 3 oz GS8208, 60 LEDs/m, single end feed: 2 * (11.6 - 10.6) / (2.765 A * 2.225 m).
-// Until measured, thinner weights assume identical traces: R(oz) = R(3 oz) * 3 / oz.
+// Other weights assume identical traces: R(oz) = R(3 oz) * 3 / oz.
 const loopOhmsPerMeter: Record<StripCopperOz, number> = {
+  4: 0.24375,
   3: 0.325,
   2: 0.4875,
   1: 0.975,

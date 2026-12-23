@@ -35,7 +35,7 @@ describe('strip copper calibration', () => {
   });
 
   it.each([
-    [undefined, 1, 1], [2, 1.5, 2], [1, 3, 3],
+    [4, 0.75, 1], [undefined, 1, 1], [2, 1.5, 2], [1, 3, 3],
   ] as const)('models the 2.765 A bench load and stock automatic injections for %s oz', (stripCopperOzOverride, drop, taps) => {
     const bench: Partial<Run> = {
       stripCopperOzOverride, injectionModeOverride: 'manual', wattageMode: 'custom',

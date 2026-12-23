@@ -407,7 +407,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                     }} />
                     {draft.type === 'strip' && (
                       <p className="col-span-full text-xs text-slate-400">
-                        The 3 oz reference comes from a GS8208 strip at 60 LEDs/m. Estimates for 2 oz and 1 oz assume the same trace width.
+                        The 3 oz reference comes from a GS8208 strip at 60 LEDs/m. Estimates for other weights assume the same trace width.
                         Enter your own loop resistance to use a custom value instead.
                       </p>
                     )}
