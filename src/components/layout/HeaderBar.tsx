@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Copy, Download, FileDown, FileJson, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
+import { ChevronDown, Copy, Download, FileDown, FileJson, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
 import { calculateProjectPlan } from '../../engine';
 import version from '../../version.txt?raw';
 import { generateBomCsv, generatePatchTableCsv, downloadTextFile } from '../../export/csvExport';
@@ -118,10 +118,13 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
       </div>
 
       <label className="sr-only" htmlFor="project-selector">Active project</label>
-      <select id="project-selector" className="max-w-64 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950" value={activeProjectId ?? ''} onChange={(event) => setActiveProject(event.target.value || undefined)}>
-        {projects.length === 0 && <option value="">No projects</option>}
-        {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </select>
+      <div className="relative flex max-w-64 items-center">
+        <select id="project-selector" className="max-w-full appearance-none truncate rounded-md border border-slate-300 bg-white py-1.5 pl-2 pr-8 text-sm dark:border-slate-700 dark:bg-slate-950" value={activeProjectId ?? ''} onChange={(event) => setActiveProject(event.target.value || undefined)}>
+          {projects.length === 0 && <option value="">No projects</option>}
+          {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select>
+        <ChevronDown aria-hidden="true" size={16} className="pointer-events-none absolute right-2" />
+      </div>
       <button type="button" className={buttonClass} onClick={() => createProject()}><Plus size={14} />New</button>
       <button type="button" className={buttonClass} disabled={!activeProject} onClick={() => activeProject && duplicateProject(activeProject.id)}>
         <Copy size={14} />Duplicate Project
