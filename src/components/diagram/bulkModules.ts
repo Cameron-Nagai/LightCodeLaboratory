@@ -1,5 +1,6 @@
 import { pruneLightingInputs } from '../../engine/lighting';
 import { editMains, projectMains, setMainSource } from '../../engine/mains';
+import { pwmLeadId } from '../../engine/powerPlan';
 import { feetToMeters } from '../../engine/units';
 import type { AcMain, Project, ProjectController, ProjectStepDown, Voltage } from '../../types/models';
 import { projectSchema } from '../../types/schemas';
@@ -17,6 +18,7 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
   const entries = new Map(Array.from(fields, ([key, entry]) => [key, String(entry).trim()] as const));
   const value = (field: string) => entries.get(field) ?? '';
   const number = (field: string) => Number(value(field));
+  const meters = (field: string) => unitSystem === 'imperial' ? feetToMeters(number(field)) : number(field);
   const prefix = value('prefix');
   const patch: Partial<Project> = {};
   const labels = { ...project.diagramLabels };
@@ -118,12 +120,17 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
       if (module.kind !== kind || !ids.has(module.id)) return module;
       const next = { ...module, label: rename(module) };
       if (next.kind === 'pwmLed') {
+        const lead = next.inputs.find(input => input.signal === 'pwm');
+        if (lead && value('feedLength')) {
+          const lengths = patch.cableLengthsMeters ??= { ...project.cableLengthsMeters };
+          lengths[pwmLeadId(lead.source, next.id, lead.input)] = meters('feedLength');
+        }
         if (value('brightness')) next.brightness = number('brightness');
         if (value('wattsPerLed')) next.wattsPerLed = number('wattsPerLed');
         if (value('density')) next.ledsPerMeter = number('density');
         if (value('length')) {
           next.sizing = 'length';
-          next.lengthMeters = unitSystem === 'imperial' ? feetToMeters(number('length')) : number('length');
+          next.lengthMeters = meters('length');
         }
         if (value('count')) {
           next.sizing = 'count';
@@ -143,6 +150,9 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
       return next;
     });
     patch.lightingModules = modules;
+    if (kind === 'pwmLed' && value('feedLength') && !patch.cableLengthsMeters) {
+      throw new Error('Connect a PWM LED to a decoder before setting its feed run length.');
+    }
   }
   if (!projectSchema.safeParse({ ...project, ...patch }).success) throw new Error('Check the selected values. No modules were changed.');
   const modules = patch.lightingModules;

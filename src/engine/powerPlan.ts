@@ -254,6 +254,10 @@ function sizeDcCable(project: Project, cableId: string, voltage: number, amps: n
   return { awg, autoAwg, amps, voltage, limitPercent, drop, dropPercent: drop === undefined ? undefined : drop * 100 / voltage, warning };
 }
 
+export function pwmLeadId(decoderId: string, stripId: string, input: number) {
+  return JSON.stringify([`decoder:${decoderId}`, `pwmLed:${stripId}`, 'pwm', input]);
+}
+
 export function pwmLeadEstimates(project: Project) {
   const modules = project.lightingModules ?? [];
   const byId = new Map(modules.map(m => [m.id, m]));
@@ -267,7 +271,7 @@ export function pwmLeadEstimates(project: Project) {
     const voltage = decoder.outputVoltage ?? decoder.voltage;
     // Dimming changes duty cycle, not the current while the PWM output is on.
     const amps = strip.brightness === 0 ? 0 : pwmLoad(strip).fullWatts / voltage;
-    const cableId = JSON.stringify([`decoder:${decoder.id}`, `pwmLed:${strip.id}`, 'pwm', input.input]);
+    const cableId = pwmLeadId(decoder.id, strip.id, input.input);
     const limit = voltageDropLimitVolts(voltage, project.assumptions) * 100 / voltage;
     leads.set(strip.id, sizeDcCable(project, cableId, voltage, amps, limit));
   }

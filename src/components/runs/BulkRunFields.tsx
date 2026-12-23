@@ -90,7 +90,7 @@ export function BulkRunFields({ project, libraries, unitSystem, updates, setUpda
     </section>
     <section className={section}>
       <h3 className="text-sm font-semibold">Wiring & injection</h3>
-      {numeric('feedWireLengthMeters', `Feed wire length (${unit})`, true, 'Enter length', 0)}
+      {numeric('feedWireLengthMeters', `Feed run length (${unit})`, true, 'Enter length', 0)}
       {numeric('dataWireLengthMeters', `Data wire length (${unit})`, true, 'Same as feed')}
       {choices('feedWireGaugeAwg', 'Feed wire gauge', [['', 'Auto'], ...WIRE_SPECS.map(w => [w.awg, `${w.awg} AWG`] as [number, string])])}
       {choices('injectionModeOverride', 'Injection mode', [['', 'Project default'], ['auto_voltage_drop', 'Auto voltage drop'], ['common_rule', 'Common pixel rule'], ['custom_interval', 'Custom interval'], ['manual', 'Manual points only']])}

@@ -27,6 +27,7 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
   const manual = selection.every(node => node.data.generatedLabel === undefined);
   const generated = selection.every(node => node.data.generatedLabel !== undefined);
   const ids = new Set(selection.map(node => node.data.key));
+  const feedCount = kind === 'pwmLed' ? selection.filter(node => node.data.lighting?.inputs.some(i => i.signal === 'pwm')).length : 0;
   const outputs = selection.reduce((max, node) => Math.max(max, ...(node.data.usedOutputs ?? [])), 1);
   const protocols = project.controllers.filter(c => kind === 'controller' && ids.has(c.id))
     .map(c => libraries.controllers.find(p => p.id === c.controllerLibraryId)?.protocolsSupported ?? []);
@@ -101,6 +102,11 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
     </>}
     {kind === 'pwmLed' && <>
       <Numeric name="brightness" label="Brightness cap (%)" max={100} />
+      <div>
+        <Numeric name="feedLength" label={`Feed run length (${unitSystem === 'imperial' ? 'ft' : 'm'})`} />
+        <p className="mt-1 font-normal text-slate-500">One-way cable length from the decoder to each PWM LED.
+          {feedCount < selection.length && ` Only connected LEDs will be updated (${feedCount} of ${selection.length}).`}</p>
+      </div>
       <Numeric name="length" label={`Size by length (${unitSystem === 'imperial' ? 'ft' : 'm'})`} min={0.000001} />
       <Numeric name="count" label="Size by LED count" min={1} integer />
       <Numeric name="density" label="LEDs/m" min={0.000001} />

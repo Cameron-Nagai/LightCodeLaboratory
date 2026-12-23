@@ -91,6 +91,34 @@ describe('diagram bulk editing', () => {
     );
   });
 
+  it('sets only selected PWM feed cables and recalculates drop independently of LED length', () => {
+    const project = createExampleProject();
+    const decoder = newLightingModule('decoder', []);
+    const leds = Array.from({ length: 4 }, () => newLightingModule('pwmLed', []));
+    leds.slice(0, 3).forEach((led, i) => {
+      led.inputs = [{ source: decoder.id, signal: 'pwm', output: i + 1, input: 1 }];
+    });
+    project.lightingModules = [decoder, ...leds];
+    const { props, nodes } = diagram(project);
+    const selected = nodes.filter(n => n.data.kind === 'pwmLed' && n.data.key !== leds[2].id);
+    const cables = editorGraph(props).edges.filter(e => e.data.kind === 'pwm');
+    project.cableLengthsMeters = Object.fromEntries(cables.map(e => [e.id, 1]));
+    const fields = new FormData();
+    fields.set('feedLength', '10');
+    const patch = bulkModulePatch({ ...props, unitSystem: 'imperial' }, selected, fields);
+    expect(patch.lightingModules).toEqual(project.lightingModules);
+    const updated = editorGraph(diagram({ ...project, ...patch }).props).edges.filter(e => e.data.kind === 'pwm');
+    expect(updated).toHaveLength(3);
+    for (const cable of updated) {
+      expect(cable.data.lengthMeters).toBeCloseTo(cable.target === `pwmLed:${leds[2].id}` ? 1 : 3.048);
+      expect(cable.data.inputWire?.drop).toBeGreaterThan(0);
+    }
+    fields.set('feedLength', '0');
+    expect(bulkModulePatch(props, selected, fields).cableLengthsMeters?.[cables[0].id]).toBe(0);
+    fields.set('feedLength', '');
+    expect(bulkModulePatch(props, selected, fields).cableLengthsMeters).toBeUndefined();
+  });
+
   it('accepts zero brightness and converts imperial lengths without changing per-module density', () => {
     const project = createExampleProject();
     project.lightingModules = [newLightingModule('pwmLed', []), newLightingModule('pwmLed', [])];
