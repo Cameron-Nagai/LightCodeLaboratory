@@ -20,7 +20,7 @@ describe('buildNewRunInput', () => {
     const { project, libraries } = fixture();
     const emptyProject = { ...project, runs: [] };
     expect(buildNewRunInput(emptyProject, libraries)).toEqual({
-      name: 'Run 1',
+      name: 'Strip 1',
       ledProductId: libraries.leds[0]?.id ?? '',
       inputMode: 'length',
       lengthMeters: 5,
@@ -38,7 +38,7 @@ describe('buildNewRunInput', () => {
     const input = buildNewRunInput(project, libraries, template.id);
     expect(input.id).toBeUndefined();
     expect(input.projectId).toBe(project.id);
-    expect(input.name).toBe(`Run ${project.runs.length + 1}`);
+    expect(input.name).toBe(`Strip ${project.runs.length + 1}`);
     expect(input.controllerInstanceId).toBeUndefined();
     expect(input.controllerPort).toBeUndefined();
     expect(input.ledProductId).toBe(template.ledProductId);
@@ -60,7 +60,7 @@ describe('buildNewRunInput', () => {
     const last = project.runs[project.runs.length - 1];
     for (const lastUsedRunId of [undefined, 'missing-run-id']) {
       const input = buildNewRunInput(project, libraries, lastUsedRunId);
-      expect(input.name).toBe(`Run ${project.runs.length + 1}`);
+      expect(input.name).toBe(`Strip ${project.runs.length + 1}`);
       expect(input.ledProductId).toBe(last.ledProductId);
       expect(input.feedPosition).toBe(last.feedPosition);
       expect(input.inputMode).toBe(last.inputMode);
@@ -157,7 +157,7 @@ describe('ProjectSetupView inline run editing', () => {
     // None of the expanded-only content renders while collapsed.
     expect(markup).not.toContain('<dl');
     expect(markup).toContain('aria-label="Duplicate ');
-    for (const title of ['General &amp; Product', 'LED Spec &amp; Sizing', 'Power &amp; Brightness', 'Wiring &amp; Injection', 'Controller &amp; Power']) {
+    for (const title of ['General &amp; Product', 'LED Power Spec', 'Wiring &amp; Injection', 'Controller &amp; Power']) {
       expect(markup).not.toContain(title);
     }
     // List-level expand/collapse control is available.
@@ -205,15 +205,14 @@ describe('RunCard', () => {
 
   it('renders editable quick tiles, actions, and parameter sections when expanded', () => {
     const markup = renderCard(true);
-    for (const text of ['Length (ft)', 'Pix/m', 'LEDs/Px', 'Voltage', 'Feed Wire (ft)', 'LED Product', 'Duplicate', 'Delete', 'General', 'LED Spec &amp; Sizing', 'Power &amp; Brightness', 'Wiring &amp; Injection', 'Controller &amp; Power']) {
+    for (const text of ['Length (ft)', 'Pix/m', 'LEDs/Px', 'Voltage', 'Feed Wire (ft)', 'LED Product', 'Duplicate', 'Delete', 'General', 'LED Power Spec', 'Wiring &amp; Injection', 'Controller &amp; Power']) {
       expect(markup).toContain(text);
     }
     expect(markup).not.toContain('General &amp; Product');
     expect(markup).not.toContain('channels');
     expect(markup).toContain('aria-label="Collapse details for ');
     expect(markup).toContain('aria-haspopup="listbox"');
-    // The five parameter sections themselves start minimized inside the expanded card.
-    expect(markup.match(/aria-expanded="false" aria-controls="run-/g)).toHaveLength(5);
+    expect(markup.match(/aria-expanded="false" aria-controls="run-/g)).toHaveLength(4);
   });
 
   it('renders only the header summary when collapsed', () => {
@@ -238,11 +237,11 @@ describe('RunInlineEditor', () => {
         run={run}
         libraries={libraries}
         unitSystem="imperial"
-        defaultOpenSections={['general', 'spec', 'power', 'wiring', 'assignment']}
+        defaultOpenSections={['general', 'spec', 'wiring', 'assignment']}
       />,
     );
     for (const text of [
-      'Run name',
+      'Strip name',
       'Group tag',
       'LED product',
       'Notes',
@@ -260,7 +259,7 @@ describe('RunInlineEditor', () => {
       'Injection mode',
       'Controller &amp; port',
       'Power supply (direct feed)',
-      'Power distro (feeds this run)',
+      'Power distro (feeds this strip)',
       'Preferred PSU override',
       'Manual PSU group ID',
     ]) {
@@ -275,7 +274,7 @@ describe('RunInlineEditor', () => {
     expect(markup).toContain('Auto voltage drop');
     expect(markup).toContain('Common pixel rule');
     expect(markup).toContain('Custom interval');
-    expect(markup.match(/aria-expanded="true"/g)).toHaveLength(5);
+    expect(markup.match(/aria-expanded="true"/g)).toHaveLength(4);
   });
 
   it.each(['pixels', 'length'] as const)('keeps one set of quick fields and all other settings in %s mode', (inputMode) => {
@@ -288,7 +287,7 @@ describe('RunInlineEditor', () => {
         run={run}
         libraries={libraries}
         unitSystem="metric"
-        defaultOpenSections={['general', 'spec', 'power', 'wiring', 'assignment']}
+        defaultOpenSections={['general', 'spec', 'wiring', 'assignment']}
       />,
     );
     const start = markup.indexOf(`aria-controls="run-${run.id}-general"`);
@@ -329,14 +328,14 @@ describe('ProjectPowerSupplies section', () => {
     expect(markup).toContain('Power Supplies');
     expect(markup).toContain('Add PSU');
     expect(markup).toContain('Project-wide');
-    expect(markup).toContain('Per LED run');
+    expect(markup).toContain('Per LED strip');
     expect(markup).toContain('Automatic (best fit)');
     expect(markup).toContain('Garage LRS-350-12');
     expect(markup).toContain('Automatic sizing');
     expect(markup).toContain('Automatic supplies (planned)');
     expect(markup).toContain('LRS-350-12');
     // Per-run override list is hidden in global scope.
-    expect(markup).not.toContain('Per-run preferred models');
+    expect(markup).not.toContain('Per-strip preferred models');
     // Global fallback explanation present.
     expect(markup).toContain('use automatic best-fit sizing');
   });
@@ -344,7 +343,7 @@ describe('ProjectPowerSupplies section', () => {
   it('renders per-run preferred dropdowns for automatic runs and exclusions note in per-run scope', () => {
     const { project, libraries, plan } = automaticFixture('perRun');
     const markup = renderToStaticMarkup(<ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
-    expect(markup).toContain('Per-run preferred models');
+    expect(markup).toContain('Per-strip preferred models');
     expect(markup).toContain(`aria-label="Preferred PSU for ${project.runs[0].name}"`);
     // No chained or disconnected runs in this fixture, so no exclusion note.
     expect(markup).not.toContain('excluded —');
@@ -360,7 +359,7 @@ describe('ProjectPowerSupplies section', () => {
     // Runs stay distro-fed in the example, so every run is excluded.
     const customPlan = calculateProjectPlan(custom, libraries);
     const markup = renderToStaticMarkup(<ProjectSetupView project={custom} plan={customPlan} libraries={libraries} unitSystem="imperial" />);
-    expect(markup).toContain('No automatically powered runs');
+    expect(markup).toContain('No automatically powered strips');
     expect(markup).toContain('excluded —');
   });
 
@@ -387,7 +386,7 @@ describe('ProjectPowerSupplies section', () => {
     const chained = renderToStaticMarkup(
       <RunInlineEditor project={perRunProject} run={{ ...project.runs[0], distroInstanceId: undefined, powerFromRunId: 'some-root' }} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
     );
-    expect(chained).toContain('chained runs inherit their root feed');
+    expect(chained).toContain('chained strips inherit their root feed');
   });
 
   it('persists preferred PSU choices through schema round-trips in both scopes', async () => {
@@ -426,7 +425,7 @@ describe('ProjectPowerSupplies section', () => {
     const markup = renderToStaticMarkup(
       <RunInlineEditor project={globalProject} run={project.runs[0]} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
     );
-    expect(markup).toContain('distro-fed runs are powered by their distribution board');
+    expect(markup).toContain('distro-fed strips are powered by their distribution board');
     expect(markup).not.toContain('Project-wide scope: inherits');
   });
 
@@ -444,7 +443,7 @@ describe('ProjectPowerSupplies section', () => {
     expect(markup).toContain('Voltage follows the LEDs');
     expect(markup).toContain('80% limit');
     // No per-run exact override list in series scope.
-    expect(markup).not.toContain('Per-run preferred models');
+    expect(markup).not.toContain('Per-strip preferred models');
     // Automatic group lines distinguish rated watts per unit from demanded load.
     expect(markup).toMatch(/[^<]+ \(\d+ W\) · load \d+\.\d W/);
 
@@ -489,7 +488,7 @@ describe('ProjectPowerSupplies section', () => {
     expect(markup).toContain('Garage LRS-350-12');
     // Scope/model preference controls are replaced while off.
     expect(markup).not.toContain('Automatic PSU model');
-    expect(markup).not.toContain('Per-run preferred models');
+    expect(markup).not.toContain('Per-strip preferred models');
     // Schema persists the flag; legacy projects without it still parse and default to on.
     const roundTripped = projectSchema.parse(JSON.parse(JSON.stringify(off)));
     expect(roundTripped.assumptions.autoPsuEnabled).toBe(false);

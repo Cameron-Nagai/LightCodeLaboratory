@@ -1004,7 +1004,7 @@ export function planAutomaticPower(
         // group-only override when present — the parsed key alone may be a stale phantom.
         preferredPsuId = (plans.length === 0 ? context?.project.autoSupplyModels?.[key] : undefined) ?? preferredKey.modelId;
         const product = libraries.powerSupplies.find((psu) => psu.id === preferredPsuId);
-        if (!product) preferredProblem = 'Preferred power supply is missing from the library — pick another model or clear the run preference';
+        if (!product) preferredProblem = 'Preferred power supply is missing from the library — pick another model or clear the strip preference';
         else if (voltage !== undefined && product.voltage !== voltage) preferredProblem = `Preferred PSU ${product.modelNumber} is ${product.voltage}V and cannot supply this ${voltage}V group — choose a ${voltage}V model`;
       } else {
         // Legacy per-group overrides keep applying to voltage/manual groups; they never

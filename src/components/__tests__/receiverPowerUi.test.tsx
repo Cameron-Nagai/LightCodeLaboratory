@@ -253,6 +253,6 @@ describe('PowerPlanView distro assignment labels', () => {
       libraries,
       controller: store2.getState().projects[0].controllers[0],
     }));
-    expect(html2).toContain('Four data-only runs share two power connectors. Advatek recommends the R4D-S.');
+    expect(html2).toContain('Four data-only strips share two power connectors. Advatek recommends the R4D-S.');
   });
 });

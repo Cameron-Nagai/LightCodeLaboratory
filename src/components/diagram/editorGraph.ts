@@ -35,7 +35,7 @@ export interface DiagramProps {
 export const titles = {
   ...lightingTitles,
   mains: 'AC mains', psu: 'Power supply', distro: 'Distribution', controller: 'Controller',
-  run: 'LED run', group: 'Auto supply', dedicated: 'Dedicated PSU', receiver: 'Receiver', stepDown: 'Step Down',
+  run: 'LED strip', group: 'Auto supply', dedicated: 'Dedicated PSU', receiver: 'Receiver', stepDown: 'Step Down',
 };
 export type Kind = keyof typeof titles;
 export type HardwareNode = Node<{
@@ -494,7 +494,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const id = add(0, {
       kind: 'group', key: group.groupId, mainsKey: group.powerSupply ? group.groupId : undefined, label: autoPsuModuleLabel(group, libraries),
       model: { model: group.powerSupply?.modelNumber ?? 'Unresolved', voltage: group.voltage && `${group.voltage} V` },
-      detail: { watts: `${group.groupWatts.toFixed(1)} / ${group.powerSupply?.wattage ?? '?'} W`, capacity: `${mainsFeedByKey.get(group.groupId)?.runIds.length ?? group.runIds.length} runs · ${group.poweredControllerIds.length} controllers · ${group.fedDistroIds.length} boards` },
+      detail: { watts: `${group.groupWatts.toFixed(1)} / ${group.powerSupply?.wattage ?? '?'} W`, capacity: `${mainsFeedByKey.get(group.groupId)?.runIds.length ?? group.runIds.length} strips · ${group.poweredControllerIds.length} controllers · ${group.fedDistroIds.length} boards` },
       error: group.overloaded || !group.powerSupply, voltage: group.voltage, splitSupply: Boolean(group.module),
     });
     if (!group.powerSupply) continue;

@@ -241,7 +241,7 @@ describe('PowerPlanView voltage-drop breakdown', () => {
 
     expect(markup).toContain('Feed Length');
     expect(markup).toContain('Wire Gauge');
-    expect(markup).toContain(`aria-label="${run.name} run name"`);
+    expect(markup).toContain(`aria-label="${run.name} strip name"`);
     expect(markup).toContain(`id="power-plan-feed-length-${run.id}"`);
     expect(markup).toContain(`aria-label="${run.name} feed wire length"`);
     expect(markup).toContain('value="14.76"');

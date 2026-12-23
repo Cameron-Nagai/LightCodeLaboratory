@@ -43,7 +43,7 @@ export function RecalculateAutoPower({ project, libraries, plan, close }: Diagra
       Resuming Auto clears manual cable moves and swaps on automatic modules. Cancel to keep your current wiring.
     </p>}
     <p>Rebuild automatic power wiring from the current strip specs, injection points and manual loads. This project will favor fewer modules over lowest cost and balance loads within their limits.</p>
-    <p>Automatic connections, models and the parts list may change. Unneeded automatic AC circuits may be removed. Manual hardware, direct wiring, disconnected runs and data assignments stay in place.</p>
+    <p>Automatic connections, models and the parts list may change. Unneeded automatic AC circuits may be removed. Manual hardware, direct wiring, disconnected strips and data assignments stay in place.</p>
     <div className="space-y-2 text-xs">
       {disabled && <label className="flex items-start gap-2">
         <input type="checkbox" checked={enableAll} onChange={event => setEnableAll(event.target.checked)} />

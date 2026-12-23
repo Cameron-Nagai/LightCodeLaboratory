@@ -116,7 +116,7 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
       updates.controllerPort = Number(controllerMode.slice(separator + 1)) || undefined;
     }
     if (updates.dataFromRunId && controllerMode !== 'unchanged') return setError('Choose a data chain or a controller assignment, not both.');
-    if ((updates.dataFromRunId || updates.powerFromRunId) && liveSelectedIds.length !== 1) return setError('Select one run to connect a chain.');
+    if ((updates.dataFromRunId || updates.powerFromRunId) && liveSelectedIds.length !== 1) return setError('Select one strip to connect a chain.');
     if (wattageEnabled && wattageMode === 'preset' && !wattagePresetId) return setError('Choose a wattage preset.');
     if (!Object.keys(updates).length) return setError('Choose at least one field to change.');
     for (const run of project.runs.filter(r => selectedIds.has(r.id))) {
@@ -124,7 +124,7 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
       for (const key of ['powerFromRunId', 'dataFromRunId'] as const) {
         const source = updates[key];
         if (!source) continue;
-        if (!canLink(project.runs, source, run.id, key)) return setError('Choose a valid upstream run for this selection.');
+        if (!canLink(project.runs, source, run.id, key)) return setError('Choose a valid upstream strip for this selection.');
         if (key === 'powerFromRunId') {
           const upstream = project.runs.find(r => r.id === source)!;
           const voltage = (r: Run) => r.voltageOverride ?? libraries.leds.find(p => p.id === r.ledProductId)?.voltage;
@@ -140,7 +140,7 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
         const pixels = updates.manualInjectionPositionsMeters.map(m => manualInjectionPixel(m, load));
         if (pixels.includes(undefined) || new Set(pixels).size !== pixels.length ||
           (next.powerInputAtInjection && next.feedPosition === 'end' && pixels.includes(manualInjectionPixel(load.lengthMeters, load)))) {
-          return setError(`${run.name}: use distinct injection points within the run, excluding an occupied end feed.`);
+          return setError(`${run.name}: use distinct injection points within the strip, excluding an occupied end feed.`);
         }
       }
     }
@@ -154,7 +154,7 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
     }}>
       <section role="dialog" aria-modal="true" aria-labelledby="bulk-edit-title" className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
         <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <h2 id="bulk-edit-title" className="text-lg font-semibold text-slate-900 dark:text-slate-100">Bulk Edit Runs</h2>
+          <h2 id="bulk-edit-title" className="text-lg font-semibold text-slate-900 dark:text-slate-100">Bulk Edit Strips</h2>
           <button type="button" aria-label="Close bulk editor" className="rounded p-2 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onClose}><X size={18} /></button>
         </header>
 
@@ -178,11 +178,11 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
                 </label>
               ))}
             </div>
-            <p className="mt-3 text-xs text-slate-500">{liveSelectedIds.length} runs selected</p>
+            <p className="mt-3 text-xs text-slate-500">{liveSelectedIds.length} strips selected</p>
           </aside>
 
           <div className="grid min-w-0 gap-3">
-            <p className="text-xs text-slate-500">Only checked fields and explicit assignments change. All other values stay individual to each run.</p>
+            <p className="text-xs text-slate-500">Only checked fields and explicit assignments change. All other values stay individual to each strip.</p>
             <label className="flex items-center gap-3 rounded border border-slate-200 p-3 dark:border-slate-800">
               <input type="checkbox" checked={brightnessEnabled} onChange={(event) => setBrightnessEnabled(event.target.checked)} />
               <span className="w-40 text-sm">Brightness cap</span>
@@ -264,7 +264,7 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
         <footer className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
           {error && <span role="alert" className="mr-auto text-xs text-red-500">{error}</span>}
           <button type="button" className="rounded border border-slate-300 px-4 py-2 text-sm dark:border-slate-700" onClick={onClose}>Cancel</button>
-          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={liveSelectedIds.length === 0} onClick={apply}>Apply to {liveSelectedIds.length} Runs</button>
+          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={liveSelectedIds.length === 0} onClick={apply}>Apply to {liveSelectedIds.length} Strips</button>
         </footer>
       </section>
     </div>

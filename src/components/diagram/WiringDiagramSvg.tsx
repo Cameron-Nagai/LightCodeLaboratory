@@ -1289,7 +1289,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       {tierLabel('POWER SUPPLIES', PSU_Y + 57)}
       {hasPowerModules && tierLabel('POWER DISTRO', DISTRO_Y + 61)}
       {tierLabel(hasPowerModules && allRunsDistroFed ? 'DC FEEDS' : 'FUSES & DC', FUSE_TOP_Y + 39)}
-      {tierLabel('LED RUNS', RUN_Y + 79)}
+      {tierLabel('LED STRIPS', RUN_Y + 79)}
       {hasReceivers && tierLabel('RECEIVERS', REC_Y + 49)}
       {controllers.length > 0 && tierLabel('CONTROLLERS', CTRL_Y + 49)}
 
@@ -2096,7 +2096,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                 <text x={left + 14} y={CTRL_Y + 67} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{f16 ? `${f16.pixelPorts} firmware ports · ≤${controllerMaxPixelsPerPort(product, controller)}px/port` : `${portsUsed} / ${controllerPortCount(product, controller) || '?'} ports used`}</text>
               </>
             ) : (
-              <text x={left + 14} y={CTRL_Y + 50} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{portsUsed > 0 ? `${portsUsed} / ${controllerPortCount(product, controller) || '?'} ports used` : 'No runs assigned'}</text>
+              <text x={left + 14} y={CTRL_Y + 50} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{portsUsed > 0 ? `${portsUsed} / ${controllerPortCount(product, controller) || '?'} ports used` : 'No strips assigned'}</text>
             )}
             <text x={left + 14} y={CTRL_Y + 86} fill={colors.muted} fontFamily="monospace" fontSize="9.5">IP: {controller.ipAddress || 'not set'}</text>
             <text x={left + 14} y={CTRL_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">{product?.longRange ? (isChainSender(product) && (product.longRange.localOutputs ?? 0) > 0 ? 'DATA OUT' : 'RJ45 OUT') : 'DATA OUT'}</text>

@@ -67,8 +67,8 @@ describe('ReceiverSettings model options', () => {
     expect(html).not.toMatch(/R1F-S Receiver \(requires/);
     // R2F-S is expanded-only on the T16X and annotated accordingly
     expect(html).toMatch(/R2F-S Receiver \(requires Expanded Mode\)/);
-    // expanded R1F-S shares one connector across both data-only runs
-    expect(html).toContain('10 A total, not per run');
+    // expanded R1F-S shares one connector across both data-only strips
+    expect(html).toContain('10 A total, not per strip');
   });
 
   it('does not show the shared-connector warning for R2F-S boards or normal mode', () => {
@@ -76,11 +76,11 @@ describe('ReceiverSettings model options', () => {
       expandedMode: true,
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 1 }],
     }));
-    expect(r2f).not.toContain('10 A total, not per run');
+    expect(r2f).not.toContain('10 A total, not per strip');
     const normalR1f = render(sender(T16X, {
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R1F, senderPort: 1 }],
     }));
-    expect(normalR1f).not.toContain('10 A total, not per run');
+    expect(normalR1f).not.toContain('10 A total, not per strip');
   });
 
   it('wrong-mode board in the union shows explicit warning and a mode-switch button without duplicate options', () => {
@@ -212,7 +212,7 @@ describe('ReceiverSettings for Falcon chain senders', () => {
   it('treats external receivers as optional on a hybrid', () => {
     const html = render(sender(F16V5));
     expect(html).toContain('Use the onboard pixel outputs');
-    expect(html).not.toContain('cannot drive any pixel runs');
+    expect(html).not.toContain('cannot drive any pixel strips');
     expect(html).toContain('Add receiver');
   });
 

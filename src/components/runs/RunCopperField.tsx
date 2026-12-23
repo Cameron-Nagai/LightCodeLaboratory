@@ -46,7 +46,7 @@ export function RunCopperField({ product, override, onChange }: Props) {
       </label> : resistance && <p className="min-w-36 flex-1 text-xs leading-4 text-slate-600 dark:text-slate-400">
         <strong className="block tabular-nums text-slate-800 dark:text-slate-200">{resistance.stripResistanceOhmsPerMeter} &Omega;/m loop</strong>
         {typeof resistance.stripCopperOz !== 'number' ? 'Custom library resistance.'
-          : resistance.stripCopperOz === 3 ? 'Based on a 3 oz GS8208 strip.' : `${resistance.stripCopperOz} oz estimate at the same trace width.`}
+          : resistance.stripCopperOz === 3 ? null : `${resistance.stripCopperOz} oz estimate at the same trace width.`}
       </p>}
     </div>
   );

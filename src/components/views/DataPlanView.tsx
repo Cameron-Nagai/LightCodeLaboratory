@@ -80,7 +80,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
         </label>
         <div className="ml-auto flex min-w-0 flex-wrap items-end gap-3">
           <AutoControllerPortModeSelect project={project} onChange={(mode) => updateAssumptions({ autoControllerPortMode: mode })} />
-          <button type="button" disabled={project.assumptions.autoControllerEnabled === false} title={project.assumptions.autoControllerEnabled === false ? 'Automatic controller assignment is off — enable it in Project Setup → Controllers' : 'Clears manual controller and port choices on eligible runs so automatic assignment re-routes them. Disconnected runs and data-chain children are left untouched.'} className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => bulkUpdateRuns(project.id, project.runs.filter((run) => !run.dataDisconnected && !validUpstreamId(project.runs, run, 'dataFromRunId')).map((run) => run.id), { controllerInstanceId: undefined, controllerPort: undefined })}>
+          <button type="button" disabled={project.assumptions.autoControllerEnabled === false} title={project.assumptions.autoControllerEnabled === false ? 'Automatic controller assignment is off — enable it in Project Setup → Controllers' : 'Clears manual controller and port choices on eligible strips so automatic assignment re-routes them. Disconnected strips and data-chain children are left untouched.'} className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => bulkUpdateRuns(project.id, project.runs.filter((run) => !run.dataDisconnected && !validUpstreamId(project.runs, run, 'dataFromRunId')).map((run) => run.id), { controllerInstanceId: undefined, controllerPort: undefined })}>
             <Wand2 size={15} />Auto-Assign Ports
           </button>
         </div>
@@ -130,7 +130,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
         <SummaryCard label="Total channels" value={totalChannels} />
         <SummaryCard label="Universes used" value={universesUsed} />
         <SummaryCard label="Active ports" value={activePorts} />
-        <SummaryCard label="Unassigned runs" value={unassigned.length} danger={unassigned.length > 0} />
+        <SummaryCard label="Unassigned strips" value={unassigned.length} danger={unassigned.length > 0} />
       </section>
 
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
@@ -141,7 +141,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
           <table className="w-full min-w-[1000px] text-left text-sm tabular-nums">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950 dark:text-slate-400">
               <tr>
-                <th className="px-3 py-2">Run</th><th className="px-3 py-2">Controller</th><th className="px-3 py-2">Port</th><th className="px-3 py-2">Universe Range</th><th className="px-3 py-2">Pixel Range</th><th className="px-3 py-2">Channels</th><th className="px-3 py-2">Protocol</th><th className="px-3 py-2">Transport / Detail</th><th className="px-3 py-2">IP</th><th className="px-3 py-2">Art-Net Net/Sub/Uni</th>
+                <th className="px-3 py-2">Strip</th><th className="px-3 py-2">Controller</th><th className="px-3 py-2">Port</th><th className="px-3 py-2">Universe Range</th><th className="px-3 py-2">Pixel Range</th><th className="px-3 py-2">Channels</th><th className="px-3 py-2">Protocol</th><th className="px-3 py-2">Transport / Detail</th><th className="px-3 py-2">IP</th><th className="px-3 py-2">Art-Net Net/Sub/Uni</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -166,7 +166,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
         {unassigned.length > 0 && (
           <div className="m-3 flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">
             <AlertTriangle size={17} className="mt-0.5 shrink-0" />
-            <div><strong>{unassigned.length} unassigned run{unassigned.length === 1 ? '' : 's'}:</strong> {unassigned.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ')}. Use Auto-Assign Ports or add controller capacity.</div>
+            <div><strong>{unassigned.length} unassigned strip{unassigned.length === 1 ? '' : 's'}:</strong> {unassigned.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ')}. Use Auto-Assign Ports or add controller capacity.</div>
           </div>
         )}
       </section>
@@ -188,7 +188,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
                 <div><div className="text-slate-500">pixels</div><strong className={overloaded ? 'text-red-500' : ''}>{port.pixelCount}/{port.maxPixelsPerPort}</strong></div>
                 <div><div className="text-slate-500">channels</div><strong>{port.channels}</strong></div>
                 <div><div className="text-slate-500">universes</div><strong>{port.universesUsed}</strong></div>
-                <div><div className="text-slate-500">runs</div><strong>{port.runIds.length}</strong></div>
+                <div><div className="text-slate-500">strips</div><strong>{port.runIds.length}</strong></div>
               </div>
               <p className="mt-2 truncate text-xs text-slate-500">{port.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ')}</p>
             </article>

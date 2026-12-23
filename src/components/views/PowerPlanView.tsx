@@ -214,13 +214,13 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
 
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <header className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-          <h2 className="font-semibold">Per-Run Power & Voltage Drop</h2>
+          <h2 className="font-semibold">Per-Strip Power & Voltage Drop</h2>
           <p className="mt-1 text-xs text-slate-500">Amps show LED load. Input and injection currents depend on cable and strip resistance. Total drop is measured to the lowest LED voltage from the nominal feed source; local wire and strip drops need not add up.</p>
           {hasPowerChains && <p className="mt-1 text-xs text-slate-500">Chain totals include voltage recovery from injection. Feed wire and fuse refer to the chain input. Reverse current flows toward the previous strip.</p>}
         </header>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1580px] text-left text-sm tabular-nums">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Run</th><th className="px-3 py-2">Run Length</th><th className="px-3 py-2">Voltage</th><th className="px-3 py-2">Watts</th><th className="px-3 py-2">Amps</th><th className="px-3 py-2">Feed Length</th><th className="px-3 py-2">Wire Gauge</th><th className="px-3 py-2">Feed Wire Drop</th><th className="px-3 py-2">Strip Drop</th><th className="px-3 py-2">Total Voltage Drop</th><th className="px-3 py-2">Fuse</th><th className="px-3 py-2">Injection Points</th></tr></thead>
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Strip</th><th className="px-3 py-2">Strip Length</th><th className="px-3 py-2">Voltage</th><th className="px-3 py-2">Watts</th><th className="px-3 py-2">Amps</th><th className="px-3 py-2">Feed Length</th><th className="px-3 py-2">Wire Gauge</th><th className="px-3 py-2">Feed Wire Drop</th><th className="px-3 py-2">Strip Drop</th><th className="px-3 py-2">Total Voltage Drop</th><th className="px-3 py-2">Fuse</th><th className="px-3 py-2">Injection Points</th></tr></thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {runPowerGroups.map((group) => (
                 <Fragment key={group.members[0].run.id}>
@@ -237,7 +237,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                   <tr key={power.runId} className={`cursor-pointer align-top ${selectedRunId === power.runId ? 'bg-sky-50 dark:bg-sky-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'}`} onClick={() => setSelectedRunId(power.runId)}>
                     <td className="px-3 py-2 font-medium">
                       <input
-                        aria-label={`${run.name} run name`}
+                        aria-label={`${run.name} strip name`}
                         className={`${inputClass} w-44 px-1.5 py-1 text-xs font-medium`}
                         value={run.name}
                         onClick={(event) => event.stopPropagation()}
@@ -248,7 +248,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                       <div className="flex items-center gap-1">
                         <EditableLengthInput
                           id={`power-plan-run-length-${run.id}`}
-                          ariaLabel={`${run.name} run length`}
+                          ariaLabel={`${run.name} strip length`}
                           meters={runLengthMeters}
                           length={length}
                           onInputLength={(inputLength) => updateRun(project.id, run.id, { lengthMeters: fromInputLength(inputLength) })}
@@ -286,7 +286,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                     <td className="px-3 py-2">{power.noFeed || power.circuitWarning ? '—' : <>{drop.feedDropVolts.toFixed(2)}V ({(drop.feedDropVolts / power.voltage * 100).toFixed(1)}%)</>}</td>
                     <td className="px-3 py-2">
                       {power.noFeed || power.circuitWarning ? '—' : <>{drop.stripDropVolts.toFixed(2)}V ({(drop.stripDropVolts / power.voltage * 100).toFixed(1)}%)</>}
-                      {copper && <div className="whitespace-nowrap text-xs text-slate-500" title="Change copper weight in LED Spec & Sizing">
+                      {copper && <div className="whitespace-nowrap text-xs text-slate-500" title="Change copper weight in LED Power Spec">
                         {typeof copper.stripCopperOz === 'number' ? `${copper.stripCopperOz} oz` : 'Custom'} · {copper.stripResistanceOhmsPerMeter} Ω/m
                       </div>}
                     </td>
@@ -391,7 +391,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                   {group.powerSupply && <div className="text-right text-sm"><strong>{group.powerSupply.modelNumber}</strong><div className="text-xs text-slate-500">{group.powerSupply.wattage}W · {group.powerSupply.ipRating} · eff {pct(group.powerSupply.efficiency)} · ${group.powerSupply.price}</div></div>}
                 </div>
                 <div className="mt-3 grid grid-cols-3 gap-2 text-sm tabular-nums">
-                  <div><span className="text-xs text-slate-500">Runs</span><div>{plan.powerPlan.mains.feeds.find(({ key }) => key === group.groupId)?.runIds.length ?? group.runIds.length}</div></div>
+                  <div><span className="text-xs text-slate-500">Strips</span><div>{plan.powerPlan.mains.feeds.find(({ key }) => key === group.groupId)?.runIds.length ?? group.runIds.length}</div></div>
                   <div><span className="text-xs text-slate-500">Supply load</span><div>{group.groupWatts.toFixed(1)} W</div></div>
                   <div><span className="text-xs text-slate-500">Quantity</span><div>{group.count || '—'}</div></div>
                 </div>
@@ -421,7 +421,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
       {plan.powerPlan.receiverPlans.length > 0 && (
         <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" data-testid="receiver-power-plans">
           <h2 className="font-semibold">Receiver Board Power</h2>
-          <p className="mt-1 text-xs text-slate-500">Connector load is the full run current — suggested power injection does not reduce it unless an external supply is explicitly modeled. Board logic draw is not estimated; verify extra headroom.</p>
+          <p className="mt-1 text-xs text-slate-500">Connector load is the full strip current — suggested power injection does not reduce it unless an external supply is explicitly modeled. Board logic draw is not estimated; verify extra headroom.</p>
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
             {plan.powerPlan.receiverPlans.map((receiverPlan) => (
               <article key={receiverPlan.receiver.id} className={`rounded-lg border p-3 ${receiverPlan.overloaded || receiverPlan.outputOverloaded ? 'border-red-300 dark:border-red-800' : 'border-slate-200 dark:border-slate-800'}`}>
@@ -435,7 +435,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                     <div className={receiverPlan.powered ? 'text-slate-500' : 'font-semibold text-amber-600 dark:text-amber-300'}>{receiverPlan.powered ? 'Local DC input configured' : 'No local DC input'}</div>
                   </div>
                 </div>
-                {receiverPlan.mixedVoltage && <p className="mt-1 text-xs font-semibold text-red-500">Mixed run voltages on one board — receivers do not convert voltage.</p>}
+                {receiverPlan.mixedVoltage && <p className="mt-1 text-xs font-semibold text-red-500">Mixed strip voltages on one board — receivers do not convert voltage.</p>}
                 <div className="mt-2 space-y-1">
                   {receiverPlan.outputs.map((output) => (
                     <div key={output.output} className="flex flex-wrap items-baseline justify-between gap-1 text-xs tabular-nums">
@@ -445,7 +445,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                       </span>
                     </div>
                   ))}
-                  {receiverPlan.runIds.length === 0 && <p className="text-xs text-slate-400">No runs powered from this board.</p>}
+                  {receiverPlan.runIds.length === 0 && <p className="text-xs text-slate-400">No strips powered from this board.</p>}
                 </div>
               </article>
             ))}
@@ -456,7 +456,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
       {plan.powerPlan.controllerPlans.length > 0 && (
         <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" data-testid="controller-power-plans">
           <h2 className="font-semibold">Controller Board Power</h2>
-          <p className="mt-1 text-xs text-slate-500">Physical fused outputs are independent of expanded DATA outputs; several runs may deliberately share one connector and are validated together. Controller logic draw is not estimated; independent Falcon supply banks and optional daughterboards are not separately simulated.</p>
+          <p className="mt-1 text-xs text-slate-500">Physical fused outputs are independent of expanded DATA outputs; several strips may deliberately share one connector and are validated together. Controller logic draw is not estimated; independent Falcon supply banks and optional daughterboards are not separately simulated.</p>
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
             {plan.powerPlan.controllerPlans.map((controllerPlan) => {
               const product = libraries.controllers.find((candidate) => candidate.id === controllerPlan.controller.controllerLibraryId);
@@ -478,7 +478,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                       <div className={controllerPlan.powered ? 'text-slate-500' : 'font-semibold text-amber-600 dark:text-amber-300'}>{controllerPlan.powered ? 'Input powered' : 'No resolved powered input'}</div>
                     </div>
                   </div>
-                  {controllerPlan.mixedVoltage && <p className="mt-1 text-xs font-semibold text-red-500">Mixed run voltages on one controller — it does not convert voltage.</p>}
+                  {controllerPlan.mixedVoltage && <p className="mt-1 text-xs font-semibold text-red-500">Mixed strip voltages on one controller — it does not convert voltage.</p>}
                   {product?.supportsExpandedMode && controllerPlan.controller.expandedMode && <p className="mt-1 text-xs text-slate-500">Expanded DATA outputs share these existing physical PWR connectors; no additional fused outputs are present.</p>}
                   <div className="mt-2 space-y-1">
                     {Array.from({ length: controllerPlan.spec.outputs }, (_, index) => {
@@ -521,7 +521,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                   {numberAssumption('wireSlackFactor', 'Wire slack factor', '10%', 'Extra wire added for routing, service loops, and termination.', true, '0.01')}
                   {numberAssumption('voltageDropLimitPercent', 'Voltage drop limit 12V/24V', '5%', 'Percent voltage-drop budget for 12V and 24V systems.', false, '0.1')}
                   {numberAssumption('voltageDropLimit5V', 'Voltage drop limit 5V', '0.5 V', 'Absolute voltage-drop budget for 5V systems.', false, '0.05')}
-                  <tr className="border-t border-slate-200 dark:border-slate-800"><td className="px-3 py-2 font-medium">Injection mode</td><td className="px-3 py-2"><select aria-label="Injection mode" className={inputClass} value={project.assumptions.injectionMode} onChange={(event) => updateAssumptions({ injectionMode: event.target.value as InjectionMode })}><option value="auto_voltage_drop">Auto Voltage Drop</option><option value="common_rule">Common Rule</option><option value="custom_interval">Custom Interval</option></select></td><td className="px-3 py-2 text-slate-500">Auto Voltage Drop</td><td className="px-3 py-2 text-xs text-slate-500">Default injection strategy for runs without an override.</td></tr>
+                  <tr className="border-t border-slate-200 dark:border-slate-800"><td className="px-3 py-2 font-medium">Injection mode</td><td className="px-3 py-2"><select aria-label="Injection mode" className={inputClass} value={project.assumptions.injectionMode} onChange={(event) => updateAssumptions({ injectionMode: event.target.value as InjectionMode })}><option value="auto_voltage_drop">Auto Voltage Drop</option><option value="common_rule">Common Rule</option><option value="custom_interval">Custom Interval</option></select></td><td className="px-3 py-2 text-slate-500">Auto Voltage Drop</td><td className="px-3 py-2 text-xs text-slate-500">Default injection strategy for strips without an override.</td></tr>
                   {numberAssumption('commonInjectionPixels5V', 'Common rule pixels — 5V', '50 px', 'Pixels between injections for 5V common-rule mode.')}
                   {numberAssumption('commonInjectionPixels12V', 'Common rule pixels — 12V', '100 px', 'Pixels between injections for 12V common-rule mode.')}
                   {numberAssumption('commonInjectionPixels24V', 'Common rule pixels — 24V', '200 px', 'Pixels between injections for 24V common-rule mode.')}
@@ -599,7 +599,7 @@ function PsuInstanceCard({ project, instancePlan, libraries }: { project: Projec
               })}
             </select>
           )}
-          {instancePlan.directRunIds.length === 0 && assignableRuns.length === 0 && <span className="text-xs text-slate-500">No runs in project</span>}
+          {instancePlan.directRunIds.length === 0 && assignableRuns.length === 0 && <span className="text-xs text-slate-500">No strips in project</span>}
         </div>
       </div>
 
@@ -639,7 +639,7 @@ function PsuInstanceSection({ project, plan, libraries }: { project: Project; pl
         <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500" onClick={() => addProjectPsu(project.id)}><Plus size={14} />Add power supply</button>
       </div>
       {plan.powerPlan.psuInstancePlans.length === 0
-        ? <p className="mt-3 text-sm text-slate-500">No power supplies added yet. Add one to assign strips to it directly, or feed a distribution board from it. Runs left unassigned are grouped automatically below.</p>
+        ? <p className="mt-3 text-sm text-slate-500">No power supplies added yet. Add one to assign strips to it directly, or feed a distribution board from it. Strips left unassigned are grouped automatically below.</p>
         : <div className="mt-4 grid gap-3 lg:grid-cols-2">{plan.powerPlan.psuInstancePlans.map(instancePlan => {
           const { psu, product } = instancePlan;
           const stage = plan.powerPlan.stepDownPlans.find(s => s.automatic && s.stepDown.psuInstanceId === psu.id);

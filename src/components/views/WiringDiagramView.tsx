@@ -209,10 +209,10 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       ? data.newInjection.firstFeed ? 'No compatible spare output' : 'No spare output'
       : undefined;
   const addInjectionSocketTitle = !data.newInjection
-    ? 'No automatic drag target is currently available. Use the button to add a manual injection distance in run settings.'
+    ? 'No automatic drag target is currently available. Use the button to add a manual injection distance in strip settings.'
     : data.newInjection.firstFeed
       ? `Drop a compatible spare PSU/distro output here to power the strip end at ${data.newInjection.distance}${data.newInjection.spareOutput === false ? ' — no compatible spare output' : ''}`
-      : `Drop a spare output from this run's feeding PSU/distro here to add injection at ${data.newInjection.distance}${data.newInjection.spareOutput === false ? ' — no spare output' : ''}`;
+      : `Drop a spare output from this strip's feeding PSU/distro here to add injection at ${data.newInjection.distance}${data.newInjection.spareOutput === false ? ' — no spare output' : ''}`;
   const lightingOutputs = data.lighting && lightingPorts(data.lighting, 'Out').length;
   return <div style={{ width: cardWidth(data), paddingBottom: lightingOutputs || (bottomSockets && !horizontal) ? 30 : 12 }} className={`hardware-card hardware-${kind} ${selected ? 'is-selected' : ''}`}>
     {data.lighting && <LightingSockets data={data} />}
@@ -325,7 +325,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       title="DC negative — connect to another power device's negative terminal" />
     : (kind === 'psu' || kind === 'dedicated' || kind === 'group' || kind === 'distro' || kind === 'run' || kind === 'controller') && <>
       {(kind !== 'controller' || data.signalGroundEnabled) && <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−" />}
-      <Socket id={kind === 'run' ? RUN_GROUND_INPUT : 'gnd'} side={Position.Top} type="target" left="97%" label="−" title={kind === 'run' ? 'Run GND — DC return / pixel signal reference' : undefined} />
+      <Socket id={kind === 'run' ? RUN_GROUND_INPUT : 'gnd'} side={Position.Top} type="target" left="97%" label="−" title={kind === 'run' ? 'Strip GND — DC return / pixel signal reference' : undefined} />
     </>}
     {kind === 'run' && <>
       <Socket id="power" side={Position.Top} type="target" unused={data.powerDisconnected || !!data.primaryInjection} label="PWR IN" left="26.5%" />
@@ -345,7 +345,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
         </div>)}
         <div className="relative flex min-h-7 items-center gap-2 px-4 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
           <Socket id="injection:add" side={Position.Right} type="target" unused fixed={addInjectionDragBlocked} title={addInjectionSocketTitle} />
-          <button type="button" aria-label="+ Add injection" title="Open manual injection settings for this run"
+          <button type="button" aria-label="+ Add injection" title="Open manual injection settings for this strip"
             className="nodrag nopan inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-violet-700 hover:bg-violet-100 dark:text-violet-300 dark:hover:bg-violet-950"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
@@ -844,7 +844,7 @@ function Editor(props: DiagramProps) {
       {!preview && <>
         <span className="mx-1 hidden h-5 border-l border-slate-300 md:block dark:border-slate-700" />
         {addKinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
-        <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" title="Off: new and duplicated modules start disconnected. On: use automatic wiring for drops and Project Setup allocation for duplicated runs.">
+        <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" title="Off: new and duplicated modules start disconnected. On: use automatic wiring for drops and Project Setup allocation for duplicated strips.">
           <input type="checkbox" role="switch" className="peer sr-only" checked={project.autoConnectDroppedRuns === true}
             onChange={event => store.updateProject(project.id, { autoConnectDroppedRuns: event.target.checked })} />
           <span aria-hidden="true" className="relative h-4 w-7 rounded-full bg-slate-400 transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-3 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-sky-600 peer-checked:after:translate-x-3 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400" />
@@ -1121,7 +1121,7 @@ function Editor(props: DiagramProps) {
           </span>)}
         </span>
         <span>Drag between blue − terminals to bond supplies or distros.</span>
-        <span>Powered runs accept injections only from their feeding supply. Unpowered runs can take a compatible spare PSU/distro output at strip end.</span>
+        <span>Powered strips accept injections only from their feeding supply. Unpowered strips can take a compatible spare PSU/distro output at strip end.</span>
         <span className="ml-auto hidden text-slate-500 xl:block">Layout saves with project</span>
       </footer>
     </>}

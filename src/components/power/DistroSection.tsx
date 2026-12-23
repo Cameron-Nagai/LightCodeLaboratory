@@ -90,10 +90,10 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
 
       {distroPlan.outputOverloaded && product && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Heaviest feed is {distroPlan.maxEstimatedOutputAmps.toFixed(2)}A, above the {product.outputMaxAmps}A per-output rating.</p>}
       {distroPlan.autoPsu?.powerSupply && distroPlan.psuOverloaded && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />This board exceeds one PSU's load limit. Use a larger supply or separate the loads onto another PSU and board.</p>}
-      {distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !distro.autoSupply && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Runs are assigned but no power supply feeds this board.</p>}
+      {distroPlan.runIds.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !distro.autoSupply && <p className="mt-2 flex gap-1 text-xs font-semibold text-red-500"><AlertTriangle size={13} />Strips are assigned but no power supply feeds this board.</p>}
 
       <div className="mt-3">
-        <span className="text-xs font-medium text-slate-500">Assigned runs</span>
+        <span className="text-xs font-medium text-slate-500">Assigned strips</span>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
           {distroPlan.runIds.map((runId) => {
             const run = project.runs.find((candidate) => candidate.id === runId);
@@ -105,10 +105,10 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
             );
           })}
           {!derived && assignableRuns.length > 0 && (
-            <select aria-label="Assign run to distro" className={`${inputClass} w-44 max-w-full py-0.5 text-xs`} value="" onChange={(event) => {
+            <select aria-label="Assign strip to distro" className={`${inputClass} w-44 max-w-full py-0.5 text-xs`} value="" onChange={(event) => {
               if (event.target.value) updateRun(project.id, event.target.value, { distroInstanceId: distro.id, psuInstanceId: undefined });
             }}>
-              <option value="">Assign run…</option>
+              <option value="">Assign strip…</option>
               {assignableRuns.map((run) => {
                 const other = run.distroInstanceId ? project.distros.find((candidate) => candidate.id === run.distroInstanceId) : undefined;
                 const otherPsu = !other && run.psuInstanceId ? project.psus.find((candidate) => candidate.id === run.psuInstanceId) : undefined;
@@ -117,7 +117,7 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
               })}
             </select>
           )}
-          {distroPlan.runIds.length === 0 && assignableRuns.length === 0 && <span className="text-xs text-slate-500">No runs in project</span>}
+          {distroPlan.runIds.length === 0 && assignableRuns.length === 0 && <span className="text-xs text-slate-500">No strips in project</span>}
         </div>
       </div>
 
@@ -160,7 +160,7 @@ export function DistroSection({ project, powerPlan, libraries, compact = false, 
       </div>
       <div className="mt-3"><AutoDistroSettings project={project} powerPlan={powerPlan} libraries={libraries} /></div>
       {powerPlan.distroPlans.length === 0
-        ? <p className="mt-3 text-sm text-slate-500">No distribution boards yet. Add a distro (for example a QuinLED Dig-Octa Power-5 or Power-7), assign one power supply to feed it, then assign runs so their primary and injection feeds are fused per output.</p>
+        ? <p className="mt-3 text-sm text-slate-500">No distribution boards yet. Add a distro (for example a QuinLED Dig-Octa Power-5 or Power-7), assign one power supply to feed it, then assign strips so their primary and injection feeds are fused per output.</p>
         : <div className={`mt-4 grid gap-3 ${compact ? '' : 'lg:grid-cols-2'}`}>{powerPlan.distroPlans.map((distroPlan) => <DistroCard key={distroPlan.distro.id} project={project} distroPlan={distroPlan} libraries={libraries} compact={compact} unitSystem={unitSystem} />)}</div>}
     </section>
   );

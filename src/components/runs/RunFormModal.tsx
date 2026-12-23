@@ -44,7 +44,7 @@ function defaultRun(project: Project, libraries: Libraries): Run {
   return {
     id: crypto.randomUUID(),
     projectId: project.id,
-    name: `Run ${project.runs.length + 1}`,
+    name: `Strip ${project.runs.length + 1}`,
     ledProductId: libraries.leds[0]?.id ?? '',
     inputMode: 'length',
     lengthMeters: 5,
@@ -120,15 +120,15 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
       <section role="dialog" aria-modal="true" aria-labelledby="run-form-title" className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
         <header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
           <div>
-            <h2 id="run-form-title" className="text-lg font-semibold text-slate-900 dark:text-slate-100">{run ? 'Edit Run' : 'Add Run'}</h2>
+            <h2 id="run-form-title" className="text-lg font-semibold text-slate-900 dark:text-slate-100">{run ? 'Edit Strip' : 'Add Strip'}</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">Lengths are entered in {unitLabel}; calculations store metres internally.</p>
           </div>
-          <button type="button" aria-label="Close run editor" className="rounded p-2 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onClose}><X size={18} /></button>
+          <button type="button" aria-label="Close strip editor" className="rounded p-2 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onClose}><X size={18} /></button>
         </header>
 
         <div className="grid gap-5 p-5 lg:grid-cols-[1fr_280px]">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <Field label="Run name" htmlFor="run-name"><input id="run-name" className={inputClass} value={draft.name} onChange={(event) => set('name', event.target.value)} /></Field>
+            <Field label="Strip name" htmlFor="run-name"><input id="run-name" className={inputClass} value={draft.name} onChange={(event) => set('name', event.target.value)} /></Field>
             <Field label="Group tag (optional)" htmlFor="run-group"><input id="run-group" className={inputClass} value={draft.group ?? ''} onChange={(event) => set('group', event.target.value || undefined)} /></Field>
 
             <div className="md:col-span-2">
@@ -141,7 +141,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 id="led-spec-config-title" className="text-sm font-semibold text-slate-900 dark:text-slate-100">LED Spec Configuration</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Run-specific values override the library product only when changed.</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">Strip-specific values override the library product only when changed.</p>
                   </div>
                   {hasSpecOverrides && <button type="button" className="inline-flex items-center gap-1 rounded border border-sky-300 px-2 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:text-sky-300 dark:hover:bg-sky-950" onClick={resetSpecOverrides}><RotateCcw size={13} />Reset to product defaults</button>}
                 </div>
@@ -178,7 +178,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
                 <div className="mt-3 flex flex-wrap gap-2 text-xs tabular-nums">
                   <span className="rounded-full bg-white px-2.5 py-1 dark:bg-slate-900">LEDs/m: <strong>{(effectiveLed.pixelsPerUnit * (effectiveLed.ledsPerPixel ?? 1)).toFixed(1)}</strong></span>
                   <span className="rounded-full bg-white px-2.5 py-1 dark:bg-slate-900">Total LEDs: <strong>{load?.totalLeds ?? 0}</strong></span>
-                  {hasSpecOverrides && <span className="rounded-full bg-sky-600 px-2.5 py-1 font-medium text-white">Customized for this run</span>}
+                  {hasSpecOverrides && <span className="rounded-full bg-sky-600 px-2.5 py-1 font-medium text-white">Customized for this strip</span>}
                 </div>
               </section>
             )}
@@ -322,7 +322,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
                 <ControllerPowerPicker id="controller-power-assignment" project={project} libraries={libraries} run={draft} onChange={(updates) => setDraft((current) => ({ ...current, ...updates, ...(updates.powerControllerId ? { powerStepDownId: undefined } : {}) }))} />
               </Field>
             )}
-            <Field label="Power distro (feeds this run)" htmlFor="distro-assignment">
+            <Field label="Power distro (feeds this strip)" htmlFor="distro-assignment">
               <select id="distro-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.distroInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, powerReceiverId: event.target.value ? undefined : current.powerReceiverId, receiverPowerOutput: event.target.value ? undefined : current.receiverPowerOutput, powerControllerId: event.target.value ? undefined : current.powerControllerId, controllerPowerOutput: event.target.value ? undefined : current.controllerPowerOutput, powerFromRunId: event.target.value ? undefined : current.powerFromRunId, powerStepDownId: event.target.value ? undefined : current.powerStepDownId, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : current.psuInstanceId }))}>
                 {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
@@ -352,7 +352,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
 
         <footer className="sticky bottom-0 flex justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
           <button type="button" className="rounded border border-slate-300 px-4 py-2 text-sm dark:border-slate-700" onClick={onClose}>Cancel</button>
-          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500" onClick={save}>{run ? 'Save Changes' : 'Add Run'}</button>
+          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500" onClick={save}>{run ? 'Save Changes' : 'Add Strip'}</button>
         </footer>
       </section>
     </div>

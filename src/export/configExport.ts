@@ -100,13 +100,13 @@ export function generatePlainTextPatchList(project: Project, plan: ProjectPlan):
     lines.push(`  IP: ${controller.ipAddress || 'not set'}   Protocol: ${controller.protocol}   Start Universe: ${controller.startUniverse}`);
     const patches = plan.dataPlan.patchTable.filter((patch) => patch.controllerId === controller.id).sort((a, b) => (a.port ?? 0) - (b.port ?? 0));
     if (patches.length === 0) {
-      lines.push('  No assigned runs.');
+      lines.push('  No assigned strips.');
     } else {
       const ports = [...new Set(patches.map((patch) => patch.port ?? 0))].sort((a, b) => a - b);
       for (const port of ports) {
         const usage = plan.dataPlan.portUsage.find((candidate) => candidate.controllerId === controller.id && candidate.port === port);
         lines.push(`  PORT ${usage?.hardwareAddress ? `${usage.hardwareAddress.pixelPort} (${usage.hardwareAddress.senderJack})` : port}${usage ? ` — ${usage.pixelCount}/${usage.maxPixelsPerPort}px · ${usage.maxFps.toFixed(1)} FPS` : ''}`);
-        lines.push(`    ${pad('Run', 28)} ${pad('Universe/Ch', 18)} ${pad('Pixels', 12)} ${pad('Art-Net', 14)} Channels`);
+        lines.push(`    ${pad('Strip', 28)} ${pad('Universe/Ch', 18)} ${pad('Pixels', 12)} ${pad('Art-Net', 14)} Channels`);
         lines.push(`    ${'-'.repeat(72)}`);
         for (const patch of patches.filter((candidate) => candidate.port === port)) {
           lines.push(`    ${pad(patch.runName, 28)} ${pad(`U${patch.startUniverse} Ch${patch.startChannel} → U${patch.endUniverse} Ch${patch.endChannel}`, 18)} ${pad(`${patch.pixelStart}–${patch.pixelEnd}`, 12)} ${pad(`${patch.artNet.net}/${patch.artNet.subnet}/${patch.artNet.universe}`, 14)} ${patch.channels}`);
@@ -117,7 +117,7 @@ export function generatePlainTextPatchList(project: Project, plan: ProjectPlan):
   }
 
   if (plan.dataPlan.unassignedRunIds.length > 0) {
-    lines.push('UNASSIGNED RUNS');
+    lines.push('UNASSIGNED STRIPS');
     for (const runId of plan.dataPlan.unassignedRunIds) {
       lines.push(`  ! ${project.runs.find((run) => run.id === runId)?.name ?? runId}`);
     }

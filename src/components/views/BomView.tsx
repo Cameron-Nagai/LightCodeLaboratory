@@ -131,7 +131,7 @@ export function BomView({ project, plan }: BomViewProps) {
               return <button key={mode} type="button" aria-pressed={active} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${active ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-600 hover:text-sky-600 dark:text-slate-300'}`} onClick={() => updateProject(project.id, { ledPricingMode: mode })}>{mode === 'foot' ? 'Per ft' : 'Per reel'}</button>;
             })}
           </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400">{project.ledPricingMode !== 'reel' ? 'Reeled LEDs: actual footage at reel price ÷ reel length in feet.' : 'Round each LED run up to whole reels.'}</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">{project.ledPricingMode !== 'reel' ? 'Reeled LEDs: actual footage at reel price ÷ reel length in feet.' : 'Round each LED strip up to whole reels.'}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/70">
           <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Include Optional Materials</span>

@@ -152,7 +152,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   return (
     <div className="flex flex-col gap-5 p-4 text-slate-900 xl:h-full dark:text-slate-100">
       <section className="grid shrink-0 grid-cols-2 gap-3 md:grid-cols-4" aria-label="Project setup summary">
-        <SummaryCard label="Runs" value={project.runs.length} />
+        <SummaryCard label="Strips" value={project.runs.length} />
         <SummaryCard label="Total pixels" value={totals.pixels} />
         <SummaryCard label="Total watts" value={`${totals.watts.toFixed(1)} W`} />
         <SummaryCard label="Total amps" value={`${totals.amps.toFixed(2)} A`} />
@@ -353,7 +353,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
           <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 xl:shrink-0 dark:border-slate-800">
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="font-semibold">Runs</h2>
+                <h2 className="font-semibold">Strips</h2>
                 <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs tabular-nums dark:bg-slate-700">{project.runs.length}</span>
               </div>
               {project.runs.length > 1 && <p className="mt-0.5 text-xs text-slate-500">Drag to reorder daisy-chain order</p>}
@@ -366,9 +366,9 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                 <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" onClick={clearRunSelection}>Clear selection</button>
               )}
               {selectedIds.size > 0 && <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{selectedIds.size} selected</span>}
-              <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500" onClick={addRunInline}><Plus size={14} />Add Run</button>
+              <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500" onClick={addRunInline}><Plus size={14} />Add Strip</button>
               <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={() => setBulkOpen(true)}>Bulk Edit{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}</button>
-              <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={toggleAllRuns} title={allRunsExpanded ? 'Collapse all run cards' : 'Expand all run cards'}>
+              <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={toggleAllRuns} title={allRunsExpanded ? 'Collapse all strip cards' : 'Expand all strip cards'}>
                 {allRunsExpanded ? <span className="inline-flex items-center gap-1"><ChevronsDownUp size={13} />Collapse all</span> : <span className="inline-flex items-center gap-1"><ChevronsUpDown size={13} />Expand all</span>}
               </button>
             </div>
@@ -376,7 +376,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
 
           <div className="p-4 xl:min-h-0 xl:overflow-y-auto">
             {project.runs.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">No runs yet. Add your first LED run.</div>
+              <div className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">No strips yet. Add your first LED strip.</div>
             ) : (
               <div className="space-y-3">
                 {project.runs.map((run, index) => (

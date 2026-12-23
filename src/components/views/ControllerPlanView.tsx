@@ -131,7 +131,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-semibold">Assign Strips / Runs to Controllers</h2>
+            <h2 className="font-semibold">Assign Strips to Controllers</h2>
             <p className="text-sm text-slate-500">Choose a controller and optional port. Port Auto uses the first suitable port on the selected controller.</p>
           </div>
           <button type="button" className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={() => bulkUpdateRuns(project.id, project.runs.map((run) => run.id), { controllerInstanceId: undefined, controllerPort: undefined })}>Reset All to Auto</button>
@@ -139,7 +139,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
         <div className="overflow-x-auto">
           <table className="w-full min-w-[860px] text-left text-sm">
             <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800">
-              <tr><th className="py-2 pr-3">Run & LED spec</th><th className="py-2 pr-3">Controller</th><th className="py-2 pr-3">Port</th><th className="py-2">Resolved Assignment</th></tr>
+              <tr><th className="py-2 pr-3">Strip & LED spec</th><th className="py-2 pr-3">Controller</th><th className="py-2 pr-3">Port</th><th className="py-2">Resolved Assignment</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {project.runs.map((run) => {
@@ -185,7 +185,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                   </tr>
                 );
               })}
-              {project.runs.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-slate-500">No runs to assign.</td></tr>}
+              {project.runs.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-slate-500">No strips to assign.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -262,7 +262,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                   const pixels = usage?.pixelCount ?? 0;
                   const maxPerPort = output.maxPixelsPerPort || controllerMaxPixelsPerPort(product, instance) || 1;
                   const percent = Math.min(100, (pixels / maxPerPort) * 100);
-                  const names = usage?.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ') || 'No assigned runs';
+                  const names = usage?.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ') || 'No assigned strips';
                   return (
                     <div key={portNumber} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>Port {output.hardwareAddress?.pixelPort ?? portNumber}</strong>{output.receiver && <span className="min-w-0 truncate text-[10px] text-slate-500" title={output.label}>{output.label}</span>}<span className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${usage?.lowFpsWarning ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{usage ? `${usage.maxFps.toFixed(1)} FPS` : 'idle'}</span></div>

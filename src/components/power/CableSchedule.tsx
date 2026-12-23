@@ -114,7 +114,7 @@ export function CableSchedule(props: DiagramProps) {
         </table>
         {!visible.length && <p className={`${muted} p-4`}>No matching cables. <button type="button" className="text-sky-600 underline dark:text-sky-400" onClick={() => { setFilter('All'); setQuery(''); }}>Clear filters</button></p>}
       </div>
-      <p className={`${muted} px-4 py-3`}>Wire drop is local to each cable. LED terminal voltages include losses along the strip chain, starting at its nominal supply. Reverse current flows toward the preceding run. Other cables exclude upstream losses. AC estimates are resistive only. Board logic draw is not included.</p>
+      <p className={`${muted} px-4 py-3`}>Wire drop is local to each cable. LED terminal voltages include losses along the strip chain, starting at its nominal supply. Reverse current flows toward the preceding strip. Other cables exclude upstream losses. AC estimates are resistive only. Board logic draw is not included.</p>
     </>)}
   </section>;
 }

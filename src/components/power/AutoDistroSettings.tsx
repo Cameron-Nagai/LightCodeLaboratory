@@ -43,11 +43,11 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Automatic Distros</span>
         <OnOffButtons enabled={setting ?? (legacy ? undefined : false)} onChange={autoDistroEnabled => update({ autoDistroEnabled })} />
       </div>
-      {legacy && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Legacy default: new runs may use {legacy.label}. Choose On to plan distros by model, or Off to stop using the legacy default. Existing wiring is kept.</p>}
+      {legacy && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Legacy default: new strips may use {legacy.label}. Choose On to plan distros by model, or Off to stop using the legacy default. Existing wiring is kept.</p>}
       {setting === true && <>
         <p className="text-xs text-slate-500 dark:text-slate-400">{project.optimizeAutoPower
-          ? 'Balances runs and injection feeds across compatible boards, favoring fewer boards and supplies.'
-          : 'Fits automatically powered runs and injection feeds onto distros in Project Setup order within each compatible power group.'} Extra boards share the same PSU until its load limit is reached. Existing manual feeds stay as wired.</p>
+          ? 'Balances strips and injection feeds across compatible boards, favoring fewer boards and supplies.'
+          : 'Fits automatically powered strips and injection feeds onto distros in Project Setup order within each compatible power group.'} Extra boards share the same PSU until its load limit is reached. Existing manual feeds stay as wired.</p>
         {autoPsuOff && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Automatic distros need Automatic PSUs. Your distro settings are saved.</p>}
         <label className="block max-w-md text-xs font-medium text-slate-500 dark:text-slate-400">Preferred distro
           <DistroModelSelect
@@ -63,7 +63,7 @@ export function AutoDistroSettings({ project, powerPlan, libraries }: { project:
         </label>
         {missingPreferred && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">The preferred distro is missing. A compatible library board is used if available.</p>}
         <p className="text-[11px] text-slate-500 dark:text-slate-400">Other voltages use a compatible board if available.</p>
-        {powerPlan.autoDistroFallbacks.length > 0 && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Some runs stay directly on the PSU because no compatible board fits. See validation for details.</p>}
+        {powerPlan.autoDistroFallbacks.length > 0 && <p className="rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Some strips stay directly on the PSU because no compatible board fits. See validation for details.</p>}
       </>}
       <div className="flex max-w-2xl flex-wrap items-end gap-2 text-xs">
         <label className="min-w-0 flex-[1_1_14rem] font-medium text-slate-600 dark:text-slate-300">PSU to distro max voltage drop (%)

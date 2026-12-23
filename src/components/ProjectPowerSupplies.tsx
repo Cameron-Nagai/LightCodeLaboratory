@@ -57,8 +57,8 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
 
           {autoOn && scope === 'perRun' && (
             <div className="mt-3">
-              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Per-run preferred models</h4>
-              {autoRoots.length === 0 && <p className="mt-1 text-[11px] text-slate-500">No automatically powered runs.</p>}
+              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Per-strip preferred models</h4>
+              {autoRoots.length === 0 && <p className="mt-1 text-[11px] text-slate-500">No automatically powered strips.</p>}
               <ul className="mt-1 grid gap-1.5">
                 {autoRoots.map((run) => {
                   const voltage = loadByRun.get(run.id)?.voltage;
@@ -70,7 +70,7 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
                   );
                 })}
               </ul>
-              {excludedCount > 0 && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{excludedCount} run{excludedCount === 1 ? '' : 's'} excluded — chained runs inherit their root feed; direct, distro-fed, receiver-fed, controller-fed, and disconnected runs are not automatically grouped.</p>}
+              {excludedCount > 0 && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{excludedCount} strip{excludedCount === 1 ? '' : 's'} excluded — chained strips inherit their root feed; direct, distro-fed, receiver-fed, controller-fed, and disconnected strips are not automatically grouped.</p>}
             </div>
           )}
 
@@ -117,7 +117,7 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
             <Plus size={13} />Add PSU
           </button>
         </div>
-        <p className="text-[11px] text-slate-500 dark:text-slate-400">Assign strips, boards, and controllers to a supply from the run editor or by dragging in the Wiring Diagram.</p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">Assign strips, boards, and controllers to a supply from the strip editor or by dragging in the Wiring Diagram.</p>
 
         {project.psus.map((psu) => {
           const instancePlan = plan.powerPlan.psuInstancePlans.find((candidate) => candidate.psu.id === psu.id);
@@ -151,15 +151,15 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
                   </label>
                   {instancePlan && (
                     <p className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                      {instancePlan.totalWatts.toFixed(1)} W · {instancePlan.loadPercent.toFixed(0)}% load · {instancePlan.directRunIds.length} direct runs · {instancePlan.fedDistroIds.length} boards · {instancePlan.poweredControllerIds.length} controllers
+                      {instancePlan.totalWatts.toFixed(1)} W · {instancePlan.loadPercent.toFixed(0)}% load · {instancePlan.directRunIds.length} direct strips · {instancePlan.fedDistroIds.length} boards · {instancePlan.poweredControllerIds.length} controllers
                       {instancePlan.overloaded && <strong className="text-red-500"> — overloaded</strong>}
                     </p>
                   )}
                   <div>
                     <button type="button" className="inline-flex items-center gap-1 rounded border border-red-300 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950" onClick={() => {
                       if (window.confirm(autoOn
-                        ? `Delete power supply "${psu.label}"? Assigned runs, boards, and controllers fall back to automatic grouping.`
-                        : `Delete power supply "${psu.label}"? Automatic PSUs are off — assigned runs, boards, and controllers will need manual reassignment.`)) deleteProjectPsu(project.id, psu.id);
+                        ? `Delete power supply "${psu.label}"? Assigned strips, boards, and controllers fall back to automatic grouping.`
+                        : `Delete power supply "${psu.label}"? Automatic PSUs are off — assigned strips, boards, and controllers will need manual reassignment.`)) deleteProjectPsu(project.id, psu.id);
                     }}><Trash2 size={12} />Delete PSU</button>
                   </div>
                 </div>

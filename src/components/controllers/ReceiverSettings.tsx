@@ -76,8 +76,8 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
   const sameLists = normalIds.join('|') === expandedIds.join('|');
   const modeSwapNotice = expandedIds.length > 0
     ? sameLists
-      ? `Both modes: ${names(normalIds)}. Switching modes swaps incompatible boards and disconnects manual runs on lost outputs.`
-      : `${modeName(false)}: ${names(normalIds) || 'none'}. ${modeName(true)}: ${names(expandedIds)}. Switching modes swaps incompatible boards and disconnects manual runs on lost outputs.`
+      ? `Both modes: ${names(normalIds)}. Switching modes swaps incompatible boards and disconnects manual strips on lost outputs.`
+      : `${modeName(false)}: ${names(normalIds) || 'none'}. ${modeName(true)}: ${names(expandedIds)}. Switching modes swaps incompatible boards and disconnects manual strips on lost outputs.`
     : undefined;
 
   /** Atomically switch the sender mode and set this board's model in one update so run ports remap once. */
@@ -106,7 +106,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
       }
       if (!unionIdSet.has(nextId) || !product.supportsExpandedMode) return;
       const nextExpanded = !expanded;
-      if (!window.confirm(`"${shortName(libraries.receivers.find((r) => r.id === nextId)?.name ?? nextId)}" requires ${modeName(nextExpanded)}. Switching the mode affects ALL receiver boards on ${controller.label}: incompatible models will be swapped and manual runs on lost outputs will be disconnected. Continue?`)) return;
+      if (!window.confirm(`"${shortName(libraries.receivers.find((r) => r.id === nextId)?.name ?? nextId)}" requires ${modeName(nextExpanded)}. Switching the mode affects ALL receiver boards on ${controller.label}: incompatible models will be swapped and manual strips on lost outputs will be disconnected. Continue?`)) return;
       switchModeForModel(board, nextId, nextExpanded);
     };
 
@@ -121,7 +121,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
             </span>
           )}
           <button type="button" aria-label={`Delete receiver ${board.label}`} className="shrink-0 rounded p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950" onClick={() => {
-            if (window.confirm(`Delete receiver "${board.label}"? Runs on its outputs will be disconnected.`)) deleteProjectReceiver(project.id, controller.id, board.id);
+            if (window.confirm(`Delete receiver "${board.label}"? Strips on its outputs will be disconnected.`)) deleteProjectReceiver(project.id, controller.id, board.id);
           }}><Trash2 size={13} /></button>
         </div>
         <div className="mt-1.5 grid gap-1.5">
@@ -186,11 +186,11 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
           </div>
         )}
         {validNow && expanded && product.id === 'ctrl-advatek-pixlite-t16x-s-mk3' && board.receiverProductId === 'rcvr-advatek-pixlite-r1f-s' && (
-          <p className="mt-1 text-xs font-medium text-amber-800 dark:text-amber-300">Both data-only runs share one connector: 10 A total, not per run.</p>
+          <p className="mt-1 text-xs font-medium text-amber-800 dark:text-amber-300">Both data-only strips share one connector: 10 A total, not per strip.</p>
         )}
         {validNow && expanded && product.id === 'ctrl-advatek-pixlite-t8-s-mk3' && board.receiverProductId === 'rcvr-advatek-pixlite-r2f-s' && (
           <div className="mt-1 rounded border border-amber-300 bg-amber-50 p-1.5 text-[10px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-            Four data-only runs share two power connectors. Advatek recommends the R4D-S.
+            Four data-only strips share two power connectors. Advatek recommends the R4D-S.
           </div>
         )}
         {limitedPinout && (
@@ -242,7 +242,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
                 {spec.voltages.join(' / ')} V · max {spec.maxAmpsPerOutput} A per output · {spec.maxAmps} A total{dataOnly ? ' · data + DC ± (no clock)' : ' · data + clock, DC ±'}
               </div>
               {!inputValue && !dc?.powered && (
-                <p className="mt-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">No local DC input — data-only operation still requires board power; fed runs are unpowered.</p>
+                <p className="mt-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">No local DC input — data-only operation still requires board power; fed strips are unpowered.</p>
               )}
               <div className="mt-1 space-y-1">
                 {Array.from({ length: spec.outputs }, (_, index) => index + 1).map((output) => {
@@ -262,8 +262,8 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
                           <button type="button" aria-label={`Remove ${run.name} from P${output}`} className="shrink-0 text-red-500 hover:underline" onClick={() => updateRun(project.id, run.id, { powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true })}>remove</button>
                         </div>
                       ))}
-                      <select aria-label={`Assign run to ${board.label} P${output}`} className={`${inputClass} mt-0.5`} value="" onChange={(event) => { assignRun(output, event.target.value); event.target.value = ''; }}>
-                        <option value="">Assign run…</option>
+                      <select aria-label={`Assign strip to ${board.label} P${output}`} className={`${inputClass} mt-0.5`} value="" onChange={(event) => { assignRun(output, event.target.value); event.target.value = ''; }}>
+                        <option value="">Assign strip…</option>
                         {assignable.filter((run) => !onOutput.some((fed) => fed.id === run.id)).map((run) => <option key={run.id} value={run.id}>{run.name}</option>)}
                       </select>
                     </div>
@@ -278,7 +278,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
             {shortName(receiverProduct.name)} requires {modeName(requiredExpanded)} — it cannot drive outputs while the sender is in {modeName(expanded)}.
             {product.supportsExpandedMode && (
               <button type="button" className="mt-1 block rounded border border-red-400 px-1.5 py-0.5 font-medium hover:bg-red-100 dark:hover:bg-red-900" onClick={() => {
-                if (window.confirm(`Switching ${controller.label} to ${modeName(requiredExpanded)} affects ALL receiver boards: incompatible models will be swapped and manual runs on lost outputs will be disconnected. Continue?`)) {
+                if (window.confirm(`Switching ${controller.label} to ${modeName(requiredExpanded)} affects ALL receiver boards: incompatible models will be swapped and manual strips on lost outputs will be disconnected. Continue?`)) {
                   switchModeForModel(board, board.receiverProductId, requiredExpanded);
                 }
               }}>Switch sender to {modeName(requiredExpanded)}</button>
@@ -305,11 +305,11 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
         <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400">
           {f16 && ports.length === 0
             ? 'No independent SmartReceiver jacks are active in this Board Configuration.'
-            : 'No external receivers added. Use the onboard pixel outputs, or add a receiver for remote runs.'}
+            : 'No external receivers added. Use the onboard pixel outputs, or add a receiver for remote strips.'}
         </p>
       ) : (
         <div className="mt-1.5 rounded border border-dashed border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-          No receiver boards — this sender cannot drive any pixel runs until a compatible receiver is connected.
+          No receiver boards — this sender cannot drive any pixel strips until a compatible receiver is connected.
         </div>
       ))}
       <div className="mt-1.5 space-y-1.5">

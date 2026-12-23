@@ -53,7 +53,7 @@ export function AutoPsuPreferences({ project, libraries }: { project: Project; l
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Automatic PSU model</span>
         {scopeButton('global', 'Project-wide')}
-        {scopeButton('perRun', 'Per LED run')}
+        {scopeButton('perRun', 'Per LED strip')}
         {scopeButton('series', 'By series')}
       </div>
       {scope === 'series' && (
@@ -136,11 +136,11 @@ interface RunPreferredPsuControlProps {
 /** Scope-aware per-run preferred PSU field: editable only in per-run scope for automatically powered runs;
  * global scope shows the inherited project model without destroying stored per-run choices. */
 export function RunPreferredPsuControl({ id, project, libraries, voltage, value, chained, direct, distroFed, receiverFed, disconnected, onChange }: RunPreferredPsuControlProps) {
-  const excludedReason = chained ? 'chained runs inherit their root feed'
-    : direct ? 'direct-fed runs use their explicit power supply'
-    : receiverFed ? 'receiver-fed runs are powered by their receiver board'
-    : distroFed ? 'distro-fed runs are powered by their distribution board'
-    : disconnected ? 'disconnected runs are not powered'
+  const excludedReason = chained ? 'chained strips inherit their root feed'
+    : direct ? 'direct-fed strips use their explicit power supply'
+    : receiverFed ? 'receiver-fed strips are powered by their receiver board'
+    : distroFed ? 'distro-fed strips are powered by their distribution board'
+    : disconnected ? 'disconnected strips are not powered'
     : undefined;
   if (excludedReason) {
     return (
@@ -174,7 +174,7 @@ export function RunPreferredPsuControl({ id, project, libraries, voltage, value,
     return (
       <p id={id} className="mt-1 rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
         Project-wide scope: inherits <strong>{inherited}</strong>.
-        Switch to per-run mode in Project Setup → Power Supplies to use per-run overrides{value ? ' (your saved override is kept)' : ''}.
+        Switch to per-strip mode in Project Setup → Power Supplies to use per-strip overrides{value ? ' (your saved override is kept)' : ''}.
       </p>
     );
   }

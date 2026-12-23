@@ -54,20 +54,20 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
 
   for (const { runId, reason } of plan.powerPlan.autoDistroFallbacks) {
     const run = project.runs.find((candidate) => candidate.id === runId);
-    const detail = reason === 'no-compatible-model' ? 'no distribution board supports this voltage' : 'its run or power chain cannot fit on one board';
-    issues.push(issue('warning', 'automatic-distro-direct-feed', `Run "${run?.name ?? runId}" stays on its automatic PSU directly: ${detail}.`, 'Choose a compatible board with enough capacity, or wire this load manually.', { runId }));
+    const detail = reason === 'no-compatible-model' ? 'no distribution board supports this voltage' : 'its strip or power chain cannot fit on one board';
+    issues.push(issue('warning', 'automatic-distro-direct-feed', `Strip "${run?.name ?? runId}" stays on its automatic PSU directly: ${detail}.`, 'Choose a compatible board with enough capacity, or wire this load manually.', { runId }));
   }
 
   for (const run of project.runs) {
     if (run.powerDisconnected || (project.powerOverride && powerByRun.get(run.id)?.noFeed)) {
-      issues.push(issue('error', 'disconnected-power', `Run "${run.name}" has no power feed.`, 'Connect a power source or restore automatic grouping.', { runId: run.id }));
+      issues.push(issue('error', 'disconnected-power', `Strip "${run.name}" has no power feed.`, 'Connect a power source or restore automatic grouping.', { runId: run.id }));
     }
     if (run.omittedInjectionPixels?.length) {
-      issues.push(issue('warning', 'removed-injection', `Run "${run.name}" has manually removed injection feeds.`, 'Review voltage drop or restore the feeds in the wiring editor.', { runId: run.id }));
+      issues.push(issue('warning', 'removed-injection', `Strip "${run.name}" has manually removed injection feeds.`, 'Review voltage drop or restore the feeds in the wiring editor.', { runId: run.id }));
     }
     const baseLed = ledById.get(run.ledProductId);
     if (!baseLed) {
-      issues.push(issue('error', 'missing-led-product', `Run "${run.name}" references missing LED product ${run.ledProductId}.`, 'Select a library LED product or create the missing custom product.', { runId: run.id }));
+      issues.push(issue('error', 'missing-led-product', `Strip "${run.name}" references missing LED product ${run.ledProductId}.`, 'Select a library LED product or create the missing custom product.', { runId: run.id }));
       continue;
     }
     const led = resolveEffectiveLedProduct(run, baseLed);
@@ -80,16 +80,16 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         ? Boolean(run.powerDisconnected || run.psuInstanceId || run.distroInstanceId || run.powerStepDownId)
         : Boolean(run.dataDisconnected || run.controllerInstanceId);
       if (!source) {
-        issues.push(issue('error', `missing-${kind}-chain-source`, `Run "${run.name}" references a missing upstream ${kind} run.`, 'Choose an existing upstream run or use direct settings.', { runId: run.id }));
+        issues.push(issue('error', `missing-${kind}-chain-source`, `Strip "${run.name}" references a missing upstream ${kind} strip.`, 'Choose an existing upstream strip or use direct settings.', { runId: run.id }));
       } else if (!canLink(project.runs, sourceId, run.id, key)) {
-        issues.push(issue('error', `invalid-${kind}-chain`, `Run "${run.name}" has a cyclic or conflicting ${kind} chain link.`, `Keep each ${kind} chain linear with only one downstream run per output.`, { runId: run.id }));
+        issues.push(issue('error', `invalid-${kind}-chain`, `Strip "${run.name}" has a cyclic or conflicting ${kind} chain link.`, `Keep each ${kind} chain linear with only one downstream strip per output.`, { runId: run.id }));
       } else if (conflict) {
-        issues.push(issue('error', `conflicting-${kind}-chain`, `Run "${run.name}" mixes a ${kind} chain input with direct ${kind} settings.`, 'Use either the upstream run or direct settings, not both.', { runId: run.id }));
+        issues.push(issue('error', `conflicting-${kind}-chain`, `Strip "${run.name}" mixes a ${kind} chain input with direct ${kind} settings.`, 'Use either the upstream strip or direct settings, not both.', { runId: run.id }));
       } else if (key === 'powerFromRunId') {
         const sourceBaseLed = ledById.get(source.ledProductId);
         const sourceLed = sourceBaseLed ? resolveEffectiveLedProduct(source, sourceBaseLed) : undefined;
         if (sourceLed && sourceLed.voltage !== led.voltage) {
-          issues.push(issue('error', 'power-chain-voltage-mismatch', `Run "${run.name}" chains ${led.voltage}V power from ${sourceLed.voltage}V run "${source.name}".`, 'Chain power only between runs with the same effective voltage.', { runId: run.id }));
+          issues.push(issue('error', 'power-chain-voltage-mismatch', `Strip "${run.name}" chains ${led.voltage}V power from ${sourceLed.voltage}V strip "${source.name}".`, 'Chain power only between strips with the same effective voltage.', { runId: run.id }));
         }
       }
     }
@@ -98,96 +98,96 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       const pixels = run.manualInjectionPositionsMeters.map((meters) => manualInjectionPixel(meters, load));
       const validPixels = pixels.filter((pixel): pixel is number => pixel !== undefined);
       if (pixels.length !== validPixels.length) {
-        issues.push(issue('warning', 'manual-injection-outside-run', `Run "${run.name}" has a manual injection point outside its length.`, 'Move or remove the point under Wiring & Injection.', { runId: run.id }));
+        issues.push(issue('warning', 'manual-injection-outside-run', `Strip "${run.name}" has a manual injection point outside its length.`, 'Move or remove the point under Wiring & Injection.', { runId: run.id }));
       }
       if (new Set(validPixels).size < validPixels.length) {
-        issues.push(issue('warning', 'duplicate-manual-injection', `Run "${run.name}" has multiple manual injection points at the same pixel.`, 'Review the distances under Wiring & Injection.', { runId: run.id }));
+        issues.push(issue('warning', 'duplicate-manual-injection', `Strip "${run.name}" has multiple manual injection points at the same pixel.`, 'Review the distances under Wiring & Injection.', { runId: run.id }));
       }
       if (validPixels.length && (powerByRun.get(run.id)?.noFeed || !injectionFeedRunIds.has(run.id))) {
-        issues.push(issue('warning', 'manual-injection-unwired', `Run "${run.name}" has manual injection points without a power feed.`, 'Assign a PSU or distribution board if these taps should be wired in the plan.', { runId: run.id }));
+        issues.push(issue('warning', 'manual-injection-unwired', `Strip "${run.name}" has manual injection points without a power feed.`, 'Assign a PSU or distribution board if these taps should be wired in the plan.', { runId: run.id }));
       }
     }
     if (!load || load.pixels <= 0) {
-      issues.push(issue('error', 'empty-run', `Run "${run.name}" has no pixels.`, 'Enter a positive length or pixel count.', { runId: run.id }));
+      issues.push(issue('error', 'empty-run', `Strip "${run.name}" has no pixels.`, 'Enter a positive length or pixel count.', { runId: run.id }));
     }
     if (run.brightnessCapPercent > 100) {
-      issues.push(issue('warning', 'brightness-over-100', `Run "${run.name}" brightness cap is ${run.brightnessCapPercent}%.`, 'Use 100% or lower unless the extra value is intentional.', { runId: run.id }));
+      issues.push(issue('warning', 'brightness-over-100', `Strip "${run.name}" brightness cap is ${run.brightnessCapPercent}%.`, 'Use 100% or lower unless the extra value is intentional.', { runId: run.id }));
     }
     if (run.wattageMode === 'custom_amps' && run.customAmpsPerPixel === undefined) {
-      issues.push(issue('warning', 'missing-custom-wattage', `Run "${run.name}" has no amps per pixel value.`, 'Enter amps per addressable pixel or choose another wattage mode.', { runId: run.id }));
+      issues.push(issue('warning', 'missing-custom-wattage', `Strip "${run.name}" has no amps per pixel value.`, 'Enter amps per addressable pixel or choose another wattage mode.', { runId: run.id }));
     }
     if (run.wattageMode === 'custom_meter' && run.customWattsPerMeter === undefined) {
-      issues.push(issue('warning', 'missing-custom-wattage', `Run "${run.name}" has no watts per meter value.`, 'Enter watts per meter or choose another wattage mode.', { runId: run.id }));
+      issues.push(issue('warning', 'missing-custom-wattage', `Strip "${run.name}" has no watts per meter value.`, 'Enter watts per meter or choose another wattage mode.', { runId: run.id }));
     }
     if (run.wattageMode === 'custom_led' && run.customWattsPerLed === undefined) {
-      issues.push(issue('warning', 'missing-custom-wattage', `Run "${run.name}" has no watts per LED value.`, 'Enter watts per physical LED or choose another wattage mode.', { runId: run.id }));
+      issues.push(issue('warning', 'missing-custom-wattage', `Strip "${run.name}" has no watts per LED value.`, 'Enter watts per physical LED or choose another wattage mode.', { runId: run.id }));
     }
     if (run.wattageMode === 'custom' && run.customWattsPerPixel === undefined) {
-      issues.push(issue('warning', 'missing-custom-wattage', `Run "${run.name}" uses custom wattage but no custom watts-per-pixel value.`, 'Enter a measured custom watts-per-pixel value or choose another wattage mode.', { runId: run.id }));
+      issues.push(issue('warning', 'missing-custom-wattage', `Strip "${run.name}" uses custom wattage but no custom watts-per-pixel value.`, 'Enter a measured custom watts-per-pixel value or choose another wattage mode.', { runId: run.id }));
     }
     if (run.wattageMode === 'preset') {
       const presetId = run.wattagePresetId ?? led.wattagePresetId;
       if (!presetId || !PIXEL_WATTAGE_PRESETS[presetId]) {
-        issues.push(issue('warning', 'missing-wattage-preset', `Run "${run.name}" uses an unknown wattage preset.`, 'Choose a valid preset or use product default/custom wattage.', { runId: run.id }));
+        issues.push(issue('warning', 'missing-wattage-preset', `Strip "${run.name}" uses an unknown wattage preset.`, 'Choose a valid preset or use product default/custom wattage.', { runId: run.id }));
       }
     }
     if (run.distroInstanceId && !projectDistroIds.has(run.distroInstanceId)) {
-      issues.push(issue('error', 'missing-distro-instance', `Run "${run.name}" references missing power distro ${run.distroInstanceId}.`, 'Reassign the run to an existing distro or clear the distro assignment.', { runId: run.id, distroId: run.distroInstanceId }));
+      issues.push(issue('error', 'missing-distro-instance', `Strip "${run.name}" references missing power distro ${run.distroInstanceId}.`, 'Reassign the strip to an existing distro or clear the distro assignment.', { runId: run.id, distroId: run.distroInstanceId }));
     }
     if (run.psuInstanceId && !projectPsuIds.has(run.psuInstanceId)) {
-      issues.push(issue('error', 'missing-psu-instance', `Run "${run.name}" references missing power supply instance ${run.psuInstanceId}.`, 'Reassign the run to an existing power supply or clear the assignment.', { runId: run.id, psuId: run.psuInstanceId }));
+      issues.push(issue('error', 'missing-psu-instance', `Strip "${run.name}" references missing power supply instance ${run.psuInstanceId}.`, 'Reassign the strip to an existing power supply or clear the assignment.', { runId: run.id, psuId: run.psuInstanceId }));
     }
     if (run.psuInstanceId && projectPsuIds.has(run.psuInstanceId) && run.distroInstanceId && projectDistroIds.has(run.distroInstanceId)) {
-      issues.push(issue('error', 'conflicting-power-assignment', `Run "${run.name}" is assigned to both a power supply and a power distro.`, 'Power the run either directly from the supply or through the distro, not both.', { runId: run.id, psuId: run.psuInstanceId, distroId: run.distroInstanceId }));
+      issues.push(issue('error', 'conflicting-power-assignment', `Strip "${run.name}" is assigned to both a power supply and a power distro.`, 'Power the strip either directly from the supply or through the distro, not both.', { runId: run.id, psuId: run.psuInstanceId, distroId: run.distroInstanceId }));
     }
     if (run.powerStepDownId) {
       if (!plan.powerPlan.stepDownPlans.some(stage => stage.stepDown.id === run.powerStepDownId)) {
-        issues.push(issue('error', 'missing-step-down', `Run "${run.name}" references a missing step-down converter.`, 'Reassign the run to an existing converter or choose another power source.', { runId: run.id, stepDownId: run.powerStepDownId }));
+        issues.push(issue('error', 'missing-step-down', `Strip "${run.name}" references a missing step-down converter.`, 'Reassign the strip to an existing converter or choose another power source.', { runId: run.id, stepDownId: run.powerStepDownId }));
       }
       if (run.powerFromRunId || run.psuInstanceId || run.distroInstanceId || run.powerReceiverId || run.powerControllerId || run.powerDisconnected) {
-        issues.push(issue('error', 'conflicting-step-down-power', `Run "${run.name}" mixes a step-down converter feed with another power source.`, 'Use either the converter output or the other power source, not both.', { runId: run.id, stepDownId: run.powerStepDownId }));
+        issues.push(issue('error', 'conflicting-step-down-power', `Strip "${run.name}" mixes a step-down converter feed with another power source.`, 'Use either the converter output or the other power source, not both.', { runId: run.id, stepDownId: run.powerStepDownId }));
       }
     }
     if (!run.powerDisconnected && !run.powerFromRunId && !run.psuInstanceId && !run.distroInstanceId && !run.powerReceiverId && !run.powerControllerId && !run.powerStepDownId && project.assumptions.autoPsuEnabled === false) {
-      issues.push(issue('error', 'unassigned-run-power', `Run "${run.name}" has no power source and automatic PSU sizing is off.`, 'Assign a power supply or distribution board manually, or enable automatic PSUs in Project Setup.', { runId: run.id }));
+      issues.push(issue('error', 'unassigned-run-power', `Strip "${run.name}" has no power source and automatic PSU sizing is off.`, 'Assign a power supply or distribution board manually, or enable automatic PSUs in Project Setup.', { runId: run.id }));
     }
 
     const power = powerByRun.get(run.id);
     if (power) {
       const budget = power.voltageDrop.limitVolts * project.assumptions.feedDropBudgetRatio;
       if (power.circuit && power.voltageDrop.exceedsLimit) {
-        issues.push(issue('error', 'voltage-drop', `Run "${run.name}" voltage drop is ${power.voltageDrop.totalDropVolts.toFixed(2)}V, above its ${power.voltageDrop.limitVolts.toFixed(2)}V budget.`, 'Shorten the run, increase wire size, change feed position, or add power injection.', { runId: run.id }));
+        issues.push(issue('error', 'voltage-drop', `Strip "${run.name}" voltage drop is ${power.voltageDrop.totalDropVolts.toFixed(2)}V, above its ${power.voltageDrop.limitVolts.toFixed(2)}V budget.`, 'Shorten the strip, increase wire size, change feed position, or add power injection.', { runId: run.id }));
       }
       if (run.feedWireGaugeAwg !== undefined && !WIRE_SPECS.some(({ awg }) => awg === run.feedWireGaugeAwg)) {
-        issues.push(issue('error', 'wire-gauge-capacity', `Run "${run.name}" uses an unsupported ${run.feedWireGaugeAwg} AWG input wire.`, 'Select a listed cable gauge.', { runId: run.id }));
+        issues.push(issue('error', 'wire-gauge-capacity', `Strip "${run.name}" uses an unsupported ${run.feedWireGaugeAwg} AWG input wire.`, 'Select a listed cable gauge.', { runId: run.id }));
       } else if (power.circuit && power.recommendedWire.exceedsMaxGauge) {
-        issues.push(issue('error', 'wire-gauge-capacity', `Run "${run.name}" requires more capacity than 8 AWG can provide.`, 'Split the load across more feeds or reduce the run current.', { runId: run.id }));
+        issues.push(issue('error', 'wire-gauge-capacity', `Strip "${run.name}" requires more capacity than 8 AWG can provide.`, 'Split the load across more feeds or reduce the strip current.', { runId: run.id }));
       } else if (power.circuit && Math.abs(power.circuit.input.amps) > power.recommendedWire.ampacityAmps) {
-        issues.push(issue('error', 'wire-gauge-capacity', `Run "${run.name}" input current exceeds the selected wire ampacity.`, 'Use larger wire or split the load across more feeds.', { runId: run.id }));
+        issues.push(issue('error', 'wire-gauge-capacity', `Strip "${run.name}" input current exceeds the selected wire ampacity.`, 'Use larger wire or split the load across more feeds.', { runId: run.id }));
       }
       if (power.circuit && power.fuse.exceedsWireAmpacity) {
         const feed = power.circuit.input;
-        issues.push(issue('error', 'fuse-exceeds-wire-ampacity', `Run "${run.name}" fuse rating ${power.fuse.recommendedAmps}A exceeds the selected wire ampacity.`, 'Use larger wire or split the circuit so the fuse protects the wire.', { runId: run.id },
+        issues.push(issue('error', 'fuse-exceeds-wire-ampacity', `Strip "${run.name}" fuse rating ${power.fuse.recommendedAmps}A exceeds the selected wire ampacity.`, 'Use larger wire or split the circuit so the fuse protects the wire.', { runId: run.id },
           fuseAmpacityExplanation(feed.amps, project.assumptions.fuseMultiplier, power.fuse.recommendedAmps, feed.wire.awg, feed.wire.ampacityAmps)));
       }
       if (power.injection.modeUsed === 'custom_interval' && power.injection.intervalMeters <= 0) {
-        issues.push(issue('error', 'invalid-injection-interval', `Run "${run.name}" has no usable custom injection interval.`, 'Set a positive custom interval in pixels or metres.', { runId: run.id }));
+        issues.push(issue('error', 'invalid-injection-interval', `Strip "${run.name}" has no usable custom injection interval.`, 'Set a positive custom interval in pixels or metres.', { runId: run.id }));
       }
       if (power.circuit && power.injection.feedDropExceedsBudget) {
-        issues.push(issue('error', 'feed-drop-exceeds-budget', `Run "${run.name}" feed-wire drop alone exceeds the total voltage-drop budget.`, 'Shorten the feed wire or use a larger conductor before evaluating injection.', { runId: run.id }));
+        issues.push(issue('error', 'feed-drop-exceeds-budget', `Strip "${run.name}" feed-wire drop alone exceeds the total voltage-drop budget.`, 'Shorten the feed wire or use a larger conductor before evaluating injection.', { runId: run.id }));
       } else if (power.circuit && !power.recommendedWire.exceedsMaxGauge && power.recommendedWire.feedDropVolts > budget + 1e-9) {
-        issues.push(issue('warning', 'feed-drop-exceeds-budget', `Run "${run.name}" input wire exceeds its feed-drop budget.`, 'Shorten the feed wire or use a larger conductor.', { runId: run.id }));
+        issues.push(issue('warning', 'feed-drop-exceeds-budget', `Strip "${run.name}" input wire exceeds its feed-drop budget.`, 'Shorten the feed wire or use a larger conductor.', { runId: run.id }));
       }
       if (power.circuitWarning) {
-        issues.push(issue('error', 'power-sharing-unverified', `Run "${run.name}": ${power.circuitWarning}`, 'Use paired returns and listed cable gauges. Do not rely on injection sharing until verified.', { runId: run.id }));
+        issues.push(issue('error', 'power-sharing-unverified', `Strip "${run.name}": ${power.circuitWarning}`, 'Use paired returns and listed cable gauges. Do not rely on injection sharing until verified.', { runId: run.id }));
       }
       if (power.circuit?.coincidentIdealFeeds) {
-        issues.push(issue('warning', 'ideal-feed-split', `Run "${run.name}": zero-resistance feeds at the same node are assumed to share equally.`, 'Enter measured feed lengths and check each branch independently.', { runId: run.id }));
+        issues.push(issue('warning', 'ideal-feed-split', `Strip "${run.name}": zero-resistance feeds at the same node are assumed to share equally.`, 'Enter measured feed lengths and check each branch independently.', { runId: run.id }));
       }
       power.injection.pointKeys.forEach((key, i) => {
         const feed = power.circuit?.injections[key];
         if (!feed) return;
-        const label = `Run "${run.name}" injection ${i + 1}`;
+        const label = `Strip "${run.name}" injection ${i + 1}`;
         if (feed.wire.exceedsMaxGauge || feed.amps > feed.wire.ampacityAmps) {
           issues.push(issue('error', 'wire-gauge-capacity', `${label} exceeds the selected wire capacity.`, 'Use larger wire or reduce the current on this feed.', { runId: run.id }));
         }
@@ -210,9 +210,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (run.dataWireLengthMeters !== undefined) effectiveDataMeters = run.dataWireLengthMeters;
     else if (!chainedSecondaryRunIds.has(run.id) && !isLongRange) effectiveDataMeters = run.feedWireLengthMeters;
     if (effectiveDataMeters !== undefined && dataMaxMeters > 0 && effectiveDataMeters >= dataMaxMeters - DATA_LENGTH_EPS) {
-      issues.push(issue('error', 'data-line-length-exceeded', `Run "${run.name}" data line length (${metersToFeet(effectiveDataMeters).toFixed(1)} ft / ${effectiveDataMeters.toFixed(1)} m) is at or above the ${metersToFeet(dataMaxMeters).toFixed(1)} ft (${dataMaxMeters.toFixed(1)} m) max data run limit.`, 'Move the controller closer, add a data booster / null pixel (F-Amp), or switch to a long-range differential receiver.', { runId: run.id }));
+      issues.push(issue('error', 'data-line-length-exceeded', `Strip "${run.name}" data line length (${metersToFeet(effectiveDataMeters).toFixed(1)} ft / ${effectiveDataMeters.toFixed(1)} m) is at or above the ${metersToFeet(dataMaxMeters).toFixed(1)} ft (${dataMaxMeters.toFixed(1)} m) max data run limit.`, 'Move the controller closer, add a data booster / null pixel (F-Amp), or switch to a long-range differential receiver.', { runId: run.id }));
     } else if (effectiveDataMeters !== undefined && dataWarnMeters > 0 && effectiveDataMeters >= dataWarnMeters - DATA_LENGTH_EPS) {
-      issues.push(issue('warning', 'data-line-length-warning', `Run "${run.name}" data line length (${metersToFeet(effectiveDataMeters).toFixed(1)} ft / ${effectiveDataMeters.toFixed(1)} m) is at or above the ${metersToFeet(dataWarnMeters).toFixed(1)} ft (${dataWarnMeters.toFixed(1)} m) warning threshold.`, 'Consider a data booster / null pixel (F-Amp) or shorter data lead to prevent flickering.', { runId: run.id }));
+      issues.push(issue('warning', 'data-line-length-warning', `Strip "${run.name}" data line length (${metersToFeet(effectiveDataMeters).toFixed(1)} ft / ${effectiveDataMeters.toFixed(1)} m) is at or above the ${metersToFeet(dataWarnMeters).toFixed(1)} ft (${dataWarnMeters.toFixed(1)} m) warning threshold.`, 'Consider a data booster / null pixel (F-Amp) or shorter data lead to prevent flickering.', { runId: run.id }));
     }
   }
 
@@ -265,7 +265,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
     for (const runId of stepDownPlan.incompatibleRunIds) {
       const run = project.runs.find((candidate) => candidate.id === runId);
-      issues.push(issue('error', 'step-down-output-voltage', `Run "${run?.name ?? runId}" does not match the ${stepDownPlan.outputVoltage}V output of Step Down "${stepDown.label}".`, 'Use a matching-voltage source.', { runId, stepDownId: stepDown.id }));
+      issues.push(issue('error', 'step-down-output-voltage', `Strip "${run?.name ?? runId}" does not match the ${stepDownPlan.outputVoltage}V output of Step Down "${stepDown.label}".`, 'Use a matching-voltage source.', { runId, stepDownId: stepDown.id }));
     }
     if (stepDownPlan.overloaded) {
       issues.push(issue('error', 'step-down-overload', `Step Down "${stepDown.label}" output demand is ${stepDownPlan.outputWatts.toFixed(1)}W, above its ${stepDown.ratedOutputWatts}W continuous rating.`, 'Split the output load across more converters or select an appropriately rated converter using the datasheet continuous rating.', { stepDownId: stepDown.id }));
@@ -296,7 +296,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         standalone
           ? `Controller "${instance.label}" is a standalone/local-control device with no network input protocol, so it cannot receive ${instance.protocol} data.`
           : `Controller "${instance.label}" does not list support for ${instance.protocol}.`,
-        standalone ? 'Use a network-capable controller for runs fed from the data plan.' : 'Choose a supported protocol or a different controller.',
+        standalone ? 'Use a network-capable controller for strips fed from the data plan.' : 'Choose a supported protocol or a different controller.',
         { controllerId: instance.id }));
     }
 
@@ -332,7 +332,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       const boards = instance.receivers ?? [];
       const compatibleIds = new Set(compatibleReceivers(product, instance, libraries).map((receiver) => receiver.id));
       if (controllerOutputs(instance, libraries).length === 0) {
-        issues.push(issue('warning', 'sender-without-receiver', `Long-range sender "${instance.label}" has no usable receiver outputs, so it cannot drive any pixel runs.`, 'Add a compatible receiver board and connect it to an RJ45 output.', { controllerId: instance.id }));
+        issues.push(issue('warning', 'sender-without-receiver', `Long-range sender "${instance.label}" has no usable receiver outputs, so it cannot drive any pixel strips.`, 'Add a compatible receiver board and connect it to an RJ45 output.', { controllerId: instance.id }));
       }
       const claimedPorts = new Map<number, string>();
       for (const board of boards) {
@@ -342,7 +342,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         } else if (!compatibleIds.has(board.receiverProductId)) {
           issues.push(issue('error', 'receiver-incompatible', `Receiver "${board.label}" (${receiverProduct.name}) is not compatible with "${instance.label}" in its current mode.`, 'Choose a compatible receiver model or change the sender mode.', { controllerId: instance.id }));
         } else if (usesT8LimitedPinout(product, instance, board.receiverProductId)) {
-          issues.push(issue('warning', 'receiver-limited-pinout', `Receiver "${board.label}" (R1F-S) on "${instance.label}" uses the limited pinout: 2 data-only outputs, no clock.`, 'Two data-only runs only. Use the expanded pinout with sender Expanded Mode OFF.', { controllerId: instance.id }));
+          issues.push(issue('warning', 'receiver-limited-pinout', `Receiver "${board.label}" (R1F-S) on "${instance.label}" uses the limited pinout: 2 data-only outputs, no clock.`, 'Two data-only strips only. Use the expanded pinout with sender Expanded Mode OFF.', { controllerId: instance.id }));
         }
         if (board.senderPort !== undefined) {
           const senderPorts = senderPortNumbers(product, instance);
@@ -391,9 +391,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         for (const [key, pixels] of totalsByBudget) {
           if (pixels <= budget) continue;
           if (f16) {
-            issues.push(issue('error', 'receiver-chain-pixel-overload', `Differential pixel port ${key} on "${instance.label}" carries ${pixels} pixels across its SmartReceivers, above its ${budget}-pixel budget.`, 'Move runs to a different numbered pixel port; the A–F outputs for this port share its budget.', { controllerId: instance.id, port: key }));
+            issues.push(issue('error', 'receiver-chain-pixel-overload', `Differential pixel port ${key} on "${instance.label}" carries ${pixels} pixels across its SmartReceivers, above its ${budget}-pixel budget.`, 'Move strips to a different numbered pixel port; the A–F outputs for this port share its budget.', { controllerId: instance.id, port: key }));
           } else {
-            issues.push(issue('error', 'receiver-chain-pixel-overload', `Chain ${key} on "${instance.label}" carries ${pixels} pixels across its receivers, above the ${budget}-pixel budget of the controller port feeding it.`, 'Move runs to another chain or controller port — everything on a chain shares one port\'s pixel allotment.', { controllerId: instance.id, port: key }));
+            issues.push(issue('error', 'receiver-chain-pixel-overload', `Chain ${key} on "${instance.label}" carries ${pixels} pixels across its receivers, above the ${budget}-pixel budget of the controller port feeding it.`, 'Move strips to another chain or controller port — everything on a chain shares one port\'s pixel allotment.', { controllerId: instance.id, port: key }));
           }
         }
       }
@@ -409,7 +409,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     const spec = controllerPlan.spec;
     if (controllerPlan.runIds.length === 0) continue;
     if (controllerPlan.mixedVoltage) {
-      issues.push(issue('error', 'controller-power-mixed-voltage', `Controller "${controller.label}" powers runs of mixed voltages; its outputs do not convert voltage.`, 'Move runs so each powered controller feeds a single voltage.', { controllerId: controller.id }));
+      issues.push(issue('error', 'controller-power-mixed-voltage', `Controller "${controller.label}" powers strips of mixed voltages; its outputs do not convert voltage.`, 'Move strips so each powered controller feeds a single voltage.', { controllerId: controller.id }));
     }
     if (!controllerPlan.mixedVoltage && controllerPlan.voltage !== undefined && product && product.outputVoltages.length > 0 && !product.outputVoltages.includes(controllerPlan.voltage)) {
       issues.push(issue('error', 'controller-power-unsupported', `Controller "${controller.label}" does not support the ${controllerPlan.voltage}V load on its powered pixel outputs; supported choices are ${product.outputVoltages.join('/') }V.`, 'Move the load to a compatible controller/supply or use pixels at a supported voltage.', { controllerId: controller.id }));
@@ -433,14 +433,14 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (spec.maxAmpsPerOutput !== undefined) {
       for (const output of controllerPlan.outputs) {
         if (output.amps > spec.maxAmpsPerOutput) {
-          issues.push(issue('error', 'controller-output-overload', `Controller "${controller.label}" output PWR ${output.output} draws ${output.amps.toFixed(1)}A, above the ${spec.maxAmpsPerOutput}A stock-fuse planning limit.`, 'Move runs to other outputs or supplies, reduce brightness/length, or verify correctly rated fuses and wiring before using the hardware maximum.', { controllerId: controller.id }));
+          issues.push(issue('error', 'controller-output-overload', `Controller "${controller.label}" output PWR ${output.output} draws ${output.amps.toFixed(1)}A, above the ${spec.maxAmpsPerOutput}A stock-fuse planning limit.`, 'Move strips to other outputs or supplies, reduce brightness/length, or verify correctly rated fuses and wiring before using the hardware maximum.', { controllerId: controller.id }));
         }
       }
     }
     if (builtIn) {
       for (const output of controllerPlan.outputs) {
         if (output.watts > builtIn.maxWattsPerOutput) {
-          issues.push(issue('error', 'controller-output-overload', `Controller "${controller.label}" output PWR ${output.output} draws ${output.watts.toFixed(1)}W, above the ${builtIn.maxWattsPerOutput}W capacity of its ${builtIn.voltage}V internal supply version.`, 'Move runs to other outputs or supplies, or reduce brightness/length.', { controllerId: controller.id }));
+          issues.push(issue('error', 'controller-output-overload', `Controller "${controller.label}" output PWR ${output.output} draws ${output.watts.toFixed(1)}W, above the ${builtIn.maxWattsPerOutput}W capacity of its ${builtIn.voltage}V internal supply version.`, 'Move strips to other outputs or supplies, or reduce brightness/length.', { controllerId: controller.id }));
         }
       }
       if (controllerPlan.totalWatts > builtIn.maxWatts) {
@@ -457,7 +457,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         if (amps > spec.bank.maxAmps) {
           const first = bank * spec.bank.outputs + 1;
           const last = first + spec.bank.outputs - 1;
-          issues.push(issue('error', 'controller-power-bank-overload', `Controller "${controller.label}" outputs PWR ${first}–${last} draw ${amps.toFixed(1)}A together, above the ${spec.bank.maxAmps}A bank limit.`, 'Rebalance runs across independent output banks or supplies.', { controllerId: controller.id }));
+          issues.push(issue('error', 'controller-power-bank-overload', `Controller "${controller.label}" outputs PWR ${first}–${last} draw ${amps.toFixed(1)}A together, above the ${spec.bank.maxAmps}A bank limit.`, 'Rebalance strips across independent output banks or supplies.', { controllerId: controller.id }));
         }
       }
     }
@@ -492,7 +492,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         issues.push(issue(fedRunCount > 0 ? 'error' : 'warning', 'receiver-power-missing', `Receiver "${board.label}" has no local DC input; even data-only operation requires power at the receiver.`, 'Feed the receiver from a power supply or distribution board near it.', { controllerId: instance.id }));
       }
       if (!spec && fedRunCount > 0) {
-        issues.push(issue('error', 'receiver-power-unsupported', `Receiver "${board.label}" has no published continuous power ratings, so pixel power cannot be validated.`, 'Use a receiver with documented ratings or power these runs another way.', { controllerId: instance.id }));
+        issues.push(issue('error', 'receiver-power-unsupported', `Receiver "${board.label}" has no published continuous power ratings, so pixel power cannot be validated.`, 'Use a receiver with documented ratings or power these strips another way.', { controllerId: instance.id }));
       }
       if (spec && receiverPlan) {
         if (receiverPlan.stepDownWire?.warning) {
@@ -502,7 +502,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         // Supply voltage of the resolved input source (never the distro's load voltage).
         const supplyVoltage = receiverPlan.inputVoltage;
         if (receiverPlan.mixedVoltage) {
-          issues.push(issue('error', 'receiver-power-mixed-voltage', `Receiver "${board.label}" powers runs of mixed voltages; the board does not convert voltage.`, 'Move runs so each receiver feeds a single voltage.', { controllerId: instance.id }));
+          issues.push(issue('error', 'receiver-power-mixed-voltage', `Receiver "${board.label}" powers strips of mixed voltages; the board does not convert voltage.`, 'Move strips so each receiver feeds a single voltage.', { controllerId: instance.id }));
         }
         if (supplyVoltage !== undefined && receiverPlan.voltage !== undefined && supplyVoltage !== receiverPlan.voltage) {
           issues.push(issue('error', 'receiver-power-voltage-mismatch', `Receiver "${board.label}" is fed ${supplyVoltage}V but powers ${receiverPlan.voltage}V pixels; receivers do not convert voltage.`, 'Feed the receiver from a supply matching its pixel voltage.', { controllerId: instance.id }));
@@ -512,7 +512,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
         }
         if (receiverPlan.outputOverloaded) {
           const worst = receiverPlan.outputs.reduce((max, output) => output.amps > max.amps ? output : max, receiverPlan.outputs[0]);
-          issues.push(issue('error', 'receiver-power-output-overload', `Receiver "${board.label}" output P${worst.output} draws ${worst.amps.toFixed(1)}A, above its ${spec.maxAmpsPerOutput}A continuous rating.`, 'Move runs to other outputs or supplies, or reduce brightness/length.', { controllerId: instance.id }));
+          issues.push(issue('error', 'receiver-power-output-overload', `Receiver "${board.label}" output P${worst.output} draws ${worst.amps.toFixed(1)}A, above its ${spec.maxAmpsPerOutput}A continuous rating.`, 'Move strips to other outputs or supplies, or reduce brightness/length.', { controllerId: instance.id }));
         }
         if (receiverPlan.overloaded) {
           issues.push(issue('error', 'receiver-power-overload', `Receiver "${board.label}" draws ${receiverPlan.totalAmps.toFixed(1)}A in total, above its ${spec.maxAmps}A continuous board rating.`, 'Split the load across more receivers or supplies.', { controllerId: instance.id }));
@@ -531,58 +531,58 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (run.powerControllerId || run.controllerPowerOutput !== undefined) {
       const owner = run.powerControllerId ? effectiveControllerById.get(run.powerControllerId) : undefined;
       if (!owner) {
-        issues.push(issue('error', 'missing-power-controller', `Run "${run.name}" references a missing controller for power.`, 'Reassign the run power source or clear the controller feed.', { runId: run.id }));
+        issues.push(issue('error', 'missing-power-controller', `Strip "${run.name}" references a missing controller for power.`, 'Reassign the strip power source or clear the controller feed.', { runId: run.id }));
       } else {
         const product = controllerById.get(owner.controllerLibraryId);
         const outputs = product?.pixelPower?.outputs ?? 0;
         const output = run.controllerPowerOutput ?? 1;
         if (!product?.pixelPower || outputs <= 0) {
-          issues.push(issue('error', 'controller-power-unsupported', `Run "${run.name}" is powered from "${owner.label}", but this controller model has no powered pixel outputs.`, 'Power the run another way or use a controller with physical fused power outputs.', { runId: run.id, controllerId: owner.id }));
+          issues.push(issue('error', 'controller-power-unsupported', `Strip "${run.name}" is powered from "${owner.label}", but this controller model has no powered pixel outputs.`, 'Power the strip another way or use a controller with physical fused power outputs.', { runId: run.id, controllerId: owner.id }));
         } else if (!Number.isInteger(output) || output < 1 || output > outputs) {
-          issues.push(issue('error', 'invalid-controller-power-output', `Run "${run.name}" uses controller power output PWR ${output}, but "${owner.label}" only has PWR 1–PWR ${outputs}. Expanded DATA mode does not add power outputs.`, 'Pick a valid physical power output on the controller.', { runId: run.id, controllerId: owner.id }));
+          issues.push(issue('error', 'invalid-controller-power-output', `Strip "${run.name}" uses controller power output PWR ${output}, but "${owner.label}" only has PWR 1–PWR ${outputs}. Expanded DATA mode does not add power outputs.`, 'Pick a valid physical power output on the controller.', { runId: run.id, controllerId: owner.id }));
         }
       }
       if (run.powerFromRunId || run.psuInstanceId || run.distroInstanceId || run.powerReceiverId || run.powerStepDownId || run.powerDisconnected) {
-        issues.push(issue('error', 'conflicting-power-assignment', `Run "${run.name}" mixes a controller power feed with another power source.`, 'Use either the controller feed or the other power source, not both.', { runId: run.id, controllerId: run.powerControllerId }));
+        issues.push(issue('error', 'conflicting-power-assignment', `Strip "${run.name}" mixes a controller power feed with another power source.`, 'Use either the controller feed or the other power source, not both.', { runId: run.id, controllerId: run.powerControllerId }));
       }
     }
     if (!run.powerControllerId && run.controllerPowerOutput !== undefined) {
-      issues.push(issue('error', 'invalid-controller-power-output', `Run "${run.name}" has a controller power output but no controller selected.`, 'Choose the controller or clear the output number.', { runId: run.id }));
+      issues.push(issue('error', 'invalid-controller-power-output', `Strip "${run.name}" has a controller power output but no controller selected.`, 'Choose the controller or clear the output number.', { runId: run.id }));
     }
     if (!run.powerReceiverId && run.receiverPowerOutput !== undefined) {
-      issues.push(issue('error', 'invalid-receiver-power-output', `Run "${run.name}" has a receiver power output but no receiver selected.`, 'Choose the receiver board or clear the output number.', { runId: run.id }));
+      issues.push(issue('error', 'invalid-receiver-power-output', `Strip "${run.name}" has a receiver power output but no receiver selected.`, 'Choose the receiver board or clear the output number.', { runId: run.id }));
       continue;
     }
     if (!run.powerReceiverId) continue;
     const owner = receiverOwnerById.get(run.powerReceiverId);
     const board = owner?.receivers?.find((candidate) => candidate.id === run.powerReceiverId);
     if (!owner || !board) {
-      issues.push(issue('error', 'missing-power-receiver', `Run "${run.name}" references a missing receiver board for power.`, 'Reassign the run power source or clear the receiver feed.', { runId: run.id }));
+      issues.push(issue('error', 'missing-power-receiver', `Strip "${run.name}" references a missing receiver board for power.`, 'Reassign the strip power source or clear the receiver feed.', { runId: run.id }));
       continue;
     }
     const spec = receiverPowerSpec(board.receiverProductId);
     const output = run.receiverPowerOutput ?? 1;
     if (spec && (output < 1 || output > spec.outputs)) {
-      issues.push(issue('error', 'invalid-receiver-power-output', `Run "${run.name}" uses receiver power output P${output}, but "${board.label}" only has P1–P${spec.outputs}.`, 'Pick a valid physical power output on the receiver.', { runId: run.id, controllerId: owner.id }));
+      issues.push(issue('error', 'invalid-receiver-power-output', `Strip "${run.name}" uses receiver power output P${output}, but "${board.label}" only has P1–P${spec.outputs}.`, 'Pick a valid physical power output on the receiver.', { runId: run.id, controllerId: owner.id }));
     }
     if (!spec) {
-      issues.push(issue('error', 'receiver-power-unsupported', `Run "${run.name}" is powered from "${board.label}", which has no published continuous power ratings.`, 'Power the run another way or use a documented receiver.', { runId: run.id, controllerId: owner.id }));
+      issues.push(issue('error', 'receiver-power-unsupported', `Strip "${run.name}" is powered from "${board.label}", which has no published continuous power ratings.`, 'Power the strip another way or use a documented receiver.', { runId: run.id, controllerId: owner.id }));
     }
     if (run.powerFromRunId || run.psuInstanceId || run.distroInstanceId || run.powerDisconnected) {
-      issues.push(issue('error', 'conflicting-power-assignment', `Run "${run.name}" mixes a receiver power feed with another power source.`, 'Use either the receiver feed or the other power source, not both.', { runId: run.id }));
+      issues.push(issue('error', 'conflicting-power-assignment', `Strip "${run.name}" mixes a receiver power feed with another power source.`, 'Use either the receiver feed or the other power source, not both.', { runId: run.id }));
     }
   }
 
   for (const assignment of plan.dataPlan.assignments) {
     if (!assignment.assigned) {
       const run = project.runs.find((candidate) => candidate.id === assignment.runId);
-      issues.push(issue('error', 'unassigned-run', `Run "${run?.name ?? assignment.runId}" is not assigned to a controller port${assignment.reason ? `: ${assignment.reason}` : '.'}`, 'Add controller capacity or correct the manual controller/port assignment.', { runId: assignment.runId }));
+      issues.push(issue('error', 'unassigned-run', `Strip "${run?.name ?? assignment.runId}" is not assigned to a controller port${assignment.reason ? `: ${assignment.reason}` : '.'}`, 'Add controller capacity or correct the manual controller/port assignment.', { runId: assignment.runId }));
     }
   }
 
   for (const port of plan.dataPlan.portUsage) {
     if (port.overloaded) {
-      issues.push(issue('error', 'port-overload', `Controller port ${port.port} has ${port.pixelCount} pixels, above its ${port.maxPixelsPerPort}-pixel limit.`, 'Move runs to another port or use a higher-capacity controller.', { controllerId: port.controllerId, port: port.port }));
+      issues.push(issue('error', 'port-overload', `Controller port ${port.port} has ${port.pixelCount} pixels, above its ${port.maxPixelsPerPort}-pixel limit.`, 'Move strips to another port or use a higher-capacity controller.', { controllerId: port.controllerId, port: port.port }));
     }
     if (port.lowFpsWarning) {
       issues.push(issue('warning', 'low-fps', `Controller port ${port.port} refresh rate is about ${port.maxFps.toFixed(1)} FPS.`, 'Reduce pixels per port or use a controller/protocol with a higher data rate.', { controllerId: port.controllerId, port: port.port }));
@@ -608,7 +608,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   }
 
   if (preferredPsu && fallbackModels.size > 0) {
-    issues.push(issue('warning', 'preferred-psu-voltage-mismatch', `The project-wide ${preferredPsu.modelNumber} is ${preferredPsu.voltage} V. Automatic loads at other voltages use ${[...fallbackModels].join(', ')} instead.`, 'Keep a voltage-matched supply for each load. To choose another automatic model, use per-run preferences.'));
+    issues.push(issue('warning', 'preferred-psu-voltage-mismatch', `The project-wide ${preferredPsu.modelNumber} is ${preferredPsu.voltage} V. Automatic loads at other voltages use ${[...fallbackModels].join(', ')} instead.`, 'Keep a voltage-matched supply for each load. To choose another automatic model, use per-strip preferences.'));
   }
   for (const distroPlan of plan.powerPlan.distroPlans) {
     const { distro } = distroPlan;
@@ -634,7 +634,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     const receiverLoadCount = distroPlan.outputAssignments.filter((assignment) => assignment.receiverId).length;
     if (distroPlan.outputAssignments.length > 0 && !distro.psuProductId && !distro.psuInstanceId && !feedingGroup?.powerSupply) {
       const loadDescription = [
-        distroPlan.runIds.length > 0 ? `${distroPlan.runIds.length} run(s)` : '',
+        distroPlan.runIds.length > 0 ? `${distroPlan.runIds.length} strip(s)` : '',
         receiverLoadCount > 0 ? `${receiverLoadCount} receiver board(s)` : '',
         distroPlan.poweredControllerIds.length > 0 ? `${distroPlan.poweredControllerIds.length} controller(s)` : '',
       ].filter(Boolean).join(' and ');
@@ -643,7 +643,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     const autoVoltage = project.assumptions.autoPsuEnabled !== false && !distro.psuInstanceId && !distro.psuProductId
       ? feedingGroup?.voltage ?? distro.autoSupply?.voltage : undefined;
     if (autoVoltage !== undefined && distroPlan.voltage !== undefined && distroPlan.voltage !== autoVoltage) {
-      issues.push(issue('error', 'distro-auto-supply-voltage-mismatch', `Power distro "${label}" requests ${autoVoltage}V automatic power but carries a ${distroPlan.voltage}V load.`, 'Move the distro or its runs to a matching-voltage supply.', { distroId: distro.id }));
+      issues.push(issue('error', 'distro-auto-supply-voltage-mismatch', `Power distro "${label}" requests ${autoVoltage}V automatic power but carries a ${distroPlan.voltage}V load.`, 'Move the distro or its strips to a matching-voltage supply.', { distroId: distro.id }));
     }
     if (autoVoltage !== undefined && !distroPlan.product.supportedVoltages.includes(autoVoltage)) {
       issues.push(issue('error', 'unsupported-distro-input-voltage', `Power distro "${label}" does not support its requested ${autoVoltage}V automatic supply input.`, 'Choose a distro rated for the supply voltage or connect a matching supply.', { distroId: distro.id }));
@@ -658,22 +658,22 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('error', 'missing-distro-psu-product', `Power distro "${label}" references missing power supply ${distro.psuProductId}.`, 'Select an existing PSU product for this distro.', { distroId: distro.id, psuId: distro.psuProductId }));
     }
     if (distroPlan.mixedVoltage) {
-      issues.push(issue('error', 'mixed-voltage-distro', `Power distro "${label}" has mixed-voltage runs assigned.`, 'Use separate distribution boards for each voltage.', { distroId: distro.id }));
+      issues.push(issue('error', 'mixed-voltage-distro', `Power distro "${label}" has mixed-voltage strips assigned.`, 'Use separate distribution boards for each voltage.', { distroId: distro.id }));
     }
     if (distroPlan.unsupportedVoltage) {
-      issues.push(issue('error', 'unsupported-distro-voltage', `Power distro "${label}" does not support its assigned ${distroPlan.voltage}V load.`, 'Choose a distro rated for the run voltage or move those runs elsewhere.', { distroId: distro.id }));
+      issues.push(issue('error', 'unsupported-distro-voltage', `Power distro "${label}" does not support its assigned ${distroPlan.voltage}V load.`, 'Choose a distro rated for the strip voltage or move those strips elsewhere.', { distroId: distro.id }));
     }
     if (distroPlan.psuVoltageMismatch) {
       issues.push(issue('error', 'distro-psu-voltage-mismatch', `Power distro "${label}" uses a ${distroPlan.powerSupply?.voltage}V PSU for a ${distroPlan.voltage}V load.`, 'Assign a PSU matching the distro load voltage.', { distroId: distro.id, psuId: distroPlan.powerSupply?.id }));
     }
     if (distroPlan.inputOverloaded) {
-      issues.push(issue('error', 'distro-input-overload', `Power distro "${label}" input load is ${distroPlan.totalAmps.toFixed(1)}A, above its ${distroPlan.inputLimitAmps.toFixed(1)}A continuous input rating.`, 'Move runs to another distro or use a higher-current distribution board.', { distroId: distro.id }));
+      issues.push(issue('error', 'distro-input-overload', `Power distro "${label}" input load is ${distroPlan.totalAmps.toFixed(1)}A, above its ${distroPlan.inputLimitAmps.toFixed(1)}A continuous input rating.`, 'Move strips to another distro or use a higher-current distribution board.', { distroId: distro.id }));
     }
     if (distroPlan.outputCountExceeded) {
-      issues.push(issue('error', 'distro-output-count-exceeded', `Power distro "${label}" needs ${distroPlan.outputCountRequired} fused feed output(s), above its ${distroPlan.product.outputCount}-output capacity.`, 'Reduce injection feeds, move runs to another distro, or use a board with more outputs.', { distroId: distro.id }));
+      issues.push(issue('error', 'distro-output-count-exceeded', `Power distro "${label}" needs ${distroPlan.outputCountRequired} fused feed output(s), above its ${distroPlan.product.outputCount}-output capacity.`, 'Reduce injection feeds, move strips to another distro, or use a board with more outputs.', { distroId: distro.id }));
     }
     if (distroPlan.outputOverloaded) {
-      issues.push(issue('error', 'distro-output-overload', `Power distro "${label}" has an estimated ${distroPlan.maxEstimatedOutputAmps.toFixed(2)}A feed, above its ${distroPlan.product.outputMaxAmps}A per-output rating.`, 'Split the load across more injection outputs or reduce the run current.', { distroId: distro.id }));
+      issues.push(issue('error', 'distro-output-overload', `Power distro "${label}" has an estimated ${distroPlan.maxEstimatedOutputAmps.toFixed(2)}A feed, above its ${distroPlan.product.outputMaxAmps}A per-output rating.`, 'Split the load across more injection outputs or reduce the strip current.', { distroId: distro.id }));
     }
     if (distroPlan.powerSupply && distroPlan.psuOverloaded) {
       issues.push(issue('error', 'distro-psu-overload', `${distroPlan.powerSupply.name} feeding distro "${label}" is at ${distroPlan.psuLoadPercent.toFixed(1)}% of rated capacity.`, 'Use a higher-wattage PSU or move load to another PSU/distro pair.', { distroId: distro.id, psuId: distroPlan.powerSupply.id }));
@@ -728,7 +728,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   }
 
   if (project.controllers.length === 0 && project.runs.length > 0) {
-    issues.push(issue('warning', 'no-controllers-defined', 'No controller instances are defined, so runs cannot be assigned to controller ports.', 'Add controller instances in the Controllers tab to assign runs to ports.'));
+    issues.push(issue('warning', 'no-controllers-defined', 'No controller instances are defined, so strips cannot be assigned to controller ports.', 'Add controller instances in the Controllers tab to assign strips to ports.'));
   }
 
   return issues;

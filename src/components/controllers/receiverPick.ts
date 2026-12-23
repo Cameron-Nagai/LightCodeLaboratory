@@ -116,7 +116,7 @@ export function confirmAndConvertControllerToReceiver(options: {
   const consequences = [
     `"${controller.label}" will be removed and the receiver added to "${host.instance.label}".`,
   ];
-  if (wiredRuns > 0) consequences.push(`${wiredRuns} LED run${wiredRuns === 1 ? '' : 's'} wired to it will be disconnected.`);
+  if (wiredRuns > 0) consequences.push(`${wiredRuns} LED strip${wiredRuns === 1 ? '' : 's'} wired to it will be disconnected.`);
   if (nestedBoards > 0) consequences.push(`Its ${nestedBoards} receiver board${nestedBoards === 1 ? '' : 's'} will be removed with it.`);
   const powered = controller.powerPsuInstanceId || controller.powerDistroInstanceId;
   if (powered) consequences.push('Its DC power feed will be transferred to the receiver board.');

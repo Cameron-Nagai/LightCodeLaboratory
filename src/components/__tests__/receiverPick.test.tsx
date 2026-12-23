@@ -245,7 +245,7 @@ describe('confirmAndConvertControllerToReceiver', () => {
       const message = env.confirms[0];
       expect(message).toContain('R1F-S');
       expect(message).toContain('host16');
-      expect(message).toContain('2 LED runs wired to it will be disconnected');
+      expect(message).toContain('2 LED strips wired to it will be disconnected');
       expect(message).toContain('1 receiver board will be removed with it');
     } finally {
       env.restore();

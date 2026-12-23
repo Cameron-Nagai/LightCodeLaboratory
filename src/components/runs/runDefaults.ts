@@ -5,7 +5,7 @@ import type { Libraries, Project, Run } from '../../types/models';
 export function buildNewRunInput(project: Project, libraries: Libraries, lastUsedRunId?: string): Partial<Run> {
   if (project.runs.length === 0) {
     return {
-      name: 'Run 1',
+      name: 'Strip 1',
       ledProductId: libraries.leds[0]?.id ?? '',
       inputMode: 'length',
       lengthMeters: 5,
@@ -24,7 +24,7 @@ export function buildNewRunInput(project: Project, libraries: Libraries, lastUse
   return {
     ...parameters,
     projectId: project.id,
-    name: `Run ${project.runs.length + 1}`,
+    name: `Strip ${project.runs.length + 1}`,
     controllerInstanceId: undefined,
     controllerPort: undefined,
     distroOutput: undefined,

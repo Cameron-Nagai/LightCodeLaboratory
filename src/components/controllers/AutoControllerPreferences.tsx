@@ -74,19 +74,19 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
         {enableButton(false, 'Off')}
       </div>
       {!enabled && (
-        <p className="mt-2 rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Automatic controller assignment is off. Choose a controller and port for each run manually. Your automatic settings are saved.</p>
+        <p className="mt-2 rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Automatic controller assignment is off. Choose a controller and port for each strip manually. Your automatic settings are saved.</p>
       )}
       {enabled && <>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Controller model choice</span>
           {scopeButton('auto', 'Automatic')}
           {scopeButton('global', 'Project-wide')}
-          {scopeButton('perRun', 'Per LED run')}
+          {scopeButton('perRun', 'Per LED strip')}
         </div>
         <div className="mt-2 max-w-xs">
           <AutoControllerPortModeSelect project={project} onChange={(mode) => update({ autoControllerPortMode: mode })} />
         </div>
-        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Separate-output mode leaves runs unassigned if no unused compatible output fits. Manual ports and explicit data chains are kept.</p>
+        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Separate-output mode leaves strips unassigned if no unused compatible output fits. Manual ports and explicit data chains are kept.</p>
         <div className="mt-2 max-w-md">
           <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred controller
             <LibraryModelSelect kind="controller" aria-label="Preferred controller" className={inputClass} value={globalId ?? ''} onPick={picked => update({ preferredControllerId: picked || undefined })}>
@@ -95,7 +95,7 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
               <ControllerOptions controllers={libraries.controllers} />
             </LibraryModelSelect>
           </label>
-          {missingGlobal && <p className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">The preferred controller is missing from the library. Choose another model to assign these runs.</p>}
+          {missingGlobal && <p className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">The preferred controller is missing from the library. Choose another model to assign these strips.</p>}
           {globalProduct && (
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400"><strong>{globalProduct.name}</strong> instances are added automatically as capacity is needed — no manual adding required.</p>
           )}
@@ -138,15 +138,15 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
           })}
         </div>
         {scope === 'auto' && (
-          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatic uses the first compatible controller in the project with free capacity. Exact manual ports are always reserved first.{globalProduct ? ' New instances of the preferred model are created when capacity runs out — switch to project-wide to restrict assignment to that model only.' : ' New instances are never guessed in this mode — set a preferred controller above to have them added automatically, or switch to per-run mode for per-strip preferences.'}</p>
+          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatic uses the first compatible controller in the project with free capacity. Exact manual ports are always reserved first.{globalProduct ? ' New instances of the preferred model are created when capacity runs out — switch to project-wide to restrict assignment to that model only.' : ' New instances are never guessed in this mode — set a preferred controller above to have them added automatically, or switch to per-strip mode to customize individual strips.'}</p>
         )}
         {scope === 'global' && (
-          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatically assigned runs use the preferred model only — there is no silent fallback to other models. Per-run overrides are kept but inactive while project-wide.</p>
+          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Automatically assigned strips use the preferred model only — there is no silent fallback to other models. Per-strip overrides are kept but inactive while project-wide.</p>
         )}
         {scope === 'perRun' && (
           <div className="mt-2 space-y-2">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">Each eligible run can prefer a controller model. This is a model preference, not a wiring assignment — the engine still picks the instance and port, adding instances automatically as capacity is needed. Runs without their own preference fall back to the project-wide preferred controller above. Runs with manual wiring, chained children, and disconnected runs are not listed.</p>
-            {eligibleRoots.length === 0 && <p className="text-[11px] text-slate-500 dark:text-slate-400">No automatically assigned runs.</p>}
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Each eligible strip can prefer a controller model. This is a model preference, not a wiring assignment — the engine still picks the instance and port, adding instances automatically as capacity is needed. Strips without their own preference fall back to the project-wide preferred controller above. Strips with manual wiring, chained children, and disconnected strips are not listed.</p>
+            {eligibleRoots.length === 0 && <p className="text-[11px] text-slate-500 dark:text-slate-400">No automatically assigned strips.</p>}
             {eligibleRoots.map((run) => {
               const patch = plan?.dataPlan.patchTable.find((entry) => entry.runId === run.id);
               return (
@@ -167,7 +167,7 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
           <div className="mt-2 space-y-1">
             {missingInstances.map((product) => (
               <div key={product.id} className="flex flex-wrap items-center gap-2 rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-300">
-                <span>No <strong>{product.name}</strong> controller in this project yet — one is added automatically when a run needs it. Add it now to configure network settings in advance.</span>
+                <span>No <strong>{product.name}</strong> controller in this project yet — one is added automatically when a strip needs it. Add it now to configure network settings in advance.</span>
                 <button type="button" className="rounded bg-sky-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-500" onClick={() => {
                   store.getState().addProjectController(project.id, {
                     controllerLibraryId: product.id, label: product.name, protocol: product.protocolsSupported[0] ?? 'Art-Net',
@@ -180,7 +180,7 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
         )}
         {unassignedCount > 0 && (
           <p className="mt-2 rounded bg-red-50 px-2 py-1.5 text-xs font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
-            {unassignedCount} run{unassignedCount === 1 ? '' : 's'} unassigned. {unassignedReasons[0] ?? 'Add controller capacity or adjust preferences.'}
+            {unassignedCount} strip{unassignedCount === 1 ? '' : 's'} unassigned. {unassignedReasons[0] ?? 'Add controller capacity or adjust preferences.'}
           </p>
         )}
       </>}
@@ -208,7 +208,7 @@ export function RunControllerPreference({ id, project, libraries, run, chained, 
   if (chained || validUpstreamId(project.runs, run, 'dataFromRunId')) {
     return (
       <p id={id} className="mt-1 rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-        Chained runs follow their root&apos;s controller assignment.
+        Chained strips follow their root&apos;s controller assignment.
       </p>
     );
   }
@@ -240,14 +240,14 @@ export function RunControllerPreference({ id, project, libraries, run, chained, 
       : 'any compatible controller';
     return (
       <p id={id} className="mt-1 rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-        Project-wide scope: prefers <strong>{inherited}</strong>. Switch to per-run mode to use per-run preferences{run.preferredControllerId ? ' (your saved preference is kept)' : ''}.
+        Project-wide scope: prefers <strong>{inherited}</strong>. Switch to per-strip mode to use per-strip preferences{run.preferredControllerId ? ' (your saved preference is kept)' : ''}.
       </p>
     );
   }
   if (scope === 'auto') {
     return (
       <p id={id} className="mt-1 rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-        Automatic scope: first compatible controller with free capacity. A project-wide preferred controller can be set in Project Setup → Controllers — new instances of it are added automatically{run.preferredControllerId ? ' (your saved per-run preference is kept)' : ''}.
+        Automatic scope: first compatible controller with free capacity. A project-wide preferred controller can be set in Project Setup → Controllers — new instances of it are added automatically{run.preferredControllerId ? ' (your saved per-strip preference is kept)' : ''}.
       </p>
     );
   }

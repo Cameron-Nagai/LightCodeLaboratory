@@ -311,7 +311,7 @@ describe('validation', () => {
     const limited = issues.find((issue) => issue.code === 'receiver-limited-pinout');
     expect(limited).toBeDefined();
     expect(limited?.severity).toBe('warning');
-    expect(limited?.suggestedFix).toBe('Two data-only runs only. Use the expanded pinout with sender Expanded Mode OFF.');
+    expect(limited?.suggestedFix).toBe('Two data-only strips only. Use the expanded pinout with sender Expanded Mode OFF.');
     // not incompatible — the pairing is valid, just limited
     expect(issues.some((issue) => issue.code === 'receiver-incompatible')).toBe(false);
   });

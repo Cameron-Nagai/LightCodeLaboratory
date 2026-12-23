@@ -110,11 +110,11 @@ export function AutoSupplyGroup({ project, group, libraries, powerPlan }: { proj
       : <p className={`mt-2 text-xs tabular-nums ${overLimit ? 'font-semibold text-red-500' : 'text-slate-500'}`}>Continuous load {group.loadPercent.toFixed(1)}%</p>}
     <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Members: {memberNames.length ? memberNames.join(', ') : 'None'}</p>
     {group.poweredControllerIds.length > 0 && <p className="mt-1 text-[11px] font-medium text-amber-600 dark:text-amber-300">Controller draw excluded — verify capacity and input voltage.</p>}
-    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{group.module ? 'Split supply outputs are planned. Use project power supplies and boards for fixed DC wiring.' : 'Drag an output to a run, controller or board. Existing loads move to a free output.'}</p>
+    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{group.module ? 'Split supply outputs are planned. Use project power supplies and boards for fixed DC wiring.' : 'Drag an output to a strip, controller or board. Existing loads move to a free output.'}</p>
     {scope === 'series' ? (
       <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">By-series scope: automatic <strong>{selectedPsuSeries(project.assumptions) === 'any' ? 'best-fit' : selectedPsuSeries(project.assumptions)}</strong> sizing{group.voltage !== undefined ? ` at ${group.voltage} V` : ''}. Exact model overrides are kept but inactive.</p>
     ) : scope === 'global' ? (
-      <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">Project-wide scope: inherits <strong>{group.voltage !== undefined && globalProduct?.voltage === group.voltage ? globalProduct.modelNumber : 'automatic best fit'}</strong>. Per-run overrides are kept but inactive.</p>
+      <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">Project-wide scope: inherits <strong>{group.voltage !== undefined && globalProduct?.voltage === group.voltage ? globalProduct.modelNumber : 'automatic best fit'}</strong>. Per-strip overrides are kept but inactive.</p>
     ) : (
       <>
         <label className="mt-3 block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred model
@@ -141,10 +141,10 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
       <AutoDistroSettings project={project} powerPlan={plan.powerPlan} libraries={libraries} />
       <AutoStepDownSection project={project} powerPlan={plan.powerPlan} />
       {plan.powerPlan.psuGroups.length === 0
-        ? <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-500 dark:bg-slate-800 dark:text-slate-400">No automatic supply groups. Runs assigned to project supplies or distribution boards are excluded.</p>
+        ? <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-500 dark:bg-slate-800 dark:text-slate-400">No automatic supply groups. Strips assigned to project supplies or distribution boards are excluded.</p>
         : plan.powerPlan.psuGroups.map((group) => <AutoSupplyGroup key={group.groupId} project={project} libraries={libraries} group={group} powerPlan={plan.powerPlan}/>)}
       {disconnected.length > 0 && autoOn && <section className="rounded-lg border border-amber-200 p-3 dark:border-amber-900">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Disconnected runs</h4>
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Disconnected strips</h4>
         <div className="mt-2 flex flex-col gap-2">
           {disconnected.map((run) => <div key={run.id} className="flex items-center justify-between gap-2 text-sm">
             <span className="min-w-0 truncate">{run.name}</span>

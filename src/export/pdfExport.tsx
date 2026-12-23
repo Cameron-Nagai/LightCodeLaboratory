@@ -179,7 +179,7 @@ function addPatchTable(doc: jsPDF, plan: ProjectPlan, startY: number, headingTex
   autoTable(doc, {
     startY: startY + 8,
     margin: { left: MARGIN, right: MARGIN },
-    head: [['Run', 'Controller', 'Port', 'Universe / Channel', 'Pixels', 'Ch', 'Protocol', 'IP', 'Art-Net']],
+    head: [['Strip', 'Controller', 'Port', 'Universe / Channel', 'Pixels', 'Ch', 'Protocol', 'IP', 'Art-Net']],
     body: patchRows(plan),
     theme: 'striped',
     styles: { fontSize: 7.4, cellPadding: 2.5 },
@@ -191,7 +191,7 @@ function addPatchTable(doc: jsPDF, plan: ProjectPlan, startY: number, headingTex
 function addLedFeedTable(doc: jsPDF, project: Project, plan: ProjectPlan, unitSystem: UnitSystem, startY: number): number {
   autoTable(doc, {
     startY, margin: { left: MARGIN, right: MARGIN, bottom: MARGIN },
-    head: [['Run', 'Feed / position', 'Wire / length', 'Current', 'Fuse', 'Wire drop', 'At terminal', 'Check']],
+    head: [['Strip', 'Feed / position', 'Wire / length', 'Current', 'Fuse', 'Wire drop', 'At terminal', 'Check']],
     body: ledFeedRows(project, plan, unitSystem),
     theme: 'striped', rowPageBreak: 'avoid',
     styles: { fontSize: 7.4, cellPadding: 3 },
@@ -207,7 +207,7 @@ function addPowerTables(doc: jsPDF, project: Project, plan: ProjectPlan, unitSys
   autoTable(doc, {
     startY: startY + 8,
     margin: { left: MARGIN, right: MARGIN },
-    head: [['Run', 'DC', 'LED watts', 'LED amps', 'Worst drop', 'Minimum LED voltage / position']],
+    head: [['Strip', 'DC', 'LED watts', 'LED amps', 'Worst drop', 'Minimum LED voltage / position']],
     body: plan.powerPlan.runPowerPlans.map(power => [
       project.runs.find(run => run.id === power.runId)?.name ?? power.runId, `${power.voltage}V`,
       power.watts.toFixed(1), power.amps.toFixed(2), ...ledVoltageSummary(power, unitSystem),
@@ -222,7 +222,7 @@ function addPowerTables(doc: jsPDF, project: Project, plan: ProjectPlan, unitSys
   autoTable(doc, {
     startY: y,
     margin: { left: MARGIN, right: MARGIN },
-    head: [['Automatic PSU', 'Voltage', 'Runs', 'Load W', 'Mean Well Model', 'Qty', 'Load %']],
+    head: [['Automatic PSU', 'Voltage', 'Strips', 'Load W', 'Mean Well Model', 'Qty', 'Load %']],
     body: plan.powerPlan.psuGroups.map((group) => [
       plan.powerPlan.mains.feeds.find((feed) => feed.key === group.groupId)?.label ?? group.groupId,
       group.voltage ? `${group.voltage}V` : 'Mixed',
@@ -434,7 +434,7 @@ export async function exportClientPdf(project: Project, plan: ProjectPlan, libra
     ['Site Notes', project.siteNotes || '—'],
   ], MARGIN, y, pageSize(doc).width - MARGIN * 2);
   keyValueRows(doc, [
-    ['Total Runs', String(project.runs.length)],
+    ['Total Strips', String(project.runs.length)],
     ['Total Pixels', String(totalPixels)],
     ['Estimated DC Watts', totalWatts.toFixed(1)],
     ['Mains Circuits Needed', String(plan.powerPlan.mains.circuitsNeeded)],
@@ -489,7 +489,7 @@ function addInstallerPatchMap(doc: jsPDF, project: Project, plan: ProjectPlan, s
   autoTable(doc, {
     startY,
     margin: { left: MARGIN, right: MARGIN },
-    head: [['Controller', 'IP', 'Protocol', 'Port', 'Run', 'Universe / Channel', 'Art-Net', 'Pixels', 'FPS']],
+    head: [['Controller', 'IP', 'Protocol', 'Port', 'Strip', 'Universe / Channel', 'Art-Net', 'Pixels', 'FPS']],
     body: rows,
     theme: 'striped',
     styles: { fontSize: 7.2, cellPadding: 2.2 },
@@ -501,7 +501,7 @@ function addInstallerPowerSheet(doc: jsPDF, project: Project, plan: ProjectPlan,
   autoTable(doc, {
     startY,
     margin: { left: MARGIN, right: MARGIN },
-    head: [['Run', 'Worst drop', 'Minimum LED voltage / position', 'PSU Model', 'Mains']],
+    head: [['Strip', 'Worst drop', 'Minimum LED voltage / position', 'PSU Model', 'Mains']],
     rowPageBreak: 'avoid',
     body: project.runs.map((run) => {
       const power = plan.powerPlan.runPowerPlans.find((candidate) => candidate.runId === run.id);
@@ -540,7 +540,7 @@ function addChecklist(doc: jsPDF, startY: number): void {
   const items = [
     'Verify every LED, controller, PSU, connector, and wire part number against manufacturer datasheets.',
     'Measure PSU output voltage before connecting strips or pixel strings.',
-    'Confirm fuse rating and feed-wire gauge for each run before energizing.',
+    'Confirm fuse rating and feed-wire gauge for each strip before energizing.',
     'Check continuity and polarity on every power-injection tap.',
     'Confirm controller IP address, protocol, output port, and universe addressing.',
     'Run full-white thermal and voltage-drop verification at final brightness cap.',
@@ -570,7 +570,7 @@ export async function exportInstallerPdf(project: Project, plan: ProjectPlan, li
     ['Client', project.client],
     ['Date', new Date().toLocaleDateString()],
     ['Site Notes', project.siteNotes || '—'],
-    ['Runs / Pixels', `${project.runs.length} / ${totalPixels}`],
+    ['Strips / Pixels', `${project.runs.length} / ${totalPixels}`],
     ['Estimated DC Load', `${totalWatts.toFixed(1)} W`],
     ['Controllers / Ports', `${project.controllers.length} / ${plan.dataPlan.portUsage.length}`],
     ['Mains', `${plan.powerPlan.mains.circuits.length} configured · ${plan.powerPlan.mains.acWatts.toFixed(1)}${plan.powerPlan.mains.hasRatedVa ? ' VA est.' : 'W AC'} · ${plan.powerPlan.mains.circuitsNeeded} estimated circuit(s)`],
@@ -580,7 +580,7 @@ export async function exportInstallerPdf(project: Project, plan: ProjectPlan, li
   await addWiringDiagramPage(doc, project, plan, libraries, unitSystem);
 
   doc.addPage('a4', 'portrait');
-  y = title(doc, 'Labeled Port / Run Map', project.name);
+  y = title(doc, 'Labeled Port / Strip Map', project.name);
   addInstallerPatchMap(doc, project, plan, y);
 
   doc.addPage('a4', 'portrait');

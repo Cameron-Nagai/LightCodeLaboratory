@@ -17,7 +17,7 @@ import { ControllerPowerPicker, controllerPowerOptions } from '../power/Controll
 import { ManualInjectionPoints } from './ManualInjectionPoints';
 import type { FeedPosition, RunInjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
 
-export type SectionId = 'general' | 'spec' | 'power' | 'wiring' | 'assignment';
+export type SectionId = 'general' | 'spec' | 'wiring' | 'assignment';
 
 export interface RunInlineEditorProps {
   project: Project;
@@ -35,7 +35,7 @@ export interface RunInlineEditorProps {
 
 const inputClass = 'w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 const labelClass = 'block text-[10px] font-semibold uppercase tracking-wide text-slate-500';
-const sectionOrder: SectionId[] = ['general', 'spec', 'power', 'wiring', 'assignment'];
+const sectionOrder: SectionId[] = ['general', 'spec', 'wiring', 'assignment'];
 
 function Field({ label, htmlFor, tile = false, children }: { label: string; htmlFor: string; tile?: boolean; children: React.ReactNode }) {
   if (tile) return (
@@ -96,7 +96,6 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
   const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>(() => ({
     general: defaultOpenSections.includes('general'),
     spec: defaultOpenSections.includes('spec'),
-    power: defaultOpenSections.includes('power'),
     wiring: defaultOpenSections.includes('wiring'),
     assignment: defaultOpenSections.includes('assignment'),
   }));
@@ -151,7 +150,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
   const wiringSummary = `${upstreamSummary ? `${upstreamSummary} · ` : ''}${run.feedPosition}${quickEdit ? '' : ` · ${round(toInput(run.feedWireLengthMeters))} ${unitLabel}`}${run.feedWireGaugeAwg ? ` · ${run.feedWireGaugeAwg} AWG` : ''}${injectionSummary}`;
 
   const toggleSection = (section: SectionId) => setOpenSections((current) => ({ ...current, [section]: !current[section] }));
-  const setAllSections = (open: boolean) => setOpenSections({ general: open, spec: open, power: open, wiring: open, assignment: open });
+  const setAllSections = (open: boolean) => setOpenSections({ general: open, spec: open, wiring: open, assignment: open });
   const allOpen = sectionOrder.every((section) => openSections[section]);
   const controlClass = quickEdit
     ? 'h-8 w-full min-w-0 rounded-md border border-slate-300 bg-white px-1 text-center text-sm font-semibold tabular-nums text-slate-900 outline-none hover:border-sky-400 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
@@ -221,7 +220,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
 
       <Section id={`run-${run.id}-general`} title={quickEdit ? 'General' : 'General & Product'} summary={quickEdit ? run.group || run.name : `${baseLed?.name ?? 'Missing LED product'}${run.group ? ` · ${run.group}` : ''}`} open={openSections.general} onToggle={() => toggleSection('general')}>
         <div className="grid gap-2 sm:grid-cols-2">
-          <Field label="Run name" htmlFor={`run-name-${run.id}`}>
+          <Field label="Strip name" htmlFor={`run-name-${run.id}`}>
             <input id={`run-name-${run.id}`} className={inputClass} value={run.name} onChange={(event) => update({ name: event.target.value })} />
           </Field>
           <Field label="Group tag" htmlFor={`run-group-${run.id}`}>
@@ -241,12 +240,13 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
 
       <Section
         id={`run-${run.id}-spec`}
-        title="LED Spec & Sizing"
+        title="LED Power Spec"
         summary={(
           <>
             {quickEdit
               ? <>{led?.type.replace(/_/g, ' ') ?? 'unknown'} · {run.inputMode === 'length' ? 'By length' : 'By pixel count'} · {effectiveLoad?.pixels ?? 0} px</>
               : <>{led?.voltage ?? '?'}V · {led?.type.replace(/_/g, ' ') ?? 'unknown'} · {sizingSummary}</>}
+            {' · '}{run.brightnessCapPercent}% · {wattageModeLabel}
             {hasSpecOverrides && <span className="ml-1 rounded-full bg-sky-600 px-1.5 py-0.5 text-[9px] font-medium text-white">custom</span>}
           </>
         )}
@@ -293,10 +293,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
             </div>
           </div>
         ) : <p className="text-xs text-slate-500">Select an LED product.</p>}
-      </Section>
-
-      <Section id={`run-${run.id}-power`} title="Power & Brightness" summary={`${run.brightnessCapPercent}% · ${wattageModeLabel}`} open={openSections.power} onToggle={() => toggleSection('power')}>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="mt-3 grid gap-2 border-t border-slate-200 pt-3 dark:border-slate-700 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label htmlFor={`brightness-${run.id}`} className={labelClass}><span className="mb-0.5 block">Brightness cap</span></label>
             <div className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3">
@@ -430,7 +427,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
               {project.psus.map((psu) => <option key={psu.id} value={psu.id}>{psu.label}</option>)}
             </select>
           </Field>
-          <Field label="Power distro (feeds this run)" htmlFor={`distro-${run.id}`}>
+          <Field label="Power distro (feeds this strip)" htmlFor={`distro-${run.id}`}>
             <select id={`distro-${run.id}`} className={inputClass} value={run.powerDisconnected ? 'off' : run.distroInstanceId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ powerDisconnected: undefined, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : run.psuInstanceId })}>
               {run.powerDisconnected && <option disabled value="off">Disconnected</option>}
               <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>

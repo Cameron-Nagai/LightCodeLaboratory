@@ -74,8 +74,8 @@ export function BulkRunFields({ project, libraries, unitSystem, updates, setUpda
     Object.keys(resetPower).every(k => updates[k as keyof Run] === patch[k as keyof Run])) : -1;
   return <>
     <section className={section}>
-      <h3 className="text-sm font-semibold">Run details & sizing</h3>
-      {field('name', 'Run name', <input className={input} aria-label="Run name" value={updates.name ?? ''} placeholder="Same name for all" onChange={e => change('name', e.target.value)} />, '')}
+      <h3 className="text-sm font-semibold">Strip details & sizing</h3>
+      {field('name', 'Strip name', <input className={input} aria-label="Strip name" value={updates.name ?? ''} placeholder="Same name for all" onChange={e => change('name', e.target.value)} />, '')}
       {field('notes', 'Notes', <textarea className={input} aria-label="Notes" value={updates.notes ?? ''} placeholder="Blank clears notes" onChange={e => change('notes', e.target.value || undefined)} />)}
       {choices('ledTypeOverride', 'LED type', [['', 'Product default'], ['strip', 'Strip'], ['pixel_string', 'Pixel string'], ['bullet_node', 'Bullet node'], ['fixture', 'Fixture'], ['matrix_panel', 'Matrix panel']])}
       {choices('voltageOverride', 'Voltage', [['', 'Product default'], [5, '5 V'], [12, '12 V'], [24, '24 V'], [48, '48 V']])}
@@ -84,9 +84,9 @@ export function BulkRunFields({ project, libraries, unitSystem, updates, setUpda
       {field('stripCopperOzOverride', 'Copper weight (strips only)',
         <RunCopperField override={updates.stripCopperOzOverride} onChange={value => change('stripCopperOzOverride', value)} />)}
       {choices('inputMode', 'Sizing mode', [['length', 'By length'], ['pixels', 'By pixel count']])}
-      {numeric('lengthMeters', `Run length (${unit})`, true, 'Enter length', 0)}
+      {numeric('lengthMeters', `Strip length (${unit})`, true, 'Enter length', 0)}
       {numeric('pixelCount', 'Pixel count', false, 'Enter pixels', 0)}
-      <p className="text-xs text-slate-500">Check sizing mode to switch how runs are measured. Otherwise each run keeps its current mode.</p>
+      <p className="text-xs text-slate-500">Check sizing mode to switch how strips are measured. Otherwise each strip keeps its current mode.</p>
     </section>
     <section className={section}>
       <h3 className="text-sm font-semibold">Wiring & injection</h3>
@@ -113,8 +113,8 @@ export function BulkRunFields({ project, libraries, unitSystem, updates, setUpda
           {sources.map((source, i) => <option key={i} value={i}>{source.label}</option>)}
         </select>
       </label>
-      {choices('dataFromRunId', 'Data chain', [['', 'Unlink upstream run'], ...project.runs.filter(r => target && canLink(project.runs, r.id, target.id, 'dataFromRunId')).map(r => [r.id, r.name] as [string, string])])}
-      <p className="text-xs text-slate-500">Select one run to connect a data or power chain. Power source replaces any existing power chain.</p>
+      {choices('dataFromRunId', 'Data chain', [['', 'Unlink upstream strip'], ...project.runs.filter(r => target && canLink(project.runs, r.id, target.id, 'dataFromRunId')).map(r => [r.id, r.name] as [string, string])])}
+      <p className="text-xs text-slate-500">Select one strip to connect a data or power chain. Power source replaces any existing power chain.</p>
       {field('preferredControllerId', 'Preferred controller', <LibraryModelSelect kind="controller" aria-label="Preferred controller" className={input} value={updates.preferredControllerId ?? ''} onPick={v => change('preferredControllerId', v || undefined)}>
         <option value="">No override</option><ControllerOptions controllers={libraries.controllers} />
       </LibraryModelSelect>)}

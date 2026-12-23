@@ -96,7 +96,7 @@ describe('AutoControllerPreferences panel', () => {
     expect(html).toContain('aria-pressed="true"'); // On + Automatic pressed
     expect(html).toContain('Automatic</button>');
     expect(html).toContain('Project-wide');
-    expect(html).toContain('Per LED run');
+    expect(html).toContain('Per LED strip');
     expect(html).toContain('first compatible controller');
   });
 
@@ -110,7 +110,7 @@ describe('AutoControllerPreferences panel', () => {
 
   it('off state replaces scope controls with manual guidance', () => {
     const html = renderPanel(fixtureProject({ autoControllerEnabled: false }));
-    expect(html).toContain('Automatic controller assignment is off. Choose a controller and port for each run manually.');
+    expect(html).toContain('Automatic controller assignment is off. Choose a controller and port for each strip manually.');
     expect(html).toContain('Your automatic settings are saved.');
     expect(html).not.toContain('Preferred controller');
   });
@@ -148,7 +148,7 @@ describe('AutoControllerPreferences panel', () => {
   it('missing preferred instances explain automatic creation and offer early manual add', () => {
     const html = renderPanel(fixtureProject({ autoControllerScope: 'global', preferredControllerId: PIXLITE4 }));
     expect(html).toContain('+ Add Advatek PixLite 4 Rugged');
-    expect(html).toContain('one is added automatically when a run needs it');
+    expect(html).toContain('one is added automatically when a strip needs it');
   });
 
   it('per-run scope lists eligible roots and hides manually wired runs', () => {
@@ -216,7 +216,7 @@ describe('RunControllerPreference in run editors', () => {
     const chained = renderToStaticMarkup(createElement(RunControllerPreference, {
       project: baseProject, libraries, run: { ...run, dataFromRunId: 'other' }, chained: true,
     }));
-    expect(chained).toContain('Chained runs follow their root');
+    expect(chained).toContain('Chained strips follow their root');
     const disconnected = renderToStaticMarkup(createElement(RunControllerPreference, {
       project: baseProject, libraries, run: { ...run, dataDisconnected: true },
     }));

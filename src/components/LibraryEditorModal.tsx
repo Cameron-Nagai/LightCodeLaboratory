@@ -114,7 +114,7 @@ function SelectInput<T extends string | number>({ label, value, options, onChang
         const raw = event.target.value;
         onChange((typeof value === 'number' ? Number(raw) : raw) as T);
       }}>
-        {options.map((option) => <option key={String(option)} value={String(option)}>{option}</option>)}
+        {options.map((option) => <option key={String(option)} value={String(option)}>{option === 'per_run' ? 'Per strip' : option}</option>)}
       </select>
     </Field>
   );
@@ -407,7 +407,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                     }} />
                     {draft.type === 'strip' && (
                       <p className="col-span-full text-xs text-slate-400">
-                        The 3 oz reference comes from a GS8208 strip at 60 LEDs/m. Estimates for other weights assume the same trace width.
+                        Copper weight estimates assume the same trace width.
                         Enter your own loop resistance to use a custom value instead.
                       </p>
                     )}

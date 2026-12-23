@@ -54,7 +54,7 @@ export function generateBomCsv(project: Project, plan: ProjectPlan): string {
 /** Generates the controller patch table CSV using displayed universe/channel coordinates. */
 export function generatePatchTableCsv(_project: Project, plan: ProjectPlan): string {
   const rows: unknown[][] = [[
-    'Run', 'Controller', 'Port', 'Receiver', 'Receiver RJ45', 'Receiver Output', 'Protocol', 'IP Address', 'Start Universe', 'Start Channel', 'End Universe', 'End Channel',
+    'Strip', 'Controller', 'Port', 'Receiver', 'Receiver RJ45', 'Receiver Output', 'Protocol', 'IP Address', 'Start Universe', 'Start Channel', 'End Universe', 'End Channel',
     'Pixel Start', 'Pixel End', 'Pixel Count', 'Channels', 'Art-Net Net', 'Art-Net Subnet', 'Art-Net Universe',
   ]];
   for (const patch of plan.dataPlan.patchTable) {

@@ -42,7 +42,7 @@ export function addDiagramHardware(store: AppState, { project, libraries, plan }
   if (kind === 'run') {
     const template = lastRunTemplate(project, libraries);
     return store.addRun(id, {
-      name: `Run ${project.runs.length + 1}`,
+      name: `Strip ${project.runs.length + 1}`,
       ...template.settings,
       ...(!automatic || sources ? droppedRunSettings(project, libraries, sources, template.voltage) : {}),
     });

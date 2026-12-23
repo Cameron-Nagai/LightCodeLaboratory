@@ -200,7 +200,7 @@ function defaultRun(projectId: string, libraries: Libraries, partial: Partial<Ru
   return {
     id: id(),
     projectId,
-    name: `Run ${new Date().toLocaleTimeString()}`,
+    name: `Strip ${new Date().toLocaleTimeString()}`,
     ledProductId: libraries.leds[0]?.id ?? '',
     inputMode: 'length',
     lengthMeters: 5,
@@ -215,7 +215,7 @@ function defaultRun(projectId: string, libraries: Libraries, partial: Partial<Ru
 }
 
 function nextDuplicateRunName(sourceName: string, runs: Run[]): string {
-  const name = sourceName.trim() || 'Run';
+  const name = sourceName.trim() || 'Strip';
   const digits = name.match(/\d+$/)?.[0];
   const prefix = digits ? name.slice(0, -digits.length) : `${name} `;
   const usedNames = new Set(runs.map((run) => run.name.trim()));

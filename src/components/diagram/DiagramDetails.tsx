@@ -6,7 +6,7 @@ import { diagramDetails, type DiagramDetail, type Project } from '../../types/mo
 const groups: { name: string; fields: [DiagramDetail, string][] }[] = [
   { name: 'Cables', fields: [['length', 'Cable length'], ['gauge', 'Wire gauge']] },
   { name: 'Hardware', fields: [['model', 'Model'], ['ports', 'Port numbers'], ['protocol', 'Protocol'], ['capacity', 'Output usage']] },
-  { name: 'LED runs', fields: [['pixelType', 'Pixel type'], ['pixels', 'Pixel count'], ['stripLength', 'Run length']] },
+  { name: 'LED strips', fields: [['pixelType', 'Pixel type'], ['pixels', 'Pixel count'], ['stripLength', 'Strip length']] },
   { name: 'Power', fields: [['voltage', 'Voltage'], ['watts', 'Wattage'], ['amps', 'Amperage'], ['fuse', 'Fuse / breaker'], ['load', 'Load %']] },
 ];
 
