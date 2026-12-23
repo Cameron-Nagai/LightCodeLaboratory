@@ -1,5 +1,8 @@
 import { LibraryModelSelect } from '../LibraryModelSelect';
-import { decoderLoads } from '../../engine/lighting';
+import { decoderLoads, newLightingModule } from '../../engine/lighting';
+import { ModuleDialog } from '../diagram/BulkModuleEdit';
+import { editorGraph } from '../diagram/editorGraph';
+import { PwmStripCard } from '../runs/PwmStripCard';
 import { useEffect, useMemo, useState } from 'react';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
@@ -55,10 +58,12 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
   const reorderRuns = useAppStore((state) => state.reorderRuns);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [pwmBulkOpen, setPwmBulkOpen] = useState(false);
   const [runSelection, setRunSelection] = useState<RunSelection>({ ids: new Set() });
   useEffect(() => {
     setRunSelection({ ids: new Set() });
     setBulkOpen(false);
+    setPwmBulkOpen(false);
   }, [project.id]);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
@@ -117,17 +122,40 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
     quickAddController(quickControllerId);
   };
 
-  const orderedRunIds = useMemo(() => project.runs.map((run) => run.id), [project.runs]);
+  const diagram = useMemo(() => ({ project, plan, libraries, unitSystem }), [project, plan, libraries, unitSystem]);
+  const pwm = useMemo(() => {
+    if (!diagram.project.lightingModules?.some(m => m.kind === 'pwmLed')) return;
+    const graph = editorGraph(diagram, { connectionsOnly: true });
+    const nodes = graph.nodes.filter(n => n.data.kind === 'pwmLed');
+    const leads = new Map(graph.edges.filter(e => e.data.kind === 'pwm').map(e => [e.target, e]));
+    const usedOutputs = new Set(Array.from(leads.values(), e => JSON.stringify([e.source, e.data.output])));
+    return { graph, nodes, leads, usedOutputs };
+  }, [diagram]);
+  const orderedRunIds = useMemo(() => [...project.runs.map(run => run.id), ...(pwm?.nodes.map(n => n.data.key) ?? [])], [project.runs, pwm]);
+  const stripCount = orderedRunIds.length;
   const selectedIds = useMemo(() => new Set([...runSelection.ids].filter((id) => orderedRunIds.includes(id))), [runSelection, orderedRunIds]);
+  const selectedRuns = project.runs.filter(run => selectedIds.has(run.id));
+  const pwmTargets = pwm?.nodes.filter(n => !selectedIds.size || selectedIds.has(n.data.key)) ?? [];
+  const showRunBulk = !pwm || (selectedIds.size ? selectedRuns.length > 0 : project.runs.length > 0);
   const handleRunSelect = (runId: string, shiftKey: boolean, mode: 'replace' | 'toggle') => {
     setRunSelection((current) => selectRun(orderedRunIds, current, runId, shiftKey ? 'range' : mode, mode));
-    setSelectedRunId(runId);
+    if (project.runs.some(run => run.id === runId)) setSelectedRunId(runId);
   };
   const selectAllRuns = () => setRunSelection({ ids: new Set(orderedRunIds) });
   const clearRunSelection = () => setRunSelection({ ids: new Set() });
 
-  const allRunsExpanded = project.runs.length > 0 && project.runs.every((run) => expandedRuns[run.id]);
-  const toggleAllRuns = () => setExpandedRuns(Object.fromEntries(project.runs.map((run) => [run.id, !allRunsExpanded] as const)));
+  const allRunsExpanded = stripCount > 0 && orderedRunIds.every(id => expandedRuns[id]);
+  const toggleAllRuns = () => setExpandedRuns(Object.fromEntries(orderedRunIds.map(id => [id, !allRunsExpanded])));
+  const expandStrip = (id: string) => {
+    setExpandedRuns(current => ({ ...current, [id]: true }));
+    requestAnimationFrame(() => document.getElementById(`pwm-settings-${id}`)?.scrollIntoView({ block: 'nearest' }));
+  };
+  const addPwm = () => {
+    const modules = project.lightingModules ?? [];
+    const strip = newLightingModule('pwmLed', modules);
+    updateProject(project.id, { lightingModules: [...modules, strip] });
+    expandStrip(strip.id);
+  };
   const addRunInline = () => {
     const newId = addRun(project.id, buildNewRunInput(project, libraries, selectedRunId));
     setExpandedRuns((current) => ({ ...current, [newId]: true }));
@@ -152,7 +180,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   return (
     <div className="flex flex-col gap-5 p-4 text-slate-900 xl:h-full dark:text-slate-100">
       <section className="grid shrink-0 grid-cols-2 gap-3 md:grid-cols-4" aria-label="Project setup summary">
-        <SummaryCard label="Strips" value={project.runs.length} />
+        <SummaryCard label="Strips" value={stripCount} />
         <SummaryCard label="Total pixels" value={totals.pixels} />
         <SummaryCard label="Total watts" value={`${totals.watts.toFixed(1)} W`} />
         <SummaryCard label="Total amps" value={`${totals.amps.toFixed(2)} A`} />
@@ -354,28 +382,30 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="font-semibold">Strips</h2>
-                <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs tabular-nums dark:bg-slate-700">{project.runs.length}</span>
+                <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs tabular-nums dark:bg-slate-700">{stripCount}</span>
               </div>
               {project.runs.length > 1 && <p className="mt-0.5 text-xs text-slate-500">Drag to reorder daisy-chain order</p>}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {(selectedIds.size < project.runs.length || project.runs.length === 0) && (
-                <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={selectAllRuns}>Select all</button>
+              {(selectedIds.size < stripCount || !stripCount) && (
+                <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={!stripCount} onClick={selectAllRuns}>Select all</button>
               )}
               {selectedIds.size > 0 && (
                 <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" onClick={clearRunSelection}>Clear selection</button>
               )}
               {selectedIds.size > 0 && <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{selectedIds.size} selected</span>}
               <button type="button" className="inline-flex items-center gap-1 rounded bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500" onClick={addRunInline}><Plus size={14} />Add Strip</button>
-              <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={() => setBulkOpen(true)}>Bulk Edit{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}</button>
-              <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={toggleAllRuns} title={allRunsExpanded ? 'Collapse all strip cards' : 'Expand all strip cards'}>
+              <button type="button" className="inline-flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" onClick={addPwm}><Plus size={14} />Add PWM LED</button>
+              {showRunBulk && <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={!project.runs.length} onClick={() => setBulkOpen(true)}>Bulk Edit{pwmTargets.length > 1 ? ' Strips' : ''}{selectedRuns.length ? ` (${selectedRuns.length})` : ''}</button>}
+              {pwmTargets.length > 1 && <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => setPwmBulkOpen(true)}>Bulk Edit PWM ({pwmTargets.length})</button>}
+              <button type="button" className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={!stripCount} onClick={toggleAllRuns} title={allRunsExpanded ? 'Collapse all strip cards' : 'Expand all strip cards'}>
                 {allRunsExpanded ? <span className="inline-flex items-center gap-1"><ChevronsDownUp size={13} />Collapse all</span> : <span className="inline-flex items-center gap-1"><ChevronsUpDown size={13} />Expand all</span>}
               </button>
             </div>
           </header>
 
           <div className="p-4 xl:min-h-0 xl:overflow-y-auto">
-            {project.runs.length === 0 ? (
+            {stripCount === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">No strips yet. Add your first LED strip.</div>
             ) : (
               <div className="space-y-3">
@@ -425,13 +455,21 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                     onQuickAddController={() => quickAddController()}
                   />
                 ))}
+                {pwm?.nodes.map(node => (
+                  <PwmStripCard key={node.id} diagram={diagram} graph={pwm.graph} node={node} lead={pwm.leads.get(node.id)} usedOutputs={pwm.usedOutputs}
+                    selected={selectedIds.has(node.data.key)} expanded={Boolean(expandedRuns[node.data.key])}
+                    onAdded={expandStrip}
+                    onToggleExpanded={() => setExpandedRuns(current => ({ ...current, [node.data.key]: !current[node.data.key] }))}
+                    onSelect={(shiftKey, mode) => handleRunSelect(node.data.key, shiftKey, mode)} />
+                ))}
               </div>
             )}
           </div>
         </section>
       </div>
 
-      {bulkOpen && <BulkEditModal key={project.id} open onClose={() => setBulkOpen(false)} project={project} libraries={libraries} unitSystem={unitSystem} initialSelectedRunIds={[...selectedIds]} />}
+      {bulkOpen && <BulkEditModal key={project.id} open onClose={() => setBulkOpen(false)} project={project} libraries={libraries} unitSystem={unitSystem} initialSelectedRunIds={selectedRuns.map(run => run.id)} />}
+      {pwmBulkOpen && pwmTargets.length > 1 && <ModuleDialog {...diagram} selection={pwmTargets} close={() => setPwmBulkOpen(false)} />}
     </div>
   );
 }

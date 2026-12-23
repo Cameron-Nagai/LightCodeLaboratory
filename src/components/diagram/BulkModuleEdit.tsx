@@ -118,7 +118,7 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
   </>;
 }
 
-function ModuleDialog({ close, ...props }: Props & { close: () => void }) {
+export function ModuleDialog({ close, ...props }: Props & { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState('');
   const update = useAppStore(state => state.updateProject);

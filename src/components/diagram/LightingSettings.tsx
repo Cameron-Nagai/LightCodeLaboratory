@@ -28,8 +28,8 @@ function Numeric({ label, value, min = 0, max, integer, ports, change }: {
   </label>;
 }
 
-export function LightingSettings({ project, module, unitSystem, pwmLead }: {
-  project: Project; module: LightingModule; unitSystem: UnitSystem; pwmLead?: CableEdge;
+export function LightingSettings({ project, module, unitSystem, pwmLead, setup = false }: {
+  project: Project; module: LightingModule; unitSystem: UnitSystem; pwmLead?: CableEdge; setup?: boolean;
 }) {
   const store = useWorkspaceStore();
   const [outputDraft, setOutputDraft] = useState<string>();
@@ -76,7 +76,7 @@ export function LightingSettings({ project, module, unitSystem, pwmLead }: {
       {pwmLead ? <>
         <h4 className="border-t border-slate-200 pt-3 text-sm font-semibold dark:border-slate-700">Decoder to LED cable</h4>
         <div className="grid grid-cols-2 gap-3">
-          <label className={field}>Lead length ({imperial ? 'ft' : 'm'})
+          <label className={field}>{setup ? 'Feed run length' : 'Lead length'} ({imperial ? 'ft' : 'm'})
             <CableLength key={`${pwmLead.id}:${unitSystem}`} edge={pwmLead} project={project} unitSystem={unitSystem} className="w-full" />
           </label>
           <label className={field}>Wire gauge
@@ -85,7 +85,7 @@ export function LightingSettings({ project, module, unitSystem, pwmLead }: {
         </div>
         <PwmLeadReading edge={pwmLead} />
         <p className={field}>Enter the one-way cable length, not the strip length. Drop includes both conductors at full on-pulse current across all colors.</p>
-      </> : <p className={field}>Connect a decoder PWM output to the top socket to set cable length and gauge.</p>}
+      </> : <p className={field}>{setup ? 'Assign a decoder output to set cable length and gauge.' : 'Connect a decoder PWM output to the top socket to set cable length and gauge.'}</p>}
     </>}
     {module.kind !== 'pwmLed' && <>
       <div className="grid grid-cols-2 gap-3">
@@ -116,7 +116,7 @@ export function LightingSettings({ project, module, unitSystem, pwmLead }: {
         <p className={field}>Connect a matching project PSU to DC. Each PWM output represents one complete strip lead. Loads exclude decoder overhead. Check channel and total ratings separately.</p>
       </>}
     </>}
-    {!!module.inputs.length && <div className="space-y-1 border-t border-slate-200 pt-2 text-xs dark:border-slate-700">
+    {!setup && !!module.inputs.length && <div className="space-y-1 border-t border-slate-200 pt-2 text-xs dark:border-slate-700">
       {module.inputs.map(i => <p key={`${i.signal}:${i.input}`}>{signalNames[i.signal]} in {i.input} &larr; {modules.find(m => m.id === i.source)?.label} · out {i.output}</p>)}
     </div>}
   </>;

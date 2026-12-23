@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { calculateProjectPlan } from '../../engine';
 import { createExampleProject } from '../../data/exampleProject';
 import { createSeedLibraries } from '../../data/seedLibraries';
+import { newLightingModule } from '../../engine/lighting';
 import { buildNewRunInput } from '../runs/runDefaults';
 import { selectRun } from '../runs/runSelection';
 import { RunCard } from '../runs/RunCard';
@@ -133,6 +134,24 @@ describe('ProjectSetupView run multi-selection markup', () => {
 });
 
 describe('ProjectSetupView inline run editing', () => {
+  it('lists wired and disconnected PWM LEDs without treating them as pixel runs or listing their decoder as a strip', () => {
+    const { project, libraries } = fixture();
+    const decoder = newLightingModule('decoder', []);
+    const panel = newLightingModule('pwmLed', []);
+    const spare = newLightingModule('pwmLed', [panel]);
+    panel.inputs = [{ signal: 'pwm', input: 1, source: decoder.id, output: 3 }];
+    project.runs = [];
+    project.lightingModules = [decoder, panel, spare];
+    const markup = renderToStaticMarkup(<ProjectSetupView project={project} plan={calculateProjectPlan(project, libraries)} libraries={libraries} unitSystem="metric" />);
+    expect(markup).not.toContain('No strips yet');
+    expect(markup).toContain(`Expand details for ${panel.label}`);
+    expect(markup).toContain(`Select ${spare.label}`);
+    expect(markup).not.toContain(`Select ${decoder.label}`);
+    expect(markup).toContain(`${decoder.label} · PWM 3`);
+    expect(markup).toContain('No decoder assigned');
+    expect(markup).toContain('Bulk Edit PWM (2)');
+  });
+
   it('renders data line length settings in Project Settings with imperial defaults', () => {
     const { project, libraries, plan } = fixture();
     const markup = renderToStaticMarkup(<ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
