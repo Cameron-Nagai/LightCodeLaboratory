@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { lightingModuleSchema } from './lighting';
 import { diagramDetails, type DcGroundNodeId } from './models';
 
 const voltageSchema = z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]);
@@ -333,6 +334,7 @@ export const acMainsSchema = z.array(acMainSchema).min(1).refine((mains) => new 
 });
 
 export const projectSchema = z.object({
+  lightingModules: z.array(lightingModuleSchema).optional(),
   diagramRouting: z.enum(['classic', 'orthogonal', 'rounded']).optional(),
   diagramLayout: z.enum(['classic', 'circuit', 'controller']).optional(),
   diagramPositions: z.record(z.object({ x: z.number().finite(), y: z.number().finite() })).optional(),

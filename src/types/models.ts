@@ -1,3 +1,5 @@
+import type { LightingModule } from './lighting';
+
 export type Voltage = 5 | 12 | 24 | 48;
 export type CurrencyCode = 'USD' | 'CAD' | 'EUR' | 'GBP';
 export type UnitSystem = 'imperial' | 'metric';
@@ -460,6 +462,7 @@ export type DcGroundNodeId = `${'psu' | 'group' | 'dedicated' | 'distro' | 'step
 export type DcGroundPair = [DcGroundNodeId, DcGroundNodeId];
 
 export interface Project {
+  lightingModules?: LightingModule[];
   id: string;
   diagramRouting?: 'classic' | 'orthogonal' | 'rounded';
   diagramLayout?: 'classic' | 'circuit' | 'controller';

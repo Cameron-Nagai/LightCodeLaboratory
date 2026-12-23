@@ -1,4 +1,5 @@
 import { PlanExports } from '../PlanExports';
+import { decoderLoads } from '../../engine/lighting';
 import { LibraryModelSelect } from '../LibraryModelSelect';
 import { Fragment, useState, type ReactNode } from 'react';
 import { autoPsuModuleLabel, autoPsuScope, selectedPsuSeries } from '../../engine/autoPsu';
@@ -125,7 +126,8 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
   const updateAssumptions = (updates: Partial<CalculationAssumptions>) => updateProject(project.id, { assumptions: { ...project.assumptions, ...updates } });
 
   const wattsByVoltage = new Map<number, { watts: number; amps: number }>();
-  for (const power of plan.powerPlan.runPowerPlans) {
+  const pwmLoads = decoderLoads(project.lightingModules);
+  for (const power of [...plan.powerPlan.runPowerPlans, ...pwmLoads]) {
     const current = wattsByVoltage.get(power.voltage) ?? { watts: 0, amps: 0 };
     current.watts += power.watts;
     current.amps += power.amps;
@@ -180,6 +182,10 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
           <div className="space-y-1 text-sm tabular-nums">
             {[...wattsByVoltage.entries()].map(([voltage, totals]) => <div key={voltage} className="flex justify-between"><span>{voltage}V</span><strong>{totals.watts.toFixed(1)} W · {totals.amps.toFixed(2)} A</strong></div>)}
             {wattsByVoltage.size === 0 && <span className="text-slate-500">No load</span>}
+            {pwmLoads.map(({ decoder, watts, amps }) => <div key={decoder.id} className="flex justify-between gap-2 text-xs text-slate-500">
+              <span className="truncate">{decoder.label}{!decoder.psuInstanceId && ' (no PSU)'}</span>
+              <span className="shrink-0">{watts.toFixed(1)} W · {amps.toFixed(2)} A</span>
+            </div>)}
           </div>
         </Card>
         <Card label="Power Supplies Needed" tone={maxPsuLoad > project.assumptions.psuMaxLoadFactor * 100 ? 'danger' : 'normal'}>

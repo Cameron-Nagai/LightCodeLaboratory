@@ -1,0 +1,113 @@
+import { useState } from 'react';
+import { pruneLightingInputs, pwmLoad, signalNames } from '../../engine/lighting';
+import { feetToMeters, formatLength, metersToFeet } from '../../engine/units';
+import { useWorkspaceStore } from '../../store/useAppStore';
+import { maxLightingPorts, type LightingModule } from '../../types/lighting';
+import type { Project, UnitSystem, Voltage } from '../../types/models';
+import { CableGauge, CableLength, PwmLeadReading } from './CableFields';
+import type { CableEdge } from './editorGraph';
+
+const field = 'block min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400';
+
+function Numeric({ label, value, min = 0, max, integer, ports, change }: {
+  label: string; value: number; min?: number; max?: number; integer?: boolean; ports?: boolean; change: (n: number) => void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  return <label className={field}>{label}
+    <input type="number" min={min} max={ports ? maxLightingPorts : max} required step={ports || integer ? 1 : 'any'}
+      value={draft ?? value} onChange={({ currentTarget: input }) => {
+        setDraft(input.value);
+        if (!ports && input.validity.valid && input.valueAsNumber >= min) change(input.valueAsNumber);
+      }}
+      onBlur={({ currentTarget: input }) => {
+        // Don't remove connected ports midway through typing a multi-digit number.
+        if (ports && input.validity.valid && input.valueAsNumber !== value) change(input.valueAsNumber);
+        setDraft(undefined);
+      }}
+      onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+  </label>;
+}
+
+export function LightingSettings({ project, module, unitSystem, pwmLead }: {
+  project: Project; module: LightingModule; unitSystem: UnitSystem; pwmLead?: CableEdge;
+}) {
+  const store = useWorkspaceStore();
+  const [outputDraft, setOutputDraft] = useState<string>();
+  const imperial = unitSystem === 'imperial';
+  const modules = project.lightingModules ?? [];
+  const save = (next: LightingModule) => {
+    const changed = modules.map(m => m.id === module.id ? next : m);
+    const lightingModules = pruneLightingInputs(changed);
+    const lost = changed.reduce((n, m, i) => n + m.inputs.length - lightingModules[i].inputs.length, 0);
+    if (lost && !window.confirm(`Removing these ports disconnects ${lost} cable(s). Continue?`)) return;
+    store.getState().updateProject(project.id, { lightingModules });
+  };
+  const load = module.kind === 'pwmLed' ? pwmLoad(module) : undefined;
+  return <>
+    <label className={field}>Label<input value={module.label} onChange={e => save({ ...module, label: e.target.value })} /></label>
+    {module.kind === 'pwmLed' && load && <>
+      <label className={field}>Size by
+        <select value={module.sizing} onChange={e => save({ ...module, sizing: e.target.value === 'length' ? 'length' : 'count',
+          lengthMeters: load.meters, ledCount: load.count })}>
+          <option value="length">Length</option><option value="count">LED count</option>
+        </select>
+      </label>
+      <div className="grid grid-cols-2 gap-3">
+        {module.sizing === 'length'
+          ? <Numeric label={imperial ? 'Length (ft)' : 'Length (m)'} min={0.000001}
+              value={imperial ? Number(metersToFeet(module.lengthMeters).toFixed(6)) : module.lengthMeters}
+              change={value => save({ ...module, lengthMeters: imperial ? feetToMeters(value) : value })} />
+          : <Numeric label="LED count" min={1} integer value={module.ledCount} change={ledCount => save({ ...module, ledCount })} />}
+        <Numeric label="LEDs/m" min={0.000001} value={module.ledsPerMeter} change={ledsPerMeter => save({ ...module, ledsPerMeter })} />
+        <Numeric label="Watts per LED" min={0.000001} value={module.wattsPerLed} change={wattsPerLed => save({ ...module, wattsPerLed })} />
+        <Numeric label="Brightness cap (%)" max={100} value={module.brightness} change={brightness => save({ ...module, brightness })} />
+      </div>
+      <p className="text-xs tabular-nums">{load.count} LEDs · {formatLength(load.meters, unitSystem)} · {load.fullWatts.toFixed(2)} W at full brightness</p>
+      {pwmLead ? <>
+        <h4 className="border-t border-slate-200 pt-3 text-sm font-semibold dark:border-slate-700">Decoder to LED cable</h4>
+        <div className="grid grid-cols-2 gap-3">
+          <label className={field}>Lead length ({imperial ? 'ft' : 'm'})
+            <CableLength key={`${pwmLead.id}:${unitSystem}`} edge={pwmLead} project={project} unitSystem={unitSystem} className="w-full" />
+          </label>
+          <label className={field}>Wire gauge
+            <CableGauge edge={pwmLead} project={project} className="w-full" />
+          </label>
+        </div>
+        <PwmLeadReading edge={pwmLead} />
+        <p className={field}>Enter the one-way cable length, not the strip length. Drop includes both conductors at full on-pulse current across all colors.</p>
+      </> : <p className={field}>Connect a decoder PWM output to the top socket to set cable length and gauge.</p>}
+    </>}
+    {module.kind !== 'pwmLed' && <>
+      <div className="grid grid-cols-2 gap-3">
+        <Numeric ports label="DMX inputs" value={module.dmxIn} change={dmxIn => save({ ...module, dmxIn })} />
+        <Numeric ports label="DMX outputs" value={module.dmxOut} change={dmxOut => save({ ...module, dmxOut })} />
+        <Numeric ports label="RJ45 (Art-Net) inputs" value={module.artnetIn} change={artnetIn => save({ ...module, artnetIn })} />
+        <Numeric ports label="RJ45 (Art-Net) outputs" value={module.artnetOut} change={artnetOut => save({ ...module, artnetOut })} />
+        {module.kind === 'decoder' && <>
+          <Numeric ports label="PWM outputs" value={module.pwmOut} change={pwmOut => save({ ...module, pwmOut })} />
+          <label className={field}>DC input voltage
+            <select value={module.voltage} onChange={e => save({ ...module, voltage: Number(e.target.value) as Voltage })}>
+              {[5, 12, 24, 48].map(v => <option key={v} value={v}>{v} V</option>)}
+            </select>
+          </label>
+        </>}
+      </div>
+      <p className={field}>Inputs are on top, outputs below. Drag DMX out to the next DMX input to chain boards. RJ45 is Art-Net, not differential pixel data.</p>
+      {module.kind === 'decoder' && <>
+        <label className={field}>PWM output voltage (V)
+          <input type="number" min="0.001" step="any" placeholder={`Auto · ${module.voltage} V`}
+            value={outputDraft ?? module.outputVoltage ?? ''}
+            onChange={({ currentTarget: input }) => {
+              setOutputDraft(input.value);
+              if (input.validity.valid) save({ ...module, outputVoltage: input.value === '' ? undefined : input.valueAsNumber });
+            }} onBlur={() => setOutputDraft(undefined)} />
+        </label>
+        <p className={field}>Leave blank to match the DC input. Use the on-pulse voltage at the decoder, not the dimmed average. All PWM outputs share this setting.</p>
+        <p className={field}>Connect a matching project PSU to DC. Each PWM output represents one complete strip lead. Loads exclude decoder overhead. Check channel and total ratings separately.</p>
+      </>}
+    </>}
+    {!!module.inputs.length && <div className="space-y-1 border-t border-slate-200 pt-2 text-xs dark:border-slate-700">
+      {module.inputs.map(i => <p key={`${i.signal}:${i.input}`}>{signalNames[i.signal]} in {i.input} &larr; {modules.find(m => m.id === i.source)?.label} · out {i.output}</p>)}
+    </div>}
+  </>;
+}

@@ -2,7 +2,7 @@ import { WIRE_SPECS } from '../../engine/constants';
 import { voltageDropLimitVolts } from '../../engine/powerPlan';
 import { editorGraph, nodeId, titles, type CableEdge, type DiagramProps } from '../diagram/editorGraph';
 
-export const cableTypes = ['Power', 'Injection', 'AC', 'Data', 'RJ45', 'Ground'] as const;
+export const cableTypes = ['Power', 'Injection', 'AC', 'Data', 'RJ45', 'Ground', 'Art-Net', 'DMX', 'PWM'] as const;
 export type CableType = typeof cableTypes[number];
 
 interface Load {
@@ -13,6 +13,9 @@ interface Load {
 }
 
 function cableType({ kind, injectionKey }: CableEdge['data']): CableType {
+  if (kind === 'artnet') return 'Art-Net';
+  if (kind === 'dmx') return 'DMX';
+  if (kind === 'pwm') return 'PWM';
   if (kind === 'power') return injectionKey === undefined ? 'Power' : 'Injection';
   if (kind === 'negative') return 'Ground';
   if (kind === 'ac') return 'AC';
@@ -28,6 +31,9 @@ export function buildCableSchedule(props: DiagramProps) {
   const runs = new Map(project.runs.map(r => [r.id, r]));
   const runLoads = new Map(power.runPowerPlans.map(p => [p.runId, p]));
   const inputs = new Map<string, Load>();
+  for (const { id, data } of nodes) {
+    if (data.kind === 'decoder') inputs.set(id, { voltage: data.voltage, amps: data.lightingAmps, powered: true });
+  }
   const outputs = new Map(nodes.map(n => [n.id, n.data.voltage]));
   for (const stage of power.stepDownPlans) {
     inputs.set(nodeId('stepDown', stage.stepDown.id), { voltage: stage.sourceVoltage, amps: stage.inputAmps, powered: !!stage.inputWire });
@@ -82,6 +88,11 @@ export function buildCableSchedule(props: DiagramProps) {
         warning = 'Open return';
         amps = undefined;
       } else if (separateReturn) note = 'Separate return';
+    } else if (data.kind === 'pwm') {
+      voltage = wire?.voltage;
+      amps = wire?.amps;
+      limit = wire?.limitPercent;
+      if (amps === 0) note = 'PWM off';
     } else if (data.kind === 'ac') {
       const feed = target?.mainsKey && mains.get(target.mainsKey);
       voltage = source && circuits.get(source.key);
@@ -92,7 +103,7 @@ export function buildCableSchedule(props: DiagramProps) {
       if (issue) warning = issue.severity === 'error' ? 'Data length exceeded' : 'Long data cable';
     }
     const spec = WIRE_SPECS.find(w => w.awg === gauge);
-    const drop = data.openReturn || separateReturn || amps === undefined ? undefined : estimate?.wire.feedDropVolts ?? wire?.drop
+    const drop = data.openReturn || separateReturn || amps === undefined ? undefined : data.kind === 'pwm' ? wire?.drop : estimate?.wire.feedDropVolts ?? wire?.drop
       ?? (amps && spec && length !== undefined ? 2 * length * spec.ohmsPerMeter * Math.abs(amps) : undefined);
     const percent = drop !== undefined && voltage ? drop / voltage * 100 : undefined;
     const endVoltage = drop !== undefined && voltage !== undefined ? estimate?.endVoltage ?? voltage - drop : undefined;
@@ -103,7 +114,7 @@ export function buildCableSchedule(props: DiagramProps) {
     if (percent !== undefined && limit !== undefined && percent > limit + 1e-8) warning ??= 'Over drop limit';
     const port = data.kind === 'negative'
       ? data.pairedSource ? 'Custom return' : data.dcGroundBond ? 'DC bond' : 'Signal ground'
-      : data.kind === 'rj45' ? String(edge.label) : `${data.kind === 'data' ? 'Port' : 'Out'} ${data.output}`;
+      : data.kind === 'rj45' || data.signalInput ? String(edge.label) : `${data.kind === 'data' ? 'Port' : 'Out'} ${data.output}`;
     const detail = data.injectionPixel !== undefined ? `${port} · pixel ${data.injectionPixel}`
       : data.primaryInjection ? `${port} · end feed` : port;
     const order = type === 'Power' && !run ? -1 : cableTypes.indexOf(type);

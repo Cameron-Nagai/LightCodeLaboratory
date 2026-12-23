@@ -683,6 +683,18 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
   }
 
+  for (const module of project.lightingModules ?? []) {
+    if (module.kind === 'pwmLed' && !module.inputs.length) {
+      issues.push(issue('warning', 'missing-pwm-feed', `"${module.label}" has no PWM lead.`, 'Connect a decoder PWM output to the strip.'));
+    }
+    if (module.kind !== 'decoder') continue;
+    if (!module.inputs.length) {
+      issues.push(issue('warning', 'missing-decoder-signal', `"${module.label}" has no signal input.`, 'Connect DMX or Art-Net to the decoder.'));
+    }
+    if (!project.psus.some(psu => psu.id === module.psuInstanceId)) {
+      issues.push(issue('warning', 'missing-decoder-supply', `"${module.label}" has no DC supply.`, `Connect a ${module.voltage} V project PSU to include its PWM loads.`));
+    }
+  }
   for (const instancePlan of plan.powerPlan.psuInstancePlans) {
     const { psu } = instancePlan;
     const label = psu.label || instancePlan.product?.name || psu.id;

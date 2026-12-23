@@ -11,15 +11,17 @@ import { confirmAndConvertControllerToReceiver, conversionHosts, isReceiverPick,
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
-import { nodeId, titles, type DiagramProps, type HardwareNode } from './editorGraph';
+import { nodeId, titles, type CableEdge, type DiagramProps, type HardwareNode } from './editorGraph';
 import { bondTargetKinds } from './dcReturns';
 import { AutoSupplyGroup, AutoSupplySettings } from './AutoSupplyInspector';
 import { InspectorPanel } from './InspectorPanel';
+import { LightingSettings } from './LightingSettings';
 import { autoPsuGroupLabel, autoPsuModuleLabel } from '../../engine/autoPsu';
 import { MainFields, MainsSourceSelect } from '../MainsSettings';
 import { groupControllersByBrand } from '../controllers/controllerGroups';
 
 interface Props extends DiagramProps {
+  pwmLead?: CableEdge;
   item: HardwareNode['data'];
   nodes?: HardwareNode[];
   close: () => void;
@@ -89,6 +91,7 @@ export function HardwareInspector(props: Props) {
         <div className="break-words font-medium">{item.model}</div>
         <div className="mt-1 font-mono text-slate-500 dark:text-slate-300">{item.detail}</div>
       </div>
+      {item.lighting && <LightingSettings key={key} project={project} module={item.lighting} unitSystem={props.unitSystem} pwmLead={props.pwmLead} />}
       {item.generatedLabel !== undefined && <Field name="Label">
         <input value={project.diagramLabels?.[labelKey] ?? ''} placeholder={item.generatedLabel} onChange={event => {
           const labels = { ...project.diagramLabels };

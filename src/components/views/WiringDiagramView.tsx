@@ -10,6 +10,7 @@ import {
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
 import { HardwareInspector } from '../diagram/HardwareInspector';
+import { lightingPorts, signalNames } from '../../engine/lighting';
 import { AutoSupplyInspector } from '../diagram/AutoSupplyInspector';
 import { RecalculateAutoPower } from '../diagram/RecalculateAutoPower';
 import { DiagramDownloads } from '../diagram/DiagramDownloads';
@@ -32,8 +33,9 @@ import type { DiagramDropCorrections } from '../../store/workspaceHistory';
 import '@xyflow/react/dist/style.css';
 import '../diagram/editor.css';
 
-const icons = { mains: PlugZap, psu: Zap, dedicated: Zap, group: Zap, controller: Cpu, distro: CircuitBoard, run: Sparkles, receiver: Network, stepDown: ArrowDownToLine };
-const addKinds = ['mains', 'psu', 'stepDown', 'distro', 'controller', 'run'] as const;
+const icons = { mains: PlugZap, psu: Zap, dedicated: Zap, group: Zap, controller: Cpu, distro: CircuitBoard, run: Sparkles, receiver: Network, stepDown: ArrowDownToLine,
+  gateway: Network, decoder: CircuitBoard, pwmLed: Sparkles };
+const addKinds = ['mains', 'psu', 'stepDown', 'distro', 'controller', 'run', 'gateway', 'decoder', 'pwmLed'] as const;
 type AddKind = typeof addKinds[number];
 const fitOptions = { padding: 0.16, maxZoom: 1.1 };
 const layoutNames: Record<DiagramLayout, string> = { classic: 'Classic', circuit: 'Circuit banks', controller: 'Controller stacks' };
@@ -167,9 +169,32 @@ function Socket({ type, side, id, left, fixed, index, unused, label, title }: {
   </Handle>;
 }
 
+function LightingSockets({ data }: { data: HardwareNode['data'] }) {
+  const module = data.lighting;
+  if (!module) return null;
+  return <>{(['In', 'Out'] as const).map(side => {
+    const sockets = lightingPorts(module, side);
+    const input = side === 'In';
+    const power = input && module.kind === 'decoder';
+    const count = sockets.length + Number(power);
+    const left = (index: number) => `${(index + 0.5) * 100 / count}%`;
+    return <div key={side}>
+      {power && <Socket id="power" side={Position.Top} type="target" label={`${module.voltage}V DC`} left={left(0)} />}
+      {sockets.map(({ signal, port }, index) => {
+        const handle = input ? `${signal}:in:${port}` : `${signal}:${port}`;
+        const name = signal === 'dmx' ? `DMX ${side.toUpperCase()}` : signal === 'artnet' ? 'RJ45' : signalNames[signal];
+        return <Socket key={handle} id={handle} left={left(index + Number(power))}
+          side={input ? Position.Top : Position.Bottom} type={input ? 'target' : 'source'}
+          label={`${name} ${port}`} title={`${signalNames[signal]} ${side} ${port}`} />;
+      })}
+    </div>;
+  })}</>;
+}
+
 function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
+  useEffect(() => { if (data.lighting) refresh(id); }, [refresh, id, data.lighting]);
   useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.receiverStepDown, data.controllerPowerCount, data.pixelGroundPortCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
@@ -188,7 +213,9 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     : data.newInjection.firstFeed
       ? `Drop a compatible spare PSU/distro output here to power the strip end at ${data.newInjection.distance}${data.newInjection.spareOutput === false ? ' — no compatible spare output' : ''}`
       : `Drop a spare output from this run's feeding PSU/distro here to add injection at ${data.newInjection.distance}${data.newInjection.spareOutput === false ? ' — no spare output' : ''}`;
-  return <div style={{ width: cardWidth(data), paddingBottom: bottomSockets && !horizontal ? 30 : 12 }} className={`hardware-card hardware-${kind} ${selected ? 'is-selected' : ''}`}>
+  const lightingOutputs = data.lighting && lightingPorts(data.lighting, 'Out').length;
+  return <div style={{ width: cardWidth(data), paddingBottom: lightingOutputs || (bottomSockets && !horizontal) ? 30 : 12 }} className={`hardware-card hardware-${kind} ${selected ? 'is-selected' : ''}`}>
+    {data.lighting && <LightingSockets data={data} />}
     <header className="flex items-center gap-2">
       <Icon size={16} strokeWidth={2.25} />
       <span className="mr-auto text-[10px] font-bold uppercase tracking-[.14em]">{titles[kind]}</span>
@@ -661,6 +688,7 @@ function Editor(props: DiagramProps) {
     if (active) select(addedId);
   });
   const available: Partial<Record<Kind, number>> = {
+    gateway: 1, decoder: 1, pwmLed: 1,
     run: libraries.leds.length, psu: libraries.powerSupplies.length, distro: libraries.distros.length, controller: libraries.controllers.length, mains: 1, stepDown: 1,
   };
   function savePositions(updates: Record<string, XYPosition>) {
@@ -1071,6 +1099,7 @@ function Editor(props: DiagramProps) {
         </div>
         {selected==='auto-supply' && <AutoSupplyInspector {...props} close={()=>inspect()} />}
         {active && <HardwareInspector key={active.id} {...props} item={active.data} nodes={graph.nodes} close={() => inspect()} remove={canRemoveActive ? deleteSelected : undefined}
+          pwmLead={active.data.kind === 'pwmLed' ? graph.edges.find(e => e.target === active.id && e.data.kind === 'pwm') : undefined}
           injectionFocusRequest={active.data.kind === 'run' && injectionFocusRequest?.runId === active.data.key ? injectionFocusRequest.count : undefined}
           onInjectionFocusHandled={clearInjectionFocusRequest} />}
       </div>
@@ -1081,12 +1110,15 @@ function Editor(props: DiagramProps) {
             ? 'Drag the source to a free output to move, or an occupied output to swap.'
             : 'Drag either end grip of the selected cable to a compatible socket.'}
         </span>}
-        <span className="flex items-center gap-2">Connect matching dots · drag a connected dot to move its cable
-          <i className="h-2 w-2 rounded-full" style={{ background: wireColors.power }}/>DC +
-          <i className="h-2 w-2 rounded-full" style={{ background: wireColors.data }}/>Data
-          <i className="h-2 w-2 rounded-full" style={{ background: wireColors.negative }}/>DC −
-          <i className="h-2 w-2 rounded-full" style={{ background: commonGroundColor }}/>Common GND
-          <i className="h-2 w-2 rounded-full" style={{ background: injectionColor }}/>Injection
+        <span>Connect matching dots · drag a connected dot to move its cable</span>
+        <span className="flex flex-wrap items-center gap-2">
+          {Object.entries({
+            'DC +': wireColors.power, Data: wireColors.data, 'DC −': wireColors.negative,
+            'Common GND': commonGroundColor, Injection: injectionColor,
+            ...(project.lightingModules?.length ? { 'Art-Net': wireColors.artnet, DMX: wireColors.dmx, PWM: wireColors.pwm } : {}),
+          }).map(([label, color]) => <span key={label} className="inline-flex items-center gap-1 whitespace-nowrap">
+            <i className="h-2 w-2 rounded-full" style={{ background: color }} />{label}
+          </span>)}
         </span>
         <span>Drag between blue − terminals to bond supplies or distros.</span>
         <span>Powered runs accept injections only from their feeding supply. Unpowered runs can take a compatible spare PSU/distro output at strip end.</span>

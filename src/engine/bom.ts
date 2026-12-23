@@ -1,5 +1,6 @@
 import type { AccessoryProduct, Libraries, Project } from '../types/models';
 import { metersToFeet } from './units';
+import { lightingTitles, pwmLoad } from './lighting';
 import type { ControllerPlan } from './controllerPlan';
 import type { StepDownPlan } from './stepDown';
 import { F16V4_EXPANSION_PARTS, falconF16v4Layout } from './falconF16v4';
@@ -64,6 +65,16 @@ function accessoryQuantity(rule: AccessoryProduct['quantityRule'], multiplier: n
  */
 export function calculateBom(project: Project, libraries: Libraries, plan: BomPlanInput): BomResult {
   const lines: BomLine[] = [];
+  for (const module of project.lightingModules ?? []) {
+    const id = `lighting:${module.id}`;
+    if (module.kind === 'pwmLed') {
+      const load = pwmLoad(module);
+      lines.push(line(id, 'led', module.label, `PWM, ${module.ledsPerMeter} LEDs/m, ${module.wattsPerLed} W/LED`, load.meters, 'm', 0));
+    } else {
+      const spec = `${lightingTitles[module.kind]}, DMX ${module.dmxIn} in / ${module.dmxOut} out, Art-Net ${module.artnetIn} in / ${module.artnetOut} out`;
+      lines.push(line(id, 'controller', module.label, module.kind === 'decoder' ? `${spec}, ${module.pwmOut} PWM, ${module.voltage} V` : spec, 1, 'each', 0));
+    }
+  }
   const includedCategories = new Set<AccessoryProduct['category']>(project.bomIncludedCategories ?? []);
   const ledById = new Map(libraries.leds.map((led) => [led.id, led]));
   const loadByRun = new Map(plan.runLoads.map((load) => [load.runId, load]));

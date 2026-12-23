@@ -1,14 +1,15 @@
 import type { Ref } from 'react';
 import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
+import { decoderLoads, pwmLoad, signalNames } from '../../engine/lighting';
 import { validUpstreamId } from '../../engine/runChains';
 import { controllerPortCount } from '../../engine/dataPlan';
 import { chainPortCount, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, receiverCapacity, senderPortNumbers } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout } from '../../engine/falconF16v4';
 import { receiverFedRuns, receiverPowerSpec } from '../../engine/receiverPower';
-import type { InjectionPointKey, PsuGroupPlan } from '../../engine/powerPlan';
+import { pwmLeadEstimates, type InjectionPointKey, type PsuGroupPlan } from '../../engine/powerPlan';
 import { runFeedWarning } from '../../engine/powerNetwork';
-import { metersToFeet } from '../../engine/units';
+import { formatLength, metersToFeet } from '../../engine/units';
 import type { DcGroundNodeId, Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
 import { commonGroundColor, returnKey } from './dcReturns';
 import { resolvePixelSignalGround } from './pixelSignalGround';
@@ -981,7 +982,36 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     feed.startY = feed.receiverId ? REC_Y : CTRL_Y;
   }
   const bottomOfContent = controllers.length > 0 ? CTRL_Y + CTRL_H + (validPoweredControllerCount > 0 ? 32 + validPoweredControllerCount * 20 : 0) : RUN_BOTTOM;
-  const FOOTER_Y = bottomOfContent + 32;
+  const modules = project.lightingModules ?? [];
+  const pwm = decoderLoads(modules);
+  const leads = pwmLeadEstimates(project);
+  const lightingRows = modules.flatMap(module => {
+    const feeds = module.inputs.map(i => {
+      const source = modules.find(m => m.id === i.source);
+      return `${truncate(source?.label ?? '?', 28)} ${signalNames[i.signal]} ${i.output} → ${signalNames[i.signal]} ${i.input}`;
+    });
+    let spec: string;
+    if (module.kind === 'pwmLed') {
+      const load = pwmLoad(module);
+      spec = `PWM · ${load.count} LEDs · ${formatLength(load.meters, unitSystem)} · ${load.watts.toFixed(2)} W`;
+      const lead = leads.get(module.id);
+      if (lead?.drop !== undefined) {
+        const end = lead.voltage - lead.drop;
+        feeds.push(`${lead.awg} AWG · ${lead.drop.toFixed(3)} V drop · ${end < 0 ? 'Out of range' : `${end.toFixed(2)} V at LED`}`);
+      }
+    } else if (module.kind === 'decoder') {
+      const psu = project.psus.find(p => p.id === module.psuInstanceId);
+      const load = pwm.find(p => p.decoder.id === module.id);
+      feeds.unshift(psu ? `${truncate(psu.label, 28)} ${module.psuOutput ?? ''} → DC` : 'No DC feed');
+      spec = `${module.voltage} V in · ${module.pwmOut} PWM @ ${module.outputVoltage ?? module.voltage} V · ${load?.amps.toFixed(2)} A in`;
+    } else {
+      spec = `Art-Net ${module.artnetIn} in / ${module.artnetOut} out · DMX ${module.dmxIn} in / ${module.dmxOut} out`;
+    }
+    return (feeds.length ? feeds : ['No input connected']).map((feed, index) => ({
+      label: index ? '' : module.label, spec: index ? '' : spec, feed,
+    }));
+  });
+  const FOOTER_Y = bottomOfContent + 32 + (lightingRows.length ? 52 + lightingRows.length * 22 : 0);
   const height = FOOTER_Y + 94;
   const mainsBottom = MAINS_Y + MAINS_H;
   const psuBottom = PSU_Y + PSU_H;
@@ -2172,6 +2202,16 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           );
         })()}
       </g>
+      {lightingRows.length > 0 && <g transform={`translate(${centerX - 480} ${bottomOfContent + 32})`} fontFamily="sans-serif" fontSize="12" fill={colors.text}>
+        <text fontWeight="700" y="14">ART-NET / DMX / PWM</text>
+        <text fontWeight="700" x="540" y="14">SOURCE OUTPUT → MODULE INPUT</text>
+        {lightingRows.map(({ label, spec, feed }, index) => <g key={index} transform={`translate(0 ${24 + index * 22})`}>
+          <rect width="960" height="21" fill={colors.panel} />
+          <text x="6" y="15" fontWeight="700">{truncate(label, 26)}</text>
+          <text x="216" y="15" fill={colors.muted}>{spec}</text>
+          <text x="540" y="15">{feed}</text>
+        </g>)}
+      </g>}
       <text x={centerX} y={FOOTER_Y + 76} fill={colors.muted} fontFamily="sans-serif" fontSize="11" textAnchor="middle">Estimates for planning only. Verify against manufacturer datasheets and local electrical code before installation.</text>
     </svg>
   );

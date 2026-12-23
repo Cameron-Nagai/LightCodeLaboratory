@@ -1,6 +1,7 @@
 import type { CalculationAssumptions, DcGroundNodeId, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, RunInjectionMode, Voltage, AutoSupplyBinding } from '../types/models';
 import { planDcGroundBonds, type DcGroundBond } from './dcGround';
 import { applyFeedSources } from './autoOutputPins';
+import { decoderLoads, pwmLoad } from './lighting';
 import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './load';
@@ -165,7 +166,7 @@ function wireSpec(awg: number | undefined): WireSpec | undefined {
   return WIRE_SPECS.find((spec) => spec.awg === awg);
 }
 
-export function voltageDropLimitVolts(nominalVoltage: Voltage, assumptions: Pick<CalculationAssumptions, 'voltageDropLimit5V' | 'voltageDropLimitPercent'>): number {
+export function voltageDropLimitVolts(nominalVoltage: number, assumptions: Pick<CalculationAssumptions, 'voltageDropLimit5V' | 'voltageDropLimitPercent'>): number {
   return nominalVoltage === 5 ? assumptions.voltageDropLimit5V : nominalVoltage * (assumptions.voltageDropLimitPercent / 100);
 }
 
@@ -209,7 +210,7 @@ export function calculateVoltageDrop(
 export function recommendWireGauge(
   amps: number,
   feedWireLengthMeters: number,
-  _nominalVoltage: Voltage,
+  _nominalVoltage: number,
   feedDropBudgetVolts: number,
   fuseAmps = 0,
 ): WireRecommendation {
@@ -234,6 +235,10 @@ export function recommendWireGauge(
 /** Size a paired DC feed using the same cable identity as the diagram and its overrides. */
 export function sizePowerWire(project: Project, source: string, target: string, voltage: Voltage, amps: number, limitPercent: number) {
   const cableId = JSON.stringify([source, target, 'power', null]);
+  return sizeDcCable(project, cableId, voltage, amps, limitPercent);
+}
+
+function sizeDcCable(project: Project, cableId: string, voltage: number, amps: number, limitPercent: number) {
   const length = project.cableLengthsMeters?.[cableId];
   const manual = project.cableGauges?.[cableId];
   const budget = voltage * limitPercent / 100;
@@ -246,7 +251,27 @@ export function sizePowerWire(project: Project, source: string, target: string, 
     : spec && amps > spec.ampacityAmps ? 'Current exceeds the selected wire rating.'
     : drop !== undefined && drop > budget ? 'Voltage drop exceeds the project limit.'
     : !manual && recommendation?.exceedsMaxGauge ? 'No listed gauge meets both limits, including 8 AWG.' : undefined;
-  return { awg, autoAwg, amps, limitPercent, drop, dropPercent: drop === undefined ? undefined : drop * 100 / voltage, warning };
+  return { awg, autoAwg, amps, voltage, limitPercent, drop, dropPercent: drop === undefined ? undefined : drop * 100 / voltage, warning };
+}
+
+export function pwmLeadEstimates(project: Project) {
+  const modules = project.lightingModules ?? [];
+  const byId = new Map(modules.map(m => [m.id, m]));
+  const leads = new Map<string, ReturnType<typeof sizeDcCable>>();
+  for (const strip of modules) {
+    if (strip.kind !== 'pwmLed') continue;
+    const input = strip.inputs.find(i => i.signal === 'pwm');
+    if (!input) continue;
+    const decoder = byId.get(input.source);
+    if (decoder?.kind !== 'decoder') continue;
+    const voltage = decoder.outputVoltage ?? decoder.voltage;
+    // Dimming changes duty cycle, not the current while the PWM output is on.
+    const amps = strip.brightness === 0 ? 0 : pwmLoad(strip).fullWatts / voltage;
+    const cableId = JSON.stringify([`decoder:${decoder.id}`, `pwmLed:${strip.id}`, 'pwm', input.input]);
+    const limit = voltageDropLimitVolts(voltage, project.assumptions) * 100 / voltage;
+    leads.set(strip.id, sizeDcCable(project, cableId, voltage, amps, limit));
+  }
+  return leads;
 }
 
 export function hasPairedReturn(project: Project, source: string, target: string): boolean {
@@ -660,6 +685,7 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
   const powerSupplies = new Map(libraries.powerSupplies.map((product) => [product.id, product]));
   const controllerProducts = new Map(libraries.controllers.map((product) => [product.id, product]));
 
+  const decoders = decoderLoads(project.lightingModules);
   return project.psus.map((psu) => {
     const product = powerSupplies.get(psu.psuProductId);
     const directRuns = project.runs.filter((run) => run.psuInstanceId === psu.id && !run.powerStepDownId && !(run.distroInstanceId && distroIds.has(run.distroInstanceId)));
@@ -689,9 +715,11 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
     const stepDownAmps = validStepDowns.reduce((sum, plan) => sum + (plan.inputAmps ?? 0), 0);
     const directWatts = directPlans.reduce((sum, plan) => sum + plan.watts, 0);
     const distroWatts = fedDistroPlans.reduce((sum, plan) => sum + plan.totalWatts, 0);
-    const totalWatts = directWatts + distroWatts + receiverWatts + controllerWatts + stepDownWatts;
-    const totalAmps = directPlans.reduce((sum, plan) => sum + plan.amps, 0) + fedDistroPlans.reduce((sum, plan) => sum + plan.totalAmps, 0) + receiverAmps + controllerAmps + stepDownAmps;
+    const pwm = decoders.filter(({ decoder }) => decoder.psuInstanceId === psu.id);
+    const totalWatts = directWatts + distroWatts + receiverWatts + controllerWatts + stepDownWatts + pwm.reduce((sum, load) => sum + load.watts, 0);
+    const totalAmps = directPlans.reduce((sum, plan) => sum + plan.amps, 0) + fedDistroPlans.reduce((sum, plan) => sum + plan.totalAmps, 0) + receiverAmps + controllerAmps + stepDownAmps + pwm.reduce((sum, load) => sum + load.amps, 0);
     const voltages = new Set<Voltage>();
+    for (const { decoder } of pwm) voltages.add(decoder.voltage);
     let fedDistroMixed = false;
     for (const plan of directPlans) voltages.add(plan.voltage);
     for (const receiverPlan of fedReceivers) {

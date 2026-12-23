@@ -1556,6 +1556,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           ...withoutDcGroundBonds(project, `psu:${psuId}`),
           ...(project.distros.some((board) => board.id === project.autoAssignDistroId && board.psuInstanceId === psuId) ? { autoAssignDistroId: undefined } : {}),
           psus: project.psus.filter((psu) => psu.id !== psuId),
+          lightingModules: project.lightingModules?.map(module => module.kind === 'decoder' && module.psuInstanceId === psuId
+            ? { ...module, psuInstanceId: undefined, psuOutput: undefined } : module),
           runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined, powerInputAtInjection: undefined } : run),
           distros: project.distros.map((distro) => distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined, psuOutput: undefined } : distro),
           controllers: project.controllers.map((controller) => ({

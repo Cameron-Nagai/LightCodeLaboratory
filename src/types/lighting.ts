@@ -1,0 +1,34 @@
+import { z } from 'zod';
+
+export const maxLightingPorts = 64;
+const count = z.number().int().min(0).max(maxLightingPorts);
+const port = count.min(1);
+const positive = z.number().finite().positive();
+const signal = z.enum(['artnet', 'dmx', 'pwm']);
+const base = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  inputs: z.array(z.object({
+    source: z.string().min(1), signal, output: port, input: port,
+  })),
+});
+const board = base.extend({
+  artnetIn: count, artnetOut: count, dmxIn: count, dmxOut: count,
+});
+export const lightingModuleSchema = z.discriminatedUnion('kind', [
+  board.extend({ kind: z.literal('gateway') }),
+  board.extend({
+    kind: z.literal('decoder'), pwmOut: count,
+    voltage: z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]),
+    outputVoltage: positive.optional(),
+    psuInstanceId: z.string().optional(), psuOutput: positive.int().optional(),
+  }),
+  base.extend({
+    kind: z.literal('pwmLed'), sizing: z.enum(['length', 'count']),
+    lengthMeters: positive, ledCount: positive.int(), ledsPerMeter: positive,
+    wattsPerLed: positive, brightness: z.number().finite().min(0).max(100),
+  }),
+]);
+export type LightingModule = z.infer<typeof lightingModuleSchema>;
+export type LightingSignal = z.infer<typeof signal>;
+export type LightingInput = LightingModule['inputs'][number];

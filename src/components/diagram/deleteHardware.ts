@@ -1,4 +1,5 @@
 import { editMains, projectMains } from '../../engine/mains';
+import { pruneLightingInputs } from '../../engine/lighting';
 import type { AppStore } from '../../store/useAppStore';
 import type { Project } from '../../types/models';
 import type { HardwareNode } from './editorGraph';
@@ -7,6 +8,9 @@ type Hardware = HardwareNode['data'];
 
 function canRemoveHardware(project: Project, { kind, key, senderId }: Hardware): boolean {
   switch (kind) {
+    case 'gateway':
+    case 'decoder':
+    case 'pwmLed': return !!project.lightingModules?.some(m => m.id === key);
     case 'run': return project.runs.some(run => run.id === key);
     case 'psu': return project.psus.some(psu => psu.id === key);
     case 'controller': return project.controllers.some(controller => controller.id === key);
@@ -46,6 +50,11 @@ export function hardwareRemoval(store: AppStore, projectId: string, items: Hardw
       : `Remove ${removable.length} selected module${removable.length === 1 ? '' : 's'} and clear their assignments?${suffix}`,
     apply: () => store.getState().batchEdits(() => {
       const state = store.getState();
+      const removedLighting = new Set(removable.filter(item => item.lighting).map(item => item.key));
+      if (removedLighting.size) {
+        const lightingModules = pruneLightingInputs((project.lightingModules ?? []).filter(m => !removedLighting.has(m.id)));
+        state.updateProject(projectId, { lightingModules });
+      }
       const removedMains = new Set(removable.filter(item => item.kind === 'mains').map(item => item.key));
       for (const { kind, key, senderId } of removable) {
         if (kind === 'run') state.deleteRun(projectId, key);

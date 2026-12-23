@@ -29,6 +29,9 @@
 .hardware-distro { --accent: #dd5c32; }
 .hardware-controller { --accent: #008e83; }
 .hardware-run { --accent: #247ac4; }
+.hardware-gateway { --accent: #0284c7; padding-top: 30px; }
+.hardware-decoder { --accent: #c04493; padding-top: 30px; }
+.hardware-pwmLed { --accent: #d97706; padding-top: 30px; }
 .hardware-card header { color: var(--accent); }
 .dark .hardware-card header { color: color-mix(in srgb, var(--accent) 65%, white); }
 .hardware-card.is-selected, .react-flow__node-hardware:focus-visible .hardware-card {

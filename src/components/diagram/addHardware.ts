@@ -1,4 +1,6 @@
 import { resolveEffectiveLedProduct } from '../../engine/load';
+import { newLightingModule } from '../../engine/lighting';
+import type { LightingModule } from '../../types/lighting';
 import { appendAcMain } from '../../engine/mains';
 import { runConfiguration } from '../../engine/runConfiguration';
 import type { AppState } from '../../store/useAppStore';
@@ -28,8 +30,14 @@ function lastRunTemplate(project: DiagramProps['project'], libraries: DiagramPro
  * mains, controllers keep their power and data unassigned, and new AC mains do not rebalance
  * existing feeds. Already wired hardware is never touched.
  */
-export function addDiagramHardware(store: AppState, { project, libraries, plan }: DiagramProps, kind: 'mains' | 'run' | 'psu' | 'controller' | 'distro' | 'stepDown', sources?: DropSources): string {
+export function addDiagramHardware(store: AppState, { project, libraries, plan }: DiagramProps, kind: 'mains' | 'run' | 'psu' | 'controller' | 'distro' | 'stepDown' | LightingModule['kind'], sources?: DropSources): string {
   const id = project.id;
+  if (kind === 'gateway' || kind === 'decoder' || kind === 'pwmLed') {
+    const modules = project.lightingModules ?? [];
+    const module = newLightingModule(kind, modules);
+    store.updateProject(id, { lightingModules: [...modules, module] });
+    return module.id;
+  }
   const automatic = project.autoConnectDroppedRuns === true;
   if (kind === 'run') {
     const template = lastRunTemplate(project, libraries);

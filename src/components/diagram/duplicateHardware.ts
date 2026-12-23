@@ -35,6 +35,18 @@ function copyLabel(base: string, taken: Iterable<string>) {
 
 function addCopy(store: AppState, { project, plan }: DiagramProps, node: HardwareNode, copiedSenderId?: string): { kind: Kind; key: string } | undefined {
   const { kind, key } = node.data;
+  if (node.data.lighting) {
+    const modules = project.lightingModules ?? [];
+    const source = node.data.lighting;
+    const id = crypto.randomUUID();
+    const copy = { ...source, id, inputs: [], label: copyLabel(source.label, modules.map(m => m.label)) };
+    if (copy.kind === 'decoder') {
+      delete copy.psuInstanceId;
+      delete copy.psuOutput;
+    }
+    store.updateProject(project.id, { lightingModules: [...modules, copy] });
+    return { kind, key: id };
+  }
   if (kind === 'run') {
     const created = store.duplicateRun(project.id, key, { disconnected: project.autoConnectDroppedRuns !== true });
     return created ? { kind, key: created } : undefined;

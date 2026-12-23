@@ -1,4 +1,5 @@
 import { LibraryModelSelect } from '../LibraryModelSelect';
+import { decoderLoads } from '../../engine/lighting';
 import { useEffect, useMemo, useState } from 'react';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
@@ -78,11 +79,14 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
     }
     return lookup;
   }, [plan.dataPlan.portUsage]);
-  const totals = useMemo(() => ({
-    pixels: plan.runLoads.reduce((sum, load) => sum + load.pixels, 0),
-    watts: plan.runLoads.reduce((sum, load) => sum + load.watts, 0),
-    amps: plan.runLoads.reduce((sum, load) => sum + load.amps, 0),
-  }), [plan.runLoads]);
+  const totals = useMemo(() => {
+    const loads = [...plan.runLoads, ...decoderLoads(project.lightingModules)];
+    return {
+      pixels: plan.runLoads.reduce((sum, load) => sum + load.pixels, 0),
+      watts: loads.reduce((sum, load) => sum + load.watts, 0),
+      amps: loads.reduce((sum, load) => sum + load.amps, 0),
+    };
+  }, [plan.runLoads, project.lightingModules]);
 
   const quickAddController = (libraryId = quickControllerId || libraries.controllers[0]?.id || '') => {
     // Run-editor quick-add always needs a controller; a receiver pick falls back to the first controller.

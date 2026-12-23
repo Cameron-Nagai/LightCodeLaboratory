@@ -1,4 +1,6 @@
 import { defaultAutoDistro } from '../../engine/autoDistro';
+import { decoderLoads, lightingPorts, lightingTitles, pwmLoad, signalNames, wireLighting } from '../../engine/lighting';
+import type { LightingModule, LightingSignal } from '../../types/lighting';
 import { assignOutputs, outputKey } from '../../engine/autoOutputPins';
 import { usesSeparateAutoOutputs } from '../../engine/autoController';
 import type { Connection, Edge, Node } from '@xyflow/react';
@@ -10,7 +12,7 @@ import { receiverFedRuns as plannedReceiverRuns, receiverPowerSpec } from '../..
 import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey } from '../../engine/autoPsu';
 import { resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import { setMainSource, type MainsFeed } from '../../engine/mains';
-import { manualInjectionPixel, type InjectionPointKey, type RunPowerPlan, type sizePowerWire } from '../../engine/powerPlan';
+import { manualInjectionPixel, pwmLeadEstimates, type InjectionPointKey, type RunPowerPlan, type sizePowerWire } from '../../engine/powerPlan';
 import { injectionGauge, runFeedEstimate, runFeedWarning, type RunFeedEstimate } from '../../engine/powerNetwork';
 import { usesAutomaticDistros } from '../../engine/autoPowerAllocation';
 import { dcGroundPair, dcGroundPairId, type DcGroundBond } from '../../engine/dcGround';
@@ -31,11 +33,14 @@ export interface DiagramProps {
 }
 
 export const titles = {
+  ...lightingTitles,
   mains: 'AC mains', psu: 'Power supply', distro: 'Distribution', controller: 'Controller',
   run: 'LED run', group: 'Auto supply', dedicated: 'Dedicated PSU', receiver: 'Receiver', stepDown: 'Step Down',
 };
 export type Kind = keyof typeof titles;
 export type HardwareNode = Node<{
+  lighting?: LightingModule;
+  lightingAmps?: number;
   kind: Kind;
   key: string;
   label: string;
@@ -116,10 +121,12 @@ export type HardwareNode = Node<{
   splitSupply?: boolean;
 }, 'hardware'>;
 
-export const wireColors = { ac: '#8998b2', power: '#dc2626', data: '#0da99d', negative: '#3d7be0', rj45: '#4385dc' };
+export const wireColors = { ac: '#8998b2', power: '#dc2626', data: '#0da99d', negative: '#3d7be0', rj45: '#4385dc',
+  artnet: '#0284c7', dmx: '#c04493', pwm: '#d97706' };
 export const injectionColor = '#7c3aed';
 export type WireKind = keyof typeof wireColors;
 export type Cable = {
+  signalInput?: number;
   kind: WireKind;
   output: number;
   injectionPixel?: number;
@@ -242,6 +249,11 @@ export function receiverSocketSlots(outputs: number, powerCount: number): Receiv
 }
 
 export const cardWidth = (data: HardwareNode['data']) => {
+  if (data.lighting) {
+    const inputs = lightingPorts(data.lighting, 'In').length + Number(data.kind === 'decoder');
+    const spacing = data.lighting.kind !== 'pwmLed' && (data.lighting.dmxIn > 1 || data.lighting.dmxOut > 1) ? 70 : 60;
+    return Math.max(244, 32 + spacing * Math.max(inputs, lightingPorts(data.lighting, 'Out').length));
+  }
   const sockets = (data.outputCount ?? 0) + (data.receiverPowerCount ?? 0) + (data.controllerPowerCount ?? 0) + (data.pixelGroundPortCount ?? 0);
   // Expanded controllers interleave numbered GND and DATA labels across 92% of
   // the card. Allow ~48px between sockets for the 42px "DATA 32" label plus a gap.
@@ -255,6 +267,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   const edges: CableEdge[] = [];
   const feeds = new Map(power.runPowerPlans.map(w => [w.runId, w]));
   const inputWires = new Map(power.receiverPlans.map(p => [nodeId('receiver', p.receiver.id), p.stepDownWire]));
+  const pwmLeads = pwmLeadEstimates(project);
+  for (const [id, wire] of pwmLeads) inputWires.set(nodeId('pwmLed', id), wire);
   for (const stage of power.stepDownPlans) inputWires.set(nodeId('stepDown', stage.stepDown.id), stage.inputWire);
   for (const board of power.distroPlans) inputWires.set(nodeId('distro', board.distro.id), board.inputWire);
   const outputs = new Map<string, number[]>();
@@ -283,7 +297,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     rows[row].push({ id, data, type: 'hardware', position: { x: 0, y: 0 } });
     return id;
   }
-  function link(source: string, target: string, type: WireKind, port?: number, injectionPixel?: number, rj45Label?: string, injectionKey?: InjectionPointKey) {
+  function link(source: string, target: string, type: WireKind, port?: number, injectionPixel?: number, rj45Label?: string, injectionKey?: InjectionPointKey, signalInput?: number) {
     const targetRun = target.startsWith('run:') ? runs.get(target.slice(4)) : undefined;
     const primaryInjection = type === 'power' && injectionKey === undefined && targetRun?.powerInputAtInjection === true && targetRun.feedPosition === 'end'
       && (source.startsWith('psu:') || source.startsWith('distro:'));
@@ -294,8 +308,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     used.push(output);
     outputs.set(outputKey, used);
     const runFeed = type === 'power' && target.startsWith('run:') ? target.slice(4) : undefined;
-    const id = JSON.stringify([source, target, type, injectionKey ?? null]);
-    const inputWire = type === 'power' ? inputWires.get(target) : undefined;
+    const id = JSON.stringify([source, target, type, signalInput ?? injectionKey ?? null]);
+    const inputWire = type === 'power' || type === 'pwm' ? inputWires.get(target) : undefined;
     const runPower = runFeed ? feeds.get(runFeed) : undefined;
     const estimate = runPower && runFeedEstimate(runPower, injectionKey);
     const gauge = runFeed ? estimate?.wire.awg ?? (targetRun && injectionKey !== undefined ? injectionGauge(targetRun, injectionKey) : targetRun?.feedWireGaugeAwg)
@@ -312,13 +326,14 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const lengthMeters = explicitMeters ?? inheritedMeters;
     edges.push({
       id, source, target, type: 'cable',
-      data: { kind: type, output, injectionPixel, injectionKey, injectionPositionMeters, primaryInjection: primaryInjection || undefined, gauge, inputWire, runFeed, estimate, feedWarning, lengthMeters, explicitMeters, inheritedMeters,
-        currentLabel: visible('amps') && estimate ? `${estimate.amps.toFixed(2)} A` : undefined,
+      data: { kind: type, output, signalInput, injectionPixel, injectionKey, injectionPositionMeters, primaryInjection: primaryInjection || undefined, gauge, inputWire, runFeed, estimate, feedWarning, lengthMeters, explicitMeters, inheritedMeters,
+        currentLabel: type === 'pwm' && inputWire?.drop !== undefined && visible('voltage') ? `-${inputWire.drop.toFixed(2)} V`
+          : visible('amps') && estimate ? `${estimate.amps.toFixed(2)} A` : undefined,
         lengthLabel: visible('length') && lengthMeters !== undefined ? length(lengthMeters) : undefined },
       sourceHandle: `${type}:${output}`,
-      targetHandle: type === 'power' && injectionKey !== undefined ? `injection:${injectionKey}` : primaryInjection ? 'injection:primary' : type,
+      targetHandle: signalInput ? `${type}:in:${signalInput}` : type === 'power' && injectionKey !== undefined ? `injection:${injectionKey}` : primaryInjection ? 'injection:primary' : type,
       style: { stroke: color, strokeWidth: 2.5, strokeDasharray: injectionKey !== undefined || primaryInjection ? '4 3' : type === 'data' ? '6 4' : undefined },
-      label: type === 'rj45' ? (rj45Label ?? `RJ45 ${output}`) : visible('gauge') ? `${gauge ?? '—'} AWG` : undefined, interactionWidth: 14,
+      label: signalInput ? `${signalNames[type as LightingSignal]} ${output} → ${signalInput}` : type === 'rj45' ? (rj45Label ?? `RJ45 ${output}`) : visible('gauge') ? `${gauge ?? '—'} AWG` : undefined, interactionWidth: 14,
     });
   }
 
@@ -346,6 +361,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     return Boolean(run && voltage !== undefined && voltageByRun.get(runId) === voltage && !powerChainDisconnected(run));
   };
   const converterSupplies = new Set(power.stepDownPlans.filter(stage => stage.automatic).map(stage => stage.stepDown.psuInstanceId));
+  const modules = project.lightingModules ?? [];
+  const decoders = decoderLoads(modules);
   for (const p of power.psuInstancePlans) {
     if (!p.product) continue;
     for (const runId of p.directRunIds) {
@@ -426,6 +443,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     });
     ac(id, `instance:${p.psu.id}`);
     const allocator = createPinAllocator();
+    const fedDecoders = decoders.filter(({ decoder }) => decoder.psuInstanceId === p.psu.id);
+    for (const { decoder } of fedDecoders) allocator.reserve(nodeId('decoder', decoder.id), decoder.psuOutput);
     p.directRunIds.forEach(key => {
       if (!runPrimaryInputs.has(key)) allocator.reserve(nodeId('run', key), runs.get(key)?.psuOutput);
     });
@@ -449,6 +468,10 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       });
     });
     const pinFor = allocator.pinFor;
+    for (const { decoder } of fedDecoders) {
+      const target = nodeId('decoder', decoder.id);
+      link(id, target, 'power', pinFor(target));
+    }
     p.directRunIds.forEach(key => direct(id, key, pinFor));
     p.fedDistroIds.forEach(key => {
       const target = nodeId('distro', key);
@@ -784,6 +807,33 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       error: plan.validationIssues.some(issue => issue.runId === run.id && issue.severity === 'error'),
     });
   }
+  for (const module of modules) {
+    const base = { kind: module.kind, key: module.id, label: module.label, lighting: module, outputCount: 0 };
+    const target = nodeId(module.kind, module.id);
+    for (const input of module.inputs) {
+      const source = modules.find(m => m.id === input.source);
+      if (source) link(nodeId(source.kind, source.id), target, input.signal, input.output, undefined, undefined, undefined, input.input);
+    }
+    if (module.kind === 'pwmLed') {
+      const load = pwmLoad(module);
+      const lead = pwmLeads.get(module.id);
+      const voltage = lead?.voltage;
+      const amps = lead ? load.watts / lead.voltage : undefined;
+      const end = lead?.drop === undefined ? undefined : lead.voltage - lead.drop;
+      add(3, { ...base, lightingAmps: amps,
+        model: { stripLength: length(load.meters), pixels: `${load.count} LEDs`, voltage: end !== undefined
+          ? end < 0 ? 'Voltage out of range' : `${end.toFixed(2)} V at LED` : voltage ? `${voltage} V out` : undefined },
+        detail: { watts: `${load.watts.toFixed(2)} W`, amps: amps !== undefined ? `${amps.toFixed(2)} A avg` : 'No PWM lead', load: `${module.brightness}%` },
+      });
+    } else {
+      const load = decoders.find(({ decoder }) => decoder.id === module.id);
+      add(load ? 2 : 1, { ...base, voltage: load?.decoder.voltage, lightingAmps: load?.amps,
+        model: { ports: `DMX ${module.dmxIn} in / ${module.dmxOut} out`, voltage: load && `${load.decoder.outputVoltage ?? load.decoder.voltage} V out` },
+        detail: load ? { watts: `${load.watts.toFixed(2)} W`, amps: `${load.amps.toFixed(2)} A`, load: !load.decoder.psuInstanceId ? 'No DC feed' : undefined }
+          : { protocol: `Art-Net RJ45 ${module.artnetIn} in / ${module.artnetOut} out` },
+      });
+    }
+  }
   // Fan out from a separate mains tier rather than drawing through adjacent supplies.
   if (power.mains.circuits.length > 1 || rows[0].length > 2 || [...acOutputTargets.values()].some(targets => targets.size > 1)) {
     for (const node of rows.flat()) {
@@ -962,6 +1012,28 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if (!fromData || !toData || connection.source === connection.target) return;
   const sourceHandle = connection.sourceHandle ?? '';
   let targetHandle = connection.targetHandle ?? '';
+  if (fromData.lighting || toData.lighting) {
+    const modules = project.lightingModules ?? [];
+    const signal = /^(dmx|artnet|pwm):(\d+)$/.exec(sourceHandle);
+    if (signal && fromData.lighting && toData.lighting) {
+      const input = targetHandle.split(':');
+      if (input.length !== 3 || input[0] !== signal[1] || input[1] !== 'in') return;
+      const lightingModules = wireLighting(modules, toData.key, {
+        source: fromData.key, signal: signal[1] as LightingSignal, output: Number(signal[2]), input: Number(input[2]),
+      });
+      if (lightingModules) return (store: AppState) => store.updateProject(project.id, { lightingModules });
+    }
+    if (fromData.kind === 'psu' && toData.kind === 'decoder' && targetHandle === 'power'
+      && /^power:\d+$/.test(sourceHandle) && fromData.voltage === toData.voltage && !fromData.autoStepDownHardware) {
+      const pin = Number(sourceHandle.split(':')[1]);
+      if (!pin || pin > (fromData.outputCount ?? 0) || fromData.usedOutputs?.includes(pin)) return;
+      return (store: AppState) => store.updateProject(project.id, {
+        lightingModules: modules.map(m => m.id === toData.key && m.kind === 'decoder'
+          ? { ...m, psuInstanceId: fromData.key, psuOutput: pin } : m),
+      });
+    }
+    return;
+  }
   const pixelGroundMatch = /^gnd:(\d+)$/.exec(sourceHandle);
   if (pixelGroundMatch) {
     const port = Number(pixelGroundMatch[1]);
@@ -1246,6 +1318,14 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
   if (!canDisconnectCable(target, cable)) return;
   const { key } = target;
   const id = project.id;
+  if (target.lighting && (cable.signalInput || cable.kind === 'power')) {
+    store.updateProject(id, { lightingModules: project.lightingModules?.map(module => {
+      if (module.id !== key) return module;
+      if (module.kind === 'decoder' && cable.kind === 'power') return { ...module, psuInstanceId: undefined, psuOutput: undefined };
+      return { ...module, inputs: module.inputs.filter(i => i.signal !== cable.kind || i.input !== cable.signalInput) };
+    }) });
+    return;
+  }
   // Deleting the main feed clears every return override for that load.
   const clearReturns = () => {
     if (!project.dcReturns) return;

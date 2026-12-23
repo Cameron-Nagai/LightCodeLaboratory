@@ -18,6 +18,21 @@ interface FieldProps {
 const runGauges = WIRE_SPECS.map(w => w.awg);
 const otherGauges = Array.from({ length: 32 }, (_, i) => i + 1).filter(awg => !runGauges.includes(awg));
 
+export function PwmLeadReading({ edge }: { edge: CableEdge }) {
+  const wire = edge.data.inputWire;
+  if (!wire) return null;
+  const end = wire.drop === undefined ? undefined : wire.voltage - wire.drop;
+  return <div className="space-y-0.5 text-xs tabular-nums">
+    <div>{wire.voltage} V out · {wire.amps.toFixed(2)} A {wire.amps ? 'on-pulse' : '(PWM off)'}</div>
+    {wire.drop !== undefined && end !== undefined && <>
+      <div>{wire.drop.toFixed(3)} V drop ({wire.dropPercent?.toFixed(2)}%)</div>
+      <strong>{end < 0 ? 'Voltage out of range' : `${end.toFixed(2)} V at LED`}</strong>
+    </>}
+    {wire.warning && <div className="text-amber-700 dark:text-amber-300">{wire.warning}</div>}
+    {wire.amps > 0 && edge.data.lengthMeters === undefined && <div>Enter one-way length to estimate drop.</div>}
+  </div>;
+}
+
 export function RunGaugeOptions({ selected, auto }: { selected?: number; auto?: number }) {
   return <>
     <option value="">{selected === undefined && auto ? `Auto · ${auto} AWG` : 'Auto'}</option>

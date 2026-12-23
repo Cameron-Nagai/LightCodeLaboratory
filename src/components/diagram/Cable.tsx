@@ -2,7 +2,7 @@ import { createContext, useContext, useId, useLayoutEffect, useMemo, useState } 
 import { createPortal } from 'react-dom';
 import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react';
 import { Trash2, X } from 'lucide-react';
-import { CableGauge, CableLength } from './CableFields';
+import { CableGauge, CableLength, PwmLeadReading } from './CableFields';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
 import { canDisconnectCable, injectionColor, wireColors, type CableEdge, type HardwareNode } from './editorGraph';
@@ -53,7 +53,7 @@ export function CablePath(props: EdgeProps<CableEdge>) {
     laneBias,
     injectionPairKey,
     injectionPairRole: pairRole,
-    isData: data.kind === 'data' || data.kind === 'rj45',
+    isData: data.kind === 'data' || data.kind === 'rj45' || data.kind === 'artnet' || data.kind === 'dmx',
   }), [sourceX, sourceY, targetX, targetY, srcOff.x, srcOff.y, tgtOff.x, tgtOff.y, sourcePosition, targetPosition, props.source, props.target, props.id, laneBias, injectionPairKey, pairRole, data.kind]);
   useLayoutEffect(() => routing.mode === 'classic' ? undefined : routing.register?.(request), [routing.mode, routing.register, request]);
   const routed = routing.mode === 'classic' ? undefined : routing.routes?.get(props.id) ?? routeCable({ ...request, obstacles: routing.obstacles, mode: routing.mode });
@@ -168,6 +168,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     : cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : cable.primaryInjection ? 'Negative return · primary end injection' : 'Negative return'
     : cable.injectionKey !== undefined ? `Injection at ${injectionLocation}`
     : cable.primaryInjection ? `Power input via end injection · Output ${cable.output}`
+    : cable.signalInput ? edge.label
     : cable.kind === 'rj45' ? `RJ45 ${cable.output} · Cat cable` : cable.kind === 'data' ? `Data · Port ${cable.output}` : cable.kind === 'ac' ? 'AC mains' : `Power · Output ${cable.output}`;
   const retKey = cable.pairedStepDown ? undefined : cable.returnKey ?? (!negative && cable.kind === 'power' ? returnKey(edge.target, cable.injectionKey) : undefined);
   const retOverride = retKey ? project.dcReturns?.[retKey] : undefined;
@@ -214,11 +215,11 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     </label>}
     {retKey && retValue !== 'follow' && <div className="max-w-52 text-[10px] text-slate-500">Custom returns are diagram-only — verify a common DC reference in the actual install.</div>}
     {editable && <label className="flex flex-col gap-1 font-medium">
-      Cable length ({unitSystem === 'imperial' ? 'ft' : 'm'})
+      {cable.kind === 'pwm' ? 'PWM lead length' : 'Cable length'} ({unitSystem === 'imperial' ? 'ft' : 'm'})
       <CableLength edge={edge} project={project} run={run} unitSystem={unitSystem}
         className="w-32 rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800" />
     </label>}
-    {editable && cable.kind !== 'rj45' && <CableGauge edge={edge} project={project} run={run}
+    {editable && cable.kind !== 'rj45' && cable.kind !== 'artnet' && cable.kind !== 'dmx' && <CableGauge edge={edge} project={project} run={run}
       className="rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800" />}
     {run && (estimate || cable.feedWarning) && <div className="max-w-56 text-[11px] tabular-nums">
       {estimate && <>
@@ -227,7 +228,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
       </>}
       {cable.feedWarning && <div className="text-amber-700 dark:text-amber-300">{cable.feedWarning}</div>}
     </div>}
-    {wire && <div className="max-w-52 text-[11px] tabular-nums">
+    {cable.kind === 'pwm' ? <PwmLeadReading edge={edge} /> : wire && <div className="max-w-52 text-[11px] tabular-nums">
       <div>{wire.amps.toFixed(2)} A · {Number(wire.limitPercent.toFixed(2))}% max drop</div>
       {wire.drop !== undefined && <div>{wire.drop.toFixed(3)} V drop ({wire.dropPercent?.toFixed(2)}%)</div>}
       {wire.warning ? <div className="text-amber-700 dark:text-amber-300">{wire.warning}</div>
