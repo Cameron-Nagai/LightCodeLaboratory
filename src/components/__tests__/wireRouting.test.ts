@@ -54,6 +54,55 @@ function expectDisjoint(routes: RoutedCable[]) {
   }
 }
 
+describe('PWM decoder routing', () => {
+  function panelStacks(mirror: boolean) {
+    const decoder = { id: 'decoder:stage', x: 340, y: 35, width: 476, height: 126 };
+    const panels = [[207, 228], [199, 378], [190, 520], [190, 653],
+      [715, 262], [732, 428], [732, 562], [732, 695]].map(([x, y], i) => ({
+      id: `pwmLed:${i}`, x: mirror ? 2 * 578 - x - 204 : x, y: y + 7, width: 204, height: 110,
+    }));
+    const obstacles = [decoder, ...panels];
+    return panels.map((card, i) => ({
+      edgeId: `lead-${i}`, sourceId: decoder.id, sourceX: mirror ? 736 - i * 53 : 420 + i * 53, sourceY: 168,
+      targetId: card.id, targetX: card.x + card.width / 2, targetY: card.y - 7, obstacles,
+    }));
+  }
+
+  it.each(['orthogonal', 'rounded'] as const)('fans eight outputs around two tight panel stacks without crossings (%s)', mode => {
+    for (const mirror of [false, true]) {
+      const wires = panelStacks(mirror);
+      const routes = routeCables(wires, mode);
+      const reversed = routeCables([...wires].reverse(), mode);
+      expectDisjoint([...routes.values()]);
+      for (const { edgeId, sourceX, sourceY, targetX, targetY, obstacles } of wires) {
+        const route = routes.get(edgeId)!;
+        expect(route.broken).not.toBe(true);
+        expect(route.path).toBe(reversed.get(edgeId)!.path);
+        expect(route.points[0]).toEqual({ x: sourceX, y: sourceY });
+        expect(route.points.at(-1)).toEqual({ x: targetX, y: targetY });
+        expect(orthogonal(route.points)).toBe(true);
+        expect(clearRoute(route.points, obstacles)).toBe(true);
+        expect(route.points.length).toBeLessThanOrEqual(6);
+        const { x, y } = route.badge;
+        expect(obstacles.some(card => x + 23 > card.x && x - 23 < card.x + card.width
+          && y + 13 > card.y && y - 13 < card.y + card.height)).toBe(false);
+        for (const [id, other] of routes) {
+          if (id !== edgeId) expect(clearRoute(other.points, [{ id: edgeId, x: x - 23, y: y - 13, width: 46, height: 26 }])).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('falls back around an obstacle in the outside lane without losing any leads', () => {
+    const blocker = { id: 'neighbor', x: 945, y: 320, width: 110, height: 85 };
+    const wires = panelStacks(false).map(w => ({ ...w, obstacles: [...w.obstacles, blocker] }));
+    for (const route of routeCables(wires, 'orthogonal').values()) {
+      expect(route.broken).not.toBe(true);
+      expect(clearRoute(route.points, wires[0].obstacles)).toBe(true);
+    }
+  });
+});
+
 describe('wire routing', () => {
   it('routes an unobstructed orthogonal cable on socket-facing stubs', () => {
     const route = routeCable({ ...request(), mode: 'orthogonal' });

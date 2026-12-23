@@ -59,6 +59,7 @@ export interface RoutedCable {
 type Point = { x: number; y: number };
 type Axis = 'h' | 'v';
 const BADGE_INSET = 32;
+const BADGE_WIDTH = 46;
 const INPUT_TAIL = 48;
 
 const OUTWARD: Record<Position, Point> = {
@@ -437,7 +438,7 @@ function badgePoint(points: Point[], obstacles: RoutingObstacle[]) {
   const total = points.slice(1).reduce((sum, point, index) => sum + Math.hypot(point.x - points[index].x, point.y - points[index].y), 0);
   for (let distance = BADGE_INSET; distance < total; distance += 8) {
     const point = pointAtDistanceFromEnd(points, distance);
-    if (!rectBlocked({ x: point.x - 23, y: point.y - 13, width: 46, height: 26 }, obstacles)) return point;
+    if (!rectBlocked({ x: point.x - BADGE_WIDTH / 2, y: point.y - 13, width: BADGE_WIDTH, height: 26 }, obstacles)) return point;
   }
   return pointAtDistanceFromEnd(points, Math.min(BADGE_INSET, total / 2));
 }
@@ -1004,6 +1005,7 @@ function dataFanLanes(requests: SceneWire[], power: ReservedSegment[], padded: R
 }
 
 type RunFeed = { power: SceneWire; negative: SceneWire; data: SceneWire; card: RoutingObstacle };
+type StackLane = { wire: SceneWire; negative?: SceneWire; x: number; exit: number; entry: number };
 
 function boardToRun(wire: SceneWire): wire is SceneWire & { sourceId: string; targetId: string } {
   return !!(wire.sourceId?.startsWith('receiver:') || wire.sourceId?.startsWith('controller:'))
@@ -1017,7 +1019,7 @@ function stackPaths(rows: RunFeed[]) {
   rows.sort((a, b) => a.card.y - b.card.y);
   const side = rows[0].power.sourceX < rows[1].power.sourceX ? 1 : -1;
   const sourceY = rows[0].power.sourceY;
-  const lanes: { wire: SceneWire; negative?: SceneWire; x: number; exit: number; entry: number }[] = [];
+  const lanes: StackLane[] = [];
   let previous: RoutingObstacle | undefined;
   let nextX = -Infinity;
   let nextSocket = -Infinity;
@@ -1046,6 +1048,10 @@ function stackPaths(rows: RunFeed[]) {
     previous = card;
   }
 
+  return fanStack(lanes, side, sourceY, rows[0].power.targetY - BADGE_INSET);
+}
+
+function fanStack(lanes: StackLane[], side: number, sourceY: number, lastTurn: number) {
   // Outside sockets turn first. Independent spans can reuse a bend height;
   // only tighten the fan to pair pitch if the first card is close.
   const turnOut = (stub: number, pitch: number) => {
@@ -1057,7 +1063,7 @@ function stackPaths(rows: RunFeed[]) {
       const width = lane.negative ? PAIR_GAP : 0;
       const outside = side === 1 ? width : 0;
       if (side * lane.x + outside + LANE_GAP <= nextStart) nextY = sourceY + stub;
-      if (nextY + width > rows[0].power.targetY - BADGE_INSET) return false;
+      if (nextY + width > lastTurn) return false;
       lane.exit = nextY + outside;
       nextStart = side * lane.wire.sourceX - (width - outside);
       nextY += width + pitch;
@@ -1081,6 +1087,71 @@ function stackPaths(rows: RunFeed[]) {
     paths.set(wire.edgeId, points);
   }
   return paths;
+}
+
+type PwmRow = { wire: SceneWire; card: RoutingObstacle };
+
+// Follow the physical order of the decoder sockets, not the nearest side of
+// each panel. A reversed socket order naturally mirrors the entire bundle.
+function pwmStackPaths(rows: PwmRow[]) {
+  rows.sort((a, b) => a.card.y - b.card.y);
+  const first = rows[0].wire;
+  const side = Math.sign(rows[1].wire.sourceX - first.sourceX);
+  const lanes: StackLane[] = [];
+  // Leave one badge width plus a lane beside tight stacks, so a label on
+  // the horizontal approach ends before the next vertical lead.
+  const edge = Math.max(...rows.map(({ card }) => side > 0 ? card.x + card.width : -card.x));
+  const clearance = BADGE_WIDTH + LANE_GAP;
+  let outer = -Infinity;
+  for (const [i, { wire }] of rows.entries()) {
+    const previous = rows[i - 1];
+    if (wire.sourceY !== first.sourceY || (previous && side * (wire.sourceX - previous.wire.sourceX) < LANE_GAP)) return;
+    const gap = wire.targetY - (previous ? previous.card.y + previous.card.height : first.sourceY);
+    if (gap < 10) return;
+    const entry = wire.targetY - Math.min(INPUT_TAIL, gap / 2);
+    const x = Math.max(side * wire.sourceX, side * wire.targetX, outer);
+    lanes.push({ wire, x: x * side, entry, exit: 0 });
+    outer = Math.max(x + LANE_GAP, edge + clearance);
+  }
+  const paths = fanStack(lanes, side, first.sourceY, first.targetY - LANE_GAP);
+  if (!paths) return;
+  const earlier: Point[][] = [];
+  for (const points of paths.values()) {
+    if (earlier.some(path => polylinesCross(points, path))) return;
+    earlier.push(points);
+  }
+  return paths;
+}
+
+function stackedPwmRoutes(requests: SceneWire[], reserved: ReservedLanes, planned: Map<string, Point[]>) {
+  const decoders = new Map<string, PwmRow[]>();
+  for (const wire of requests) {
+    if (!wire.sourceId?.startsWith('decoder:') || !wire.targetId?.startsWith('pwmLed:')
+      || (wire.sourcePosition ?? Position.Bottom) !== Position.Bottom
+      || (wire.targetPosition ?? Position.Top) !== Position.Top || wire.targetY <= wire.sourceY) continue;
+    const card = wire.obstacles.find(rect => rect.id === wire.targetId);
+    if (!card) continue;
+    const rows = decoders.get(wire.sourceId) ?? [];
+    rows.push({ wire, card });
+    decoders.set(wire.sourceId, rows);
+  }
+  for (const id of [...decoders.keys()].sort()) {
+    const rows = decoders.get(id)!.sort((a, b) => a.card.x - b.card.x || a.card.y - b.card.y);
+    // Split staggered columns at the end of their shared horizontal span.
+    for (let start = 0; start < rows.length;) {
+      const card = rows[start].card;
+      let end = start + 1;
+      while (end < rows.length && rows[end].card.x < card.x + card.width) end++;
+      const paths = end - start > 1 ? pwmStackPaths(rows.slice(start, end)) : undefined;
+      start = end;
+      if (!paths || [...paths.values()].some(points => parallelLaneConflict(points, reserved.all)
+        || cableCrossings(points, reserved.all).length)) continue;
+      for (const [edgeId, points] of paths) {
+        reserved.addPath(points);
+        planned.set(edgeId, points);
+      }
+    }
+  }
 }
 
 function stackedRunRoutes(requests: SceneWire[], reserved: ReservedLanes) {
@@ -1140,6 +1211,7 @@ export function routeCables(requests: SceneWire[], mode: DiagramRouting): Map<st
   const padded = createPaddingCache();
   const reserved = new ReservedLanes();
   const stacked = stackedRunRoutes(requests, reserved);
+  stackedPwmRoutes(requests, reserved, stacked);
   type Entry = { request: SceneWire; points: Point[] };
   const routed = requests
     .filter(request => !stacked.has(request.edgeId))
