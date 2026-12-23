@@ -3,7 +3,10 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
 
-const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
+const guestRecovery = window.location.hostname === 'lightcodelaboratory.pages.dev'
+  && new URLSearchParams(window.location.search).get('recover') === 'local';
+const publishableKey = guestRecovery ? undefined : import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
+const home = import.meta.env.BASE_URL;
 
 const LazyAccountRoot = lazy(async () => {
   const [{ ClerkProvider }, { AccountRoot }] = await Promise.all([
@@ -12,7 +15,8 @@ const LazyAccountRoot = lazy(async () => {
   ]);
   return {
     default: () => (
-      <ClerkProvider publishableKey={publishableKey!}>
+      <ClerkProvider publishableKey={publishableKey!} afterSignOutUrl={home}
+        signInFallbackRedirectUrl={home} signUpFallbackRedirectUrl={home}>
         <AccountRoot />
       </ClerkProvider>
     ),

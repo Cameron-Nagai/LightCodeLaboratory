@@ -58,7 +58,7 @@ async function requestWorkspace(userId: string, getToken: GetToken, init: Reques
   if (init.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
   if (!token) throw new WorkspaceSyncError('Not authenticated', 401);
   if (suffix !== '' && suffix !== '?history=list' && !/^\?history=[1-9]\d*$/.test(suffix)) throw new WorkspaceSyncError('Invalid workspace history request');
-  return fetcher(`/api/workspace${suffix}`, {
+  return fetcher(`${import.meta.env.BASE_URL}api/workspace${suffix}`, {
     ...init,
     credentials: 'omit',
     cache: 'no-store',

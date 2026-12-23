@@ -6,6 +6,8 @@ import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkClient } from '@clerk/backend';
 import { onRequest } from '../../../functions/api/workspace';
+import { onRequest as legacyHome } from '../../../functions/index';
+import lew from '../../../worker/entry';
 import { testLibraries, testProject } from '../../engine/__tests__/helpers';
 import type { Workspace } from '../schema';
 // @ts-expect-error the checked-in migration planner is executable Node ESM without TypeScript declarations
@@ -173,6 +175,36 @@ function scalar<T>(db: SQLiteD1, sql: string, ...args: BindValue[]): T | undefin
 describe('workspace Pages function', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('opens the same workspace and history under /lew without provisioning or accepting old-origin writes', async () => {
+    const db = database();
+    mockClerk();
+    expect((await save(db, 0)).status).toBe(200);
+    expect((await save(db, 1, workspace(2))).status).toBe(200);
+    const origin = 'https://lightcodelabs.studio';
+    const read = (suffix = '') => lew.fetch(
+      new Request(`${origin}/lew/api/workspace${suffix}`, { headers: request('GET', 'user-a', undefined, origin).headers }) as never,
+      { ...env(db, { APP_ORIGIN: origin, WORKSPACE_READ_ONLY: 'true', DISABLE_ACCOUNT_CREATION: 'true' }), ASSETS: {} as never },
+    );
+    expect(await (await read()).json()).toMatchObject({ revision: 2, workspace: { projects: [{}, {}] } });
+    expect(await (await read('?history=1')).json()).toMatchObject({ revision: 1 });
+    expect((await call(request('PUT'), db, { APP_ORIGIN: origin })).status).toBe(403);
+    expect((await call(request('PUT'), db, { LEW_REDIRECT: 'true' })).status).toBe(410);
+    expect(scalar(db, 'SELECT count(*) AS n FROM accounts')).toEqual({ n: 1 });
+  });
+
+  it('redirects only the retired Pages home and leaves local project recovery available', async () => {
+    const old = 'https://lightcodelaboratory.pages.dev/';
+    const visit = (url: string, enabled = 'true') => legacyHome({
+      request: new Request(url), env: { LEW_REDIRECT: enabled }, next: () => new Response('app'),
+    } as never);
+    expect((await visit(old, 'false')).status).toBe(200);
+    expect((await visit(`${old}?recover=local`)).status).toBe(200);
+    expect((await visit('https://preview.lightcodelaboratory.pages.dev/')).status).toBe(200);
+    const redirect = await visit(`${old}?code=old-login`);
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get('Location')).toBe('https://lightcodelabs.studio/lew');
   });
 
   it('denies unauthenticated and unverified users before touching the database', async () => {

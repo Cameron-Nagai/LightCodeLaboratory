@@ -7,6 +7,7 @@ import { memoryRepository } from '../data/repository';
 import { AppStoreContext, createAppStore, guestStore, type AppStore } from '../store/useAppStore';
 import { createWorkspaceSync, fetchWorkspace, WorkspaceSyncError, type WorkspaceSync, type WorkspaceSyncState } from './sync';
 import { WorkspaceBackups } from './WorkspaceBackups';
+import { WorkspaceLanding } from './WorkspaceLanding';
 
 const buttonClass = 'inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
 
@@ -263,7 +264,11 @@ export function AccountRoot() {
   const auth = useAuth();
   useEffect(() => { if (auth.isLoaded && auth.isSignedIn) guestStore.getState().clearHistory(); }, [auth.isLoaded, auth.isSignedIn]);
   if (!auth.isLoaded) return <LoadingScreen>Loading account…</LoadingScreen>;
-  if (!auth.isSignedIn) return <App accountControls={<SignedOutControls />} />;
+  if (!auth.isSignedIn) {
+    const guest = new URLSearchParams(window.location.search).get('guest') === '1';
+    if (import.meta.env.BASE_URL === '/lew/' && !guest) return <WorkspaceLanding />;
+    return <App accountControls={<SignedOutControls />} />;
+  }
   if (!auth.userId || !auth.sessionId) return <LoadingScreen>Loading account…</LoadingScreen>;
   return <AccountWorkspace key={`${auth.userId}:${auth.sessionId}`} userId={auth.userId} sessionId={auth.sessionId} />;
 }

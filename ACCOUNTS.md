@@ -1,5 +1,8 @@
 # Private accounts and Cloudflare deployment
 
+For the move from Pages to `lightcodelabs.studio/lew`, follow the
+[domain cutover checklist](docs/LEW_CUTOVER.md) before changing DNS or Clerk.
+
 LightCode Laboratory can run without an account: projects remain in browser `localStorage` on the current device. Optional sign-in adds one private cloud workspace per Clerk user, synchronized through a Cloudflare Pages Function and D1. There is no public project database and no sharing feature.
 
 ## 1. Clerk authentication setup

@@ -1,8 +1,8 @@
 import { createClerkClient } from '@clerk/backend';
-import type { D1Database, PagesFunction, Response as CfResponse } from '@cloudflare/workers-types';
+import type { D1Database, PagesFunction, Response as CfResponse, Request as CfRequest } from '@cloudflare/workers-types';
 import { saveSchema, workspaceSchema, type WorkspaceReadResponse } from '../../src/cloud/schema';
 
-interface Env {
+export interface WorkspaceEnv {
   DB: D1Database;
   CLERK_SECRET_KEY: string;
   VITE_CLERK_PUBLISHABLE_KEY: string;
@@ -91,9 +91,11 @@ function historyRequest(request: Request): HistoryRequest {
   return { mode: 'detail', revision };
 }
 
-export const onRequest: PagesFunction<Env> = async (context) => {
-  const { env } = context;
-  const request = context.request as unknown as Request;
+export const onRequest: PagesFunction<WorkspaceEnv & { LEW_REDIRECT?: string }> = ({ request, env }) =>
+  env.LEW_REDIRECT === 'true' ? failure(410) : handleWorkspace(request, env);
+
+export async function handleWorkspace(incoming: CfRequest, env: WorkspaceEnv) {
+  const request = incoming as unknown as Request;
   if (!env.DB || !env.CLERK_SECRET_KEY || !env.VITE_CLERK_PUBLISHABLE_KEY || !env.APP_ORIGIN) return failure(500);
   if (request.method !== 'GET' && request.method !== 'PUT') return failure(405);
 

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:lew": "tsc --noEmit && vite build --base=/lew/ --outDir=dist-lew",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
