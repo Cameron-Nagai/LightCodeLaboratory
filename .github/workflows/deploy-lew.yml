@@ -1,0 +1,71 @@
+name: Deploy LED workspace
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lew-production
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: lew-production
+      url: https://lightcodelabs.studio/lew
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.23.3'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Typecheck and build for /lew
+        run: |
+          [[ "$VITE_CLERK_PUBLISHABLE_KEY" == pk_live_* ]] || { echo "::error::Missing production Clerk public key"; exit 1; }
+          npm run build:lew
+      - name: Check that this is still the latest commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]] || {
+            echo "::error::Refusing to deploy a superseded commit"; exit 1;
+          }
+      - name: Verify bindings and deploy the existing Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          LEW_D1_ID: ${{ vars.LEW_D1_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node scripts/prepare-lew-deploy.mjs
+          export WRANGLER_OUTPUT_FILE_PATH="$(mktemp)"
+          wrangler=./node_modules/.bin/wrangler
+          "$wrangler" versions upload --config wrangler.lew.ci.jsonc --keep-vars --message "$GITHUB_SHA"
+          version=$(jq -er 'select(.type == "version-upload" and .worker_name == "lightcode-lew") | .version_id' "$WRANGLER_OUTPUT_FILE_PATH")
+          [[ "$version" =~ ^[0-9a-f-]{36}$ ]]
+          "$wrangler" versions deploy "$version@100%" --config wrangler.lew.ci.jsonc --yes --message "$GITHUB_SHA"
+      - name: Verify deployed build and private workspace API
+        run: |
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 10 https://lightcodelabs.studio/lew | cmp -s dist-lew/index.html - &&
+              [[ "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' https://lightcodelabs.studio/lew/api/workspace)" == 401 ]]; then
+              echo "Verified V$(cat src/version.txt) at https://lightcodelabs.studio/lew" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The live planner or authentication check did not match the release"
+          exit 1

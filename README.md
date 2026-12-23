@@ -72,7 +72,12 @@ npm run build      # production build, including typecheck
 npm run preview    # preview the production build
 ```
 
-The app is local-first by default and stores guest projects, libraries, and UI preferences in browser `localStorage`. Optional Clerk sign-in can synchronize one private workspace per account through Cloudflare Pages Functions and D1; see [ACCOUNTS.md](ACCOUNTS.md) for setup, privacy, limits, migration, and deployment instructions.
+The app is local-first by default and stores guest projects, libraries, and UI preferences in browser `localStorage`. Optional Clerk sign-in synchronizes one private workspace per account through the Cloudflare Worker and D1; see [ACCOUNTS.md](ACCOUNTS.md) for setup, privacy, limits and migration.
+
+Pushes to `main` run [Deploy LED workspace](.github/workflows/deploy-lew.yml) for
+[lightcodelabs.studio/lew](https://lightcodelabs.studio/lew). Check the **Actions**
+tab for the release result. The separate Pages deployment only maintains the
+old-domain redirect. See [production setup](docs/LEW_CUTOVER.md) for credentials and manual recovery.
 
 ## Architecture
 

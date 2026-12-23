@@ -4,8 +4,31 @@
 
 The cutover is complete. The production planner is the `lightcode-lew`
 Worker, using `lightcode-lew-production` and the production Clerk instance.
-Keep the Clerk secret in the Worker's encrypted secrets. To release updates
-from this checkout, use the production build key from the local Worker config:
+Keep the Clerk secret in the Worker's encrypted secrets. Never copy it to GitHub.
+
+### Automatic releases
+
+Push to `main`, or run **Actions > Deploy LED workspace > Run workflow** on
+`main`. The workflow runs the tests, typechecks and builds the app, checks
+the live Worker bindings, then publishes the exact uploaded version. It keeps
+the existing Worker variables, secrets and routes. It does not run D1 migrations.
+It checks that the live HTML matches the build and anonymous workspace requests
+still return 401. If a post-deploy check fails, inspect the live version in
+Cloudflare before retrying; a failed check does not roll back traffic.
+
+Under **Settings > Environments > lew-production**, allow only the `main`
+branch. Set environment variables `CLOUDFLARE_ACCOUNT_ID`, `LEW_D1_ID` (the
+production database UUID), and `VITE_CLERK_PUBLISHABLE_KEY` (production public
+key). Set the environment **secret** `CLOUDFLARE_API_TOKEN` to a dedicated
+Cloudflare API token with Workers Scripts Edit for the production account,
+restricted to `lightcode-lew` where supported. Do not grant DNS, Pages, D1
+management or zone route permissions. If a token expires, replace the secret
+and rerun the workflow for the latest `main` commit.
+
+### Manual recovery
+
+To release manually from this checkout, use the production build key from the
+local Worker config. Check all bindings and write locks before deploying:
 
 ```sh
 export VITE_CLERK_PUBLISHABLE_KEY="$(node -p "JSON.parse(require('fs').readFileSync('wrangler.lew.local.jsonc','utf8')).vars.VITE_CLERK_PUBLISHABLE_KEY")"
@@ -26,7 +49,7 @@ The current `lightcodelaboratory` Pages project owns the old URL. Keep it for
 rollback and guest recovery. The new Worker serves only the planner at
 `https://lightcodelabs.studio/lew` and `/lew/`, its `/lew/assets/` files and
 `/lew/api/workspace`. The existing GitHub Pages rental site stays at `/`.
-Pushing to the Pages repo does **not** deploy the Worker.
+Cloudflare Pages itself does not deploy the Worker; GitHub Actions does.
 
 Before the app cutover, `wrangler.public.jsonc` deploys a public-only version
 of `lightcode-lew` without D1 or Clerk bindings. It serves the overview at

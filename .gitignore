@@ -2,6 +2,7 @@ node_modules
 dist/
 dist-lew/
 wrangler.lew.local.jsonc
+wrangler.lew.ci.jsonc
 .env*
 !.env.example
 .dev.vars*
