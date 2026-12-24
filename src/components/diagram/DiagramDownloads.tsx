@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { FileText, ImageDown, LoaderCircle } from 'lucide-react';
 import type { DiagramFormat, ExportQuality } from '../../export/diagramExport';
 import { ExportQualityDialog } from '../ExportQualityDialog';
+import { hint, ToolbarHint } from '../common/ToolbarHint';
 
 interface Props {
   projectName: string;
@@ -38,9 +39,10 @@ export function DiagramDownloads({ projectName, getSource, onExporting }: Props)
   const isVectorSchematicPdf = pendingFormat === 'PDF' && getSource() instanceof SVGSVGElement;
 
   return <div className="wiring-toolbar flex flex-wrap items-center gap-1">
+    {!onExporting && <ToolbarHint />}
     {(['PDF', 'PNG'] as const).map(format => {
       const Icon = format === 'PDF' ? FileText : ImageDown;
-      return <button key={format} type="button" disabled={!!busy} title={`Download full diagram as ${format}`}
+      return <button key={format} type="button" disabled={!!busy} {...hint(`Download ${format}`, `Choose export quality and download the full diagram as a ${format} file.`)}
         aria-label={`Download ${format}`} onClick={() => setPendingFormat(format)}>
         {busy === format ? <LoaderCircle className="animate-spin" size={15}/> : <Icon size={15}/>} {format}
       </button>;

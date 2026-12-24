@@ -47,16 +47,25 @@
   }
 }
 .header-setting {
-  @apply flex flex-col items-start text-xs font-semibold leading-4;
+  @apply flex flex-col items-center px-0.5 text-[11px] font-semibold leading-4;
 }
 .header-setting > span {
-  @apply text-[10px] font-medium leading-3 text-slate-500 dark:text-slate-400;
+  @apply mb-0.5 text-[10px] font-medium leading-3 text-slate-600 dark:text-slate-400;
+}
+.header-setting > div {
+  @apply flex rounded-md bg-slate-100 p-0.5 dark:bg-slate-950;
+}
+.header-setting button {
+  @apply rounded px-1.5 py-0.5 text-slate-600 hover:text-sky-700 dark:text-slate-400 dark:hover:text-sky-300;
+}
+.header-setting button[aria-pressed=true] {
+  @apply bg-white text-sky-800 shadow-sm ring-1 ring-slate-200 dark:bg-sky-900 dark:text-sky-100 dark:ring-sky-700;
 }
 @media (min-width: 1600px) {
   .header-project, .header-utilities, .project-tools {
-    column-gap: clamp(0.25rem, 5vw - 4.75rem, 1rem);
+    column-gap: clamp(0.25rem, 4vw - 3.875rem, 0.75rem);
   }
-  .header-tool, .project-tools button { @apply px-2.5; }
+  .header-tool, .project-tools button { @apply px-2; }
 }
 @media (min-width: 1024px) and (max-width: 1599px) {
   .workspace-header { @apply gap-x-2 px-3; }
@@ -68,6 +77,7 @@
   .header-project { @apply order-last basis-full; }
 }
 @media (max-width: 639px) {
+  .header-setting button { @apply min-w-6 px-1; }
   .header-tool, .header-export { @apply gap-1 px-1.5; }
   .header-utilities { @apply gap-0.5; }
 }
@@ -76,6 +86,7 @@
   .header-utilities { @apply gap-0; }
   .header-utilities .header-tool { @apply px-1 text-[11px]; }
   .header-utilities .header-divider { @apply mx-0; }
-  .header-setting { @apply text-[11px]; }
+  .header-setting { @apply px-0 text-[10px]; }
+  .header-setting button { @apply min-w-5 px-0.5; }
   .header-utilities .header-setting > span { @apply text-[9px]; }
 }

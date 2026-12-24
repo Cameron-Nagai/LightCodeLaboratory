@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { CheckCircle, MessageSquare, Send, X } from 'lucide-react';
 import version from '../../version.txt?raw';
+import { hint } from './ToolbarHint';
 
 const recipient = 'hello@lightcodelabs.studio';
 const accessKey = import.meta.env.VITE_WEB3FORMS_KEY;
@@ -48,7 +49,7 @@ export function FeedbackButton({ className }: { className: string }) {
   }
 
   return <>
-    <button type="button" className={className} title="Feedback" aria-label="Feedback" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
+    <button type="button" className={className} {...hint('Feedback', 'Report a problem or suggest an improvement.')} aria-label="Feedback" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
       <MessageSquare size={16} className="hidden sm:block" aria-hidden="true" />Feedback
     </button>
     <dialog ref={dialog} aria-labelledby="feedback-title" onClose={() => {

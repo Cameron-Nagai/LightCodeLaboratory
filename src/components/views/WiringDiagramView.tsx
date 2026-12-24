@@ -8,6 +8,7 @@ import {
   LayoutGrid, Minimize2, Network, PlugZap, Plus, RefreshCw, Server, Sparkles, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
+import { hint, ToolbarHint } from '../common/ToolbarHint';
 import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
 import { HardwareInspector } from '../diagram/HardwareInspector';
 import { BulkModuleEdit } from '../diagram/BulkModuleEdit';
@@ -36,8 +37,24 @@ import '../diagram/editor.css';
 
 const icons = { mains: PlugZap, psu: Zap, dedicated: Zap, group: Zap, controller: Cpu, distro: CircuitBoard, run: Sparkles, receiver: Network, stepDown: ArrowDownToLine,
   networkSwitch: Server, gateway: Network, decoder: CircuitBoard, pwmLed: Sparkles };
-const addKinds = ['mains', 'psu', 'stepDown', 'distro', 'controller', 'run', 'networkSwitch', 'gateway', 'decoder', 'pwmLed'] as const;
-type AddKind = typeof addKinds[number];
+const hardwareGroups = [
+  { label: 'Power', kinds: ['mains', 'psu', 'stepDown', 'distro'] },
+  { label: 'Control & network', kinds: ['controller', 'networkSwitch', 'gateway'] },
+  { label: 'Lighting', kinds: ['run', 'decoder', 'pwmLed'] },
+] as const;
+type AddKind = typeof hardwareGroups[number]['kinds'][number];
+const hardwareHelp: Record<AddKind, string> = {
+  mains: 'Add an AC circuit and set its voltage and breaker rating.',
+  psu: 'Convert AC mains to DC power for your installation.',
+  stepDown: 'Reduce DC voltage between a power supply and lower-voltage equipment.',
+  distro: 'Split a DC feed across multiple outputs.',
+  controller: 'Send pixel data to addressable strips or compatible receivers.',
+  networkSwitch: 'Connect Ethernet devices using configurable RJ45 ports.',
+  gateway: 'Connect an Art-Net network to DMX devices.',
+  run: 'Add an addressable LED strip with pixel data and power connections.',
+  decoder: 'Convert DMX or Art-Net control into PWM outputs for non-addressable LEDs.',
+  pwmLed: 'Add a non-addressable LED load driven by a PWM decoder.',
+};
 const fitOptions = { padding: 0.16, maxZoom: 1.1 };
 const layoutNames: Record<DiagramLayout, string> = { classic: 'Classic', circuit: 'Circuit banks', controller: 'Controller stacks' };
 const fallbackCardHeight = (kind: Kind) => kind === 'run' ? 124 : 142;
@@ -125,7 +142,8 @@ function AddButton({ kind, disabled, add, canvas }: {
   return <>
     <button disabled={disabled} className="touch-none select-none cursor-grab active:cursor-grabbing"
       onDragStart={e => e.preventDefault()}
-      title={disabled ? 'Add a product in the library first' : `Click to add ${titles[kind]} or drag onto the canvas`}
+      data-kind={kind}
+      {...hint(titles[kind], disabled ? 'Add a product in the library first.' : `${hardwareHelp[kind]} Click to add or drag onto the canvas.`)}
       aria-label={`Add ${titles[kind]}`}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary) return;
@@ -893,7 +911,8 @@ function Editor(props: DiagramProps) {
 
   return <div onKeyDownCapture={onEditorKeyDown} className={`wiring-editor flex flex-col bg-slate-50 dark:bg-slate-950 ${expanded ? 'fixed inset-0 z-40' : 'h-[78dvh] min-h-[520px] lg:h-full lg:min-h-0'}`}>
     <div className="wiring-toolbar diagram-tools relative flex flex-wrap items-center gap-x-1 border-b border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
-      <button className={preview ? 'mode' : ''} title="Schematic & SVG" aria-label={preview ? 'Back to editor' : 'Schematic & SVG'} onClick={() => {
+      <ToolbarHint />
+      <button className={preview ? 'mode' : ''} {...(preview ? hint('Back to editor', 'Return to the interactive wiring diagram.') : hint('Schematic & SVG', 'Preview a schematic of this project and export it as a vector drawing.'))} aria-label={preview ? 'Back to editor' : 'Schematic & SVG'} onClick={() => {
         if (!preview) {
           setReturnViewport(flow.getViewport());
           inspect();
@@ -904,34 +923,38 @@ function Editor(props: DiagramProps) {
         {preview ? 'Back to editor' : <span className="tool-caption">Schematic & SVG</span>}
       </button>
       {!preview && <>
-        <span className="mx-1 hidden h-5 border-l border-slate-300 md:block dark:border-slate-700" />
-        <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" title="Off: new and duplicated modules start disconnected. On: use automatic wiring for drops and Project Setup allocation for duplicated strips.">
+        <div role="group" aria-label="Automation" className="diagram-group">
+        <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" {...hint('Auto-connect', 'Automatically wire new hardware when dropped. Turn off to place modules without automatic connections.')}>
           <input type="checkbox" role="switch" className="peer sr-only" checked={project.autoConnectDroppedRuns === true}
             onChange={event => store.updateProject(project.id, { autoConnectDroppedRuns: event.target.checked })} />
           <span aria-hidden="true" className="relative h-4 w-7 rounded-full bg-slate-400 transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-3 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-sky-600 peer-checked:after:translate-x-3 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400" />
-          <span>Auto-connect<span className="tool-caption"> on drop</span></span>
+          <span>Auto-connect</span>
         </label>
-        <button type="button" aria-pressed={selected==='auto-supply'} onClick={()=>inspect(selected==='auto-supply'?undefined:'auto-supply')}><Zap size={15}/>Auto supply</button>
+        <button type="button" {...hint('Auto supply', 'Review automatic power supply settings and model choices.')} aria-pressed={selected==='auto-supply'} onClick={()=>inspect(selected==='auto-supply'?undefined:'auto-supply')}><Zap size={15}/>Auto supply</button>
         {project.powerOverride && <span role="status" title="Power assignments are paused. Recalculate Auto Assignment to resume."
           className="rounded-md border border-amber-400 bg-amber-100 px-2 py-1.5 text-xs font-bold tracking-wide text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
           AUTO OVERRIDDEN
         </span>}
-        <button type="button" aria-label="Recalculate Auto Assignment" title="Recalculate Auto Assignment" onClick={() => setRecalculating(true)}><RefreshCw size={15}/><span className="tool-caption">Recalculate</span></button>
+        <button type="button" aria-label="Recalculate Auto Assignment" {...hint('Recalculate auto assignment', 'Preview changes to automatic supplies, distribution and mains assignments before applying them.')} onClick={() => setRecalculating(true)}><RefreshCw size={15}/><span className="tool-caption">Recalculate</span></button>
+        </div>
+        <div role="group" aria-label="Display" className="diagram-group">
         <div role="group" aria-label="Diagram detail" className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-950">
           {[true, false].map(fast => <button key={String(fast)} type="button" aria-pressed={fastEdit === fast}
             disabled={exporting} className={fastEdit === fast ? 'mode' : ''}
-            title={fast ? 'Use simple curves and show cable labels only for warnings and selected wires. Exports keep full detail.' : 'Restore configured routing, crossings and cable labels.'}
+            {...(fast ? hint('Fast Edit', 'Use simple curves for smoother editing. Exports keep full detail.') : hint('Full Detail', 'Restore configured routing, wire crossings and cable labels.'))}
             onClick={() => changeDetail(fast)}>{fast ? 'Fast Edit' : 'Full Detail'}</button>)}
         </div>
         <DiagramDetails project={project} />
+        </div>
+        <div role="group" aria-label="Wire routing and layout" className="diagram-group">
         <label className="diagram-picker">
           <span className="routing-caption">Routing</span>
           {fastEdit ? <button type="button" aria-haspopup="dialog" aria-label="Simple curves: change wire routing"
-            title="Fast Edit uses simple curves. Choose a routing style in Full Detail."
+            {...hint('Simple curves', 'Choose another routing style and switch to Full Detail.')}
             className="border border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800"
             disabled={exporting} onClick={() => routingDialog.current?.showModal()}>
             Simple curves
-          </button> : <select ref={routingSelect} aria-label="Wire routing" className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+          </button> : <select ref={routingSelect} aria-label="Wire routing" {...hint('Wire routing', 'Change how cables are drawn without moving hardware or changing connections.')} className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
             value={routingMode} onChange={event => changeRouting(event.target.value as DiagramRouting)}>
             {routingOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>}
@@ -939,7 +962,7 @@ function Editor(props: DiagramProps) {
         </label>
         <label className="diagram-picker">
           <span className="routing-caption">Layout</span>
-          <select ref={layoutSelect} aria-label="Arrange layout" className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+          <select ref={layoutSelect} aria-label="Arrange layout" {...hint('Layout', 'Choose how to group modules when arranging the diagram.')} className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
             value={pendingLayout ?? layoutMode}
             onChange={event => {
               const value = event.target.value as DiagramLayout;
@@ -951,10 +974,13 @@ function Editor(props: DiagramProps) {
           </select>
           <ChevronDown size={14} aria-hidden="true" />
         </label>
-        <button aria-label="Arrange" title="Apply the selected layout and fit diagram" onClick={() => applyArrangement(layoutMode)}><LayoutGrid size={15}/><span className="routing-caption">Arrange</span></button>
+        <button aria-label="Arrange" {...hint('Arrange modules', 'Move hardware into the selected layout and fit the diagram to the canvas.')} onClick={() => applyArrangement(layoutMode)}><LayoutGrid size={15}/><span className="routing-caption">Arrange</span></button>
+        </div>
         <DiagramDownloads projectName={project.name} onExporting={setExporting} getSource={() => canvas.current?.querySelector<HTMLElement>('.react-flow__viewport')} />
       </>}
-      <button className={preview ? 'ml-auto' : ''} aria-label={expanded ? 'Exit full screen' : 'Full screen'} onClick={() => setExpanded(!expanded)}>
+      <button className={preview ? 'ml-auto' : ''} aria-label={expanded ? 'Exit full screen' : 'Full screen'}
+        {...(expanded ? hint('Exit full screen', 'Return to the workspace.') : hint('Full screen', 'Use the full browser window for the diagram.'))}
+        onClick={() => setExpanded(!expanded)}>
         {expanded ? <Minimize2 size={16}/> : <Expand size={16}/>}
       </button>
       {!preview && <div role="group" aria-label="Add hardware" className="hardware-palette">
@@ -965,7 +991,10 @@ function Editor(props: DiagramProps) {
           </span>
           <ArrowRight size={16} aria-hidden="true" />
         </h3>
-        {addKinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
+        {hardwareGroups.map(group => <div key={group.label} role="group" aria-label={group.label} className="hardware-category">
+          <h4>{group.label}</h4>
+          {group.kinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
+        </div>)}
       </div>}
     </div>
     {preview ? <SchematicPreview {...props} /> : <>

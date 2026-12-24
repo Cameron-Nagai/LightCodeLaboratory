@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useAppStore';
+import { hint } from '../common/ToolbarHint';
 import { diagramDetails, type DiagramDetail, type Project } from '../../types/models';
 
 const groups: { name: string; fields: [DiagramDetail, string][] }[] = [
@@ -32,7 +33,7 @@ export function DiagramDetails({ project }: { project: Project }) {
     };
   }, [open]);
   return <div ref={root} className="diagram-details">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <button type="button" {...hint('Diagram details', 'Choose which hardware, cable, pixel and power labels are visible.')} aria-expanded={open} onClick={() => setOpen(!open)}>
       <SlidersHorizontal size={15}/>Details<ChevronDown size={13}/>
     </button>
     {open && <section aria-label="Diagram details" className="absolute right-2 top-full z-30 max-h-[60dvh] w-80 max-w-[95%] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 text-xs shadow-xl dark:border-slate-700 dark:bg-slate-900">

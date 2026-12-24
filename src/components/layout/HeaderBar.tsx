@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Copy, Ellipsis, FileDown, FileJson, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
+import { ChevronDown, Copy, Ellipsis, FileDown, FileJson, Library, Moon, Plus, Redo2, Sun, Trash2, Undo2 } from 'lucide-react';
+import { hint, ToolbarHint } from '../common/ToolbarHint';
 import { HeaderMenu } from './HeaderMenu';
 import './header.css';
 import { calculateProjectPlan } from '../../engine';
@@ -93,13 +94,13 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
 
   const buttonClass = 'header-tool';
   const projectActions = (compact: boolean) => <>
-    <button type="button" onClick={() => createProject()}><Plus size={15} />New Project</button>
-    <button type="button" aria-label="Duplicate project" disabled={!activeProject} onClick={() => activeProject && duplicateProject(activeProject.id)}>
+    <button type="button" {...hint('New project', 'Start a blank plan without changing the current project.')} onClick={() => createProject()}><Plus size={15} />New Project</button>
+    <button type="button" aria-label="Duplicate project" {...hint('Duplicate project', 'Create an independent copy with the same hardware, wiring and layout.')} disabled={!activeProject} onClick={() => activeProject && duplicateProject(activeProject.id)}>
       <Copy size={15} />{compact ? 'Duplicate' : 'Duplicate project'}
     </button>
-    <button type="button" onClick={() => fileInput.current?.click()}><FileJson size={15} />Import Backup</button>
+    <button type="button" {...hint('Import backup', 'Open a project backup saved from this workspace.')} onClick={() => fileInput.current?.click()}><FileJson size={15} />Import Backup</button>
     {!compact && <hr />}
-    <button type="button" aria-label="Delete project" title="Delete project" className="text-red-600 dark:text-red-400" disabled={!activeProject} onClick={() => {
+    <button type="button" aria-label="Delete project" {...hint('Delete project', 'Remove the active project after confirmation.')} className="text-red-600 dark:text-red-400" disabled={!activeProject} onClick={() => {
       if (activeProject && window.confirm(`Delete project "${activeProject.name}"?`)) deleteProject(activeProject.id);
     }}><Trash2 size={15} />{!compact && 'Delete project'}</button>
   </>;
@@ -117,11 +118,12 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
 
   return (
     <header className="workspace-header">
+      <ToolbarHint />
       <div className="flex items-center gap-2.5 xl:mr-3" title={`LightCode Labs · LED Engineering Workspace V${version.trim()}`}>
         <div className="grid size-8 place-items-center rounded-lg bg-sky-600 text-sm font-bold text-white">LC</div>
-        <div className="hidden sm:block">
+        <div className="hidden sm:block lg:hidden min-[1120px]:block">
           <h1 className="text-sm font-semibold leading-tight">LightCode Labs</h1>
-          <p className="hidden items-center gap-2 text-[9px] tracking-wider text-slate-500 xl:flex dark:text-slate-400">
+          <p className="hidden items-center gap-2 text-[9px] tracking-wider text-slate-500 min-[1510px]:flex dark:text-slate-400">
             LED ENGINEERING WORKSPACE
             <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">V{version.trim()}</span>
           </p>
@@ -131,7 +133,7 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
       <div className="header-project">
       <div ref={projectSpace} className="relative flex min-w-0 flex-auto items-center gap-1 lg:w-[calc(18rem+0.25rem+var(--actions-width,0px))]">
       <label className="sr-only" htmlFor="project-selector">Active project</label>
-      <div className="relative flex min-w-0 flex-1 items-center rounded-lg border border-slate-200 bg-slate-50 lg:max-w-72 dark:border-slate-700 dark:bg-slate-950/60">
+      <div className="relative flex min-w-0 flex-1 items-center rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-950/60">
         <select id="project-selector" title={activeProject?.name} className="h-8 min-w-0 flex-1 appearance-none truncate rounded-l-lg bg-transparent pl-2.5 pr-6 text-xs font-semibold dark:[color-scheme:dark]" value={activeProjectId ?? ''} onChange={(event) => setActiveProject(event.target.value || undefined)}>
           {projects.length === 0 && <option value="">No projects</option>}
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
@@ -146,13 +148,13 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
         {projectActions(true)}
       </div>
       </div>
-      <div role="group" aria-label="Edit history" className="flex shrink-0 items-center">
-        <button type="button" className={buttonClass} disabled={!canUndo} onClick={undo} aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" title="Undo (Ctrl/Cmd+Z)"><Undo2 size={14} /></button>
-        <button type="button" className={buttonClass} disabled={!canRedo} onClick={redo} aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" title="Redo (Ctrl/Cmd+Shift+Z)"><Redo2 size={14} /></button>
+      <div role="group" aria-label="Edit history" className="flex shrink-0 items-center sm:border-l sm:border-slate-200 sm:pl-1 dark:sm:border-slate-700">
+        <button type="button" className={buttonClass} disabled={!canUndo} onClick={undo} aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" {...hint('Undo', 'Reverse the last edit · Ctrl/Cmd+Z')}><Undo2 size={14} /></button>
+        <button type="button" className={buttonClass} disabled={!canRedo} onClick={redo} aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" {...hint('Redo', 'Restore the last undone edit · Ctrl/Cmd+Shift+Z')}><Redo2 size={14} /></button>
       </div>
 
       <div className="header-divider hidden sm:block" />
-      <button type="button" className={buttonClass} title="Library" aria-label="Library" onClick={onOpenLibrary}><Library size={16} /><span className="hidden sm:inline">Library</span></button>
+      <button type="button" className={buttonClass} {...hint('Hardware library', 'Browse products or add custom hardware for your projects.')} aria-label="Library" onClick={onOpenLibrary}><Library size={16} /><span className="hidden sm:inline">Library</span></button>
       <HeaderMenu label="Export" className="header-export" disabled={!activeProject || Boolean(exporting)} wide
         trigger={<><FileDown size={15} />{exporting ? 'Exporting…' : 'Export'}<ChevronDown size={13} /></>}>
         {exportItems.map(item => (
@@ -167,20 +169,31 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
       }} />
 
       <div className="header-utilities">
-        <div className="flex items-center rounded-lg bg-slate-100 dark:bg-slate-950/60">
-        <button type="button" className={buttonClass} onClick={() => setUnitSystem(unitSystem === 'imperial' ? 'metric' : 'imperial')} aria-label="Toggle measurement units" title="Switch length units">
-          <Ruler size={14} className="hidden sm:block" />
-          <span className="header-setting"><span>Length</span>{unitSystem === 'imperial' ? 'Feet' : 'Meters'}</span>
-        </button>
-        {activeProject && <span className="header-divider !mx-0" />}
-        {activeProject && <button type="button" className={buttonClass} aria-pressed={metricWire}
-          aria-label="Use metric wire sizes" title="Switch automatic wire sizing for this project. Manual sizes stay fixed. Metric uses flexible copper at 20 °C; verify current limits for your installation."
-          onClick={() => setWireStandard(activeProject.id, metricWire ? 'awg' : 'metric')}>
-          <span className="header-setting"><span>Wire gauge</span>{metricWire ? 'mm²' : 'AWG'}</span>
-        </button>}
+        <div role="group" aria-label="Length" className="header-setting">
+          <span>Length</span>
+          <div>
+            {(['imperial', 'metric'] as const).map(unit => {
+              const label = unit === 'imperial' ? 'Feet' : 'Meters';
+              return <button key={unit} type="button" aria-label={label} aria-pressed={unitSystem === unit}
+                {...hint(label, 'Changes displayed lengths across the workspace without resizing cables or changing wire gauges.')}
+                onClick={() => { if (unitSystem !== unit) setUnitSystem(unit); }}>
+                <span className="hidden sm:inline">{label}</span><span className="sm:hidden">{unit === 'imperial' ? 'ft' : 'm'}</span>
+              </button>;
+            })}
+          </div>
         </div>
+        {activeProject && <div role="group" aria-label="Wire gauge" className="header-setting">
+          <span>Wire gauge</span>
+          <div>
+            <button type="button" aria-pressed={!metricWire} {...hint('American Wire Gauge', 'Size automatic wires in AWG for this project. Manual wire sizes stay fixed.')}
+              onClick={() => { if (metricWire) setWireStandard(activeProject.id, 'awg'); }}>AWG</button>
+            <button type="button" aria-pressed={metricWire} {...hint('Metric wire sizes', 'Recalculate automatic sizes in mm² using flexible copper at 20 °C. Manual sizes stay fixed.')}
+              onClick={() => { if (!metricWire) setWireStandard(activeProject.id, 'metric'); }}>mm²</button>
+          </div>
+        </div>}
+        <span className="header-divider hidden sm:block" />
         <FeedbackButton className={buttonClass} />
-        <button type="button" className={buttonClass} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle dark and light theme" title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+        <button type="button" className={buttonClass} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle dark and light theme" {...hint('Theme', `Switch to the ${theme === 'dark' ? 'light' : 'dark'} theme.`)}>
           {theme === 'dark' ? <Sun size={16} className="hidden sm:block" /> : <Moon size={16} className="hidden sm:block" />}
           Theme
         </button>

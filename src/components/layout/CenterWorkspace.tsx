@@ -36,7 +36,7 @@ function WorkspaceTabs({ activeTab }: { activeTab: AppTab }) {
   const [open, setOpen] = useState(false);
   const [widths, setWidths] = useState<number[]>([]);
   const [available, setAvailable] = useState(0);
-  const base = 'flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 py-3 text-sm font-medium';
+  const base = 'flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 py-2.5 text-sm font-medium';
 
   useLayoutEffect(() => {
     const row = measure.current!;
@@ -79,7 +79,7 @@ function WorkspaceTabs({ activeTab }: { activeTab: AppTab }) {
   }, [open, hidden.length]);
 
   return (
-    <nav aria-label="Workspace views" className="relative flex shrink-0 items-center border-b border-slate-200 bg-white px-2 dark:border-slate-800 dark:bg-slate-900">
+    <nav aria-label="Workspace views" className="relative flex shrink-0 items-center border-b border-slate-200 bg-slate-50 px-2 dark:border-slate-800 dark:bg-slate-950/70">
       <div ref={measure} aria-hidden="true" className="invisible absolute inset-x-2 top-0 flex h-px overflow-hidden">
         {tabs.map(({ id, icon: Icon, label }) => <span key={id} className={`${base} px-2`}><Icon size={16} />{label}</span>)}
         <span className={`${base} px-3`}>More<ChevronDown size={16} /></span>
@@ -87,7 +87,7 @@ function WorkspaceTabs({ activeTab }: { activeTab: AppTab }) {
       {tabs.filter(tab => visible.has(tab.id)).map(({ id, icon: Icon, label }) => {
         const active = id === activeTab;
         return <button key={id} ref={active ? current : undefined} type="button" onClick={() => setActiveTab(id)}
-          className={`${base} ${compact ? 'px-2' : 'grow justify-center px-4'} ${active ? 'border-sky-500 text-sky-600 dark:text-sky-400' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'}`}
+          className={`${base} ${compact ? 'px-2' : 'grow justify-center px-4'} ${active ? 'border-sky-500 bg-sky-100/70 text-sky-800 dark:bg-sky-400/10 dark:text-sky-300' : 'border-transparent text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'}`}
           aria-current={active ? 'page' : undefined}>
           <Icon size={16} />{label}
         </button>;
