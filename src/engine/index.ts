@@ -36,6 +36,12 @@ export interface ProjectPlan {
   validationIssues: ValidationIssue[];
 }
 
+/** Includes converter supplies, automatic groups and legacy dedicated distro supplies. */
+export function countPowerSupplies(power: PowerPlan) {
+  return power.psuInstancePlans.length + power.psuGroups.reduce((sum, group) => sum + group.count, 0)
+    + power.distroPlans.filter(board => board.distro.psuProductId && !board.distro.psuInstanceId).length;
+}
+
 function powerChainRootId(project: Project, runId: string, voltageByRun: ReadonlyMap<string, number>): string {
   let current = project.runs.find((run) => run.id === runId);
   const seen = new Set<string>();

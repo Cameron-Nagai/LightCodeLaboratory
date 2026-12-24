@@ -8,7 +8,8 @@ import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourc
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cpu, Plus, RotateCcw, Settings2, Trash2 } from 'lucide-react';
-import type { ProjectPlan } from '../../engine';
+import { countPowerSupplies, type ProjectPlan } from '../../engine';
+import { SetupPanel } from './SetupPanel';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
@@ -187,8 +188,14 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
       </section>
 
       <div className="grid grid-cols-1 items-start gap-5 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-1">
-        <div className="min-w-0 space-y-5 xl:col-span-5 xl:min-h-0 xl:self-stretch xl:overflow-y-auto">
-          <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <SetupPanel key={project.id} counts={{
+          mains: plan.powerPlan.mains.circuits.length,
+          controllers: project.controllers.length,
+          psus: countPowerSupplies(plan.powerPlan),
+          distros: plan.powerPlan.distroPlans.length,
+          converters: plan.powerPlan.stepDownPlans.length,
+        }}>
+          <section id="setup-settings" className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
             <header className="flex items-center gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
               <Settings2 size={17} className="text-slate-500" />
               <h2 className="font-semibold">Project Settings</h2>
@@ -263,11 +270,11 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                   </div>
                 )}
               </div>
-              <MainsSettings project={project} mains={plan.powerPlan.mains} />
             </div>
           </section>
 
-          <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <div id="setup-mains"><MainsSettings project={project} mains={plan.powerPlan.mains} /></div>
+          <section id="setup-controllers" className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <Cpu size={17} className="text-slate-500" />
@@ -372,10 +379,10 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
               )}
             </div>
           </section>
-          <ProjectPowerSupplies project={project} plan={plan} libraries={libraries} />
-          <DistroSection project={project} powerPlan={plan.powerPlan} libraries={libraries} unitSystem={unitSystem} compact />
-          <AutoStepDownSection project={project} powerPlan={plan.powerPlan} />
-        </div>
+          <div id="setup-psus"><ProjectPowerSupplies project={project} plan={plan} libraries={libraries} /></div>
+          <div id="setup-distros"><DistroSection project={project} powerPlan={plan.powerPlan} libraries={libraries} unitSystem={unitSystem} compact /></div>
+          <div id="setup-converters"><AutoStepDownSection project={project} powerPlan={plan.powerPlan} /></div>
+        </SetupPanel>
 
         <section className="min-w-0 rounded-lg border border-slate-200 bg-white xl:col-span-7 xl:flex xl:max-h-full xl:flex-col dark:border-slate-800 dark:bg-slate-900">
           <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 xl:shrink-0 dark:border-slate-800">
@@ -404,7 +411,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
             </div>
           </header>
 
-          <div className="p-4 xl:min-h-0 xl:overflow-y-auto">
+          <SetupPanel key={`strips-${project.id}`}>
             {stripCount === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">No strips yet. Add your first LED strip.</div>
             ) : (
@@ -464,7 +471,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                 ))}
               </div>
             )}
-          </div>
+          </SetupPanel>
         </section>
       </div>
 

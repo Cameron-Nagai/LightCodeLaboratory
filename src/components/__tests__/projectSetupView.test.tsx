@@ -115,7 +115,7 @@ it('shows automatic step downs after the distro section even with automatic dist
   project.assumptions.autoDistroEnabled = false;
   const plan = calculateProjectPlan(project, libraries);
   const markup = renderToStaticMarkup(<ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
-  expect(markup).toMatch(/Power Distribution Boards.*?<\/section><section aria-label="Automatic Step Downs"/s);
+  expect(markup).toMatch(/id="setup-distros".*?>Power Distribution Boards<\/h2>.*?id="setup-converters"><section aria-label="Automatic Step Downs"/s);
   const section = markup.split('aria-label="Automatic Step Downs"')[1].split('</section>')[0];
   expect(section).toMatch(/aria-pressed="false"[^>]*>On<\/button>/);
   expect(section).toMatch(/aria-pressed="true"[^>]*>Off<\/button>/);
@@ -134,6 +134,18 @@ describe('ProjectSetupView run multi-selection markup', () => {
 });
 
 describe('ProjectSetupView inline run editing', () => {
+  it('links all six setup sections and includes automatic supplies in the hardware counts', () => {
+    const { project, libraries, plan } = fixture();
+    const markup = renderToStaticMarkup(<ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem="metric" />);
+    const shortcuts = markup.split('aria-label="Project setup sections"')[1].split('</nav>')[0];
+    const targets = Array.from(shortcuts.matchAll(/aria-controls="(setup-[^"]+)"/g), match => match[1]);
+    expect(targets).toEqual(['setup-settings', 'setup-mains', 'setup-controllers', 'setup-psus', 'setup-distros', 'setup-converters']);
+    for (const id of targets) expect(markup.split(`id="${id}"`)).toHaveLength(2);
+    expect(project.psus).toHaveLength(1);
+    expect(shortcuts).toContain('PSUs<span>2</span>');
+    expect(shortcuts).toContain('Step Downs<span>0</span>');
+  });
+
   it('lists wired and disconnected PWM LEDs without treating them as pixel runs or listing their decoder as a strip', () => {
     const { project, libraries } = fixture();
     const decoder = newLightingModule('decoder', []);

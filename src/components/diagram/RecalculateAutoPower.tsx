@@ -1,13 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { calculateProjectPlan, type PowerPlan } from '../../engine';
+import { calculateProjectPlan, countPowerSupplies, type PowerPlan } from '../../engine';
 import { legacyMain, recalculateAutoPower, useAppStore } from '../../store/useAppStore';
 import type { DiagramProps } from './editorGraph';
 
 function counts(power: PowerPlan) {
   return [
-    power.psuInstancePlans.length + power.psuGroups.reduce((sum, group) => sum + group.count, 0)
-      + power.distroPlans.filter(board => board.distro.psuProductId && !board.distro.psuInstanceId).length,
+    countPowerSupplies(power),
     power.distroPlans.length,
     power.mains.circuits.length,
   ];

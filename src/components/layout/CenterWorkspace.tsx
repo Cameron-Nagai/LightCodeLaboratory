@@ -138,7 +138,7 @@ export function CenterWorkspace({ project, plan, libraries, unitSystem }: Center
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-slate-50 dark:bg-slate-950">
       <WorkspaceTabs activeTab={activeTab} />
-      <div className="min-h-0 flex-1 overflow-y-auto">{content}</div>
+      <div className={`min-h-0 flex-1 ${activeTab === 'setup' ? 'setup-workspace lg:overflow-y-auto' : 'overflow-y-auto'}`}>{content}</div>
     </section>
   );
 }
