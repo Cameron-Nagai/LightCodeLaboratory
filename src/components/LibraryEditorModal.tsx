@@ -3,6 +3,8 @@ import { AlertTriangle, CheckCircle2, Copy, Plus, RotateCcw, Trash2, X } from 'l
 import type { AccessoryProduct, ControllerProduct, DistroProduct, LedProduct, PowerSupplyProduct, ReceiverProduct } from '../types/models';
 import { useAppStore } from '../store/useAppStore';
 import { resizeLedProduct } from '../engine/load';
+import { METRIC_WIRE_SPECS, parseWireGauge } from '../engine/constants';
+import { formatWireGauge } from '../engine/units';
 import { DEFAULT_STRIP_COPPER, ledResistance, STRIP_COPPER_WEIGHTS, stripCopperPreset } from '../engine/stripCopper';
 import { controllerProductSchema, distroProductSchema, ledProductSchema, powerSupplyProductSchema } from '../types/schemas';
 
@@ -479,7 +481,18 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                     <h4 className="col-span-full text-sm font-semibold text-slate-200">Accessory quantity rules</h4>
                     <SelectInput label="Category" value={draft.category} options={['wire', 'connector', 'fuse', 'fuse_holder', 'enclosure', 'mounting_clip', 'other'] as const} onChange={(value) => update('category', value)} />
                     <TextInput label="Specification" value={draft.spec} onChange={(value) => update('spec', value)} />
-                    <NumberInput label="AWG (0 for none)" value={draft.awg ?? 0} onChange={(value) => update('awg', value > 0 ? Math.round(value) : undefined)} />
+                    <Field label="Wire size">
+                      <select className={inputClass} value={draft.awg ?? ''} onChange={event => update('awg', parseWireGauge(event.target.value))}>
+                        <option value="">None</option>
+                        <optgroup label="Metric (mm²)">
+                          {METRIC_WIRE_SPECS.map(({ awg }) => <option key={awg} value={awg}>{formatWireGauge(awg)}</option>)}
+                        </optgroup>
+                        <optgroup label="AWG">
+                          {typeof draft.awg === 'number' && draft.awg > 40 && <option value={draft.awg}>{formatWireGauge(draft.awg)}</option>}
+                          {Array.from({ length: 40 }, (_, i) => <option key={i} value={i + 1}>{formatWireGauge(i + 1)}</option>)}
+                        </optgroup>
+                      </select>
+                    </Field>
                     <SelectInput label="Unit" value={draft.unit} options={['ft', 'm', 'each'] as const} onChange={(value) => update('unit', value)} />
                     <SelectInput label="Quantity rule" value={draft.quantityRule} options={['per_run', 'per_injection', 'per_controller', 'per_psu', 'per_meter', 'per_wire_length', 'manual'] as const} onChange={(value) => update('quantityRule', value)} />
                     <NumberInput label="Quantity multiplier" value={draft.quantityMultiplier} onChange={(value) => update('quantityMultiplier', value)} />

@@ -67,10 +67,10 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
     const controller = controllers.get(target.key);
     const receiver = boards.get(target.key);
     const cableId = JSON.stringify([source.id, target.id, kind, signalInput ?? injectionKey ?? null]);
-    for (const field of ['cableLengthsMeters', 'cableGauges'] as const) {
-      const value = saved[field]?.[edge.id];
-      if (value !== undefined) (patch[field] ??= { ...project[field] })[cableId] = value;
-    }
+    const length = saved.cableLengthsMeters?.[edge.id];
+    const gauge = saved.cableGauges?.[edge.id];
+    if (length !== undefined) (patch.cableLengthsMeters ??= { ...project.cableLengthsMeters })[cableId] = length;
+    if (gauge !== undefined) (patch.cableGauges ??= { ...project.cableGauges })[cableId] = gauge;
     if (kind === 'ac') {
       const key = target.kind === 'psu' ? `instance:${target.key}` : target.id;
       Object.assign(patch, setMainSource({ ...project, ...patch }, key, source.key));

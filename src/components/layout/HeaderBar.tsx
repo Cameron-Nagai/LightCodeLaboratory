@@ -27,6 +27,7 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
   const importProjectJson = useAppStore((state) => state.importProjectJson);
   const setTheme = useAppStore((state) => state.setTheme);
   const setUnitSystem = useAppStore((state) => state.setUnitSystem);
+  const setWireStandard = useAppStore(state => state.setWireStandard);
   const canUndo = useAppStore((state) => state.canUndo);
   const canRedo = useAppStore((state) => state.canRedo);
   const undo = useAppStore((state) => state.undo);
@@ -38,6 +39,7 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
   const [exportError, setExportError] = useState<string>();
 
   const activeProject = projects.find((project) => project.id === activeProjectId);
+  const metricWire = activeProject?.assumptions.wireStandard === 'metric';
 
   useEffect(() => {
     if (!exportOpen) return;
@@ -173,8 +175,13 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
         {accountControls}
         <FeedbackButton className={buttonClass} />
         <button type="button" className={buttonClass} onClick={() => setUnitSystem(unitSystem === 'imperial' ? 'metric' : 'imperial')} aria-label="Toggle measurement units">
-          <Ruler size={14} />{unitSystem === 'imperial' ? 'Imperial (ft/AWG)' : 'Metric (m/mm²)'}
+          <Ruler size={14} />{unitSystem === 'imperial' ? 'Feet' : 'Meters'}
         </button>
+        {activeProject && <button type="button" className={buttonClass} aria-pressed={metricWire}
+          aria-label="Use metric wire sizes" title="Switch automatic wire sizing for this project. Manual sizes stay fixed. Metric uses flexible copper at 20 °C; verify current limits for your installation."
+          onClick={() => setWireStandard(activeProject.id, metricWire ? 'awg' : 'metric')}>
+          Wire: {metricWire ? 'mm²' : 'AWG'}
+        </button>}
         <button type="button" className={buttonClass} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle dark and light theme">
           {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}{theme === 'dark' ? 'Light' : 'Dark'}
         </button>

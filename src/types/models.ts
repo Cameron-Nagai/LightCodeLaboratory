@@ -3,6 +3,9 @@ import type { LightingModule } from './lighting';
 export type Voltage = 5 | 12 | 24 | 48;
 export type CurrencyCode = 'USD' | 'CAD' | 'EUR' | 'GBP';
 export type UnitSystem = 'imperial' | 'metric';
+export type WireStandard = 'awg' | 'metric';
+// Keep existing numeric gauges unambiguously AWG, even when a project changes standard.
+export type WireGauge = number | `mm2:${number}`;
 export type ProtocolType = 'Art-Net' | 'sACN' | 'DDP' | 'E1.31' | 'WLED';
 export type LedType = 'strip' | 'pixel_string' | 'bullet_node' | 'fixture' | 'matrix_panel';
 export type StripCopperOz = 4 | 3 | 2 | 1;
@@ -54,6 +57,7 @@ export type DcGroundTopology = 'none' | 'bridge_psu' | 'bridge_distro' | 'busbar
 export type BomOptionalCategory = AccessoryProduct['category'];
 
 export interface CalculationAssumptions {
+  wireStandard?: WireStandard;
   channelsPerUniverse: 512 | 510;
   artNetUniverseIndexing: ArtNetIndexing;
   defaultStartUniverse: number;
@@ -259,7 +263,7 @@ export interface AccessoryProduct {
   name: string;
   category: 'wire' | 'connector' | 'fuse' | 'fuse_holder' | 'enclosure' | 'mounting_clip' | 'other';
   spec: string;
-  awg?: number;
+  awg?: WireGauge;
   unit: 'ft' | 'm' | 'each';
   price: number;
   quantityRule: 'per_run' | 'per_injection' | 'per_controller' | 'per_psu' | 'per_meter' | 'per_wire_length' | 'manual';
@@ -382,8 +386,8 @@ export interface Run {
   dataWireLengthMeters?: number;
   injectionLengthsMeters?: Record<string, number>;
   /** Keyed by injection point. Absent on legacy runs whose manual gauge applies to all leads. */
-  injectionGaugesAwg?: Record<string, number>;
-  feedWireGaugeAwg?: number;
+  injectionGaugesAwg?: Record<string, WireGauge>;
+  feedWireGaugeAwg?: WireGauge;
   /** User-placed power taps, measured from the physical start of the strip. */
   manualInjectionPositionsMeters?: number[];
   /** Persisted source/pin wiring for injection taps, keyed by stringified injection point key. */
@@ -487,7 +491,7 @@ export interface Project {
   diagramPositions?: Record<string, { x: number; y: number }>;
   /** Custom names for virtual diagram nodes, keyed by the same IDs as positions. */
   diagramLabels?: Record<string, string>;
-  cableGauges?: Record<string, number>;
+  cableGauges?: Record<string, WireGauge>;
   cableLengthsMeters?: Record<string, number>;
   hiddenDiagramDetails?: DiagramDetail[];
   autoConnectDroppedRuns?: boolean;

@@ -49,6 +49,19 @@ describe('calculateVoltageDrop', () => {
 });
 
 describe('recommendWireGauge and recommendFuse', () => {
+  it('uses metric copper resistance, one-way length, and fuse limits independently of AWG', () => {
+    // 5 A on 10 m of 2.5 mm² flexible copper: 20 m loop at 7.98 ohms/km.
+    const choice = recommendWireGauge(5, 10, 24, 0.8, 0, 'metric');
+    expect(choice.awg).toBe('mm2:2.5');
+    expect(choice.feedDropVolts).toBeCloseTo(0.798, 8);
+    expect(recommendWireGauge(5, 10, 24, 0.79, 0, 'metric').awg).toBe('mm2:4');
+    expect(recommendWireGauge(5, 10, 24, 0.8, 20, 'metric').awg).toBe('mm2:4');
+    expect(recommendFuse(5, 4, 'mm2:2.5').exceedsWireAmpacity).toBe(true);
+    expect(recommendWireGauge(5, 1000, 24, 0.1, 0, 'metric')).toMatchObject({ awg: 'mm2:50', exceedsMaxGauge: true });
+    expect(calculateVoltageDrop(5, 10, 'mm2:10', 0, 0, 'start', 24).feedDropVolts).toBeCloseTo(0.191);
+    expect(calculateVoltageDrop(5, 10, 10, 0, 0, 'start', 24).feedDropVolts).toBeCloseTo(0.328);
+  });
+
   it('sizes a standalone feed for the configured fuse and flags fuses beyond the wire table', () => {
     const project = testProject({ runs: [testRun({
       inputMode: 'pixels', pixelCount: 100, wattageMode: 'custom', customWattsPerPixel: 0.84, feedWireLengthMeters: 0.1,

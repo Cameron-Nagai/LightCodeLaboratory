@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
-import { WIRE_SPECS } from '../../engine/constants';
+import { wireTable } from '../../engine/constants';
 import { canLink, linkPatch } from '../../engine/runChains';
-import { feetToMeters, metersToFeet } from '../../engine/units';
+import { feetToMeters, formatWireGauge, metersToFeet } from '../../engine/units';
 import type { Libraries, Project, Run, UnitSystem } from '../../types/models';
 import { LibraryModelSelect } from '../LibraryModelSelect';
 import { ControllerOptions } from '../controllers/ControllerOptions';
@@ -92,7 +92,7 @@ export function BulkRunFields({ project, libraries, unitSystem, updates, setUpda
       <h3 className="text-sm font-semibold">Wiring & injection</h3>
       {numeric('feedWireLengthMeters', `Feed run length (${unit})`, true, 'Enter length', 0)}
       {numeric('dataWireLengthMeters', `Data wire length (${unit})`, true, 'Same as feed')}
-      {choices('feedWireGaugeAwg', 'Feed wire gauge', [['', 'Auto'], ...WIRE_SPECS.map(w => [w.awg, `${w.awg} AWG`] as [number, string])])}
+      {choices('feedWireGaugeAwg', 'Feed wire gauge', [['', 'Auto'], ...wireTable(project.assumptions.wireStandard).map<[string | number, string]>(w => [w.awg, formatWireGauge(w.awg)])])}
       {choices('injectionModeOverride', 'Injection mode', [['', 'Project default'], ['auto_voltage_drop', 'Auto voltage drop'], ['common_rule', 'Common pixel rule'], ['custom_interval', 'Custom interval'], ['manual', 'Manual points only']])}
       {numeric('customInjectionIntervalPixels', 'Interval (pixels)', false, 'Clear interval')}
       {numeric('customInjectionIntervalMeters', `Interval (${unit})`, true, 'Clear interval')}

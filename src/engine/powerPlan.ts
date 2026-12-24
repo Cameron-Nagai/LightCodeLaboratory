@@ -3,7 +3,9 @@ import { planDcGroundBonds, type DcGroundBond } from './dcGround';
 import { applyFeedSources } from './autoOutputPins';
 import { decoderLoads, pwmLoad } from './lighting';
 import type { DataPlan } from './dataPlan';
-import { STANDARD_FUSE_RATINGS, WIRE_SPECS, type WireSpec } from './constants';
+import { STANDARD_FUSE_RATINGS, wireSpec, wireTable, type WireSpec } from './constants';
+import type { WireGauge, WireStandard } from '../types/models';
+import { formatWireGauge } from './units';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './load';
 import { chainRoot, structuralUpstreamId } from './runChains';
 import { powerChainMembers } from './powerChainSummary';
@@ -25,7 +27,7 @@ export interface VoltageDropResult {
 }
 
 export interface WireRecommendation {
-  awg: number;
+  awg: WireGauge;
   feedDropVolts: number;
   ampacityAmps: number;
   exceedsMaxGauge: boolean;
@@ -162,10 +164,6 @@ export interface MainsSummary {
   overloaded: boolean;
 }
 
-function wireSpec(awg: number | undefined): WireSpec | undefined {
-  return WIRE_SPECS.find((spec) => spec.awg === awg);
-}
-
 export function voltageDropLimitVolts(nominalVoltage: number, assumptions: Pick<CalculationAssumptions, 'voltageDropLimit5V' | 'voltageDropLimitPercent'>): number {
   return nominalVoltage === 5 ? assumptions.voltageDropLimit5V : nominalVoltage * (assumptions.voltageDropLimitPercent / 100);
 }
@@ -179,7 +177,7 @@ export function voltageDropLimitVolts(nominalVoltage: number, assumptions: Pick<
 export function calculateVoltageDrop(
   amps: number,
   feedWireLengthMeters: number,
-  feedAwg: number,
+  feedAwg: WireGauge,
   runLengthMeters: number,
   stripOhmsPerMeter: number,
   feedPosition: Run['feedPosition'],
@@ -203,9 +201,8 @@ export function calculateVoltageDrop(
 }
 
 /**
- * Selects the highest-AWG-number (smallest conductor) wire that satisfies both
- * ampacity and the one-way-feed round-trip voltage-drop budget. If none satisfies
- * both, returns 8 AWG with exceedsMaxGauge rather than pretending it is adequate.
+ * Select the smallest listed conductor that meets both limits. If none fits,
+ * flag the largest rather than pretending it is adequate.
  */
 export function recommendWireGauge(
   amps: number,
@@ -213,17 +210,18 @@ export function recommendWireGauge(
   _nominalVoltage: number,
   feedDropBudgetVolts: number,
   fuseAmps = 0,
+  standard?: WireStandard,
 ): WireRecommendation {
   // The conductor must carry the load and be protected by the fuse; only load causes drop.
   const requiredAmpacity = Math.max(amps, fuseAmps);
-  const candidates = [...WIRE_SPECS].sort((a, b) => b.awg - a.awg);
+  const candidates = wireTable(standard);
   for (const spec of candidates) {
     const drop = amps * 2 * feedWireLengthMeters * spec.ohmsPerMeter;
     if (spec.ampacityAmps >= requiredAmpacity && drop <= feedDropBudgetVolts) {
       return { awg: spec.awg, feedDropVolts: drop, ampacityAmps: spec.ampacityAmps, exceedsMaxGauge: false };
     }
   }
-  const largest = WIRE_SPECS[WIRE_SPECS.length - 1];
+  const largest = candidates[candidates.length - 1];
   return {
     awg: largest.awg,
     feedDropVolts: amps * 2 * feedWireLengthMeters * largest.ohmsPerMeter,
@@ -242,7 +240,7 @@ function sizeDcCable(project: Project, cableId: string, voltage: number, amps: n
   const length = project.cableLengthsMeters?.[cableId];
   const manual = project.cableGauges?.[cableId];
   const budget = voltage * limitPercent / 100;
-  const recommendation = length !== undefined && amps > 0 ? recommendWireGauge(amps, length, voltage, budget) : undefined;
+  const recommendation = length !== undefined && amps > 0 ? recommendWireGauge(amps, length, voltage, budget, 0, project.assumptions.wireStandard) : undefined;
   const autoAwg = recommendation?.exceedsMaxGauge ? undefined : recommendation?.awg;
   const awg = manual ?? autoAwg;
   const spec = wireSpec(awg);
@@ -250,7 +248,7 @@ function sizeDcCable(project: Project, cableId: string, voltage: number, amps: n
   const warning = manual && !spec ? 'Manual gauge is outside the wire table; verify its rating.'
     : spec && amps > spec.ampacityAmps ? 'Current exceeds the selected wire rating.'
     : drop !== undefined && drop > budget ? 'Voltage drop exceeds the project limit.'
-    : !manual && recommendation?.exceedsMaxGauge ? 'No listed gauge meets both limits, including 8 AWG.' : undefined;
+    : !manual && recommendation?.exceedsMaxGauge ? `No listed gauge meets both limits, including ${formatWireGauge(recommendation.awg)}.` : undefined;
   return { awg, autoAwg, amps, voltage, limitPercent, drop, dropPercent: drop === undefined ? undefined : drop * 100 / voltage, warning };
 }
 
@@ -312,7 +310,7 @@ function fuseRating(amps: number, fuseMultiplier: number) {
 }
 
 /** Sizes a fuse at fuseMultiplier times load, choosing the next standard rating; flags ratings above wire ampacity. */
-export function recommendFuse(amps: number, fuseMultiplier: number, feedWireAwg: number): FuseRecommendation {
+export function recommendFuse(amps: number, fuseMultiplier: number, feedWireAwg: WireGauge): FuseRecommendation {
   const rating = fuseRating(amps, fuseMultiplier);
   const ampacity = wireSpec(feedWireAwg)?.ampacityAmps ?? 0;
   return { ...rating, exceedsWireAmpacity: rating.recommendedAmps > ampacity };
@@ -426,7 +424,7 @@ function sizeRunFeed(run: Run, amps: number, voltage: Voltage, assumptions: Calc
   const { feedWireGaugeAwg: awg, feedWireLengthMeters: length } = run;
   const spec = wireSpec(awg);
   const recommended = awg === undefined
-    ? recommendWireGauge(amps, length, voltage, totalBudget * assumptions.feedDropBudgetRatio, rating.recommendedAmps)
+    ? recommendWireGauge(amps, length, voltage, totalBudget * assumptions.feedDropBudgetRatio, rating.recommendedAmps, assumptions.wireStandard)
     : { awg, feedDropVolts: spec ? ampsDrop(amps, length, spec) : 0, ampacityAmps: spec?.ampacityAmps ?? 0, exceedsMaxGauge: !spec };
   const fuse = { ...rating, exceedsWireAmpacity: rating.recommendedAmps > recommended.ampacityAmps };
   return { recommended, fuse, totalBudget };
@@ -463,7 +461,7 @@ export function configuredInjections(run: Run, project: Project, libraries: Libr
 }
 
 /** Detach a legacy shared manual gauge without changing any other existing tap. */
-export function editableInjectionGauges(run: Run, project: Project, libraries: Libraries): Record<string, number> {
+export function editableInjectionGauges(run: Run, project: Project, libraries: Libraries): Record<string, WireGauge> {
   if (run.injectionGaugesAwg !== undefined) return { ...run.injectionGaugesAwg };
   const awg = run.feedWireGaugeAwg;
   if (awg === undefined) return {};
@@ -518,10 +516,10 @@ export function applyPowerChainSizing(
       };
     });
     const budget = first.power.voltageDrop.limitVolts * assumptions.feedDropBudgetRatio;
-    const fuseFor = (amps: number, awg: number) => recommendFuse(amps, assumptions.fuseMultiplier, awg);
+    const fuseFor = (amps: number, awg: WireGauge) => recommendFuse(amps, assumptions.fuseMultiplier, awg);
     const customReturn = members.some(({ run, power, includeTaps, unavailableTaps }) => [null, ...(includeTaps ? power.injection.pointKeys : [])]
       .some((key) => (key === null || !unavailableTaps?.has(key)) && returns?.[JSON.stringify([`run:${run.id}`, key])] !== undefined));
-    const solved = customReturn ? undefined : sizePowerNetwork(members, budget, fuseFor);
+    const solved = customReturn ? undefined : sizePowerNetwork(members, budget, fuseFor, assumptions.wireStandard);
     if (solved) {
       for (const power of solved) replacements.set(power.runId, power);
       continue;

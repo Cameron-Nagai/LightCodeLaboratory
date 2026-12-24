@@ -9,7 +9,7 @@ import { falconF16v4ChainPorts, falconF16v4Layout } from '../../engine/falconF16
 import { receiverFedRuns, receiverPowerSpec } from '../../engine/receiverPower';
 import { pwmLeadEstimates, type InjectionPointKey, type PsuGroupPlan } from '../../engine/powerPlan';
 import { runFeedWarning } from '../../engine/powerNetwork';
-import { formatLength, metersToFeet } from '../../engine/units';
+import { formatLength, formatWireGauge, metersToFeet } from '../../engine/units';
 import type { DcGroundNodeId, Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
 import { commonGroundColor, returnKey } from './dcReturns';
 import { resolvePixelSignalGround } from './pixelSignalGround';
@@ -997,7 +997,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       const lead = leads.get(module.id);
       if (lead?.drop !== undefined) {
         const end = lead.voltage - lead.drop;
-        feeds.push(`${lead.awg} AWG · ${lead.drop.toFixed(3)} V drop · ${end < 0 ? 'Out of range' : `${end.toFixed(2)} V at LED`}`);
+        feeds.push(`${lead.awg ? formatWireGauge(lead.awg) : 'Unknown gauge'} · ${lead.drop.toFixed(3)} V drop · ${end < 0 ? 'Out of range' : `${end.toFixed(2)} V at LED`}`);
       }
     } else if (module.kind === 'decoder') {
       const psu = project.psus.find(p => p.id === module.psuInstanceId);
@@ -1126,7 +1126,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     if (stage) return [{
       receiverId: board.id, sourceKey: stage.stepDown.id, sourceKind: 'stepDown',
       sourceX: stepDownX.get(stage.stepDown.id) ?? centerX, sourceY: DISTRO_BOTTOM - 40,
-      recX, laneIndex: 0, label: awg ? `${stage.outputVoltage} V · ${awg} AWG` : `${stage.outputVoltage} V RCVR PWR`,
+      recX, laneIndex: 0, label: awg ? `${stage.outputVoltage} V · ${formatWireGauge(awg)}` : `${stage.outputVoltage} V RCVR PWR`,
     }];
     if (board.powerPsuInstanceId && project.psus.some((psu) => psu.id === board.powerPsuInstanceId)) {
       const sourceKey = `instance:${board.powerPsuInstanceId}`;
@@ -1480,7 +1480,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <text x={left + 14} y={DISTRO_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="700">{truncate(title, 26)}</text>
             <rect x={left + distroWidth - 88} y={DISTRO_Y + 5} width="74" height="16" rx="8" fill="#ffffff" stroke={distroPlan.outputCountExceeded ? colors.danger : accent} strokeWidth="1" />
             <text x={left + distroWidth - 51} y={DISTRO_Y + 16.5} fill={distroPlan.outputCountExceeded ? colors.danger : accent} fontFamily="monospace" fontSize="8" fontWeight="700" textAnchor="middle">{distroPlan.outputCountRequired}/{product?.outputCount ?? '?'} fused</text>
-            <text x={left + 14} y={DISTRO_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN{distroPlan.inputWire?.awg ? ` · ${distroPlan.inputWire.awg} AWG` : ''}</text>
+            <text x={left + 14} y={DISTRO_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN{distroPlan.inputWire?.awg ? ` · ${formatWireGauge(distroPlan.inputWire.awg)}` : ''}</text>
             {product && product.inputCount > 1 && (
               <text x={left + distroWidth - 14} y={DISTRO_Y + 36} fill={accent} fontFamily="monospace" fontSize="7.5" fontWeight="700" textAnchor="end">{product.inputCount}×{product.inputMaxAmps}A parallel</text>
             )}
@@ -1542,7 +1542,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <text x={left + 14} y={DISTRO_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN</text>
             <text x={left + 14} y={DISTRO_Y + 54} fill={colors.muted} fontFamily="sans-serif" fontSize="10">{stage.sourceVoltage ?? stage.stepDown.inputVoltage ?? '24/48'} V IN → {stage.outputVoltage} V OUT</text>
             <text x={left + 14} y={DISTRO_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{stage.outputWatts.toFixed(1)} / {stage.stepDown.ratedOutputWatts} W out · {stage.outputAmps.toFixed(2)} A</text>
-            <text x={left + 14} y={DISTRO_Y + 88} fill={colors.muted} fontFamily="monospace" fontSize="9.5">estimated {stage.inputWatts.toFixed(1)} W in{stage.inputWire?.awg ? ` · ${stage.inputWire.awg} AWG` : ''}</text>
+            <text x={left + 14} y={DISTRO_Y + 88} fill={colors.muted} fontFamily="monospace" fontSize="9.5">estimated {stage.inputWatts.toFixed(1)} W in{stage.inputWire?.awg ? ` · ${formatWireGauge(stage.inputWire.awg)}` : ''}</text>
             {terminalBadge(x - 18, DISTRO_Y, '-', colors.dcGround)}
             {terminalBadge(x + 18, DISTRO_Y, '+', colors.dcPositive)}
             <text x={left + 14} y={DISTRO_BOTTOM - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">{stage.outputVoltage} V OUT</text>
@@ -1558,7 +1558,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const power = plan.powerPlan.runPowerPlans.find((candidate) => candidate.runId === run.id);
         if (!pos || !power?.circuit) return null;
         const posX = pos.x - 138;
-        const spec = `${power.recommendedWire.awg} AWG · ${len(run.feedWireLengthMeters).toFixed(1)}${lengthUnit} · ${power.voltage}V`;
+        const spec = `${formatWireGauge(power.recommendedWire.awg)} · ${len(run.feedWireLengthMeters).toFixed(1)}${lengthUnit} · ${power.voltage}V`;
         if (distroFedRunIds.has(run.id)) {
           const distroPlan = distroPlans.find((candidate) => candidate.runIds.includes(run.id));
           const primary = distroPlan?.outputAssignments.find((assignment) => assignment.runId === run.id && assignment.kind === 'primary');
@@ -1573,7 +1573,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <g key={`${run.id}-distro-feed-spec`}>
               <rect x={pos.x - 88} y={fuseCenterY - 15} width="104" height="30" rx="6" fill="#ffffff" stroke="#cbd5e1" strokeWidth="1" />
               <text x={pos.x - 36} y={fuseCenterY - 3} fill="#4f46e5" fontFamily="monospace" fontSize="8.5" fontWeight="700" textAnchor="middle">O{primary.output} fused</text>
-              <text x={pos.x - 36} y={fuseCenterY + 9} fill={colors.muted} fontFamily="monospace" fontSize="8" textAnchor="middle">{power.recommendedWire.awg} AWG · {len(run.feedWireLengthMeters).toFixed(1)}{lengthUnit}</text>
+              <text x={pos.x - 36} y={fuseCenterY + 9} fill={colors.muted} fontFamily="monospace" fontSize="8" textAnchor="middle">{formatWireGauge(power.recommendedWire.awg)} · {len(run.feedWireLengthMeters).toFixed(1)}{lengthUnit}</text>
               {power.injection.pixelPositions.length > 0 && injectionLabel && centeredPill(pos.x + 80, fuseCenterY, injectionLabel, colors.injection, 7.5, 34)}
             </g>
           );
@@ -1601,7 +1601,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const prevRight = prevPos.x + RUN_W / 2;
         const positiveY = RUN_Y + 50;
         const negativeY = RUN_Y + 72;
-        const label = power?.circuit ? `${power.recommendedWire.awg}AWG·${len(run?.feedWireLengthMeters ?? 0).toFixed(1)}${lengthUnit}·${power.fuse.recommendedAmps}A` : 'Check wiring';
+        const label = power?.circuit ? `${formatWireGauge(power.recommendedWire.awg).replace(' ', '')}·${len(run?.feedWireLengthMeters ?? 0).toFixed(1)}${lengthUnit}·${power.fuse.recommendedAmps}A` : 'Check wiring';
         if (hop.adjacent) {
           return (
             <g key={`${hop.prevRunId}-${hop.runId}-power-chain`} data-power-chain-hop={`${hop.prevRunId}->${hop.runId}`}>
@@ -1943,7 +1943,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                   {warning && <title>{warning}</title>}
                   {cabled && <line x1={injectionTrunkX(pos.x)} x2={right} y1={y} y2={y} stroke={colors.injection} strokeWidth="1.8" strokeDasharray="4 3" />}
                   <circle cx={right} cy={y} r="4" fill={cabled ? colors.injection : colors.panel} stroke={colors.injection} strokeWidth="1.4" />
-                  <text x={right - 12} y={y + 3} fill={warning ? colors.danger : colors.injection} fontFamily="monospace" fontSize={cabled && tap ? 7.5 : 9} textAnchor="end">Injection at {distance} {lengthUnit}{cabled ? ' from start' : ' (no cable)'}{cabled && tap ? ` · ${tap.amps.toFixed(2)}A · ${tap.wire.awg}AWG` : ''}</text>
+                  <text x={right - 12} y={y + 3} fill={warning ? colors.danger : colors.injection} fontFamily="monospace" fontSize={cabled && tap ? 7.5 : 9} textAnchor="end">Injection at {distance} {lengthUnit}{cabled ? ' from start' : ' (no cable)'}{cabled && tap ? ` · ${tap.amps.toFixed(2)}A · ${formatWireGauge(tap.wire.awg).replace(' ', '')}` : ''}</text>
                 </g>;
               })}
               <text x={left + 16} y={RUN_Y + 14} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN</text>

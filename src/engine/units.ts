@@ -1,4 +1,4 @@
-import type { CurrencyCode, UnitSystem } from '../types/models';
+import type { CurrencyCode, UnitSystem, WireGauge } from '../types/models';
 
 export function metersToFeet(meters: number): number {
   return meters * 3.280839895;
@@ -13,8 +13,8 @@ export function formatLength(meters: number, units: UnitSystem = 'metric', digit
   return `${meters.toFixed(digits)} m`;
 }
 
-export function formatWireGauge(awg: number): string {
-  return `${awg} AWG`;
+export function formatWireGauge(gauge: WireGauge): string {
+  return typeof gauge === 'number' ? `${gauge} AWG` : `${gauge.slice(4)} mm²`;
 }
 
 export function formatCurrency(amount: number, currency: CurrencyCode = 'USD'): string {

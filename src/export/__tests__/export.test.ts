@@ -15,6 +15,17 @@ function fixture() {
 }
 
 describe('client and installer LED power tables', () => {
+  it('exports metric cable sizes even with imperial lengths and keeps AWG prices separate', () => {
+    const { project, libraries } = fixture();
+    project.assumptions.wireStandard = 'metric';
+    project.bomIncludedCategories = ['wire'];
+    project.runs[0].feedWireGaugeAwg = 'mm2:10';
+    const plan = calculateProjectPlan(project, libraries);
+    expect(ledFeedRows(project, plan, 'imperial')[0][2]).toMatch(/^10 mm² \/ .* ft$/);
+    expect(generateBomCsv(project, plan)).toContain('10 mm² feed/injection wire');
+    expect(plan.bom.lines.find(line => line.id === 'wire:mm2:10')).toMatchObject({ unit: 'm', extendedPrice: 0 });
+  });
+
   it('distinguishes jumper loss from terminal voltage and includes every injection lead', () => {
     const libraries = testLibraries({ leds: [ledProduct({ voltage: 12 })], powerSupplies: [psuProduct({ voltage: 12, wattage: 500 })] });
     const runs = [14, 20, 22].map((feedWireGaugeAwg, i) => testRun({

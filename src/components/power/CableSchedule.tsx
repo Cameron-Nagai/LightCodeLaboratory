@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { CableGauge, CableLength } from '../diagram/CableFields';
+import { formatWireGauge } from '../../engine/units';
 import type { DiagramProps } from '../diagram/editorGraph';
 import { buildCableSchedule, cableTypes, type CableType } from './buildCableSchedule';
 import './cableSchedule.css';
@@ -36,7 +37,7 @@ export function CableSchedule(props: DiagramProps) {
   const search = query.trim().toLowerCase().replace(/step[- ]down/g, 'stepdown');
   const visible = rows.filter(row => {
     if (filter === 'Warnings' ? !row.warning : filter !== 'All' && filter !== row.type) return false;
-    return !search || `${row.from} ${row.to} ${row.type} ${row.detail} ${row.hardware} ${row.gauge ?? ''} AWG`.toLowerCase().includes(search);
+    return !search || `${row.from} ${row.to} ${row.type} ${row.detail} ${row.hardware} ${row.gauge ? formatWireGauge(row.gauge) : ''}`.toLowerCase().includes(search);
   });
   const unit = unitSystem === 'imperial' ? 'ft' : 'm';
   const lengthLabel = `Length (${unit})`;
@@ -103,7 +104,7 @@ export function CableSchedule(props: DiagramProps) {
                   {drop !== undefined && percent !== undefined ? <span className={badge}>
                     {drop.toFixed(3)} V
                     <span className={`block ${badge ? '' : muted}`}>{percent.toFixed(2)}%{row.limit !== undefined && ` / ${Number(row.limit.toFixed(2))}%`}</span>
-                  </span> : <span className={muted}>{row.note ?? (!voltage || warning ? '—' : row.length === undefined ? 'Set length' : !row.gauge ? 'Set AWG' : '—')}</span>}
+                  </span> : <span className={muted}>{row.note ?? (!voltage || warning ? '—' : row.length === undefined ? 'Set length' : !row.gauge ? 'Set gauge' : '—')}</span>}
                 </td>
                 <td data-label="At end" className="whitespace-nowrap px-3 py-2">{end === undefined ? '—' : end >= 0
                   ? <span className={endBadge}>{end.toFixed(2)} V</span>

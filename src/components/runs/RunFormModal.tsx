@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
-import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
+import { parseWireGauge, PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
+import { RunGaugeOptions } from '../diagram/CableFields';
 import { calculateRunLoad, changeWattageMode, resolveEffectiveLedProduct } from '../../engine/load';
 import { controllerOutputs } from '../../engine/receivers';
 import { stepDownDescription } from '../../engine/stepDown';
@@ -256,7 +257,11 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
             </Field>
             <Field label={`Feed wire length (${unitLabel})`} htmlFor="feed-wire-length"><input id="feed-wire-length" type="number" min="0" step="any" className={inputClass} value={lengthToInput(draft.feedWireLengthMeters, unitSystem)} onChange={(event) => set('feedWireLengthMeters', lengthFromInput(Number(event.target.value), unitSystem))} /></Field>
             <Field label={`Data wire length (${unitLabel})`} htmlFor="data-wire-length"><input id="data-wire-length" type="number" min="0" step="any" className={inputClass} value={draft.dataWireLengthMeters === undefined ? '' : lengthToInput(draft.dataWireLengthMeters, unitSystem)} placeholder="Same as feed" onChange={(event) => set('dataWireLengthMeters', event.target.value === '' ? undefined : lengthFromInput(Number(event.target.value), unitSystem))} /></Field>
-            <Field label="Manual wire gauge override (blank = Auto) - input only" htmlFor="wire-gauge"><input id="wire-gauge" type="number" min="8" max="22" step="2" className={inputClass} value={draft.feedWireGaugeAwg ?? ''} onChange={(event) => set('feedWireGaugeAwg', Number(event.target.value) || undefined)} placeholder="Auto" /></Field>
+            <Field label="Feed wire gauge - input only" htmlFor="wire-gauge">
+              <select id="wire-gauge" className={inputClass} value={draft.feedWireGaugeAwg ?? ''} onChange={event => set('feedWireGaugeAwg', parseWireGauge(event.target.value))}>
+                <RunGaugeOptions selected={draft.feedWireGaugeAwg} standard={project.assumptions.wireStandard} />
+              </select>
+            </Field>
 
             <Field label="Injection mode" htmlFor="injection-mode">
               <select id="injection-mode" className={inputClass} value={draft.injectionModeOverride ?? 'inherit'} onChange={(event) => set('injectionModeOverride', event.target.value === 'inherit' ? undefined : event.target.value as RunInjectionMode)}>

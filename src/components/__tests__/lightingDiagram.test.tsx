@@ -247,6 +247,12 @@ describe('generic lighting hardware', () => {
     expect(auto.gauge).toBe(16);
     expect(auto.drop).toBeLessThan(drop);
     expect(auto.warning).toBeUndefined();
+    store.getState().setWireStandard(project.id, 'metric');
+    const metric = buildCableSchedule(props()).find(r => r.edge.target === strip)!;
+    expect(metric.gauge).toBe('mm2:1.5');
+    expect(metric.drop).toBeCloseTo(7.2 * 4 * 0.0133, 6);
+    store.getState().undo();
+    expect(buildCableSchedule(props()).find(r => r.edge.target === strip)?.gauge).toBe(16);
   });
 
   it('sizes non-addressable strips from physical LEDs, density and brightness', () => {

@@ -274,7 +274,7 @@ describe('RunInlineEditor', () => {
       'Wattage mode',
       'Feed position',
       'Feed wire length (ft)',
-      'Manual wire gauge override (AWG, blank = Auto)',
+      'Feed wire gauge - input only',
       'Injection mode',
       'Controller &amp; port',
       'Power supply (direct feed)',

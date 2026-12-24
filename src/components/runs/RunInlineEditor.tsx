@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
-import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
+import { parseWireGauge, PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
+import { RunGaugeOptions } from '../diagram/CableFields';
 import { calculateRunLoad, changeWattageMode, resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import type { PatchEntry } from '../../engine/dataPlan';
 import { controllerOutputs } from '../../engine/receivers';
 import { stepDownDescription } from '../../engine/stepDown';
 import { RunControllerPreference } from '../controllers/AutoControllerPreferences';
-import { feetToMeters, metersToFeet } from '../../engine/units';
+import { feetToMeters, formatWireGauge, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
 import { LedProductPicker } from './LedProductPicker';
 import { RunChainFields } from './RunChainFields';
@@ -147,7 +148,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
   const upstreamSummary = powerSource && dataSource && powerSource.id === dataSource.id
     ? `Power & data from ${powerSource.name}`
     : [powerSource ? `Power from ${powerSource.name}` : '', dataSource ? `Data from ${dataSource.name}` : ''].filter(Boolean).join(' · ');
-  const wiringSummary = `${upstreamSummary ? `${upstreamSummary} · ` : ''}${run.feedPosition}${quickEdit ? '' : ` · ${round(toInput(run.feedWireLengthMeters))} ${unitLabel}`}${run.feedWireGaugeAwg ? ` · ${run.feedWireGaugeAwg} AWG` : ''}${injectionSummary}`;
+  const wiringSummary = `${upstreamSummary ? `${upstreamSummary} · ` : ''}${run.feedPosition}${quickEdit ? '' : ` · ${round(toInput(run.feedWireLengthMeters))} ${unitLabel}`}${run.feedWireGaugeAwg ? ` · ${formatWireGauge(run.feedWireGaugeAwg)}` : ''}${injectionSummary}`;
 
   const toggleSection = (section: SectionId) => setOpenSections((current) => ({ ...current, [section]: !current[section] }));
   const setAllSections = (open: boolean) => setOpenSections({ general: open, spec: open, wiring: open, assignment: open });
@@ -363,8 +364,10 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
           <Field label={`Data wire length (${unitLabel})`} htmlFor={`data-wire-${run.id}`}>
             <input id={`data-wire-${run.id}`} type="number" min="0" step="any" className={inputClass} value={run.dataWireLengthMeters === undefined ? '' : round(toInput(run.dataWireLengthMeters))} placeholder="Same as feed" onChange={(event) => update({ dataWireLengthMeters: event.target.value === '' ? undefined : fromInput(Number(event.target.value)) })} />
           </Field>
-          <Field label="Manual wire gauge override (AWG, blank = Auto) - input only" htmlFor={`wire-gauge-${run.id}`}>
-            <input id={`wire-gauge-${run.id}`} type="number" min="8" max="22" step="2" className={inputClass} value={run.feedWireGaugeAwg ?? ''} placeholder="Auto" onChange={(event) => update({ feedWireGaugeAwg: event.target.value === '' ? undefined : Number(event.target.value) })} />
+          <Field label="Feed wire gauge - input only" htmlFor={`wire-gauge-${run.id}`}>
+            <select id={`wire-gauge-${run.id}`} className={inputClass} value={run.feedWireGaugeAwg ?? ''} onChange={event => update({ feedWireGaugeAwg: parseWireGauge(event.target.value) })}>
+              <RunGaugeOptions selected={run.feedWireGaugeAwg} standard={project.assumptions.wireStandard} />
+            </select>
           </Field>
           <Field label="Injection mode" htmlFor={`injection-mode-${run.id}`}>
             <select id={`injection-mode-${run.id}`} className={inputClass} value={run.injectionModeOverride ?? 'inherit'} onChange={(event) => update({ injectionModeOverride: event.target.value === 'inherit' ? undefined : event.target.value as RunInjectionMode })}>

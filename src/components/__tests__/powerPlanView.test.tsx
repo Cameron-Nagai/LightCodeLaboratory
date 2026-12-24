@@ -20,6 +20,43 @@ describe('Power Plan cable schedule', () => {
   const libraries = createSeedLibraries();
   const props = (project: Project) => ({ project, libraries, plan: calculateProjectPlan(project, libraries), unitSystem: 'imperial' as const });
 
+  it('recalculates auto feeds with metric sizes but preserves specified cables in either standard', () => {
+    const project = createExampleProject();
+    const feed = (p: Project) => buildCableSchedule(props(p)).find(r => r.edge.target.startsWith('distro:') && r.type === 'Power')!;
+    const id = feed(project).edge.id;
+    project.cableLengthsMeters = { [id]: 3 };
+    const prior = feed(project);
+    project.assumptions.wireStandard = 'metric';
+    expect(feed(project).gauge).toMatch(/^mm2:/);
+    expect(feed(project).drop).not.toBe(prior.drop);
+    expect(renderPowerPlan(project)).toContain('mm²');
+    project.cableGauges = { [id]: 'mm2:1.5' };
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(project)));
+    expect(feed(saved).drop).toBeCloseTo(feed(saved).amps! * 6 * 0.0133);
+    saved.assumptions.wireStandard = 'awg';
+    expect(feed(saved).drop).toEqual(feed(project).drop);
+    expect(feed(saved).edge.label).toBe('1.5 mm²');
+    expect(projectSchema.safeParse({ ...saved, cableGauges: { [id]: 'mm2:1.3' } }).success).toBe(false);
+  });
+
+  it('solves mixed manual and automatic wire sizes at an injection point', () => {
+    const known = testLibraries({
+      leds: [ledProduct({ voltage: 12, stripResistanceOhmsPerMeter: 0.02 })],
+      powerSupplies: [psuProduct({ id: 'supply', voltage: 12, wattage: 500 })],
+    });
+    const run = testRun({ distroInstanceId: 'board', feedWireLengthMeters: 2, feedWireGaugeAwg: 16, injectionGaugesAwg: {},
+      injectionModeOverride: 'manual', manualInjectionPositionsMeters: [1], lengthMeters: 2, inputMode: 'length' });
+    const project = testProject({ controllers: [], runs: [run], distros: [{ id: 'board', label: 'Board', distroLibraryId: 'distro-1', psuProductId: 'supply' }] });
+    project.assumptions.wireStandard = 'metric';
+    const solve = () => calculateProjectPlan(project, known).powerPlan.runPowerPlans[0].circuit!;
+    expect(solve().input.wire.awg).toBe(16);
+    expect(solve().injections['manual:1'].wire.awg).toMatch(/^mm2:/);
+    run.injectionGaugesAwg = { 'manual:1': 'mm2:0.75' };
+    const tap = solve().injections['manual:1'];
+    expect(tap.wire.feedDropVolts).toBeCloseTo(Math.abs(tap.amps) * 4 * 0.026);
+    expect(tap.amps).toBeGreaterThan(0);
+  });
+
   it('saves a distro-only limit and applies it to auto sizing and manual warnings without resizing LED feeds', () => {
     const project = createExampleProject();
     const feed = (p: Project) => buildCableSchedule(props(p)).find(r => r.edge.target.startsWith('distro:') && r.type === 'Power')!;

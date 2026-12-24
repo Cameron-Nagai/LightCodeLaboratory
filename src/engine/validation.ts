@@ -1,6 +1,6 @@
-import type { Libraries, Project, ValidationIssue, Voltage } from '../types/models';
+import type { Libraries, Project, ValidationIssue, Voltage, WireGauge } from '../types/models';
 import { autoPsuScope } from './autoPsu';
-import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS, WIRE_SPECS } from './constants';
+import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS, wireSpec } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
 import { buildPowerChainGroups } from './powerChainSummary';
@@ -11,16 +11,17 @@ import { falconF16v4Layout } from './falconF16v4';
 import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, senderPortNumbers, usesT8LimitedPinout } from './receivers';
 import { receiverPowerSpec } from './receiverPower';
 import { canLink } from './runChains';
-import { metersToFeet } from './units';
+import { formatWireGauge, metersToFeet } from './units';
 
 function issue(severity: ValidationIssue['severity'], code: string, message: string, suggestedFix?: string, ids: Partial<Pick<ValidationIssue, 'runId' | 'controllerId' | 'psuId' | 'distroId' | 'stepDownId' | 'port'>> = {}, explanation?: string): ValidationIssue {
   return { severity, code, message, suggestedFix, ...ids, ...(explanation ? { explanation } : {}) };
 }
 
-function fuseAmpacityExplanation(amps: number, multiplier: number, fuseAmps: number, awg: number, ampacityAmps: number): string {
+function fuseAmpacityExplanation(amps: number, multiplier: number, fuseAmps: number, gauge: WireGauge, ampacityAmps: number): string {
+  const label = formatWireGauge(gauge);
   const current = Math.abs(amps);
   const target = current * multiplier;
-  return `The estimated normal current on this feed is ${current.toFixed(2)} A. The planner multiplies it by ${multiplier} (${current.toFixed(2)} A × ${multiplier} = ${target.toFixed(2)} A), then rounds up to a standard ${fuseAmps} A fuse. Its listed ampacity estimate for ${awg} AWG is ${ampacityAmps} A. Because the fuse rating is higher than that conductor estimate, an overload above the wire's ampacity may heat the wire before the fuse opens. This is a protection-coordination warning; it does not mean the estimated normal load will necessarily overheat the wire. Actual ampacity and required overcurrent protection depend on wire insulation and temperature rating, installation, ambient conditions, and applicable electrical code. Verify the wire and fuse against their datasheets and installation requirements.`;
+  return `The estimated normal current on this feed is ${current.toFixed(2)} A. The planner multiplies it by ${multiplier} (${current.toFixed(2)} A × ${multiplier} = ${target.toFixed(2)} A), then rounds up to a standard ${fuseAmps} A fuse. Its listed ampacity estimate for ${label} is ${ampacityAmps} A. Because the fuse rating is higher than that conductor estimate, an overload above the wire's ampacity may heat the wire before the fuse opens. This is a protection-coordination warning; it does not mean the estimated normal load will necessarily overheat the wire. Actual ampacity and required overcurrent protection depend on wire insulation and temperature rating, installation, ambient conditions, and applicable electrical code. Verify the wire and fuse against their datasheets and installation requirements.`;
 }
 
 /** Cross-checks source inputs and calculated plans, returning actionable issues instead of clamping unsafe values. */
@@ -162,10 +163,10 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       if (power.circuit && power.voltageDrop.exceedsLimit) {
         issues.push(issue('error', 'voltage-drop', `Strip "${run.name}" voltage drop is ${power.voltageDrop.totalDropVolts.toFixed(2)}V, above its ${power.voltageDrop.limitVolts.toFixed(2)}V budget.`, 'Shorten the strip, increase wire size, change feed position, or add power injection.', { runId: run.id }));
       }
-      if (run.feedWireGaugeAwg !== undefined && !WIRE_SPECS.some(({ awg }) => awg === run.feedWireGaugeAwg)) {
-        issues.push(issue('error', 'wire-gauge-capacity', `Strip "${run.name}" uses an unsupported ${run.feedWireGaugeAwg} AWG input wire.`, 'Select a listed cable gauge.', { runId: run.id }));
+      if (run.feedWireGaugeAwg !== undefined && !wireSpec(run.feedWireGaugeAwg)) {
+        issues.push(issue('error', 'wire-gauge-capacity', `Strip "${run.name}" uses an unsupported ${formatWireGauge(run.feedWireGaugeAwg)} input wire.`, 'Select a listed cable gauge.', { runId: run.id }));
       } else if (power.circuit && power.recommendedWire.exceedsMaxGauge) {
-        issues.push(issue('error', 'wire-gauge-capacity', `Strip "${run.name}" requires more capacity than 8 AWG can provide.`, 'Split the load across more feeds or reduce the strip current.', { runId: run.id }));
+        issues.push(issue('error', 'wire-gauge-capacity', `Strip "${run.name}" requires more capacity than ${formatWireGauge(power.recommendedWire.awg)} can provide.`, 'Split the load across more feeds or reduce the strip current.', { runId: run.id }));
       } else if (power.circuit && Math.abs(power.circuit.input.amps) > power.recommendedWire.ampacityAmps) {
         issues.push(issue('error', 'wire-gauge-capacity', `Strip "${run.name}" input current exceeds the selected wire ampacity.`, 'Use larger wire or split the load across more feeds.', { runId: run.id }));
       }

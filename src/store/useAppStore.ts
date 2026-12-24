@@ -124,6 +124,7 @@ export interface AppState {
 
   setTheme: (theme: Theme) => void;
   setUnitSystem: (unitSystem: UnitSystem) => void;
+  setWireStandard: (projectId: string, standard: 'awg' | 'metric') => void;
   setActiveTab: (tab: AppTab) => void;
   setSelectedRunId: (runId?: string) => void;
 
@@ -897,6 +898,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
 
       createProject: (partial = {}) => {
         const project = createBlankProject(partial);
+        const { projects, activeProjectId } = get();
+        const standard = projects.find(p => p.id === activeProjectId)?.assumptions.wireStandard;
+        if (!partial.assumptions && standard) project.assumptions.wireStandard = standard;
         mutate((state) => ({ projects: [...state.projects, project], activeProjectId: project.id }));
         return project.id;
       },
@@ -1721,6 +1725,12 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
 
       setTheme: (theme) => mutate(() => ({ theme })),
       setUnitSystem: (unitSystem) => mutate(() => ({ unitSystem })),
+      // Sizing may change drop and injection estimates, but must not provision controllers or mains.
+      setWireStandard: (projectId, wireStandard) => mutate(state => ({
+        projects: replaceProject(state.projects, projectId, project => ({
+          ...project, assumptions: { ...project.assumptions, wireStandard },
+        })),
+      })),
       setActiveTab: (activeTab) => mutate(() => ({ activeTab })),
       setSelectedRunId: (selectedRunId) => mutate(() => ({ selectedRunId })),
     };

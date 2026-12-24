@@ -1,8 +1,8 @@
-import type { CalculationAssumptions } from '../types/models';
+import type { CalculationAssumptions, WireGauge, WireStandard } from '../types/models';
 
 export interface WireSpec {
-  awg: number;
-  ohmsPer1000Ft: number;
+  awg: WireGauge;
+  ohmsPer1000Ft?: number;
   ohmsPerMeter: number;
   ampacityAmps: number;
   mm2: number;
@@ -33,6 +33,41 @@ export const WIRE_SPECS: WireSpec[] = [
   wire(10, 0.999, 30, 5.26),
   wire(8, 0.628, 40, 8.37),
 ];
+
+// IEC 60228 class 5 plain flexible copper: maximum DC ohms/km at 20 C.
+// The last column is a planning allowance, NOT an IEC ampacity rating.
+// Actual current limits depend on insulation, bundling and installation.
+export const METRIC_WIRE_SPECS: WireSpec[] = [
+  [0.5, 39, 3],
+  [0.75, 26, 6],
+  [1, 19.5, 10],
+  [1.5, 13.3, 13],
+  [2.5, 7.98, 16],
+  [4, 4.95, 20],
+  [6, 3.30, 25],
+  [10, 1.91, 40],
+  [16, 1.21, 50],
+  [25, 0.780, 63],
+  [35, 0.554, 80],
+  [50, 0.386, 100],
+].map(([mm2, ohmsPerKm, ampacityAmps]) => ({
+  awg: `mm2:${mm2}` as const, mm2, ohmsPerMeter: ohmsPerKm / 1000, ampacityAmps,
+}));
+
+export function wireTable(standard?: WireStandard) {
+  return standard === 'metric' ? METRIC_WIRE_SPECS : WIRE_SPECS;
+}
+
+const specs = new Map([...WIRE_SPECS, ...METRIC_WIRE_SPECS].map(spec => [spec.awg, spec]));
+export function wireSpec(gauge?: WireGauge) {
+  return gauge === undefined ? undefined : specs.get(gauge);
+}
+
+export function parseWireGauge(value: string): WireGauge | undefined {
+  if (!value) return undefined;
+  if (value.startsWith('mm2:')) return METRIC_WIRE_SPECS.find(spec => spec.awg === value)?.awg;
+  return Number(value) || undefined;
+}
 
 export const STANDARD_FUSE_RATINGS = [1, 2, 3, 5, 7.5, 10, 15, 20, 25, 30, 40, 50];
 

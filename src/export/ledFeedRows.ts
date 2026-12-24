@@ -1,6 +1,6 @@
 import type { InjectionPointKey, ProjectPlan, RunPowerPlan } from '../engine';
 import { runFeedEstimate, runFeedWarning } from '../engine/powerNetwork';
-import { formatLength } from '../engine/units';
+import { formatLength, formatWireGauge } from '../engine/units';
 import type { Project, UnitSystem } from '../types/models';
 
 export function ledVoltageSummary(power: RunPowerPlan | undefined, units: UnitSystem): [string, string] {
@@ -24,7 +24,7 @@ export function ledFeedRows(project: Project, plan: ProjectPlan, units: UnitSyst
         return [run.name, label, status, '-', '-', '-', '-', power?.circuitWarning ?? ''];
       }
       return [
-        run.name, label, `${feed.wire.awg} AWG / ${formatLength(feed.lengthMeters, units)}`,
+        run.name, label, `${formatWireGauge(feed.wire.awg)} / ${formatLength(feed.lengthMeters, units)}`,
         `${Math.abs(feed.amps).toFixed(2)} A${feed.amps < 0 ? ' reverse' : ''}`, `${feed.fuse.recommendedAmps} A`,
         `${feed.wire.feedDropVolts.toFixed(3)} V`, feed.endVoltage < 0 ? 'Out of range' : `${feed.endVoltage.toFixed(2)} V`,
         runFeedWarning(power!, feed, project.assumptions.feedDropBudgetRatio) ?? '',

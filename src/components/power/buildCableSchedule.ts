@@ -1,4 +1,4 @@
-import { WIRE_SPECS } from '../../engine/constants';
+import { wireSpec } from '../../engine/constants';
 import { voltageDropLimitVolts } from '../../engine/powerPlan';
 import { editorGraph, nodeId, titles, type CableEdge, type DiagramProps } from '../diagram/editorGraph';
 
@@ -102,7 +102,7 @@ export function buildCableSchedule(props: DiagramProps) {
       const issue = dataIssues.get(target.key);
       if (issue) warning = issue.severity === 'error' ? 'Data length exceeded' : 'Long data cable';
     }
-    const spec = WIRE_SPECS.find(w => w.awg === gauge);
+    const spec = wireSpec(gauge);
     const drop = data.openReturn || separateReturn || amps === undefined ? undefined : data.kind === 'pwm' ? wire?.drop : estimate?.wire.feedDropVolts ?? wire?.drop
       ?? (amps && spec && length !== undefined ? 2 * length * spec.ohmsPerMeter * Math.abs(amps) : undefined);
     const percent = drop !== undefined && voltage ? drop / voltage * 100 : undefined;

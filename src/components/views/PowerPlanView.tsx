@@ -8,7 +8,8 @@ import { AlertTriangle, ChevronDown, ChevronRight, Plus, RotateCcw, Trash2, X } 
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import type { ProjectPlan, PsuInstancePlan } from '../../engine';
 import { ledResistance } from '../../engine/stripCopper';
-import { feetToMeters, metersToFeet } from '../../engine/units';
+import { feetToMeters, formatWireGauge, metersToFeet } from '../../engine/units';
+import { METRIC_WIRE_SPECS, parseWireGauge } from '../../engine/constants';
 import type { CalculationAssumptions, DcGroundTopology, InjectionMode, Libraries, MeanWellSeries, Project, UnitSystem } from '../../types/models';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { MainsSettings } from '../MainsSettings';
@@ -90,7 +91,7 @@ function ChainTotalRow({ summary, totalLengthMeters, length, lengthUnit }: { sum
       <td className="px-3 py-2">{summary.watts.toFixed(1)} W</td>
       <td className="px-3 py-2">{summary.amps.toFixed(2)} A{inputDiffers && worstPosition !== undefined && <div className="text-xs text-slate-500">input {summary.inputAmps.toFixed(2)} A</div>}</td>
       <td className="px-3 py-2">{length(summary.feedWireLengthMeters).toFixed(1)} {lengthUnit} <span className="text-xs text-slate-500">input</span></td>
-      <td className="px-3 py-2">{worstPosition === undefined ? '—' : <span className={summary.feedWireExceedsMaxGauge ? 'font-semibold text-red-500' : ''}>{summary.feedWireAwg} AWG{summary.feedWireManual ? ' manual' : ' auto'}</span>}</td>
+      <td className="px-3 py-2">{worstPosition === undefined ? '—' : <span className={summary.feedWireExceedsMaxGauge ? 'font-semibold text-red-500' : ''}>{formatWireGauge(summary.feedWireAwg)}{summary.feedWireManual ? ' manual' : ' auto'}</span>}</td>
       <td className="px-3 py-2">{worstPosition === undefined ? '—' : <>
         {summary.feedDropVolts.toFixed(2)}V ({(summary.feedDropVolts / summary.voltage * 100).toFixed(1)}%)
         {summary.multiFeed && <div className="text-xs text-slate-500">max cable</div>}
@@ -210,6 +211,23 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
 
       <MainsSettings project={project} mains={mains} />
 
+      {project.assumptions.wireStandard === 'metric' && (
+        <details className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-800 dark:bg-slate-900">
+          <summary className="cursor-pointer font-medium">Metric wire sizing · Copper resistance and planning limits</summary>
+          <p className="mt-2 text-xs leading-5">
+            Automatic sizes use IEC 60228 Class 5 plain copper resistance at 20 °C. Drop = current × 2 × one-way meters × Ω/km ÷ 1000.
+            Hotter wire has higher resistance. Current limits below are planning estimates, not code ratings.
+            Verify insulation, temperature, bundling and protection for the installation. Manual sizes stay fixed when switching standards.
+          </p>
+          <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1 text-xs tabular-nums sm:grid-cols-2 xl:grid-cols-3">
+            {METRIC_WIRE_SPECS.map(spec => <div key={spec.awg} className="flex justify-between gap-2 border-t border-slate-200 py-1 dark:border-slate-700">
+              <strong>{formatWireGauge(spec.awg)}</strong>
+              <span>{Number((spec.ohmsPerMeter * 1000).toFixed(3))} Ω/km</span>
+              <span>{spec.ampacityAmps} A</span>
+            </div>)}
+          </div>
+        </details>
+      )}
       <CableSchedule key={project.id} project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} />
 
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
@@ -278,9 +296,9 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                         aria-label={`${run.name} feed wire gauge`}
                         className={`rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-sm focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 ${power.recommendedWire.exceedsMaxGauge ? 'font-semibold text-red-500' : 'text-slate-900 dark:text-slate-100'}`}
                         value={run.feedWireGaugeAwg ?? ''}
-                        onChange={event => updateRun(project.id, run.id, { feedWireGaugeAwg: Number(event.target.value) || undefined })}
+                        onChange={event => updateRun(project.id, run.id, { feedWireGaugeAwg: parseWireGauge(event.target.value) })}
                       >
-                        <RunGaugeOptions selected={run.feedWireGaugeAwg} auto={input?.wire.awg} />
+                        <RunGaugeOptions selected={run.feedWireGaugeAwg} auto={input?.wire.awg} standard={project.assumptions.wireStandard} />
                       </select>
                     </td>
                     <td className="px-3 py-2">{power.noFeed || power.circuitWarning ? '—' : <>{drop.feedDropVolts.toFixed(2)}V ({(drop.feedDropVolts / power.voltage * 100).toFixed(1)}%)</>}</td>
@@ -305,7 +323,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                         const tap = power.circuit?.injections[key];
                         return <div className="mt-1 text-slate-500 dark:text-slate-400" key={key}>
                           {Number(length(injection.positionsMeters[i]).toFixed(2))} {lengthUnit} from start
-                          {tap ? ` · ${tap.amps.toFixed(2)} A · ${tap.wire.awg} AWG · ${tap.fuse.recommendedAmps} A fuse` : power.noFeed ? ' · No feed' : power.circuitWarning ? ' · Check wiring' : ' · No cable'}
+                          {tap ? ` · ${tap.amps.toFixed(2)} A · ${formatWireGauge(tap.wire.awg)} · ${tap.fuse.recommendedAmps} A fuse` : power.noFeed ? ' · No feed' : power.circuitWarning ? ' · Check wiring' : ' · No cable'}
                         </div>;
                       })}
                     </td>

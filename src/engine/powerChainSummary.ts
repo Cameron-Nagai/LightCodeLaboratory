@@ -1,4 +1,4 @@
-import type { LedProduct, Run } from '../types/models';
+import type { LedProduct, Run, WireGauge } from '../types/models';
 import type { RunLoad } from './load';
 import type { FuseRecommendation, RunPowerPlan } from './powerPlan';
 import { validDownstreamRun, validUpstreamId } from './runChains';
@@ -16,7 +16,7 @@ export interface PowerChainSummary {
   inputAmps: number;
   stripCount: number;
   feedWireLengthMeters: number;
-  feedWireAwg: number;
+  feedWireAwg: WireGauge;
   feedWireManual: boolean;
   feedWireExceedsMaxGauge: boolean;
   fuse: FuseRecommendation;

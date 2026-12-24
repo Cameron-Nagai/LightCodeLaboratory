@@ -17,7 +17,8 @@ import { injectionGauge, runFeedEstimate, runFeedWarning, type RunFeedEstimate }
 import { usesAutomaticDistros } from '../../engine/autoPowerAllocation';
 import { dcGroundPair, dcGroundPairId, type DcGroundBond } from '../../engine/dcGround';
 import { isStepDownInputVoltage } from '../../engine/stepDown';
-import { metersToFeet } from '../../engine/units';
+import { formatWireGauge, metersToFeet } from '../../engine/units';
+import type { WireGauge } from '../../types/models';
 import type { AppState } from '../../store/useAppStore';
 import type { DcGroundNodeId, DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
@@ -133,7 +134,7 @@ export type Cable = {
   injectionKey?: InjectionPointKey;
   injectionPositionMeters?: number;
   primaryInjection?: boolean;
-  gauge?: number;
+  gauge?: WireGauge;
   inputWire?: ReturnType<typeof sizePowerWire>;
   runFeed?: string;
   estimate?: RunFeedEstimate;
@@ -333,7 +334,9 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       sourceHandle: `${type}:${output}`,
       targetHandle: signalInput ? `${type}:in:${signalInput}` : type === 'power' && injectionKey !== undefined ? `injection:${injectionKey}` : primaryInjection ? 'injection:primary' : type,
       style: { stroke: color, strokeWidth: 2.5, strokeDasharray: injectionKey !== undefined || primaryInjection ? '4 3' : type === 'data' ? '6 4' : undefined },
-      label: signalInput ? `${signalNames[type as LightingSignal]} ${output} → ${signalInput}` : type === 'rj45' ? (rj45Label ?? `RJ45 ${output}`) : visible('gauge') ? `${gauge ?? '—'} AWG` : undefined, interactionWidth: 14,
+      label: signalInput ? `${signalNames[type as LightingSignal]} ${output} → ${signalInput}` : type === 'rj45' ? (rj45Label ?? `RJ45 ${output}`) : visible('gauge')
+        ? gauge ? formatWireGauge(gauge) : project.assumptions.wireStandard === 'metric' ? '— mm²' : '— AWG'
+        : undefined, interactionWidth: 14,
     });
   }
 
@@ -789,7 +792,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
         distance: length(wire.injection.positionsMeters[index]),
         connected: wiredInjectionHandles.has(`${nodeId('run', run.id)}:injection:${key}`),
         end: load ? manualInjectionPixel(wire.injection.positionsMeters[index], load) === endPixel : false,
-        stats: feed && line({ amps: `${feed.amps.toFixed(2)} A`, gauge: `${feed.wire.awg} AWG` }),
+        stats: feed && line({ amps: `${feed.amps.toFixed(2)} A`, gauge: formatWireGauge(feed.wire.awg) }),
       };
     });
     add(3, {
@@ -805,7 +808,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       detail: wire ? {
         watts: `${wire.watts.toFixed(1)} W`,
         amps: wire.circuit ? `${Math.abs(wire.circuit.input.amps).toFixed(2)} A ${wire.circuit.input.amps < 0 ? 'back' : 'in'}` : undefined,
-        gauge: wire.circuit ? `${wire.recommendedWire.awg} AWG` : undefined,
+        gauge: wire.circuit ? formatWireGauge(wire.recommendedWire.awg) : undefined,
         fuse: wire.circuit ? `${wire.fuse.recommendedAmps} A fuse` : wire.noFeed ? 'No feed' : 'Check wiring',
       } : { model: 'Check settings' },
       error: plan.validationIssues.some(issue => issue.runId === run.id && issue.severity === 'error'),

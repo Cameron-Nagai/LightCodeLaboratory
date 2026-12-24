@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { WIRE_SPECS } from '../../engine/constants';
+import { parseWireGauge, wireTable, WIRE_SPECS } from '../../engine/constants';
 import { editableInjectionGauges } from '../../engine/powerPlan';
 import { injectionGauge } from '../../engine/powerNetwork';
-import { feetToMeters, metersToFeet } from '../../engine/units';
+import { feetToMeters, formatWireGauge, metersToFeet } from '../../engine/units';
 import { useWorkspaceStore } from '../../store/useAppStore';
-import type { Project, Run, UnitSystem } from '../../types/models';
+import type { Project, Run, UnitSystem, WireGauge, WireStandard } from '../../types/models';
 import type { CableEdge } from './editorGraph';
 
 interface FieldProps {
@@ -33,11 +33,19 @@ export function PwmLeadReading({ edge }: { edge: CableEdge }) {
   </div>;
 }
 
-export function RunGaugeOptions({ selected, auto }: { selected?: number; auto?: number }) {
+export function RunGaugeOptions({ selected, auto, standard, extra = false, placeholder = 'Auto' }: {
+  selected?: WireGauge; auto?: WireGauge; standard?: WireStandard; extra?: boolean; placeholder?: string;
+}) {
+  const gauges = wireTable(standard).map(spec => spec.awg);
+  const others = extra && standard !== 'metric' ? otherGauges : [];
   return <>
-    <option value="">{selected === undefined && auto ? `Auto · ${auto} AWG` : 'Auto'}</option>
-    {selected && !runGauges.includes(selected) && <option value={selected}>{selected} AWG</option>}
-    {runGauges.map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}
+    <option value="">{auto && (extra || selected === undefined) ? `Auto · ${formatWireGauge(auto)}` : placeholder}</option>
+    {selected && !gauges.includes(selected) && !(typeof selected === 'number' && others.includes(selected)) &&
+      <option value={selected}>{formatWireGauge(selected)} (manual)</option>}
+    {gauges.map(awg => <option key={awg} value={awg}>{formatWireGauge(awg)}</option>)}
+    {!!others.length && <optgroup label="Other gauges (no drop estimate)">
+      {others.map(awg => <option key={awg} value={awg}>{formatWireGauge(awg)}</option>)}
+    </optgroup>}
   </>;
 }
 
@@ -48,7 +56,7 @@ export function CableGauge({ edge, project, run, className, ariaLabel = 'Cable g
   const selected = run ? (key === undefined ? run.feedWireGaugeAwg : injectionGauge(run, key)) : project.cableGauges?.[edge.id];
   const auto = run && selected === undefined ? edge.data.gauge : wire?.autoAwg;
   return <select aria-label={ariaLabel} className={className} value={selected ?? ''} onChange={event => {
-    const gauge = Number(event.target.value) || undefined;
+    const gauge = parseWireGauge(event.target.value);
     if (run && key !== undefined) {
       const { updateRun, libraries } = store.getState();
       const injectionGaugesAwg = editableInjectionGauges(run, project, libraries);
@@ -64,14 +72,8 @@ export function CableGauge({ edge, project, run, className, ariaLabel = 'Cable g
       store.getState().updateProject(project.id, { cableGauges });
     }
   }}>
-    {run ? <RunGaugeOptions selected={selected} auto={auto} /> : <>
-    <option value="">{auto ? `Auto · ${auto} AWG` : wire ? 'Auto' : 'Set AWG'}</option>
-    {selected && !runGauges.includes(selected) && !otherGauges.includes(selected) && <option value={selected}>{selected} AWG</option>}
-    {runGauges.map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}
-    <optgroup label="Other gauges (no drop estimate)">
-      {otherGauges.map(awg => <option key={awg} value={awg}>{awg} AWG</option>)}
-    </optgroup>
-    </>}
+    <RunGaugeOptions selected={selected} auto={auto} standard={project.assumptions.wireStandard} extra={!run}
+      placeholder={run || wire ? 'Auto' : 'Set gauge'} />
   </select>;
 }
 

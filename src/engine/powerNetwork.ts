@@ -1,5 +1,5 @@
-import type { Run } from '../types/models';
-import { WIRE_SPECS } from './constants';
+import type { Run, WireGauge, WireStandard } from '../types/models';
+import { wireSpec, wireTable, type WireSpec } from './constants';
 import type { FuseRecommendation, InjectionPointKey, RunPowerPlan, WireRecommendation } from './powerPlan';
 
 export interface RunFeedEstimate {
@@ -29,7 +29,7 @@ export interface NetworkStrip {
 }
 
 /** Older projects had one manual AWG for the entire run. An explicit map makes each tap independent. */
-export function injectionGauge(run: Run, key: InjectionPointKey): number | undefined {
+export function injectionGauge(run: Run, key: InjectionPointKey): WireGauge | undefined {
   return run.injectionGaugesAwg === undefined ? run.feedWireGaugeAwg : run.injectionGaugesAwg[key];
 }
 
@@ -68,13 +68,13 @@ interface Cable {
   from?: Junction; // absent for feeds from the common supply
   to: Junction;
   length: number;
-  manual: boolean;
+  specs: WireSpec[];
   gaugeIndex: number;
 }
 
-const resistance = (cable: Cable) => 2 * cable.length * WIRE_SPECS[cable.gaugeIndex].ohmsPerMeter;
+const resistance = (cable: Cable) => 2 * cable.length * cable.specs[cable.gaugeIndex].ohmsPerMeter;
 
-function network(members: NetworkStrip[]) {
+function network(members: NetworkStrip[], standard?: WireStandard) {
   const nodes = new Set<Junction>();
   const cables: Cable[] = [];
   const junction = (): Junction => ({ index: -1, load: 0 });
@@ -112,9 +112,10 @@ function network(members: NetworkStrip[]) {
       b.load += amps / 2;
       spans.push({ a, b, amps, ohms: distance * ohmsPerMeter, start, end });
     }
-    function lead(to: Junction, meters: number, awg?: number, key?: InjectionPointKey, from?: Junction) {
-      const gaugeIndex = awg === undefined ? 0 : WIRE_SPECS.findIndex(w => w.awg === awg);
-      const cable: Cable = { index: cables.length, key, from, to, length: meters, manual: awg !== undefined, gaugeIndex };
+    function lead(to: Junction, meters: number, awg?: WireGauge, key?: InjectionPointKey, from?: Junction) {
+      const manual = wireSpec(awg);
+      const specs = awg === undefined ? wireTable(standard) : manual ? [manual] : [];
+      const cable: Cable = { index: cables.length, key, from, to, length: meters, specs, gaugeIndex: 0 };
       cables.push(cable);
       return cable;
     }
@@ -218,14 +219,15 @@ function stripDrop({ spans, input }: Network['strips'][number], drops: Float64Ar
 export function sizePowerNetwork(
   members: NetworkStrip[],
   wireBudget: number,
-  fuseFor: (amps: number, awg: number) => FuseRecommendation,
+  fuseFor: (amps: number, awg: WireGauge) => FuseRecommendation,
+  standard?: WireStandard,
 ): RunPowerPlan[] | undefined {
   if (!members.length || members.some(({ power, lengthMeters, ohmsPerMeter }) =>
     power.voltage !== members[0].power.voltage || !Number.isFinite(power.amps) || power.amps < 0
     || !Number.isFinite(lengthMeters) || lengthMeters < 0 || !Number.isFinite(ohmsPerMeter) || ohmsPerMeter < 0)) return undefined;
-  const circuit = network(members);
+  const circuit = network(members, standard);
   const { strips, cables } = circuit;
-  if (cables.some(cable => cable.gaugeIndex < 0 || !Number.isFinite(cable.length) || cable.length < 0)) return undefined;
+  if (cables.some(cable => !cable.specs.length || !Number.isFinite(cable.length) || cable.length < 0)) return undefined;
   let normal: ReturnType<typeof solve>;
   let feeds: RunFeedEstimate[];
   const voltage = members[0].power.voltage;
@@ -237,12 +239,12 @@ export function sizePowerNetwork(
     feeds = cables.map(cable => {
       const amps = normal.currents[cable.index];
       const load = Math.abs(amps);
-      const { awg, ampacityAmps } = WIRE_SPECS[cable.gaugeIndex];
+      const { awg, ampacityAmps } = cable.specs[cable.gaugeIndex];
       // Keep roundoff at an exact fuse threshold from breaking a symmetric split.
       const fuse = fuseFor(Math.round(load * 1e10) / 1e10, awg);
       const feedDropVolts = load * resistance(cable);
-      const exceedsMaxGauge = !cable.manual && (feedDropVolts > wireBudget + 1e-10 || load > ampacityAmps || fuse.exceedsWireAmpacity);
-      if (exceedsMaxGauge && cable.gaugeIndex < WIRE_SPECS.length - 1) {
+      const exceedsMaxGauge = cable.specs.length > 1 && (feedDropVolts > wireBudget + 1e-10 || load > ampacityAmps || fuse.exceedsWireAmpacity);
+      if (exceedsMaxGauge && cable.gaugeIndex < cable.specs.length - 1) {
         cable.gaugeIndex++;
         resized = true;
       }

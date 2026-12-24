@@ -234,7 +234,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
       {wire.drop !== undefined && <div>{wire.drop.toFixed(3)} V drop ({wire.dropPercent?.toFixed(2)}%)</div>}
       {wire.warning ? <div className="text-amber-700 dark:text-amber-300">{wire.warning}</div>
         : !wire.amps ? <div>{target.kind === 'stepDown' ? 'No estimated converter load.' : target.kind === 'distro' ? 'No estimated distro load.' : 'No pixel load. Board logic draw is not estimated.'}</div>
-        : cable.explicitMeters === undefined ? <div>Enter one-way length for Auto AWG.</div> : null}
+        : cable.explicitMeters === undefined ? <div>Enter one-way length for automatic wire sizing.</div> : null}
     </div>}
     {canRemove ? <button className="flex items-center gap-1 rounded-md bg-red-50 p-2 font-semibold text-red-600 dark:bg-red-950 dark:text-red-300" onClick={remove}>
       <Trash2 size={14}/>Delete cable

@@ -1,5 +1,5 @@
-import type { AccessoryProduct, Libraries, Project } from '../types/models';
-import { metersToFeet } from './units';
+import type { AccessoryProduct, Libraries, Project, WireGauge } from '../types/models';
+import { formatWireGauge, metersToFeet } from './units';
 import { lightingTitles, pwmLoad } from './lighting';
 import type { ControllerPlan } from './controllerPlan';
 import type { StepDownPlan } from './stepDown';
@@ -181,11 +181,11 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
   }
 
   const powerByRun = new Map(plan.runPowerPlans.map((power) => [power.runId, power]));
-  const wireByAwg = new Map<number, number>();
+  const wireByGauge = new Map<WireGauge, number>();
   const fuseCounts = new Map<number, number>();
-  const addFeed = (awg: number, meters: number, rating: number) => {
+  const addFeed = (awg: WireGauge, meters: number, rating: number) => {
     const withSlack = meters * (1 + project.assumptions.wireSlackFactor);
-    wireByAwg.set(awg, (wireByAwg.get(awg) ?? 0) + withSlack);
+    wireByGauge.set(awg, (wireByGauge.get(awg) ?? 0) + withSlack);
     fuseCounts.set(rating, (fuseCounts.get(rating) ?? 0) + 1);
   };
   let injectionTotal = 0;
@@ -206,11 +206,12 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
     }
   }
 
-  if (includedCategories.has('wire')) for (const [awg, meters] of wireByAwg) {
+  if (includedCategories.has('wire')) for (const [awg, meters] of wireByGauge) {
     const wireAccessory = libraries.accessories.find((accessory) => accessory.category === 'wire' && accessory.awg === awg);
     const quantity = wireAccessory?.unit === 'ft' ? Math.ceil(metersToFeet(meters)) : Math.ceil(meters);
     const unit = wireAccessory?.unit === 'ft' ? 'ft' : 'm';
-    lines.push(line(`wire:${awg}`, 'wire', wireAccessory?.name ?? `${awg} AWG wire`, `${awg} AWG feed/injection wire`, quantity, unit, wireAccessory?.price ?? 0, wireAccessory?.supplierLink, wireAccessory?.notes, wireAccessory?.id));
+    const label = formatWireGauge(awg);
+    lines.push(line(`wire:${awg}`, 'wire', wireAccessory?.name ?? `${label} wire`, `${label} feed/injection wire`, quantity, unit, wireAccessory?.price ?? 0, wireAccessory?.supplierLink, wireAccessory?.notes, wireAccessory?.id));
   }
 
   const fuseAccessory = libraries.accessories.find((accessory) => accessory.category === 'fuse');
@@ -218,7 +219,7 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
     lines.push(line(`fuse:${rating}`, 'fuse', fuseAccessory?.name ?? `${rating}A fuse`, `${rating} A fuse`, quantity, 'each', fuseAccessory?.price ?? 0, fuseAccessory?.supplierLink, fuseAccessory?.notes, fuseAccessory?.id));
   }
 
-  const totalWireMeters = [...wireByAwg.values()].reduce((sum, value) => sum + value, 0);
+  const totalWireMeters = [...wireByGauge.values()].reduce((sum, value) => sum + value, 0);
   const controllerTotal = [...controllerCounts.values()].reduce((sum, value) => sum + value, 0);
   const psuTotal = plan.psuGroups.reduce((sum, group) => sum + group.count, 0)
     + plan.psuInstancePlans.filter((instancePlan) => instancePlan.product).length

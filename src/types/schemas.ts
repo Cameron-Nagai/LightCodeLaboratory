@@ -1,8 +1,12 @@
 import { z } from 'zod';
+import { METRIC_WIRE_SPECS } from '../engine/constants';
+import type { WireGauge } from './models';
 import { lightingModuleSchema } from './lighting';
 import { diagramDetails, type DcGroundNodeId } from './models';
 
 const voltageSchema = z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]);
+const metricGauge = z.custom<Exclude<WireGauge, number>>(value => typeof value === 'string' && METRIC_WIRE_SPECS.some(s => s.awg === value));
+const wireGauge = z.union([z.number().int(), metricGauge]);
 const stripCopperOzSchema = z.union([z.literal(4), z.literal(3), z.literal(2), z.literal(1)]);
 const protocolTypeSchema = z.enum(['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED']);
 const artNetIndexingSchema = z.enum(['zero_based', 'one_based']);
@@ -15,6 +19,7 @@ const ipRatingSchema = z.enum(['IP20', 'IP65', 'IP66', 'IP67']);
 const autoSupplyBindingSchema = z.object({ groupId: z.string().min(1), voltage: voltageSchema });
 
 export const calculationAssumptionsSchema = z.object({
+  wireStandard: z.enum(['awg', 'metric']).optional(),
   channelsPerUniverse: z.union([z.literal(512), z.literal(510)]),
   artNetUniverseIndexing: artNetIndexingSchema,
   defaultStartUniverse: z.number().int().nonnegative(),
@@ -166,7 +171,7 @@ export const accessoryProductSchema = z.object({
   ...libraryItemBase,
   category: z.enum(['wire', 'connector', 'fuse', 'fuse_holder', 'enclosure', 'mounting_clip', 'other']),
   spec: z.string(),
-  awg: z.number().int().optional(),
+  awg: wireGauge.optional(),
   unit: z.enum(['ft', 'm', 'each']),
   price: z.number().nonnegative(),
   quantityRule: z.enum(['per_run', 'per_injection', 'per_controller', 'per_psu', 'per_meter', 'per_wire_length', 'manual']),
@@ -264,8 +269,8 @@ export const runSchema = z.object({
   feedWireLengthMeters: z.number().nonnegative(),
   dataWireLengthMeters: z.number().nonnegative().optional(),
   injectionLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
-  injectionGaugesAwg: z.record(z.number().int()).optional(),
-  feedWireGaugeAwg: z.number().int().optional(),
+  injectionGaugesAwg: z.record(wireGauge).optional(),
+  feedWireGaugeAwg: wireGauge.optional(),
   manualInjectionPositionsMeters: z.array(z.number().finite().positive()).optional(),
   injectionOutputs: z.record(z.object({
     source: z.string().regex(/^(?:psu|distro|group):.+$/),
@@ -339,7 +344,7 @@ export const projectSchema = z.object({
   diagramLayout: z.enum(['classic', 'circuit', 'controller']).optional(),
   diagramPositions: z.record(z.object({ x: z.number().finite(), y: z.number().finite() })).optional(),
   diagramLabels: z.record(z.string()).optional(),
-  cableGauges: z.record(z.number().int().positive()).optional(),
+  cableGauges: z.record(z.union([z.number().int().positive(), metricGauge])).optional(),
   cableLengthsMeters: z.record(z.number().finite().nonnegative()).optional(),
   hiddenDiagramDetails: z.array(z.enum(diagramDetails)).optional(),
   autoConnectDroppedRuns: z.boolean().optional(),
