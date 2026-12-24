@@ -1,7 +1,9 @@
+import { legalEffectiveDate, termsVersion } from '../src/cloud/legalVersion';
 import { overview } from '../src/cloud/overview';
 
 const contact = '<a href="mailto:hello@lightcodelabs.studio">hello@lightcodelabs.studio</a>';
-const effective = '<p class="date">Effective December 23, 2026</p>';
+const effective = `<p class="date">Effective ${legalEffectiveDate}</p>`;
+const operator = 'Cameron Nagai, doing business as LightCode Labs';
 
 const pages = {
   about: {
@@ -13,31 +15,69 @@ const pages = {
   privacy: {
     title: 'Privacy policy',
     body: `${effective}
-      <p>This policy covers the LED Engineering Workspace operated by LightCode Labs.</p>
+      <p>This policy covers the LED Engineering Workspace, operated by ${operator}.</p>
       <h2>Guest projects</h2>
       <p>We store guest projects, hardware libraries and preferences in your browser on this site. Signing in does not automatically upload them. You can copy a project and its library into your account. Export anything you want to keep before clearing site data.</p>
+      <p>We use browser storage to remember the version of the terms you accepted and when. This record is separate for guests and each signed-in account on this browser. It includes your account identifier if signed in. Clearing site data removes these records and local projects.</p>
       <h2>Sign-in and Google data</h2>
-      <p>Clerk manages sign-in and sessions. If you choose Google, we request your Google account identifier, email address and basic profile information to identify you and sign you in. We use your verified account identity to control access to your workspace. We do not request access to Gmail messages or Google Drive files.</p>
+      <p>Clerk manages sign-in and sessions, and sets the cookies needed to keep you signed in. If you choose Google, we request your Google account identifier, email address and basic profile information to identify you and sign you in. We use your verified account identity to control access to your workspace. We do not request access to Gmail messages or Google Drive files.</p>
       <h2>Feedback</h2>
       <p>When you send feedback, Web3Forms forwards your topic, message, app version and optional reply email to LightCode Labs. No project files are attached. Please leave sensitive information out of your message.</p>
       <h2>Cloud storage and service providers</h2>
       <p>Cloudflare hosts the workspace service. Its database stores account identifiers, projects, notes, hardware libraries, preferences and previous workspace versions for sync and recovery. Avoid including sensitive personal details in project notes.</p>
       <p>Clerk and Cloudflare process technical information such as IP addresses and browser details to provide authentication, security and hosting.</p>
+      <p>Projects can include client names, site details, equipment addresses, prices and labor rates. Project backup files include your full hardware library. Review exports before sharing them. Supplier links take you to other sites with their own privacy practices.</p>
       <h2>Retention and backups</h2>
       <p>We retain projects for both active and inactive accounts until you request deletion. On each save, automatic history keeps the ten most recent overwritten versions plus the first archived version per UTC day in the past seven days. Independent backups are retained for up to 90 days.</p>
+      <p>Removing a project from the current workspace does not erase earlier snapshots. History is pruned on subsequent saves, so older versions may remain while an account is inactive. Retention describes our storage practices, not a guarantee that lost work can be recovered.</p>
       <h2>Access, correction and deletion</h2>
       <p>You can download your workspace from Backups. Deleting a sign-in account alone does not remove stored workspace data. To request access, correction or deletion of your account and workspace, email ${contact}. Do not send passwords or verification codes.</p>
-      <p>We process deletion requests within 30 days. Copies may remain in independent backups until they expire. Clear site data separately to remove guest copies on your devices.</p>`,
+      <p>We process deletion requests within 30 days. Copies may remain in independent backups until they expire. Clear site data separately to remove guest copies on your devices.</p>
+      <h2>Advertising and sale of data</h2>
+      <p>We do not sell your personal information or share it for advertising. The workspace has no advertising trackers.</p>
+      <h2>Children</h2>
+      <p>The workspace is not directed to children under 13, and we do not knowingly collect their personal information. If you believe a child has sent us personal information, email ${contact} and we will delete it.</p>
+      <h2>Changes to this policy</h2>
+      <p>We post updates here with a revised effective date. For material changes, we will notify account holders in the workspace or by email and provide advance notice or obtain consent where required by law.</p>`,
   },
   terms: {
     title: 'Terms of service',
     body: `${effective}
+      <p class="date">Terms version ${termsVersion}</p>
+      <p>These terms apply to the LED Engineering Workspace, operated by ${operator} (&ldquo;we&rdquo; or &ldquo;us&rdquo;). They apply to guest and account use. If you accept for an organization, you confirm you have authority to bind it. If you do not agree, do not use the workspace.</p>
       <h2>Planning estimates</h2>
       <p>LightCode Labs LED Engineering Workspace provides planning estimates, not certified electrical designs or approval to install equipment. Verify component ratings, wiring, protection and calculations against manufacturer documentation and applicable electrical codes. Have a qualified professional review the design before installation.</p>
+      <p><strong>Electrical work can cause fire, shock, serious injury, death or property damage. Never rely solely on a calculation, diagram, automated assignment or the absence of a warning to build or energize a system.</strong></p>
+      <p>Have a qualified professional independently verify the inputs, wire and fuse sizes, power injection, voltage drop, supply and circuit loads, grounding and actual site conditions. The workspace does not inspect equipment or check every failure mode. Pass these limitations on to anyone using your plans.</p>
+      <p>Product specifications, prices and supplier links may be incomplete or out of date. Check them before you order parts or send a quote. You are responsible for the designs, quotes, purchases, permits and installations you base on the workspace.</p>
       <h2>Account and project access</h2>
       <p>Use only accounts and project data you are authorized to use. Protect your sign-in credentials. Do not attempt to access another user&rsquo;s workspace or interfere with the service.</p>
+      <h2>Software and permitted use</h2>
+      <p>We and our licensors retain our rights in the software, interface, calculation code, templates and documentation. You receive a limited, nonexclusive, nontransferable right to use the workspace under these terms, including for client work. You may distribute your exported plans and quotes for your projects.</p>
+      <p>Do not copy, redistribute, sublicense, resell or reverse engineer the software or bypass access or usage limits, except as allowed by applicable law or the licenses covering third-party components.</p>
+      <h2>Your projects</h2>
+      <p>You retain your rights in the material you create or upload. You must have permission to use and submit client information and other third-party content. You authorize us and our service providers to store, copy and process that material only to operate, secure, back up and support the workspace.</p>
+      <h2>Feedback</h2>
+      <p>If you voluntarily suggest improvements, you give us a nonexclusive, worldwide, perpetual, royalty-free license to use, adapt and incorporate those suggestions without payment or attribution. This does not give us rights to publish your projects or personal information.</p>
       <h2>Keep independent copies</h2>
       <p>Export important work. Browser storage can be cleared and cloud history is limited. See the <a href="/lew/privacy">privacy policy</a> for storage and deletion details.</p>
+      <p>We cannot guarantee uninterrupted access, successful saves, recovery of deleted files or compatibility with future versions. Browser limits, network failures and outages at our providers can interrupt sync. Check your save status and keep separate exports.</p>
+      <h2>Free and paid features</h2>
+      <p>We may introduce subscriptions or change which features are free, including limits on projects, storage, exports and collaboration. Free access today does not guarantee future free access. We will not enroll you in a paid plan or charge you without your authorization. Changes are subject to applicable law and any paid commitments we make to you.</p>
+      <h2>Changes to the service</h2>
+      <p>We may change, suspend or discontinue any part of the workspace. We may suspend accounts that break these terms or put the service or other users at risk. If we plan to shut the workspace down, we will give account holders reasonable notice where possible so they can export their projects. You can stop using the workspace at any time.</p>
+      <h2>No warranty</h2>
+      <p><strong>To the fullest extent the law allows, the workspace is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo;, without warranties of any kind, express or implied. This includes any implied warranty of merchantability, fitness for a particular purpose or non-infringement, and any warranty that calculations, product data or exports are accurate or complete.</strong></p>
+      <h2>Limit of liability</h2>
+      <p><strong>To the fullest extent permitted by law, we are not liable for any loss or damage arising from your use of the workspace, your inability to use it or your reliance on its calculations, diagrams or exports. This exclusion includes direct and indirect damages, property damage, rework costs, lost profits and lost data, including losses caused by our ordinary negligence.</strong></p>
+      <p>This exclusion does not apply to fraud, willful misconduct, gross negligence or any liability that applicable law does not allow us to exclude. You retain all rights and remedies that cannot legally be waived.</p>
+      <h2>Third-party claims against us</h2>
+      <p>If you use the workspace for business, to the extent permitted by law you agree to reimburse us for damages and reasonable legal costs from third-party claims only to the extent caused by your unlawful use, infringement of others&rsquo; rights or negligent installation work. This does not cover our own fault. We will promptly notify you of a claim and give you a reasonable opportunity to participate in its defense.</p>
+      <h2>Governing law</h2>
+      <p>California law governs these terms, without regard to its conflict-of-law rules. Disputes must be brought in the state or federal courts in California, unless the law gives you the right to bring them elsewhere.</p>
+      <p>If a provision is unenforceable, the remaining provisions continue to apply to the extent permitted by law.</p>
+      <h2>Changes to these terms</h2>
+      <p>We post revisions here with a new effective date. We will present material changes for acceptance before you continue using the workspace under the revised terms and provide any additional notice required by law.</p>
       <p>For support or account questions, contact ${contact}.</p>`,
   },
 };

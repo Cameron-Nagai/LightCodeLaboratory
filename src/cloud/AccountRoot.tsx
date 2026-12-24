@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Cloud, CloudOff, CloudUpload, Copy, History, RefreshCw, Save, UserRound, X } from 'lucide-react';
 import { SignInButton, SignUpButton, useAuth, useClerk, useUser } from '@clerk/react';
 import App from '../App';
+import { LegalLinks } from '../components/common/LegalLinks';
+import { TermsGate } from '../components/common/TermsGate';
 import { createSeedLibraries } from '../data/seedLibraries';
 import { memoryRepository } from '../data/repository';
 import { AppStoreContext, createAppStore, guestStore, type AppStore } from '../store/useAppStore';
@@ -54,6 +56,7 @@ function GuestSavePrompt({ close }: { close: () => void }) {
           <button type="button" className={buttonClass} onClick={() => { close(); clerk.openSignIn(); }}>Sign in</button>
           <button type="button" className={`${buttonClass} ml-auto`} onClick={close}>Continue without an account</button>
         </div>
+        <p className="text-xs text-slate-500 dark:text-slate-400">Review our <LegalLinks /> before creating an account.</p>
       </div>
     </dialog>
   );
@@ -267,8 +270,10 @@ export function AccountRoot() {
   if (!auth.isSignedIn) {
     const guest = new URLSearchParams(window.location.search).get('guest') === '1';
     if (import.meta.env.BASE_URL === '/lew/' && !guest) return <WorkspaceLanding />;
-    return <App accountControls={<SignedOutControls />} />;
+    return <TermsGate key="guest"><App accountControls={<SignedOutControls />} /></TermsGate>;
   }
   if (!auth.userId || !auth.sessionId) return <LoadingScreen>Loading account…</LoadingScreen>;
-  return <AccountWorkspace key={`${auth.userId}:${auth.sessionId}`} userId={auth.userId} sessionId={auth.sessionId} />;
+  return <TermsGate key={`${auth.userId}:${auth.sessionId}`} userId={auth.userId} onExit={() => void auth.signOut()}>
+    <AccountWorkspace userId={auth.userId} sessionId={auth.sessionId} />
+  </TermsGate>;
 }

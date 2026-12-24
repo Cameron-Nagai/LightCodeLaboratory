@@ -1,6 +1,8 @@
 import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { privacyUrl, termsUrl } from './components/common/LegalLinks';
+import { TermsGate } from './components/common/TermsGate';
 import './index.css';
 
 const guestRecovery = window.location.hostname === 'lightcodelaboratory.pages.dev'
@@ -16,7 +18,8 @@ const LazyAccountRoot = lazy(async () => {
   return {
     default: () => (
       <ClerkProvider publishableKey={publishableKey!} afterSignOutUrl={home}
-        signInFallbackRedirectUrl={home} signUpFallbackRedirectUrl={home}>
+        signInFallbackRedirectUrl={home} signUpFallbackRedirectUrl={home}
+        appearance={{ options: { termsPageUrl: termsUrl, privacyPageUrl: privacyUrl } }}>
         <AccountRoot />
       </ClerkProvider>
     ),
@@ -30,7 +33,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <LazyAccountRoot />
       </Suspense>
     ) : (
-      <App />
+      <TermsGate><App /></TermsGate>
     )}
   </React.StrictMode>,
 );

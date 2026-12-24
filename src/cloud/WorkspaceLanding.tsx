@@ -1,6 +1,7 @@
 import { SignInButton, SignUpButton } from '@clerk/react';
 import { ArrowRight } from 'lucide-react';
 import { FeedbackButton } from '../components/common/FeedbackButton';
+import { LegalLinks } from '../components/common/LegalLinks';
 import { overview } from './overview';
 
 const link = 'text-[#82dafa] underline underline-offset-4 hover:text-white';
@@ -36,6 +37,7 @@ export function WorkspaceLanding() {
             </SignUpButton>
             <a className={`${link} px-2 py-2`} href="?guest=1">Continue as guest</a>
           </div>
+          <p className="mt-4 text-[.92rem]">Review our <LegalLinks className={link} /> before you continue.</p>
           {overview.sections.map(({ title, text }) => (
             <section key={title} className="mt-11">
               <h2 className="mb-3 text-[1.4rem] font-bold leading-[1.1] tracking-[-.035em] text-[#f6fbff]">{title}</h2>

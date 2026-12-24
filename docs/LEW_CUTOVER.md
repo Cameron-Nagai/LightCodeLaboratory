@@ -63,6 +63,10 @@ Never redeploy the public-only config over the live workspace.
 Honor the published policy: process deletion requests within 30 days, keep
 active and inactive projects until deletion is requested, and track independent
 exports for removal within 90 days, including copies outside this checkout.
+Before publishing revisions, review existing commitments and required notices,
+archive the previous text, and update `legalEffectiveDate` in `src/cloud/legalVersion.ts`.
+Change `termsVersion` for revised terms to prompt for acceptance again. Browser
+storage is not a server-side record. Send any required advance notices separately.
 
 ## Before changing DNS
 
