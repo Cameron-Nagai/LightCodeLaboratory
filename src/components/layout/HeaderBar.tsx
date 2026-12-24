@@ -40,6 +40,8 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
   useLayoutEffect(() => {
     const space = projectSpace.current!, tools = projectTools.current!;
     const measure = () => {
+      // Cap the group at the selector and actions' combined width on wide screens.
+      space.style.setProperty('--actions-width', `${tools.offsetWidth}px`);
       // Reserve a readable project name and the gap before the actions.
       setInline(space.clientWidth >= tools.offsetWidth + 132);
     };
@@ -127,7 +129,7 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
       </div>
 
       <div className="header-project">
-      <div ref={projectSpace} className="relative flex min-w-0 flex-1 items-center gap-1">
+      <div ref={projectSpace} className="relative flex min-w-0 flex-auto items-center gap-1 lg:w-[calc(18rem+0.25rem+var(--actions-width,0px))]">
       <label className="sr-only" htmlFor="project-selector">Active project</label>
       <div className="relative flex min-w-0 flex-1 items-center rounded-lg border border-slate-200 bg-slate-50 lg:max-w-72 dark:border-slate-700 dark:bg-slate-950/60">
         <select id="project-selector" title={activeProject?.name} className="h-8 min-w-0 flex-1 appearance-none truncate rounded-l-lg bg-transparent pl-2.5 pr-6 text-xs font-semibold dark:[color-scheme:dark]" value={activeProjectId ?? ''} onChange={(event) => setActiveProject(event.target.value || undefined)}>

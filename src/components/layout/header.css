@@ -40,11 +40,23 @@
 .header-utilities {
   @apply ml-auto flex max-w-full flex-wrap items-center justify-end gap-1;
 }
+@media (min-width: 1024px) {
+  .workspace-header:not(:has([role="alert"])) {
+    display: grid;
+    grid-template-columns: max-content minmax(0, max-content) max-content;
+  }
+}
 .header-setting {
   @apply flex flex-col items-start text-xs font-semibold leading-4;
 }
 .header-setting > span {
   @apply text-[10px] font-medium leading-3 text-slate-500 dark:text-slate-400;
+}
+@media (min-width: 1600px) {
+  .header-project, .header-utilities, .project-tools {
+    column-gap: clamp(0.25rem, 5vw - 4.75rem, 1rem);
+  }
+  .header-tool, .project-tools button { @apply px-2.5; }
 }
 @media (min-width: 1024px) and (max-width: 1599px) {
   .workspace-header { @apply gap-x-2 px-3; }

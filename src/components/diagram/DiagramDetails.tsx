@@ -31,7 +31,7 @@ export function DiagramDetails({ project }: { project: Project }) {
       document.removeEventListener('keydown', escape);
     };
   }, [open]);
-  return <div ref={root} className="ml-auto">
+  return <div ref={root} className="diagram-details">
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
       <SlidersHorizontal size={15}/>Details<ChevronDown size={13}/>
     </button>

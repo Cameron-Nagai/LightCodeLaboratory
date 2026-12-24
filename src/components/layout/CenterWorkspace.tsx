@@ -87,7 +87,7 @@ function WorkspaceTabs({ activeTab }: { activeTab: AppTab }) {
       {tabs.filter(tab => visible.has(tab.id)).map(({ id, icon: Icon, label }) => {
         const active = id === activeTab;
         return <button key={id} ref={active ? current : undefined} type="button" onClick={() => setActiveTab(id)}
-          className={`${base} ${compact ? 'px-2' : 'px-4'} ${active ? 'border-sky-500 text-sky-600 dark:text-sky-400' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'}`}
+          className={`${base} ${compact ? 'px-2' : 'grow justify-center px-4'} ${active ? 'border-sky-500 text-sky-600 dark:text-sky-400' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'}`}
           aria-current={active ? 'page' : undefined}>
           <Icon size={16} />{label}
         </button>;

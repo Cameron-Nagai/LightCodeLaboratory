@@ -893,16 +893,6 @@ function Editor(props: DiagramProps) {
 
   return <div onKeyDownCapture={onEditorKeyDown} className={`wiring-editor flex flex-col bg-slate-50 dark:bg-slate-950 ${expanded ? 'fixed inset-0 z-40' : 'h-[78dvh] min-h-[520px] lg:h-full lg:min-h-0'}`}>
     <div className="wiring-toolbar diagram-tools relative flex flex-wrap items-center gap-x-1 border-b border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
-      {!preview && <div role="group" aria-label="Add hardware" className="hardware-palette">
-        <h3 className="hardware-heading">
-          <span className="flex flex-col">
-            <span className="font-semibold uppercase tracking-wider">Add</span>
-            <span className="text-slate-600 dark:text-slate-400">Click or drag</span>
-          </span>
-          <ArrowRight size={16} aria-hidden="true" />
-        </h3>
-        {addKinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
-      </div>}
       <button className={preview ? 'mode' : ''} title="Schematic & SVG" aria-label={preview ? 'Back to editor' : 'Schematic & SVG'} onClick={() => {
         if (!preview) {
           setReturnViewport(flow.getViewport());
@@ -934,19 +924,20 @@ function Editor(props: DiagramProps) {
             onClick={() => changeDetail(fast)}>{fast ? 'Fast Edit' : 'Full Detail'}</button>)}
         </div>
         <DiagramDetails project={project} />
-        <label className="flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+        <label className="diagram-picker">
           <span className="routing-caption">Routing</span>
           {fastEdit ? <button type="button" aria-haspopup="dialog" aria-label="Simple curves: change wire routing"
             title="Fast Edit uses simple curves. Choose a routing style in Full Detail."
             className="border border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800"
             disabled={exporting} onClick={() => routingDialog.current?.showModal()}>
-            Simple curves <ChevronDown size={14} aria-hidden="true" />
+            Simple curves
           </button> : <select ref={routingSelect} aria-label="Wire routing" className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
             value={routingMode} onChange={event => changeRouting(event.target.value as DiagramRouting)}>
             {routingOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>}
+          <ChevronDown size={14} aria-hidden="true" />
         </label>
-        <label className="flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+        <label className="diagram-picker">
           <span className="routing-caption">Layout</span>
           <select ref={layoutSelect} aria-label="Arrange layout" className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
             value={pendingLayout ?? layoutMode}
@@ -958,6 +949,7 @@ function Editor(props: DiagramProps) {
             <option value="controller">Controller stacks</option>
             <option value="classic">Classic</option>
           </select>
+          <ChevronDown size={14} aria-hidden="true" />
         </label>
         <button aria-label="Arrange" title="Apply the selected layout and fit diagram" onClick={() => applyArrangement(layoutMode)}><LayoutGrid size={15}/><span className="routing-caption">Arrange</span></button>
         <DiagramDownloads projectName={project.name} onExporting={setExporting} getSource={() => canvas.current?.querySelector<HTMLElement>('.react-flow__viewport')} />
@@ -965,6 +957,16 @@ function Editor(props: DiagramProps) {
       <button className={preview ? 'ml-auto' : ''} aria-label={expanded ? 'Exit full screen' : 'Full screen'} onClick={() => setExpanded(!expanded)}>
         {expanded ? <Minimize2 size={16}/> : <Expand size={16}/>}
       </button>
+      {!preview && <div role="group" aria-label="Add hardware" className="hardware-palette">
+        <h3 className="hardware-heading">
+          <span className="flex flex-col">
+            <span className="font-semibold uppercase tracking-wider">Add</span>
+            <span className="text-slate-600 dark:text-slate-400">Click or drag</span>
+          </span>
+          <ArrowRight size={16} aria-hidden="true" />
+        </h3>
+        {addKinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
+      </div>}
     </div>
     {preview ? <SchematicPreview {...props} /> : <>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">

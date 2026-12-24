@@ -8,7 +8,7 @@
   container-type: inline-size;
 }
 .diagram-tools .hardware-palette {
-  @apply -mx-2 mb-1 flex flex-wrap items-center border-b border-slate-200 px-2 pb-1 dark:border-slate-800;
+  @apply -mx-2 mt-1 flex flex-wrap items-center border-t border-slate-200 px-2 pt-1 dark:border-slate-800;
   flex-basis: calc(100% + 1rem);
 }
 .hardware-heading {
@@ -20,18 +20,34 @@
 .hardware-palette button svg {
   @apply text-slate-500 dark:text-slate-400;
 }
-.diagram-tools select {
-  @apply py-1.5;
+.diagram-picker {
+  @apply relative flex items-center gap-1.5 p-1 text-xs font-medium text-slate-600 dark:text-slate-300;
 }
-@container (max-width: 1440px) {
-  .diagram-tools .tool-caption { display: none; }
+.diagram-tools .diagram-picker :is(select, button) {
+  @apply h-8 appearance-none py-0 pl-2 pr-6;
+}
+.diagram-picker > svg {
+  @apply pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2;
+}
+@container (min-width: 920px) {
+  .diagram-tools .hardware-palette button { @apply grow justify-center; }
+}
+.diagram-tools { justify-content: space-between; }
+@container (max-width: 1160px) {
+  .diagram-tools { justify-content: flex-start; }
+  .diagram-details { margin-left: auto; }
+}
+@container (max-width: 1500px) {
   .diagram-tools button { @apply gap-1 px-1.5; }
+}
+@container (max-width: 1380px) {
+  .diagram-tools .tool-caption { display: none; }
 }
 @container (min-width: 920px) and (max-width: 1160px) {
   .diagram-tools .routing-caption { display: none; }
   .diagram-tools button { @apply px-1; }
   .diagram-tools { @apply gap-x-0.5; }
-  .diagram-tools select { @apply px-1; }
+  .diagram-tools .diagram-picker :is(select, button) { @apply pl-1 pr-5; }
 }
 @container (max-width: 1050px) {
   .diagram-tools .hardware-palette button { @apply gap-1 px-1 text-[11px]; }
