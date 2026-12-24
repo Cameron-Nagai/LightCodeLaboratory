@@ -1,5 +1,5 @@
 import { defaultAutoDistro } from '../../engine/autoDistro';
-import { decoderLoads, lightingPorts, lightingTitles, pwmLoad, signalNames, wireLighting } from '../../engine/lighting';
+import { calculateDecoderDmxPlan, decoderLoads, lightingPorts, lightingTitles, pwmLoad, signalNames, wireLighting } from '../../engine/lighting';
 import type { LightingModule, LightingSignal } from '../../types/lighting';
 import { assignOutputs, outputKey } from '../../engine/autoOutputPins';
 import { usesSeparateAutoOutputs } from '../../engine/autoController';
@@ -363,6 +363,10 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   const converterSupplies = new Set(power.stepDownPlans.filter(stage => stage.automatic).map(stage => stage.stepDown.psuInstanceId));
   const modules = project.lightingModules ?? [];
   const decoders = decoderLoads(modules);
+  const decoderDmxById = new Map(
+    calculateDecoderDmxPlan(modules, project.assumptions.defaultStartUniverse, project.assumptions.artNetUniverseIndexing)
+      .map((patch) => [patch.decoderId, patch]),
+  );
   for (const p of power.psuInstancePlans) {
     if (!p.product) continue;
     for (const runId of p.directRunIds) {
@@ -829,9 +833,14 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       const load = decoders.find(({ decoder }) => decoder.id === module.id);
       const mainsKey = module.kind === 'gateway' ? nodeId('gateway', module.id) : undefined;
       const feed = mainsKey ? mainsFeedByKey.get(mainsKey) : undefined;
+      const dmxPatch = module.kind === 'decoder' ? decoderDmxById.get(module.id) : undefined;
       const card = add(load ? 2 : 1, { ...base, mainsKey, voltage: load?.decoder.voltage, lightingAmps: load?.amps,
-        error: !!mainsKey && !feed?.mainId,
-        model: { ports: `DMX ${module.dmxIn} in / ${module.dmxOut} out`, voltage: load && `${load.decoder.outputVoltage ?? load.decoder.voltage} V out` },
+        error: Boolean((mainsKey && !feed?.mainId) || dmxPatch?.overlap || dmxPatch?.overflow),
+        model: {
+          ports: `DMX ${module.dmxIn} in / ${module.dmxOut} out`,
+          voltage: load && `${load.decoder.outputVoltage ?? load.decoder.voltage} V out`,
+          protocol: dmxPatch && `U${dmxPatch.universe} Ch ${dmxPatch.startChannel}–${dmxPatch.endChannel} (${dmxPatch.channels}ch)`,
+        },
         detail: load ? { watts: `${load.watts.toFixed(2)} W`, amps: `${load.amps.toFixed(2)} A`, load: !load.decoder.psuInstanceId ? 'No DC feed' : undefined }
           : { protocol: `Art-Net RJ45 ${module.artnetIn} in / ${module.artnetOut} out`,
             watts: !feed?.mainId ? 'No AC feed' : feed.acVa ? `${feed.acVa} VA` : 'AC rating unknown' },

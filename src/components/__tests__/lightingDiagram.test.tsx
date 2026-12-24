@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { memoryRepository } from '../../data/repository';
 import { calculateProjectPlan } from '../../engine';
 import { psuProduct, testLibraries, testProject } from '../../engine/__tests__/helpers';
-import { pruneLightingInputs, pwmLoad } from '../../engine/lighting';
+import { calculateDecoderDmxPlan, pruneLightingInputs, pwmLoad } from '../../engine/lighting';
 import { editMains, projectMains } from '../../engine/mains';
 import { createAppStore } from '../../store/useAppStore';
 import type { LightingModule } from '../../types/lighting';
@@ -16,6 +16,7 @@ import { connectionAction, disconnectCable, editorGraph, nodeId } from '../diagr
 import { reconnectCable } from '../diagram/reconnectCable';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 import { buildCableSchedule } from '../power/buildCableSchedule';
+import { DataPlanView } from '../views/DataPlanView';
 
 function setup() {
   const supply = psuProduct({ voltage: 12 });
@@ -222,5 +223,70 @@ describe('generic lighting hardware', () => {
     expect(load).toEqual({ meters: 2.5, count: 150, watts: 15, fullWatts: 30 });
     expect(pwmLoad({ ...strip, lengthMeters: 2.51 }).count).toBe(151);
     expect(projectSchema.safeParse({ ...current(), lightingModules: [{ ...strip, ledsPerMeter: 0 }] }).success).toBe(false);
+  });
+
+  it('assigns sequential DMX offsets for 3ch and 4ch decoders, detects overlap/overflow, and renders in Data Plan', () => {
+    const { add, connect, current, props, store } = setup();
+    const gw = add('gateway');
+    const d1 = add('decoder');
+    const d2 = add('decoder');
+    const d3 = add('decoder');
+    const d4 = add('decoder');
+    expect(connect(gw, 'dmx:1', d1, 'dmx:in:1')).toBe(true);
+    expect(connect(d1, 'dmx:1', d2, 'dmx:in:1')).toBe(true);
+    expect(connect(d2, 'dmx:1', d3, 'dmx:in:1')).toBe(true);
+    expect(connect(gw, 'dmx:2', d4, 'dmx:in:1')).toBe(true);
+
+    // Set d2 to 4ch; d1 and d3 default to 3ch.
+    store.getState().updateProject(current().id, {
+      lightingModules: current().lightingModules?.map((m) =>
+        m.id === d2.slice('decoder:'.length) && m.kind === 'decoder' ? { ...m, dmxChannels: 4 } : m,
+      ),
+    });
+
+    const patches = calculateDecoderDmxPlan(current().lightingModules, 0, 'zero_based');
+    const byId = new Map(patches.map((p) => [`decoder:${p.decoderId}`, p]));
+    expect(byId.get(d1)).toMatchObject({ universe: 0, startChannel: 1, endChannel: 3, channels: 3, chainIndex: 1, overlap: false, overflow: false });
+    expect(byId.get(d2)).toMatchObject({ universe: 0, startChannel: 4, endChannel: 7, channels: 4, chainIndex: 2, overlap: false, overflow: false });
+    expect(byId.get(d3)).toMatchObject({ universe: 0, startChannel: 8, endChannel: 10, channels: 3, chainIndex: 3, overlap: false, overflow: false });
+    expect(byId.get(d4)).toMatchObject({ universe: 1, startChannel: 1, endChannel: 3, channels: 3, chainIndex: 1, overlap: false, overflow: false });
+
+    // Decoder diagram card displays address and channel mode.
+    const graph = editorGraph(props());
+    expect(graph.nodes.find((n) => n.id === d2)?.data.model).toContain('U0 Ch 4–7 (4ch)');
+
+    // Data Plan renders DMX / PWM Decoders section and total channels (3 + 4 + 3 + 3 = 13).
+    const html = renderToStaticMarkup(<DataPlanView {...props()} />);
+    expect(html).toContain('DMX / PWM Decoders');
+    expect(html).toContain('13 ch total');
+    expect(html).toContain('Ch 4–7');
+    expect(html).toContain('3 ch (RGB)');
+    expect(html).toContain('4 ch (RGBW)');
+
+    // Manual override causing overlap on d2 and overflow on d3.
+    store.getState().updateProject(current().id, {
+      lightingModules: current().lightingModules?.map((m) => {
+        if (m.id === d2.slice('decoder:'.length) && m.kind === 'decoder') return { ...m, dmxStartChannel: 2 };
+        if (m.id === d3.slice('decoder:'.length) && m.kind === 'decoder') return { ...m, dmxStartChannel: 511 };
+        return m;
+      }),
+    });
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.lightingModules?.find((m) => m.id === d2.slice('decoder:'.length))).toMatchObject({ dmxChannels: 4, dmxStartChannel: 2 });
+    const warnings = props().plan.validationIssues.filter((i) => i.code === 'dmx-address-overlap' || i.code === 'dmx-address-overflow');
+    expect(warnings.some((i) => i.code === 'dmx-address-overlap')).toBe(true);
+    expect(warnings.some((i) => i.code === 'dmx-address-overflow')).toBe(true);
+  });
+
+  it('groups an unlinked decoder chain onto one sequential DMX universe', () => {
+    const { add, connect, current } = setup();
+    const d1 = add('decoder');
+    const d2 = add('decoder');
+    expect(connect(d1, 'dmx:1', d2, 'dmx:in:1')).toBe(true);
+    const patches = calculateDecoderDmxPlan(current().lightingModules, 2, 'zero_based');
+    expect(patches).toHaveLength(2);
+    expect(patches[0]).toMatchObject({ universe: 2, startChannel: 1, endChannel: 3, chainIndex: 1 });
+    expect(patches[1]).toMatchObject({ universe: 2, startChannel: 4, endChannel: 6, chainIndex: 2 });
+    expect(patches[0].chainId).toBe(patches[1].chainId);
   });
 });

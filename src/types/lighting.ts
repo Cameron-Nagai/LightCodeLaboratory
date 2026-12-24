@@ -22,6 +22,9 @@ export const lightingModuleSchema = z.discriminatedUnion('kind', [
     voltage: z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]),
     outputVoltage: positive.optional(),
     psuInstanceId: z.string().optional(), psuOutput: positive.int().optional(),
+    dmxChannels: z.union([z.literal(3), z.literal(4)]).optional(),
+    dmxUniverse: z.number().int().min(0).optional(),
+    dmxStartChannel: z.number().int().min(1).max(512).optional(),
   }),
   base.extend({
     kind: z.literal('pwmLed'), sizing: z.enum(['length', 'count']),

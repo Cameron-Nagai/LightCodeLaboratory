@@ -4,6 +4,7 @@ import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS, WIRE_SPECS } from './consta
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
 import { buildPowerChainGroups } from './powerChainSummary';
+import { calculateDecoderDmxPlan } from './lighting';
 import { manualInjectionPixel } from './powerPlan';
 import { configuredMainSource } from './mains';
 import { falconF16v4Layout } from './falconF16v4';
@@ -695,6 +696,14 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
     if (!project.psus.some(psu => psu.id === module.psuInstanceId)) {
       issues.push(issue('warning', 'missing-decoder-supply', `"${module.label}" has no DC supply.`, `Connect a ${module.voltage} V project PSU to include its PWM loads.`));
+    }
+  }
+  for (const patch of calculateDecoderDmxPlan(project.lightingModules, project.assumptions.defaultStartUniverse, project.assumptions.artNetUniverseIndexing)) {
+    if (patch.overflow) {
+      issues.push(issue('warning', 'dmx-address-overflow', `"${patch.label}" DMX range (U${patch.universe} Ch ${patch.startChannel}–${patch.endChannel}) exceeds channel 512.`, 'Lower the start address or move the decoder to another universe.'));
+    }
+    if (patch.overlap) {
+      issues.push(issue('warning', 'dmx-address-overlap', `"${patch.label}" DMX range (U${patch.universe} Ch ${patch.startChannel}–${patch.endChannel}) overlaps another decoder.`, 'Change the start address, universe, or channel mode so ranges do not overlap.'));
     }
   }
   for (const instancePlan of plan.powerPlan.psuInstancePlans) {

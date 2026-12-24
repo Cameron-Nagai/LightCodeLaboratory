@@ -4,6 +4,7 @@ import type { ProjectPlan } from '../../engine';
 import type { Libraries, Project, ProtocolType, UnitSystem } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
+import { calculateDecoderDmxPlan } from '../../engine/lighting';
 import { validUpstreamId } from '../../engine/runChains';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { AutoControllerPortModeSelect } from '../controllers/AutoControllerPortModeSelect';
@@ -41,11 +42,23 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
   const dataLengthFromInput = (value: string) => value === '' ? undefined : unitSystem === 'imperial' ? feetToMeters(Number(value)) : Number(value);
 
   const totalPixels = plan.runLoads.reduce((sum, load) => sum + load.pixels, 0);
-  const totalChannels = plan.dataPlan.patchTable.reduce((sum, patch) => sum + patch.channels, 0);
+  const decoderDmxPlan = calculateDecoderDmxPlan(
+    project.lightingModules,
+    project.assumptions.defaultStartUniverse,
+    project.assumptions.artNetUniverseIndexing,
+  );
+  const decoderChannels = decoderDmxPlan.reduce((sum, patch) => sum + patch.channels, 0);
+  const totalChannels = plan.dataPlan.patchTable.reduce((sum, patch) => sum + patch.channels, 0) + decoderChannels;
   const universesUsed = plan.dataPlan.portUsage.reduce((sum, port) => sum + port.universesUsed, 0);
   const activePorts = plan.dataPlan.portUsage.length;
   const unassigned = plan.dataPlan.unassignedRunIds;
   const controllerLabels = new Map(project.controllers.map((controller) => [controller.id, controller.label]));
+  const updateDecoder = (decoderId: string, patch: { dmxChannels?: 3 | 4; dmxUniverse?: number; dmxStartChannel?: number }) => {
+    const lightingModules = (project.lightingModules ?? []).map((module) =>
+      module.id === decoderId && module.kind === 'decoder' ? { ...module, ...patch } : module,
+    );
+    updateProject(project.id, { lightingModules });
+  };
 
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
@@ -170,6 +183,110 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
           </div>
         )}
       </section>
+
+      {decoderDmxPlan.length > 0 && (
+        <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+            <h2 className="font-semibold">DMX / PWM Decoders</h2>
+            <span className="text-xs text-slate-500 tabular-nums">{decoderDmxPlan.length} decoder{decoderDmxPlan.length === 1 ? '' : 's'} · {decoderChannels} ch total</span>
+          </header>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px] text-left text-sm tabular-nums">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                <tr>
+                  <th className="px-3 py-2">Decoder</th>
+                  <th className="px-3 py-2">DMX Source / Chain</th>
+                  <th className="px-3 py-2">Mode</th>
+                  <th className="px-3 py-2">Universe</th>
+                  <th className="px-3 py-2">DMX Address (Offset)</th>
+                  <th className="px-3 py-2">Art-Net Net/Sub/Uni</th>
+                  <th className="px-3 py-2">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {decoderDmxPlan.map((patch) => {
+                  const decoder = project.lightingModules?.find((m) => m.id === patch.decoderId && m.kind === 'decoder');
+                  const hasWarning = patch.overlap || patch.overflow;
+                  return (
+                    <tr key={patch.decoderId} className={hasWarning ? 'bg-amber-50/70 dark:bg-amber-950/20' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'}>
+                      <td className="px-3 py-2 font-medium">{patch.label}</td>
+                      <td className="px-3 py-2 text-xs text-slate-600 dark:text-slate-300">
+                        {patch.sourceLabel}
+                        {patch.chainId !== 'unconnected' && <span className="ml-1 text-slate-400">#{patch.chainIndex}</span>}
+                      </td>
+                      <td className="px-3 py-2">
+                        <select
+                          aria-label={`DMX channel mode for ${patch.label}`}
+                          className={`${inputClass} py-1 text-xs`}
+                          value={patch.channels}
+                          onChange={(event) => updateDecoder(patch.decoderId, { dmxChannels: Number(event.target.value) === 4 ? 4 : 3 })}
+                        >
+                          <option value={3}>3 ch (RGB)</option>
+                          <option value={4}>4 ch (RGBW)</option>
+                        </select>
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          aria-label={`DMX universe for ${patch.label}`}
+                          type="number"
+                          min="0"
+                          step="1"
+                          placeholder={`U${patch.universe}`}
+                          className={`${inputClass} w-20 py-1 text-xs font-mono`}
+                          value={decoder?.kind === 'decoder' ? (decoder.dmxUniverse ?? '') : ''}
+                          onChange={(event) => {
+                            const raw = event.target.value;
+                            updateDecoder(patch.decoderId, { dmxUniverse: raw === '' ? undefined : Math.max(0, Math.round(Number(raw))) });
+                          }}
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            aria-label={`DMX start address for ${patch.label}`}
+                            type="number"
+                            min="1"
+                            max="512"
+                            step="1"
+                            placeholder={`Ch ${patch.startChannel}`}
+                            className={`${inputClass} w-20 py-1 text-xs font-mono`}
+                            value={decoder?.kind === 'decoder' ? (decoder.dmxStartChannel ?? '') : ''}
+                            onChange={(event) => {
+                              const raw = event.target.value;
+                              if (raw === '') {
+                                updateDecoder(patch.decoderId, { dmxStartChannel: undefined });
+                                return;
+                              }
+                              const num = Math.round(Number(raw));
+                              if (num >= 1 && num <= 512) updateDecoder(patch.decoderId, { dmxStartChannel: num });
+                            }}
+                          />
+                          <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                            Ch {patch.startChannel}–{patch.endChannel}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 font-mono text-xs">{patch.artNet.net} / {patch.artNet.subnet} / {patch.artNet.universe}</td>
+                      <td className="px-3 py-2 text-xs">
+                        {patch.overflow ? (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-200">&gt; 512</span>
+                        ) : patch.overlap ? (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-200">Overlap</span>
+                        ) : (
+                          <span className="text-slate-500">{patch.isAutoAddress && patch.isAutoUniverse ? 'Auto' : 'Manual'}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="border-t border-slate-200 px-4 py-2 text-xs text-slate-500 dark:border-slate-800">
+            Leave Universe or Start Address blank to auto-assign offsets sequentially along each DMX chain.
+          </p>
+        </section>
+      )}
 
       <section className="grid gap-3 lg:grid-cols-2">
         {plan.dataPlan.portUsage.map((port) => {

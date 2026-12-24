@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { pruneLightingInputs, pwmLoad, signalNames } from '../../engine/lighting';
+import { calculateDecoderDmxPlan, pruneLightingInputs, pwmLoad, signalNames } from '../../engine/lighting';
 import { feetToMeters, formatLength, metersToFeet } from '../../engine/units';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import { maxLightingPorts, type LightingModule } from '../../types/lighting';
@@ -33,8 +33,14 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
 }) {
   const store = useWorkspaceStore();
   const [outputDraft, setOutputDraft] = useState<string>();
+  const [universeDraft, setUniverseDraft] = useState<string>();
+  const [addressDraft, setAddressDraft] = useState<string>();
   const imperial = unitSystem === 'imperial';
   const modules = project.lightingModules ?? [];
+  const dmxPatch = module.kind === 'decoder'
+    ? calculateDecoderDmxPlan(modules, project.assumptions.defaultStartUniverse, project.assumptions.artNetUniverseIndexing)
+      .find((patch) => patch.decoderId === module.id)
+    : undefined;
   const save = (next: LightingModule) => {
     const changed = modules.map(m => m.id === module.id ? next : m);
     const lightingModules = pruneLightingInputs(changed);
@@ -113,6 +119,37 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
             }} onBlur={() => setOutputDraft(undefined)} />
         </label>
         <p className={field}>Leave blank to match the DC input. Use the on-pulse voltage at the decoder, not the dimmed average. All PWM outputs share this setting.</p>
+        <h4 className="border-t border-slate-200 pt-3 text-sm font-semibold dark:border-slate-700">DMX addressing</h4>
+        <div className="grid grid-cols-2 gap-3">
+          <label className={field}>Channel mode
+            <select value={module.dmxChannels ?? 3} onChange={e => save({ ...module, dmxChannels: Number(e.target.value) === 4 ? 4 : 3 })}>
+              <option value={3}>3 ch (RGB)</option>
+              <option value={4}>4 ch (RGBW)</option>
+            </select>
+          </label>
+          <label className={field}>DMX universe
+            <input type="number" min="0" step="1" placeholder={dmxPatch ? `Auto · U${dmxPatch.universe}` : 'Auto'}
+              value={universeDraft ?? module.dmxUniverse ?? ''}
+              onChange={({ currentTarget: input }) => {
+                setUniverseDraft(input.value);
+                if (input.validity.valid) save({ ...module, dmxUniverse: input.value === '' ? undefined : Math.round(input.valueAsNumber) });
+              }} onBlur={() => setUniverseDraft(undefined)} />
+          </label>
+          <label className={field}>DMX start address
+            <input type="number" min="1" max="512" step="1" placeholder={dmxPatch ? `Auto · Ch ${dmxPatch.startChannel}` : 'Auto'}
+              value={addressDraft ?? module.dmxStartChannel ?? ''}
+              onChange={({ currentTarget: input }) => {
+                setAddressDraft(input.value);
+                if (input.validity.valid) save({ ...module, dmxStartChannel: input.value === '' ? undefined : Math.round(input.valueAsNumber) });
+              }} onBlur={() => setAddressDraft(undefined)} />
+          </label>
+        </div>
+        {dmxPatch && (
+          <p className={`text-xs tabular-nums ${dmxPatch.overlap || dmxPatch.overflow ? 'font-medium text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>
+            U{dmxPatch.universe} · Ch {dmxPatch.startChannel}–{dmxPatch.endChannel} ({dmxPatch.channels} ch{dmxPatch.isAutoAddress ? ', auto' : ', manual'})
+            {dmxPatch.overflow ? ' · exceeds 512!' : dmxPatch.overlap ? ' · overlaps another decoder!' : ''}
+          </p>
+        )}
         <p className={field}>Connect a matching project PSU to DC. Each PWM output represents one complete strip lead. Loads exclude decoder overhead. Check channel and total ratings separately.</p>
       </>}
     </>}
