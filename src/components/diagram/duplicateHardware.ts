@@ -51,6 +51,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, original: Dia
     const created = store.duplicateRun(project.id, key, { name: label, source, disconnected: project.autoConnectDroppedRuns !== true });
     return created ? { kind, key: created } : undefined;
   }
+  const disconnectMains = !(project.autoConnectDroppedRuns === true && project.assumptions.autoMainsEnabled === true);
   if (kind === 'psu') {
     const source = sourceProject.psus.find(psu => psu.id === key)
       ?? power.psuInstancePlans.find(instance => instance.psu.id === key)?.psu;
@@ -60,7 +61,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, original: Dia
       label,
       notes: source.notes,
       outputCount: source.outputCount,
-    }, true);
+    }, disconnectMains);
     return { kind, key: created };
   }
   if (kind === 'distro') {
@@ -126,7 +127,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, original: Dia
     const created = store.addProjectPsu(project.id, {
       psuProductId: supply.id,
       label,
-    }, true);
+    }, disconnectMains);
     return { kind: 'psu', key: created };
   }
   if (kind === 'mains') {

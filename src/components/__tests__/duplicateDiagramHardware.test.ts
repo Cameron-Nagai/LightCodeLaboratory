@@ -173,6 +173,32 @@ describe('duplicateDiagramHardware', () => {
     expect(current()).toEqual(before);
   });
 
+  it('connects a duplicated PSU to AC mains only when both auto mains and auto-connect on drop are on', () => {
+    const { store, current, duplicate } = setup();
+    const source = current().psus[0];
+
+    store.getState().updateProject(current().id, {
+      autoConnectDroppedRuns: false,
+      assumptions: { ...current().assumptions, autoMainsEnabled: true },
+    });
+    const offDropKey = duplicate('psu', source.id)!.split(':')[1];
+    expect(current().disconnectedMains).toContain(`instance:${offDropKey}`);
+
+    store.getState().updateProject(current().id, {
+      autoConnectDroppedRuns: true,
+      assumptions: { ...current().assumptions, autoMainsEnabled: false },
+    });
+    const offMainsKey = duplicate('psu', source.id)!.split(':')[1];
+    expect(current().disconnectedMains).toContain(`instance:${offMainsKey}`);
+
+    store.getState().updateProject(current().id, {
+      autoConnectDroppedRuns: true,
+      assumptions: { ...current().assumptions, autoMainsEnabled: true },
+    });
+    const connectedKey = duplicate('psu', source.id)!.split(':')[1];
+    expect(current().disconnectedMains ?? []).not.toContain(`instance:${connectedKey}`);
+  });
+
   it('copies a distro using its library model and notes only', () => {
     const { store, current, duplicate } = setup();
     const before = current();

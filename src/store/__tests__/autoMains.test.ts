@@ -169,6 +169,36 @@ describe('automatic AC mains materialization', () => {
     // No additional circuits appear from repacking after the pin.
     expect(projectMainsOf(project()).length).toBeGreaterThanOrEqual(2);
   });
+
+  it('recalculates disconnected PSUs onto appropriate AC mains and spawns circuits when needed', () => {
+    const { store, id, project, plan } = setup();
+    const psu1 = store.getState().addProjectPsu(id, { psuProductId: supply.id, label: 'PSU 1' }, true);
+    const psu2 = store.getState().addProjectPsu(id, { psuProductId: supply.id, label: 'PSU 2' }, true);
+    const psu3 = store.getState().addProjectPsu(id, { psuProductId: supply.id, label: 'PSU 3' }, true);
+    store.getState().addRun(id, { ...bigRun(600), psuInstanceId: psu1 });
+    store.getState().addRun(id, { ...bigRun(600), psuInstanceId: psu2 });
+    store.getState().addRun(id, { ...bigRun(600), psuInstanceId: psu3 });
+    expect(project().disconnectedMains).toEqual(expect.arrayContaining([`instance:${psu1}`, `instance:${psu2}`, `instance:${psu3}`]));
+    expect(projectMainsOf(project())).toHaveLength(0);
+
+    store.getState().recalculateAutoPower(id, options);
+    expect(project().disconnectedMains).toBeUndefined();
+    const mains = projectMainsOf(project());
+    expect(mains).toHaveLength(2);
+    const feeds = plan().powerPlan.mains.feeds;
+    for (const psuId of [psu1, psu2, psu3]) {
+      expect(feeds.find((feed) => feed.key === `instance:${psuId}`)?.mainId).toBeTruthy();
+    }
+    expect(plan().powerPlan.mains.overloaded).toBe(false);
+  });
+
+  it('keeps disconnected PSUs off when auto mains is disabled during recalculation', () => {
+    const { store, id, project } = setup({ assumptions: { ...autoAssumptions, autoMainsEnabled: false } });
+    const psuId = store.getState().addProjectPsu(id, { psuProductId: supply.id, label: 'PSU 1' }, true);
+    store.getState().addRun(id, { ...bigRun(600), psuInstanceId: psuId });
+    store.getState().recalculateAutoPower(id, options);
+    expect(project().disconnectedMains).toContain(`instance:${psuId}`);
+  });
 });
 
 function projectMainsOf(project: Project) {

@@ -50,7 +50,7 @@ export function addDiagramHardware(store: AppState, { project, libraries, plan }
       ...(!automatic || sources ? droppedRunSettings(project, libraries, sources, template.voltage) : {}),
     });
   }
-  if (kind === 'psu') return store.addProjectPsu(id, {}, !automatic);
+  if (kind === 'psu') return store.addProjectPsu(id, {}, !(automatic && project.assumptions.autoMainsEnabled === true));
   if (kind === 'distro') return store.addProjectDistro(id);
   if (kind === 'stepDown') return store.addProjectStepDown(id);
   if (kind === 'mains') {

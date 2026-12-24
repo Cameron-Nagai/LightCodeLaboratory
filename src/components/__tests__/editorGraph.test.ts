@@ -1695,9 +1695,31 @@ describe('Auto-connect off diagram additions', () => {
     const clicked = nodeId('run', clickedId);
     const afterClick = graph(current());
     expect(afterClick.edges.some(e => e.target === clicked && e.data.kind === 'power')).toBe(true);
-    // New mains are not pinned when automatic: feeds may rebalance, and new psu/controllers wire up.
+    // New mains are not pinned when automatic: feeds may rebalance, and new controllers wire up.
+    // A new PSU only auto-connects to AC mains when auto mains is also enabled.
     const newPsuId = addDiagramHardware(store.getState(), propsOf(store, id), 'psu');
-    expect(current().disconnectedMains ?? []).not.toContain(`instance:${newPsuId}`);
-    expect(graph(current()).edges.some(e => e.target === nodeId('psu', newPsuId) && e.data.kind === 'ac')).toBe(true);
+    expect(current().disconnectedMains ?? []).toContain(`instance:${newPsuId}`);
+    expect(graph(current()).edges.some(e => e.target === nodeId('psu', newPsuId) && e.data.kind === 'ac')).toBe(false);
+  });
+
+  it('connects a newly added PSU to AC mains only when both auto mains and auto-connect on drop are on', () => {
+    const store = createAppStore();
+    const id = store.getState().loadExampleProject();
+    const current = () => store.getState().projects.find(p => p.id === id)!;
+    store.getState().updateProject(id, {
+      autoConnectDroppedRuns: false,
+      assumptions: { ...current().assumptions, autoMainsEnabled: true },
+    });
+    const offDropPsuId = addDiagramHardware(store.getState(), propsOf(store, id), 'psu');
+    expect(current().disconnectedMains ?? []).toContain(`instance:${offDropPsuId}`);
+    expect(graph(current()).edges.some(e => e.target === nodeId('psu', offDropPsuId) && e.data.kind === 'ac')).toBe(false);
+
+    store.getState().updateProject(id, {
+      autoConnectDroppedRuns: true,
+      assumptions: { ...current().assumptions, autoMainsEnabled: true },
+    });
+    const onPsuId = addDiagramHardware(store.getState(), propsOf(store, id), 'psu');
+    expect(current().disconnectedMains ?? []).not.toContain(`instance:${onPsuId}`);
+    expect(graph(current()).edges.some(e => e.target === nodeId('psu', onPsuId) && e.data.kind === 'ac')).toBe(true);
   });
 });

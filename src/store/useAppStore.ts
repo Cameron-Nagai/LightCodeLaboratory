@@ -613,6 +613,11 @@ export function recalculateAutoPower(project: Project, libraries: Libraries, opt
       .filter(([key]) => !/^(voltage|preferred|manual|auto-unit):/.test(key)));
   }
   if (next.powerOverride || !assumptions.autoMainsEnabled) return next;
+  if (next.disconnectedMains?.length) {
+    const psuKeys = new Set(next.psus.map((psu) => `instance:${psu.id}`));
+    const remaining = next.disconnectedMains.filter((key) => !psuKeys.has(key));
+    next.disconnectedMains = remaining.length ? remaining : undefined;
+  }
   const mains = projectMains(next);
   const pinned = new Set(Object.values(next.mainsAssignments ?? {}));
   const spare = mains.filter((main, index) => index > 0 && !pinned.has(main.id)
