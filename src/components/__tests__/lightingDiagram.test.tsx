@@ -37,6 +37,41 @@ function setup() {
 }
 
 describe('generic lighting hardware', () => {
+  it('wires switch uplinks and downstream devices independently of rated mains power', () => {
+    const { add, connect, current, props, store } = setup();
+    const upstream = add('gateway');
+    const network = add('networkSwitch');
+    const downstream = add('gateway');
+    const switches = () => editorGraph(props()).nodes.filter(n => n.data.kind === 'networkSwitch');
+    const fields = new FormData();
+    fields.set('artnetIn', '2');
+    fields.set('artnetOut', '6');
+    fields.set('acVa', '36');
+    fields.set('mains', 'ac');
+    add('networkSwitch');
+    store.getState().updateProject(current().id, bulkModulePatch(props(), switches(), fields));
+    expect(connect(upstream, 'artnet:1', network, 'artnet:in:2')).toBe(true);
+    expect(connect(network, 'artnet:6', downstream, 'artnet:in:1')).toBe(true);
+    expect(connect(network, 'artnet:7', downstream, 'artnet:in:1')).toBe(false);
+    expect(connect(network, 'dmx:1', downstream, 'dmx:in:1')).toBe(false);
+    expect(connect(downstream, 'artnet:1', network, 'artnet:in:1')).toBe(false);
+    fields.set('artnetIn', '1');
+    expect(() => bulkModulePatch(props(), switches(), fields)).toThrow(/disconnect/);
+    expect(projectSchema.parse(JSON.parse(JSON.stringify(current()))).lightingModules).toEqual(current().lightingModules);
+    expect(props().plan.powerPlan.mains.circuits[0].acWatts).toBe(72);
+    const svg = renderToStaticMarkup(<WiringDiagramSvg {...props()} />);
+    expect(svg).toContain('Network switch · RJ45 2 in / 6 out');
+    expect(svg).toContain('120 V AC · 36 VA');
+    const ac = editorGraph(props()).edges.find(e => e.target === network && e.data.kind === 'ac')!;
+    disconnectCable(store.getState(), current(), switches()[0].data, ac.data);
+    expect(props().plan.powerPlan.mains.circuits[0].acWatts).toBe(36);
+    expect(editorGraph(props()).edges.filter(e => e.data.kind === 'artnet')).toHaveLength(2);
+    expect(connect('mains:ac', 'ac:3', network, 'ac')).toBe(true);
+    hardwareRemoval(store, current().id, [switches()[0].data])!.apply();
+    expect(current().mainsAssignments?.[network]).toBeUndefined();
+    expect(editorGraph(props()).edges.filter(e => e.data.kind === 'artnet')).toHaveLength(0);
+  });
+
   it('pastes the copied DMX and PWM ports and lead settings without bringing along external inputs', () => {
     const { add, connect, current, props, store } = setup();
     const external = add('gateway');

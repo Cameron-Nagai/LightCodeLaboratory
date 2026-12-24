@@ -51,7 +51,7 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
   const load = module.kind === 'pwmLed' ? pwmLoad(module) : undefined;
   return <>
     <label className={field}>Label<input value={module.label} onChange={e => save({ ...module, label: e.target.value })} /></label>
-    {module.kind === 'gateway' && <>
+    {(module.kind === 'gateway' || module.kind === 'networkSwitch') && <>
       <label className={field}>Rated AC input (VA)
         <input type="number" min="0.001" step="any" placeholder="Unknown" value={outputDraft ?? module.acVa ?? ''}
           onChange={({ currentTarget: input }) => {
@@ -95,9 +95,11 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
     </>}
     {module.kind !== 'pwmLed' && <>
       <div className="grid grid-cols-2 gap-3">
-        <Numeric ports label="DMX inputs" value={module.dmxIn} change={dmxIn => save({ ...module, dmxIn })} />
-        <Numeric ports label="DMX outputs" value={module.dmxOut} change={dmxOut => save({ ...module, dmxOut })} />
-        <Numeric ports label="RJ45 (Art-Net) inputs" value={module.artnetIn} change={artnetIn => save({ ...module, artnetIn })} />
+        {module.kind !== 'networkSwitch' && <>
+          <Numeric ports label="DMX inputs" value={module.dmxIn} change={dmxIn => save({ ...module, dmxIn })} />
+          <Numeric ports label="DMX outputs" value={module.dmxOut} change={dmxOut => save({ ...module, dmxOut })} />
+        </>}
+        <Numeric ports label="RJ45 (Art-Net) inputs" min={module.kind === 'networkSwitch' ? 1 : 0} value={module.artnetIn} change={artnetIn => save({ ...module, artnetIn })} />
         <Numeric ports label="RJ45 (Art-Net) outputs" value={module.artnetOut} change={artnetOut => save({ ...module, artnetOut })} />
         {module.kind === 'decoder' && <>
           <Numeric ports label="PWM outputs" value={module.pwmOut} change={pwmOut => save({ ...module, pwmOut })} />
@@ -108,7 +110,9 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
           </label>
         </>}
       </div>
-      <p className={field}>Inputs are on top, outputs below. Drag DMX out to the next DMX input to chain boards. RJ45 is Art-Net, not differential pixel data.</p>
+      <p className={field}>{module.kind === 'networkSwitch'
+        ? `${module.artnetIn + module.artnetOut} RJ45 ports total. Place uplinks on top and device connections below. Use Art-Net Ethernet, not differential pixel data.`
+        : 'Inputs are on top, outputs below. Drag DMX out to the next DMX input to chain boards. RJ45 is Art-Net, not differential pixel data.'}</p>
       {module.kind === 'decoder' && <>
         <label className={field}>PWM output voltage (V)
           <input type="number" min="0.001" step="any" placeholder={`Auto · ${module.voltage} V`}

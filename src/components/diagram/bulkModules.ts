@@ -114,7 +114,7 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
       }),
     });
   }
-  if (kind === 'gateway' || kind === 'decoder' || kind === 'pwmLed') {
+  if (kind === 'networkSwitch' || kind === 'gateway' || kind === 'decoder' || kind === 'pwmLed') {
     if (value('length') && value('count')) throw new Error('Enter a length or an LED count, not both.');
     const modules = (project.lightingModules ?? []).map(module => {
       if (module.kind !== kind || !ids.has(module.id)) return module;
@@ -137,10 +137,13 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
           next.ledCount = number('count');
         }
       } else {
-        for (const port of ['dmxIn', 'dmxOut', 'artnetIn', 'artnetOut'] as const) {
-          if (value(port)) next[port] = number(port);
+        if (value('artnetIn')) next.artnetIn = number('artnetIn');
+        if (value('artnetOut')) next.artnetOut = number('artnetOut');
+        if (next.kind !== 'networkSwitch') {
+          if (value('dmxIn')) next.dmxIn = number('dmxIn');
+          if (value('dmxOut')) next.dmxOut = number('dmxOut');
         }
-        if (next.kind === 'gateway' && value('acVa')) next.acVa = number('acVa');
+        if (next.kind !== 'decoder' && value('acVa')) next.acVa = number('acVa');
         if (next.kind === 'decoder') {
           if (value('pwmOut')) next.pwmOut = number('pwmOut');
           if (value('voltage')) next.voltage = number('voltage') as Voltage;

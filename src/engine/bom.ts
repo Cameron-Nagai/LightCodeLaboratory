@@ -71,7 +71,9 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
       const load = pwmLoad(module);
       lines.push(line(id, 'led', module.label, `PWM, ${module.ledsPerMeter} LEDs/m, ${module.wattsPerLed} W/LED`, load.meters, 'm', 0));
     } else {
-      const spec = `${lightingTitles[module.kind]}, DMX ${module.dmxIn} in / ${module.dmxOut} out, Art-Net ${module.artnetIn} in / ${module.artnetOut} out`;
+      const spec = module.kind === 'networkSwitch'
+        ? `Network switch, RJ45 ${module.artnetIn} in / ${module.artnetOut} out${module.acVa ? `, ${module.acVa} VA` : ''}`
+        : `${lightingTitles[module.kind]}, DMX ${module.dmxIn} in / ${module.dmxOut} out, Art-Net ${module.artnetIn} in / ${module.artnetOut} out`;
       lines.push(line(id, 'controller', module.label, module.kind === 'decoder' ? `${spec}, ${module.pwmOut} PWM, ${module.voltage} V` : spec, 1, 'each', 0));
     }
   }

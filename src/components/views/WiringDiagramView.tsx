@@ -5,7 +5,7 @@ import {
 } from '@xyflow/react';
 import {
   AlertTriangle, ArrowDownToLine, Cable, ChevronDown, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
-  LayoutGrid, Minimize2, Network, PlugZap, Plus, RefreshCw, Sparkles, Workflow, Zap,
+  LayoutGrid, Minimize2, Network, PlugZap, Plus, RefreshCw, Server, Sparkles, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
@@ -35,8 +35,8 @@ import '@xyflow/react/dist/style.css';
 import '../diagram/editor.css';
 
 const icons = { mains: PlugZap, psu: Zap, dedicated: Zap, group: Zap, controller: Cpu, distro: CircuitBoard, run: Sparkles, receiver: Network, stepDown: ArrowDownToLine,
-  gateway: Network, decoder: CircuitBoard, pwmLed: Sparkles };
-const addKinds = ['mains', 'psu', 'stepDown', 'distro', 'controller', 'run', 'gateway', 'decoder', 'pwmLed'] as const;
+  networkSwitch: Server, gateway: Network, decoder: CircuitBoard, pwmLed: Sparkles };
+const addKinds = ['mains', 'psu', 'stepDown', 'distro', 'controller', 'run', 'networkSwitch', 'gateway', 'decoder', 'pwmLed'] as const;
 type AddKind = typeof addKinds[number];
 const fitOptions = { padding: 0.16, maxZoom: 1.1 };
 const layoutNames: Record<DiagramLayout, string> = { classic: 'Classic', circuit: 'Circuit banks', controller: 'Controller stacks' };
@@ -181,7 +181,7 @@ function LightingSockets({ data }: { data: HardwareNode['data'] }) {
     const left = (index: number) => `${(index + 0.5) * 100 / count}%`;
     return <div key={side}>
       {power && module.kind === 'decoder' && <Socket id="power" side={Position.Top} type="target" label={`${module.voltage}V DC`} left={left(0)} />}
-      {power && module.kind === 'gateway' && <Socket id="ac" side={Position.Top} type="target" label="AC IN" left={left(0)} />}
+      {power && data.mainsKey && <Socket id="ac" side={Position.Top} type="target" label="AC IN" left={left(0)} />}
       {sockets.map(({ signal, port }, index) => {
         const handle = input ? `${signal}:in:${port}` : `${signal}:${port}`;
         const name = signal === 'dmx' ? `DMX ${side.toUpperCase()}` : signal === 'artnet' ? 'RJ45' : signalNames[signal];
@@ -706,7 +706,7 @@ function Editor(props: DiagramProps) {
     if (active) select(addedId);
   });
   const available: Partial<Record<Kind, number>> = {
-    gateway: 1, decoder: 1, pwmLed: 1,
+    networkSwitch: 1, gateway: 1, decoder: 1, pwmLed: 1,
     run: libraries.leds.length, psu: libraries.powerSupplies.length, distro: libraries.distros.length, controller: libraries.controllers.length, mains: 1, stepDown: 1,
   };
   function savePositions(updates: Record<string, XYPosition>) {

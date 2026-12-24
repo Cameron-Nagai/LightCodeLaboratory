@@ -2,7 +2,7 @@ import type { LightingInput, LightingModule, LightingSignal } from '../types/lig
 import type { ArtNetIndexing } from '../types/models';
 import { toArtNetAddress, type ArtNetAddress } from './dataPlan';
 
-export const lightingTitles = { gateway: 'Art-Net / DMX', decoder: 'PWM decoder', pwmLed: 'PWM LED' };
+export const lightingTitles = { networkSwitch: 'Network switch', gateway: 'Art-Net / DMX', decoder: 'PWM decoder', pwmLed: 'PWM LED' };
 export const signalNames = { artnet: 'Art-Net', dmx: 'DMX', pwm: 'PWM' };
 
 export function newLightingModule(kind: LightingModule['kind'], modules: LightingModule[]): LightingModule {
@@ -11,6 +11,7 @@ export function newLightingModule(kind: LightingModule['kind'], modules: Lightin
   const base = {
     id: crypto.randomUUID(), label: `${lightingTitles[kind]} ${number}`, inputs: [],
   };
+  if (kind === 'networkSwitch') return { ...base, kind, artnetIn: 1, artnetOut: 7 };
   if (kind === 'pwmLed') return {
     ...base, kind, sizing: 'length', lengthMeters: 5, ledCount: 300, ledsPerMeter: 60, wattsPerLed: 0.24, brightness: 100,
   };
@@ -29,7 +30,7 @@ export function lightingPorts(module: LightingModule, side: 'In' | 'Out') {
     if (side === 'In') add('pwm', 1);
   } else {
     add('artnet', module[`artnet${side}`]);
-    add('dmx', module[`dmx${side}`]);
+    if (module.kind !== 'networkSwitch') add('dmx', module[`dmx${side}`]);
     if (side === 'Out' && module.kind === 'decoder') add('pwm', module.pwmOut);
   }
   return sockets;
@@ -138,7 +139,7 @@ export function calculateDecoderDmxPlan(
       const upstream = byId.get(input.source);
       if (!upstream || visited.has(upstream.id)) break;
       visited.add(upstream.id);
-      if (upstream.kind === 'gateway') {
+      if (upstream.kind === 'gateway' || upstream.kind === 'networkSwitch') {
         rootGateway = { module: upstream, port: input.output, signal: input.signal };
         break;
       }
@@ -152,7 +153,7 @@ export function calculateDecoderDmxPlan(
     if (rootGateway) {
       const sig = rootGateway.signal === 'artnet' ? 'RJ45' : 'DMX OUT';
       return {
-        chainId: `gateway:${rootGateway.module.id}:${rootGateway.signal}:${rootGateway.port}`,
+        chainId: `${rootGateway.module.kind}:${rootGateway.module.id}:${rootGateway.signal}:${rootGateway.port}`,
         sourceLabel: `${rootGateway.module.label} · ${sig} ${rootGateway.port}`,
         chainIndex,
         connected: true,

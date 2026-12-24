@@ -6,7 +6,7 @@ import { resolveEffectiveLedProduct } from './load';
 import { buildPowerChainGroups } from './powerChainSummary';
 import { calculateDecoderDmxPlan } from './lighting';
 import { manualInjectionPixel } from './powerPlan';
-import { configuredMainSource } from './mains';
+import { configuredMainSource, isNetworkAcFeed } from './mains';
 import { falconF16v4Layout } from './falconF16v4';
 import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, senderPortNumbers, usesT8LimitedPinout } from './receivers';
 import { receiverPowerSpec } from './receiverPower';
@@ -50,8 +50,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   for (const feed of plan.powerPlan.mains.feeds) {
     if (configuredMainSource(project, feed) === 'off' || (project.powerOverride && !feed.mainId)) {
       issues.push(issue('error', 'disconnected-mains', `${feed.label} has no mains cable.`, 'Reconnect AC mains in the wiring editor.'));
-    } else if (feed.key.startsWith('gateway:') && feed.acVa === undefined) {
-      issues.push(issue('warning', 'missing-gateway-va', `${feed.label} has no AC rating. Its load is excluded from breaker totals.`, 'Enter the rated input VA in the Art-Net / DMX module settings.'));
+    } else if (isNetworkAcFeed(feed.key) && feed.acVa === undefined) {
+      const code = feed.key.startsWith('networkSwitch:') ? 'missing-switch-va' : 'missing-gateway-va';
+      issues.push(issue('warning', code, `${feed.label} has no AC rating. Its load is excluded from breaker totals.`, `Enter the rated input VA in the ${feed.model} module settings.`));
     }
   }
 

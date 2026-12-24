@@ -1,4 +1,5 @@
 import type { AcMain, Project } from '../types/models';
+import { lightingTitles } from './lighting';
 import type { DistroPlan, PsuGroupPlan, PsuInstancePlan } from './powerPlan';
 import { calculateMainsSummary, type MainsSummary } from './powerPlan';
 
@@ -82,14 +83,18 @@ export function projectMains(project: Project): AcMain[] {
   }];
 }
 
+export function isNetworkAcFeed(key: string) {
+  return key.startsWith('gateway:') || key.startsWith('networkSwitch:');
+}
+
 function needsExplicitAuto(key: string) {
-  return key.startsWith('auto-unit:') || key.startsWith('gateway:');
+  return key.startsWith('auto-unit:') || isNetworkAcFeed(key);
 }
 
 export function configuredMainSource(project: Project, { key, inheritedMainsKey }: Pick<MainsFeed, 'key' | 'inheritedMainsKey'>): string {
   const saved = (id: string) => project.disconnectedMains?.includes(id) ? 'off' : project.mainsAssignments?.[id];
   // Gateways in older diagrams had signal ports only. Never invent a mains cable.
-  return saved(key) ?? (inheritedMainsKey ? saved(inheritedMainsKey) : undefined) ?? (key.startsWith('gateway:') ? 'off' : 'auto');
+  return saved(key) ?? (inheritedMainsKey ? saved(inheritedMainsKey) : undefined) ?? (isNetworkAcFeed(key) ? 'off' : 'auto');
 }
 
 /** Sets a single AC feed, preserving the current policy of any other physical modules. */
@@ -191,8 +196,8 @@ export function calculateMainsPlan(
       model: plan.powerSupply?.modelNumber,
     })),
     ...controllerFeeds,
-    ...(project.lightingModules ?? []).flatMap(module => module.kind === 'gateway' ? [{
-      key: `gateway:${module.id}`, label: module.label, model: 'Art-Net / DMX',
+    ...(project.lightingModules ?? []).flatMap(module => module.kind === 'gateway' || module.kind === 'networkSwitch' ? [{
+      key: `${module.kind}:${module.id}`, label: module.label, model: lightingTitles[module.kind],
       dcWatts: 0, acVa: module.acVa, runIds: [],
     }] : []),
   ];

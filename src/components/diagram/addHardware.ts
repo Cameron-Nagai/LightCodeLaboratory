@@ -32,12 +32,12 @@ function lastRunTemplate(project: DiagramProps['project'], libraries: DiagramPro
  */
 export function addDiagramHardware(store: AppState, { project, libraries, plan }: DiagramProps, kind: 'mains' | 'run' | 'psu' | 'controller' | 'distro' | 'stepDown' | LightingModule['kind'], sources?: DropSources): string {
   const id = project.id;
-  if (kind === 'gateway' || kind === 'decoder' || kind === 'pwmLed') {
+  if (kind === 'networkSwitch' || kind === 'gateway' || kind === 'decoder' || kind === 'pwmLed') {
     const modules = project.lightingModules ?? [];
     const module = newLightingModule(kind, modules);
     store.updateProject(id, {
       lightingModules: [...modules, module],
-      ...(kind === 'gateway' && project.autoConnectDroppedRuns && setMainSource(project, `gateway:${module.id}`, 'auto')),
+      ...((kind === 'gateway' || kind === 'networkSwitch') && project.autoConnectDroppedRuns && setMainSource(project, `${kind}:${module.id}`, 'auto')),
     });
     return module.id;
   }

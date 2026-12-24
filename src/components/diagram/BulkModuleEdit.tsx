@@ -90,7 +90,11 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
       })}
       {project.distros.map(d => <option key={d.id} value={`distro:${d.id}`}>Distro: {d.label}</option>)}
     </Choice>}
-    {kind === 'gateway' && <Numeric name="acVa" label="Rated AC input (VA)" min={0.001} />}
+    {(kind === 'gateway' || kind === 'networkSwitch') && <Numeric name="acVa" label="Rated AC input (VA)" min={0.001} />}
+    {kind === 'networkSwitch' && <>
+      <Numeric name="artnetIn" label="RJ45 (Art-Net) inputs" min={1} max={maxLightingPorts} integer />
+      <Numeric name="artnetOut" label="RJ45 (Art-Net) outputs" max={maxLightingPorts} integer />
+    </>}
     {(kind === 'gateway' || kind === 'decoder') && <>
       {Object.entries({ dmxIn: 'DMX inputs', dmxOut: 'DMX outputs', artnetIn: 'Art-Net inputs', artnetOut: 'Art-Net outputs' })
         .map(([name, label]) => <Numeric key={name} name={name} label={label} max={maxLightingPorts} integer />)}

@@ -251,7 +251,7 @@ export function receiverSocketSlots(outputs: number, powerCount: number): Receiv
 export const cardWidth = (data: HardwareNode['data']) => {
   if (data.lighting) {
     const inputs = lightingPorts(data.lighting, 'In').length + Number(data.kind !== 'pwmLed');
-    const spacing = data.lighting.kind !== 'pwmLed' && (data.lighting.dmxIn > 1 || data.lighting.dmxOut > 1) ? 70 : 60;
+    const spacing = 'dmxIn' in data.lighting && (data.lighting.dmxIn > 1 || data.lighting.dmxOut > 1) ? 70 : 60;
     return Math.max(244, 32 + spacing * Math.max(inputs, lightingPorts(data.lighting, 'Out').length));
   }
   const sockets = (data.outputCount ?? 0) + (data.receiverPowerCount ?? 0) + (data.controllerPowerCount ?? 0) + (data.pixelGroundPortCount ?? 0);
@@ -831,13 +831,13 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       });
     } else {
       const load = decoders.find(({ decoder }) => decoder.id === module.id);
-      const mainsKey = module.kind === 'gateway' ? nodeId('gateway', module.id) : undefined;
+      const mainsKey = module.kind === 'decoder' ? undefined : target;
       const feed = mainsKey ? mainsFeedByKey.get(mainsKey) : undefined;
       const dmxPatch = module.kind === 'decoder' ? decoderDmxById.get(module.id) : undefined;
       const card = add(load ? 2 : 1, { ...base, mainsKey, voltage: load?.decoder.voltage, lightingAmps: load?.amps,
         error: Boolean((mainsKey && !feed?.mainId) || dmxPatch?.overlap || dmxPatch?.overflow),
         model: {
-          ports: `DMX ${module.dmxIn} in / ${module.dmxOut} out`,
+          ports: module.kind === 'networkSwitch' ? `${module.artnetIn + module.artnetOut} RJ45 ports` : `DMX ${module.dmxIn} in / ${module.dmxOut} out`,
           voltage: load && `${load.decoder.outputVoltage ?? load.decoder.voltage} V out`,
           protocol: dmxPatch && `U${dmxPatch.universe} Ch ${dmxPatch.startChannel}–${dmxPatch.endChannel} (${dmxPatch.channels}ch)`,
         },
@@ -849,7 +849,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     }
   }
   // Fan out from a separate mains tier rather than drawing through adjacent supplies.
-  if (power.mains.circuits.length > 1 || rows[0].length > 2 || modules.some(m => m.kind === 'gateway')
+  if (power.mains.circuits.length > 1 || rows[0].length > 2 || modules.some(m => m.kind === 'gateway' || m.kind === 'networkSwitch')
     || [...acOutputTargets.values()].some(targets => targets.size > 1)) {
     for (const node of rows.flat()) {
       if (node.data.kind === 'mains' || node.data.mainsKey) node.data.verticalAc = true;
@@ -1027,8 +1027,8 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if (!fromData || !toData || connection.source === connection.target) return;
   const sourceHandle = connection.sourceHandle ?? '';
   let targetHandle = connection.targetHandle ?? '';
-  const gatewayAc = fromData.kind === 'mains' && toData.kind === 'gateway' && targetHandle === 'ac';
-  if ((fromData.lighting || toData.lighting) && !gatewayAc) {
+  const mainsInput = fromData.kind === 'mains' && toData.mainsKey && targetHandle === 'ac';
+  if ((fromData.lighting || toData.lighting) && !mainsInput) {
     const modules = project.lightingModules ?? [];
     const signal = /^(dmx|artnet|pwm):(\d+)$/.exec(sourceHandle);
     if (signal && fromData.lighting && toData.lighting) {

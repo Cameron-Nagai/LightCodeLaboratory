@@ -30,6 +30,7 @@
 .hardware-controller { --accent: #008e83; }
 .hardware-run { --accent: #247ac4; }
 .hardware-gateway { --accent: #0284c7; padding-top: 30px; }
+.hardware-networkSwitch { --accent: #0d9488; padding-top: 30px; }
 .hardware-decoder { --accent: #c04493; padding-top: 30px; }
 .hardware-pwmLed { --accent: #d97706; padding-top: 30px; }
 .hardware-card header { color: var(--accent); }
