@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Copy, Ellipsis, FileDown, FileJson, FolderOpen, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Copy, Ellipsis, FileDown, FileJson, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
 import { HeaderMenu } from './HeaderMenu';
 import './header.css';
 import { calculateProjectPlan } from '../../engine';
@@ -23,7 +23,6 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
   const setActiveProject = useAppStore((state) => state.setActiveProject);
   const createProject = useAppStore((state) => state.createProject);
   const duplicateProject = useAppStore((state) => state.duplicateProject);
-  const loadExampleProject = useAppStore((state) => state.loadExampleProject);
   const deleteProject = useAppStore((state) => state.deleteProject);
   const exportProjectJson = useAppStore((state) => state.exportProjectJson);
   const importProjectJson = useAppStore((state) => state.importProjectJson);
@@ -35,6 +34,21 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
   const undo = useAppStore((state) => state.undo);
   const redo = useAppStore((state) => state.redo);
   const fileInput = useRef<HTMLInputElement>(null);
+  const projectSpace = useRef<HTMLDivElement>(null);
+  const projectTools = useRef<HTMLDivElement>(null);
+  const [inline, setInline] = useState(false);
+  useLayoutEffect(() => {
+    const space = projectSpace.current!, tools = projectTools.current!;
+    const measure = () => {
+      // Reserve a readable project name and the gap before the actions.
+      setInline(space.clientWidth >= tools.offsetWidth + 132);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(space);
+    observer.observe(tools);
+    measure();
+    return () => observer.disconnect();
+  }, []);
   const [exporting, setExporting] = useState<string>();
   const [exportError, setExportError] = useState<string>();
 
@@ -76,6 +90,17 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
   };
 
   const buttonClass = 'header-tool';
+  const projectActions = (compact: boolean) => <>
+    <button type="button" onClick={() => createProject()}><Plus size={15} />New Project</button>
+    <button type="button" aria-label="Duplicate project" disabled={!activeProject} onClick={() => activeProject && duplicateProject(activeProject.id)}>
+      <Copy size={15} />{compact ? 'Duplicate' : 'Duplicate project'}
+    </button>
+    <button type="button" onClick={() => fileInput.current?.click()}><FileJson size={15} />Import Backup</button>
+    {!compact && <hr />}
+    <button type="button" aria-label="Delete project" title="Delete project" className="text-red-600 dark:text-red-400" disabled={!activeProject} onClick={() => {
+      if (activeProject && window.confirm(`Delete project "${activeProject.name}"?`)) deleteProject(activeProject.id);
+    }}><Trash2 size={15} />{!compact && 'Delete project'}</button>
+  </>;
 
   const exportItems: { kind: Parameters<typeof runExport>[0]; label: string }[] = [
     { kind: 'client-pdf', label: 'Client-Ready PDF (.pdf)' },
@@ -102,26 +127,22 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
       </div>
 
       <div className="header-project">
+      <div ref={projectSpace} className="relative flex min-w-0 flex-1 items-center gap-1">
       <label className="sr-only" htmlFor="project-selector">Active project</label>
       <div className="relative flex min-w-0 flex-1 items-center rounded-lg border border-slate-200 bg-slate-50 lg:max-w-72 dark:border-slate-700 dark:bg-slate-950/60">
         <select id="project-selector" title={activeProject?.name} className="h-8 min-w-0 flex-1 appearance-none truncate rounded-l-lg bg-transparent pl-2.5 pr-6 text-xs font-semibold dark:[color-scheme:dark]" value={activeProjectId ?? ''} onChange={(event) => setActiveProject(event.target.value || undefined)}>
           {projects.length === 0 && <option value="">No projects</option>}
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
         </select>
-        <ChevronDown aria-hidden="true" size={14} className="pointer-events-none absolute right-10 text-slate-400" />
-        <span className="header-divider !mx-0" />
-        <HeaderMenu label="Project actions" trigger={<Ellipsis size={16} />}>
-          <button type="button" onClick={() => createProject()}><Plus size={15} />New project</button>
-          <button type="button" disabled={!activeProject} onClick={() => activeProject && duplicateProject(activeProject.id)}>
-            <Copy size={15} />Duplicate project
-          </button>
-          <button type="button" onClick={() => loadExampleProject()}><FolderOpen size={15} />Load example</button>
-          <button type="button" onClick={() => fileInput.current?.click()}><FileJson size={15} />Import JSON</button>
-          <hr />
-          <button type="button" className="text-red-600 dark:text-red-400" disabled={!activeProject} onClick={() => {
-            if (activeProject && window.confirm(`Delete project "${activeProject.name}"?`)) deleteProject(activeProject.id);
-          }}><Trash2 size={15} />Delete project</button>
-        </HeaderMenu>
+        <ChevronDown aria-hidden="true" size={14} className={`pointer-events-none absolute text-slate-400 ${inline ? 'right-2' : 'right-10'}`} />
+        {!inline && <>
+          <span className="header-divider !mx-0" />
+          <HeaderMenu label="Project actions" trigger={<Ellipsis size={16} />}>{projectActions(false)}</HeaderMenu>
+        </>}
+      </div>
+      <div ref={projectTools} className={`project-tools ${inline ? '' : 'invisible absolute right-0'}`}>
+        {projectActions(true)}
+      </div>
       </div>
       <div role="group" aria-label="Edit history" className="flex shrink-0 items-center">
         <button type="button" className={buttonClass} disabled={!canUndo} onClick={undo} aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" title="Undo (Ctrl/Cmd+Z)"><Undo2 size={14} /></button>

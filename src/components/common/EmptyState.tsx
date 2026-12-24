@@ -17,7 +17,7 @@ export function EmptyState() {
         </div>
         <h1 className="text-2xl font-semibold">Start an LED installation plan</h1>
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-          Load the example roofline project to see live calculations immediately, start from a blank project, or import a saved JSON design.
+          Load the example roofline project to see live calculations immediately, start from a blank project, or import a project backup.
         </p>
         <div className="mt-6 grid gap-3 sm:grid-cols-3">
           <button type="button" className="rounded-lg bg-sky-600 px-4 py-3 text-sm font-semibold text-white hover:bg-sky-500" onClick={() => loadExampleProject()}>
@@ -27,7 +27,7 @@ export function EmptyState() {
             <Plus size={16} /> New Blank Project
           </button>
           <button type="button" className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-4 py-3 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => fileInput.current?.click()}>
-            <FileJson size={16} /> Import Project JSON
+            <FileJson size={16} /> Import Backup
           </button>
         </div>
         <input ref={fileInput} type="file" accept="application/json,.json" className="hidden" onChange={(event) => {
