@@ -13,6 +13,52 @@ export interface MainsFeed {
   acVa?: number;
 }
 
+const psuOrder = new Intl.Collator('en', { numeric: true });
+
+function sequenceSupplies(project: Project, mains: AcMain[], allocation: Map<MainsFeed, number>,
+  packed: { capacity: number; loadVa: number }[], apparentVa: (feed: MainsFeed) => number) {
+  // Keep slot counts and voltage boundaries. Never raise peak utilization
+  // or move a feed with cable settings tied to its specific endpoints.
+  const peak = Math.max(...packed.map(c => c.loadVa / c.capacity));
+  const groups = new Map<string, MainsFeed[]>();
+  for (const [feed, index] of allocation) {
+    if (!feed.key.startsWith('instance:')) continue;
+    const cable = JSON.stringify([`mains:${mains[index].id}`, feed.key.replace(/^instance:/, 'psu:'), 'ac', null]);
+    if (project.cableLengthsMeters?.[cable] !== undefined || project.cableGauges?.[cable] !== undefined) continue;
+    const key = JSON.stringify([mains[index].voltage, feed.model]);
+    const group = groups.get(key) ?? [];
+    group.push(feed);
+    groups.set(key, group);
+  }
+  const orderedSlots = (feeds: MainsFeed[]) => feeds.map(feed => allocation.get(feed)!).sort((a, b) => a - b);
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => psuOrder.compare(a.label, b.label));
+    const slots = orderedSlots(group);
+    const loads = packed.map(c => c.loadVa);
+    group.forEach((feed, i) => {
+      loads[allocation.get(feed)!] -= apparentVa(feed);
+      loads[slots[i]] += apparentVa(feed);
+    });
+    if (peak <= 1 && loads.every((va, i) => va <= packed[i].capacity * peak + 1e-9)) {
+      group.forEach((feed, i) => allocation.set(feed, slots[i]));
+      packed.forEach((c, i) => { c.loadVa = loads[i]; });
+      continue;
+    }
+    // Equal loads can always trade slots without changing any breaker load.
+    const byWatts = new Map<number, MainsFeed[]>();
+    for (const feed of group) {
+      const equal = byWatts.get(feed.dcWatts) ?? [];
+      equal.push(feed);
+      byWatts.set(feed.dcWatts, equal);
+    }
+    for (const equal of byWatts.values()) {
+      const indices = orderedSlots(equal);
+      equal.forEach((feed, i) => allocation.set(feed, indices[i]));
+    }
+  }
+}
+
 export interface MainsPlan {
   circuits: (AcMain & MainsSummary)[];
   feeds: MainsFeed[];
@@ -232,13 +278,17 @@ export function calculateMainsPlan(
     });
     return fails(false) && !fails(true);
   };
-  packAutomatic(circuitStates(), {
+  const allocation = new Map<MainsFeed, number>();
+  const packed = circuitStates();
+  packAutomatic(packed, {
     firstFit: needsFirstFit(manualCircuitStates),
-    assign: (feed, index) => {
-      feed.mainId = mains[index].id;
-      assigned.get(mains[index].id)?.push(feed);
-    },
+    assign: (feed, index) => allocation.set(feed, index),
   });
+  if (balance && mains.length > 1) sequenceSupplies(project, mains, allocation, packed, apparentVa);
+  for (const [feed, index] of allocation) {
+    feed.mainId = mains[index].id;
+    assigned.get(feed.mainId)?.push(feed);
+  }
 
   // Replay after each simulated spawn: extra capacity changes earlier assignments.
   const preferredCapacity = (project.assumptions.autoMainsVoltage ?? project.mainsVoltage)

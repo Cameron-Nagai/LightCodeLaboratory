@@ -359,6 +359,34 @@ describe('parallel cable spacing', () => {
     }
   });
 
+  it.each(['orthogonal', 'rounded'] as const)('keeps multi-row AC drops in separate aisles without displacing the local wiring (%s)', mode => {
+    const obstacles = [0, 1, 2].flatMap(row => [
+      { id: `psu:${row}`, x: 300 - row * 20, y: 500 + row * 1200, width: 244, height: 142 },
+      { id: `decoder:${row}`, x: 220 - row * 20, y: 740 + row * 1200, width: 572, height: 160 },
+      { id: `pwmLed:${row}`, x: 200 - row * 20, y: 960 + row * 1200, width: 244, height: 600 },
+    ]);
+    const feeds = [2, 1, 0].map((row, i) => ({
+      sourceId: 'mains:one', sourceX: 20 + i * 32, sourceY: 100,
+      edgeId: `ac:${row}`, targetId: `psu:${row}`, targetX: 422 - row * 20, targetY: 493 + row * 1200, obstacles,
+    }));
+    const local = { edgeId: 'local', sourceId: 'decoder:0', sourceX: 322, sourceY: 907,
+      targetId: 'pwmLed:0', targetX: 322, targetY: 953, obstacles };
+    const routes = routeCables([...feeds, local], mode);
+    const reversed = routeCables([local, ...feeds.reverse()], mode);
+    expect(routes.get('local')).toEqual(routeCables([local], mode).get('local'));
+    const paths = feeds.map(({ edgeId, targetY }) => {
+      const route = routes.get(edgeId)!;
+      expect(route.broken).not.toBe(true);
+      expect(route.path).toEqual(reversed.get(edgeId)!.path);
+      expect(clearRoute(route.points, obstacles)).toBe(true);
+      expect(route.points[1].y).toBeLessThan(200);
+      expect(targetY - route.points.at(-2)!.y).toBeGreaterThanOrEqual(48);
+      return route;
+    });
+    expectSpaced(paths);
+    expectDisjoint(paths);
+  });
+
   it('keeps a clear AC drop simple and falls back safely if the turn into the PSU is blocked', () => {
     const wire = { sourceId: 'mains:one', edgeId: 'ac', sourceX: 100, sourceY: 100, targetX: 480, targetY: 560 };
     const controller = { id: 'controller:one', x: 490, y: 225, width: 225, height: 150 };

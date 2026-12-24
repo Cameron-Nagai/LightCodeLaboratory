@@ -1259,15 +1259,74 @@ function acBypass(request: SceneWire, y: number, reserved: ReservedLanes, padded
   }
 }
 
+// In multi-row PSU banks a clear vertical aisle can still cross a signal
+// between rows. Prefer that crossing to running sideways through a whole bank.
+function bankDrop(request: SceneWire, first: number, reserved: ReservedLanes, padded: ReturnType<typeof createPaddingCache>) {
+  const { sourceX, sourceY, targetX, targetY, obstacles } = request;
+  const source = { x: sourceX, y: sourceY };
+  const target = { x: targetX, y: targetY };
+  const cards = padded(obstacles, LANE_GAP);
+  const entry = targetY - INPUT_TAIL;
+  if (entry <= first) return;
+  const columns = new Set([targetX]);
+  for (const card of cards) {
+    if (card.y >= entry || card.y + card.height <= first) continue;
+    columns.add(card.x);
+    columns.add(card.x + card.width);
+  }
+  for (const lane of reserved.all) {
+    if (lane.axis !== 'v' || !spansOverlap(first, entry, lane.a.y, lane.b.y)) continue;
+    columns.add(lane.a.x - LANE_GAP);
+    columns.add(lane.a.x + LANE_GAP);
+  }
+  let best: Point[] | undefined;
+  let score = Infinity;
+  const distance = (x: number) => Math.abs(x - targetX);
+  const ordered = [...columns].sort((a, b) => distance(a) - distance(b) || a - b);
+  for (const x of ordered) {
+    // Search one bank either side; beyond that use the general router.
+    if (distance(x) >= score || distance(x) > 640) break;
+    const trunk = { x, y: entry };
+    if (segmentBlocked({ x, y: first }, trunk, cards) || reserved.conflicts({ x, y: first }, trunk)) continue;
+    for (let y = first; y < entry && y <= first + 12 * LANE_GAP; y += LANE_GAP) {
+      const start = { x: sourceX, y };
+      const turn = { x, y };
+      if (reserved.conflicts(start, turn) || segmentBlocked(start, turn, cards)) continue;
+      for (const tail of [INPUT_TAIL, INPUT_TAIL + LANE_GAP, INPUT_TAIL - LANE_GAP, FANOUT_STUB]) {
+        const end = { x: targetX, y: targetY - tail };
+        if (end.y <= y || !validEndStubs(source, start, end, target, request)) continue;
+        const path = simplify([source, start, turn, { x, y: end.y }, end, target]);
+        if (polylineIntersectsObstacles(path.slice(1, -1), cards) || parallelLaneConflict(path, reserved.all)) continue;
+        const extra = Math.abs(x - sourceX) + distance(x) - Math.abs(targetX - sourceX);
+        const cost = distance(x) + extra + 180 * cableCrossings(path, reserved.all).length;
+        if (cost < score) {
+          score = cost;
+          best = path;
+        }
+        break;
+      }
+      break;
+    }
+  }
+  return best;
+}
+
 export function routeCables(requests: SceneWire[], mode: DiagramRouting): Map<string, RoutedCable> {
   const result = new Map<string, RoutedCable>();
   const padded = createPaddingCache();
   const reserved = new ReservedLanes();
   const stacked = stackedRunRoutes(requests, reserved);
   stackedPwmRoutes(requests, reserved, stacked);
+  const ac = requests.filter(r => r.sourceId?.startsWith('mains:')
+    && (r.sourcePosition ?? Position.Bottom) === Position.Bottom && (r.targetPosition ?? Position.Top) === Position.Top
+    && r.targetY > r.sourceY);
+  const hasBank = ac.some(r => r.obstacles.some(card => card.id.startsWith('psu:')
+    && card.y > r.sourceY && card.y + card.height < r.targetY - INPUT_TAIL
+    && card.x <= r.targetX && r.targetX <= card.x + card.width));
+  const bank = new Set(hasBank ? ac : []);
   type Entry = { request: SceneWire; points: Point[] };
   const routed = requests
-    .filter(request => !stacked.has(request.edgeId))
+    .filter(request => !stacked.has(request.edgeId) && !bank.has(request))
     .map((request) => ({ request, points: orthogonalPoints(request, padded) }))
     .filter((entry): entry is Entry => !!entry.points);
   // Right-going fan-outs claim lanes rightmost-source first so outer cables stay short;
@@ -1446,6 +1505,25 @@ export function routeCables(requests: SceneWire[], mode: DiagramRouting): Map<st
     const routed = renderRouted(tidy.points, request, mode, padded);
     reserved.addPath(tidy.points);
     result.set(request.edgeId, tidy.crossings.length ? { ...routed, crossings: tidy.crossings } : routed);
+  }
+  // Route bank AC last so its long drops cannot displace local DC or signal wires.
+  const tapOrder = (r: SceneWire) => r.targetX > r.sourceX ? -r.sourceX : r.sourceX;
+  const bankOrder = [...bank].sort((a, b) => b.sourceY - a.sourceY
+    || tapOrder(a) - tapOrder(b) || a.edgeId.localeCompare(b.edgeId));
+  for (const request of bankOrder) {
+    const fan = `${request.sourceId}:${request.targetX > request.sourceX}`;
+    const first = nextBend.get(fan) ?? request.sourceY + FANOUT_STUB;
+    let points = bankDrop(request, first, reserved, padded);
+    if (points) nextBend.set(fan, (points.length > 2 ? points[1].y : first) + LANE_GAP);
+    else {
+      const base = orthogonalPoints(request, padded);
+      if (!base) continue;
+      points = spaceRoute(commonSourceStub(base, request, reserved), request, reserved);
+    }
+    const route = renderRouted(points, request, mode, padded);
+    const crossings = cableCrossings(points, reserved.all);
+    result.set(request.edgeId, crossings.length ? { ...route, crossings } : route);
+    reserved.addPath(points);
   }
   for (const request of requests) {
     if (!result.has(request.edgeId)) result.set(request.edgeId, brokenRoute(request));

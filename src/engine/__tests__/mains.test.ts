@@ -108,6 +108,21 @@ describe('AC mains planning', () => {
     }
   });
 
+  it('groups automatic PSUs by numeric label without moving pins or raising peak utilization', () => {
+    const project = orderedInstanceProject([200, 200, 200, 200, 200, 100]);
+    project.assumptions.autoMainsEnabled = true;
+    project.mainsAssignments = { 'instance:psu-z': 'main-2' };
+    const numbers = [1, 10, 3, 2, 11, 4];
+    project.psus.forEach((psu, i) => { psu.label = `PSU ${numbers[i]}`; });
+    expect(instanceMainIds(project)).toEqual(['main-2', 'main-2', 'main-1', 'main-1', 'main-2', 'main-1']);
+  });
+
+  it('keeps unequal loads balanced if consecutive labels would concentrate the heavy loads', () => {
+    const project = orderedInstanceProject([600, 600, 100, 100]);
+    project.assumptions.autoMainsEnabled = true;
+    expect(instanceMainIds(project)).toEqual(['main-1', 'main-2', 'main-1', 'main-2']);
+  });
+
   it('keeps sequential feed order when automatic mains is disabled', () => {
     expect(instanceMainIds(orderedInstanceProject([500, 600, 300, 500]))).toEqual(['main-1', 'main-1', 'main-2', 'main-2']);
   });
