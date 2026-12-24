@@ -4,7 +4,7 @@ import {
   type Connection, type Dimensions, type NodeProps, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
 } from '@xyflow/react';
 import {
-  AlertTriangle, ArrowDownToLine, Cable, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
+  AlertTriangle, ArrowDownToLine, Cable, ChevronDown, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
   LayoutGrid, Minimize2, Network, PlugZap, Plus, RefreshCw, Sparkles, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
@@ -371,6 +371,11 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
 const nodeTypes = { hardware: memo(Card, (a, b) => a.id === b.id && a.data === b.data && a.selected === b.selected) };
 const edgeTypes = { cable: memo(CablePath) };
 const fastEditKey = 'led-install-planner:fast-edit';
+const routingOptions = [
+  { value: 'orthogonal', label: 'Orthogonal', path: 'M5 4 V16 H47 V28' },
+  { value: 'rounded', label: 'Rounded', path: 'M5 4 V9 Q5 16 12 16 H40 Q47 16 47 23 V28' },
+  { value: 'classic', label: 'Classic', path: 'M5 4 C5 24 47 8 47 28' },
+] as const;
 const fastScene: RoutingScene = { mode: 'classic', obstacles: [], fastEdit: true };
 const classicScene: RoutingScene = { mode: 'classic', obstacles: [] };
 
@@ -388,6 +393,15 @@ function Editor(props: DiagramProps) {
   const [fastEdit, setFastEdit] = useState(() => {
     try { return localStorage.getItem(fastEditKey) === 'true'; } catch { return false; }
   });
+  const routingDialog = useRef<HTMLDialogElement>(null);
+  const routingSelect = useRef<HTMLSelectElement>(null);
+  function changeDetail(fast: boolean) {
+    setFastEdit(fast);
+    try { localStorage.setItem(fastEditKey, String(fast)); } catch { /* Session only. */ }
+  }
+  function changeRouting(value: DiagramRouting) {
+    if (value !== routingMode) store.updateProject(project.id, { diagramRouting: value === DEFAULT_ROUTING ? undefined : value });
+  }
   const [exporting, setExporting] = useState(false);
   const simplified = fastEdit && !exporting;
   const workspaceStore = useWorkspaceStore();
@@ -908,25 +922,20 @@ function Editor(props: DiagramProps) {
           {[true, false].map(fast => <button key={String(fast)} type="button" aria-pressed={fastEdit === fast}
             disabled={exporting} className={fastEdit === fast ? 'mode' : ''}
             title={fast ? 'Use simple curves and show cable labels only for warnings and selected wires. Exports keep full detail.' : 'Restore configured routing, crossings and cable labels.'}
-            onClick={() => {
-              setFastEdit(fast);
-              try { localStorage.setItem(fastEditKey, String(fast)); } catch { /* Session only. */ }
-            }}>{fast ? 'Fast Edit' : 'Full Detail'}</button>)}
+            onClick={() => changeDetail(fast)}>{fast ? 'Fast Edit' : 'Full Detail'}</button>)}
         </div>
         <DiagramDetails project={project} />
         <label className="flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
           Routing
-          <select aria-label="Wire routing" className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
-            disabled={fastEdit} value={fastEdit ? 'fast' : routingMode}
-            onChange={event => {
-              const value = event.target.value as DiagramRouting;
-              store.updateProject(project.id, { diagramRouting: value === DEFAULT_ROUTING ? undefined : value });
-            }}>
-            {fastEdit && <option value="fast">Simple curves</option>}
-            <option value="orthogonal">Orthogonal</option>
-            <option value="rounded">Rounded</option>
-            <option value="classic">Classic</option>
-          </select>
+          {fastEdit ? <button type="button" aria-haspopup="dialog" aria-label="Simple curves: change wire routing"
+            title="Fast Edit uses simple curves. Choose a routing style in Full Detail."
+            className="border border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800"
+            disabled={exporting} onClick={() => routingDialog.current?.showModal()}>
+            Simple curves <ChevronDown size={14} aria-hidden="true" />
+          </button> : <select ref={routingSelect} aria-label="Wire routing" className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+            value={routingMode} onChange={event => changeRouting(event.target.value as DiagramRouting)}>
+            {routingOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>}
         </label>
         <label className="flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
           Layout
@@ -1168,6 +1177,41 @@ function Editor(props: DiagramProps) {
       </footer>
     </>}
     {recalculating && <RecalculateAutoPower {...props} close={() => setRecalculating(false)} />}
+    {fastEdit && <dialog ref={routingDialog} aria-labelledby="routing-title" aria-describedby="routing-description"
+      className="w-[min(27rem,calc(100vw-2rem))] rounded-xl border border-slate-300 bg-white p-5 text-slate-800 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+      onClose={event => event.currentTarget.querySelector('form')?.reset()}>
+      <form onSubmit={event => {
+        event.preventDefault();
+        const value = new FormData(event.currentTarget).get('routing');
+        const option = routingOptions.find(item => item.value === value);
+        if (!option) return;
+        routingDialog.current?.close();
+        changeRouting(option.value);
+        changeDetail(false);
+        requestAnimationFrame(() => routingSelect.current?.focus({ preventScroll: true }));
+      }}>
+        <h2 id="routing-title" className="text-base font-semibold">Exit Fast Edit mode?</h2>
+        <p id="routing-description" className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+          Fast Edit uses simple curves to keep large diagrams responsive. Switch to Full Detail to choose how wires are drawn and see cable labels.
+        </p>
+        <fieldset className="mt-4 grid gap-2">
+          <legend className="mb-2 text-sm font-semibold">Wire routing</legend>
+          {routingOptions.map(option => <label key={option.value} className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium has-[:checked]:border-sky-500 has-[:checked]:bg-sky-50 dark:border-slate-700 dark:has-[:checked]:bg-sky-950/50">
+            <input type="radio" name="routing" value={option.value} defaultChecked={routingMode === option.value} className="accent-sky-600" />
+            {option.label}
+            <svg aria-hidden="true" viewBox="0 0 52 32" className="ml-auto h-7 w-12 text-sky-600 dark:text-sky-400">
+              <path d={option.path} stroke="currentColor" strokeWidth="2" fill="none" />
+              <circle cx="5" cy="4" r="3" fill="currentColor" /><circle cx="47" cy="28" r="3" fill="currentColor" />
+            </svg>
+          </label>)}
+        </fieldset>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800"
+            onClick={() => routingDialog.current?.close()}>Stay in Fast Edit</button>
+          <button type="submit" className="rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-600">Switch to Full Detail</button>
+        </div>
+      </form>
+    </dialog>}
     <dialog ref={layoutDialog} className="w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-slate-300 bg-white p-0 text-slate-800 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
       aria-labelledby="layout-switch-title" onCancel={event => {
         event.preventDefault();
