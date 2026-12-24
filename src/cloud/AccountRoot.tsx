@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cloud, CloudOff, CloudUpload, Copy, History, RefreshCw, Save, UserRound, X } from 'lucide-react';
+import { Cloud, CloudOff, CloudUpload, Copy, History, LogOut, RefreshCw, Save, UserRound, X } from 'lucide-react';
 import { SignInButton, SignUpButton, useAuth, useClerk, useUser } from '@clerk/react';
 import App from '../App';
+import { HeaderMenu } from '../components/layout/HeaderMenu';
 import { LegalLinks } from '../components/common/LegalLinks';
 import { TermsGate } from '../components/common/TermsGate';
 import { createSeedLibraries } from '../data/seedLibraries';
@@ -67,15 +68,19 @@ function SignedOutControls() {
   return <>
     <button
       type="button"
-      className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-sky-500"
+      className="header-tool"
+      aria-label="Save"
       title="Your work is auto-saved in this browser. Create a free account to save it to the cloud."
       onClick={() => setSavePromptOpen(true)}
     >
-      <Save size={16} />Save
+      <Save size={16} /><span className="hidden sm:inline">Save</span>
     </button>
-    <span className="hidden max-w-52 text-[11px] text-slate-500 xl:inline dark:text-slate-400">Projects are currently stored only on this device.</span>
-    <SignInButton mode="modal"><button type="button" className={buttonClass}>Sign in</button></SignInButton>
-    <SignUpButton mode="modal"><button type="button" className={buttonClass}>Create account</button></SignUpButton>
+    <HeaderMenu label="Guest account" className="header-account" trigger={<UserRound size={16} />}>
+      <p className="px-3 py-2 leading-5">Guest workspace · Projects are stored only on this device.</p>
+      <hr />
+      <SignInButton mode="modal"><button type="button">Sign in</button></SignInButton>
+      <SignUpButton mode="modal"><button type="button">Create account</button></SignUpButton>
+    </HeaderMenu>
     {savePromptOpen && <GuestSavePrompt close={() => setSavePromptOpen(false)} />}
   </>;
 }
@@ -96,12 +101,12 @@ function CopyLocalProject({ store }: { store: AppStore }) {
     if (!result.success) window.alert(`Copy failed: ${result.error}`);
   };
 
-  return <details className="relative">
-    <summary className={`${buttonClass} cursor-pointer list-none`}><Copy size={14} />Copy local</summary>
-    <div className="fixed inset-x-3 top-20 z-50 mx-auto max-w-sm rounded-lg border border-slate-200 bg-white p-3 shadow-xl sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mx-0 sm:mt-1 sm:w-80 dark:border-slate-700 dark:bg-slate-900">
+  return <details>
+    <summary><Copy size={14} />Copy local project</summary>
+    <div className="p-2">
       <label className="grid gap-1 text-xs font-medium text-slate-600 dark:text-slate-300">
         Copy local project into this private account
-        <select className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950" value={selected} onChange={(event) => setSelected(event.target.value)}>
+        <select className="min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950" value={selected} onChange={(event) => setSelected(event.target.value)}>
           <option value="">Choose a project…</option>
           {guestProjects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
         </select>
@@ -120,7 +125,7 @@ function statusText(state: WorkspaceSyncState): string {
   return 'Saved';
 }
 
-function SyncStatusPill({ state }: { state: WorkspaceSyncState }) {
+function SyncStatusPill({ state, save }: { state: WorkspaceSyncState; save?: () => void }) {
   const saved = state.phase === 'saved' && !state.dirty;
   const tone = state.phase === 'error' || state.phase === 'conflict'
     ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200'
@@ -129,14 +134,19 @@ function SyncStatusPill({ state }: { state: WorkspaceSyncState }) {
       : saved
         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'
         : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200';
-  const text = saved ? 'Changes auto-saved' : statusText(state);
+  const text = state.phase === 'dirty' && save ? 'Save now' : statusText(state);
+  const clickable = state.phase === 'dirty' && save;
+  const style = `inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium ${tone} ${state.phase === 'error' || state.conflict ? '' : 'sm:w-24'}`;
+  if (clickable) return <button type="button" className={style} onClick={save} aria-label="Save now" title="Unsaved changes · Save now">
+    <CloudUpload size={15} /><span className="max-sm:sr-only">{text}</span>
+  </button>;
   return (
-    <span aria-live="polite" className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-bold uppercase tracking-wide ${tone}`}>
+    <span aria-live="polite" title={saved ? 'Changes auto-saved' : text} className={style}>
       {state.phase === 'saving' ? <RefreshCw size={15} className="animate-spin" />
         : state.phase === 'error' || state.phase === 'conflict' ? <CloudOff size={15} />
           : saved ? <Cloud size={15} />
             : <CloudUpload size={15} />}
-      {text}
+      <span className={saved || state.phase === 'saving' ? 'max-sm:sr-only' : ''}>{text}</span>
     </span>
   );
 }
@@ -174,20 +184,26 @@ function ReadyWorkspace({ store, revision, userId, sessionId }: { store: AppStor
   const email = user?.primaryEmailAddress?.emailAddress;
 
   const controls = <>
-    <SyncStatusPill state={syncState} />
+    <span className="header-divider" />
+    <SyncStatusPill state={syncState} save={sync && !syncState.conflict ? () => sync.saveNow() : undefined} />
     {syncState.error && (
       <span role="alert" className="max-w-80 break-words text-[11px] text-red-600 dark:text-red-400">
         {syncState.error}
       </span>
     )}
-    <button type="button" className={buttonClass} disabled={!sync || saving || syncState.phase === 'saved' || syncState.conflict} onClick={() => sync?.saveNow()}>
-      <Save size={14} />{syncState.phase === 'error' ? 'Retry save' : 'Save now'}
-    </button>
-    <button type="button" className={buttonClass} disabled={!sync} onClick={() => setBackupsOpen(true)}><History size={14} />Backups</button>
-    <CopyLocalProject store={store} />
-    <span className="hidden max-w-44 truncate text-xs text-slate-500 lg:inline dark:text-slate-400" title={email}>{email}</span>
-    <button type="button" className={buttonClass} onClick={() => clerk.openUserProfile()}><UserRound size={14} />Account</button>
-    <button type="button" className={buttonClass} disabled={saving} title={saving ? 'Wait for the current save to finish' : undefined} onClick={signOut}>Sign out</button>
+    {syncState.phase === 'error' && <button type="button" className="header-tool" disabled={!sync || syncState.conflict} onClick={() => sync?.saveNow()}>
+      <Save size={14} />Retry save
+    </button>}
+    <HeaderMenu label="Account and backups" className="header-account" wide
+      trigger={user?.firstName?.[0]?.toUpperCase() ?? email?.[0]?.toUpperCase() ?? <UserRound size={16} />}>
+      <p className="break-all px-3 py-2 font-semibold">{email}</p>
+      <hr />
+      <button type="button" onClick={() => clerk.openUserProfile()}><UserRound size={14} />Account</button>
+      <button type="button" disabled={!sync} onClick={() => setBackupsOpen(true)}><History size={14} />Backups</button>
+      <CopyLocalProject store={store} />
+      <hr />
+      <button type="button" disabled={saving} title={saving ? 'Wait for the current save to finish' : undefined} onClick={signOut}><LogOut size={14} />Sign out</button>
+    </HeaderMenu>
   </>;
 
   return <AppStoreContext.Provider value={store}>

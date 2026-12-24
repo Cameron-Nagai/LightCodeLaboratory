@@ -48,8 +48,8 @@ export function FeedbackButton({ className }: { className: string }) {
   }
 
   return <>
-    <button type="button" className={className} aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
-      <MessageSquare size={14} aria-hidden="true" />Feedback
+    <button type="button" className={className} title="Feedback" aria-label="Feedback" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
+      <MessageSquare size={16} aria-hidden="true" />
     </button>
     <dialog ref={dialog} aria-labelledby="feedback-title" onClose={() => {
       if (status === 'sent') setStatus('idle');

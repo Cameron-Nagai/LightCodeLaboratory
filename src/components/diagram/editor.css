@@ -4,6 +4,47 @@
 .wiring-toolbar .mode {
   @apply bg-slate-900 text-white hover:bg-sky-700 hover:text-white dark:bg-sky-700 dark:hover:bg-sky-600;
 }
+.wiring-editor {
+  container-type: inline-size;
+}
+.diagram-tools .hardware-palette {
+  @apply -mx-2 mb-1 flex flex-wrap items-center border-b border-slate-200 px-2 pb-1 dark:border-slate-800;
+  flex-basis: calc(100% + 1rem);
+}
+.diagram-tools .hardware-palette button {
+  @apply gap-1.5 px-2 font-medium;
+}
+.hardware-palette button svg {
+  @apply text-slate-500 dark:text-slate-400;
+}
+.diagram-tools select {
+  @apply py-1.5;
+}
+@container (max-width: 1440px) {
+  .diagram-tools .tool-caption { display: none; }
+  .diagram-tools button { @apply gap-1 px-1.5; }
+}
+@container (min-width: 920px) and (max-width: 1160px) {
+  .diagram-tools .routing-caption { display: none; }
+  .diagram-tools button { @apply px-1; }
+  .diagram-tools { @apply gap-x-0.5; }
+  .diagram-tools select { @apply px-1; }
+}
+@container (max-width: 1050px) {
+  .diagram-tools .hardware-palette button { @apply gap-1 px-1 text-[11px]; }
+}
+@container (max-width: 919px) {
+  .diagram-tools .hardware-palette {
+    @apply grid grid-cols-5;
+  }
+  .diagram-tools .hardware-palette > span { display: none; }
+  .diagram-tools .hardware-palette button { @apply justify-start py-1.5; }
+}
+@container (max-width: 620px) {
+  .diagram-tools .hardware-palette { @apply flex flex-nowrap overflow-x-auto; scrollbar-width: thin; }
+  .diagram-tools .hardware-palette > span { @apply flex; }
+  .diagram-tools .hardware-palette button { @apply shrink-0 touch-pan-x px-2 py-2; }
+}
 .wiring-canvas .react-flow {
   --xy-background-color: transparent;
   background: radial-gradient(ellipse at 50% 35%, #fff, #edf3f9);

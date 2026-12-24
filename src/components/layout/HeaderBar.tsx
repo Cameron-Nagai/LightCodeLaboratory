@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Copy, Download, FileDown, FileJson, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Copy, Ellipsis, FileDown, FileJson, FolderOpen, Library, Moon, Plus, Redo2, Ruler, Sun, Trash2, Undo2 } from 'lucide-react';
+import { HeaderMenu } from './HeaderMenu';
+import './header.css';
 import { calculateProjectPlan } from '../../engine';
 import version from '../../version.txt?raw';
 import { generateBomCsv, generatePatchTableCsv, downloadTextFile } from '../../export/csvExport';
@@ -33,29 +35,11 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
   const undo = useAppStore((state) => state.undo);
   const redo = useAppStore((state) => state.redo);
   const fileInput = useRef<HTMLInputElement>(null);
-  const exportMenuRef = useRef<HTMLDivElement>(null);
-  const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState<string>();
   const [exportError, setExportError] = useState<string>();
 
   const activeProject = projects.find((project) => project.id === activeProjectId);
   const metricWire = activeProject?.assumptions.wireStandard === 'metric';
-
-  useEffect(() => {
-    if (!exportOpen) return;
-    const pointerDown = (event: MouseEvent) => {
-      if (!exportMenuRef.current?.contains(event.target as Node)) setExportOpen(false);
-    };
-    const keyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setExportOpen(false);
-    };
-    document.addEventListener('mousedown', pointerDown);
-    document.addEventListener('keydown', keyDown);
-    return () => {
-      document.removeEventListener('mousedown', pointerDown);
-      document.removeEventListener('keydown', keyDown);
-    };
-  }, [exportOpen]);
 
   const backupJson = () => {
     if (!activeProject) return;
@@ -66,7 +50,6 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
 
   const runExport = async (kind: 'client-pdf' | 'installer-pdf' | 'bom-pdf' | 'bom-csv' | 'patch-csv' | 'wled-json' | 'patch-txt' | 'backup-json') => {
     if (!activeProject || exporting) return;
-    setExportOpen(false);
     setExportError(undefined);
     setExporting(kind);
     try {
@@ -92,8 +75,7 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
     }
   };
 
-  const buttonClass = 'inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
-  const menuItemClass = 'block w-full rounded px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800';
+  const buttonClass = 'header-tool';
 
   const exportItems: { kind: Parameters<typeof runExport>[0]; label: string }[] = [
     { kind: 'client-pdf', label: 'Client-Ready PDF (.pdf)' },
@@ -107,84 +89,77 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
   ];
 
   return (
-    <header className="flex min-h-14 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-      <div className="mr-2 flex items-center gap-2">
-        <div className="rounded bg-sky-600 px-2 py-1 text-sm font-bold text-white">LC</div>
-        <div>
+    <header className="workspace-header">
+      <div className="flex items-center gap-2.5 xl:mr-3" title={`LightCode Labs · LED Engineering Workspace V${version.trim()}`}>
+        <div className="grid size-8 place-items-center rounded-lg bg-sky-600 text-sm font-bold text-white">LC</div>
+        <div className="hidden sm:block">
           <h1 className="text-sm font-semibold leading-tight">LightCode Labs</h1>
-          <p className="flex items-center gap-2 text-[10px] tracking-wide text-slate-500 dark:text-slate-400">
+          <p className="hidden items-center gap-2 text-[9px] tracking-wider text-slate-500 xl:flex dark:text-slate-400">
             LED ENGINEERING WORKSPACE
             <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">V{version.trim()}</span>
           </p>
         </div>
       </div>
 
+      <div className="header-project">
       <label className="sr-only" htmlFor="project-selector">Active project</label>
-      <div className="relative flex max-w-64 items-center">
-        <select id="project-selector" className="max-w-full appearance-none truncate rounded-md border border-slate-300 bg-white py-1.5 pl-2 pr-8 text-sm dark:border-slate-700 dark:bg-slate-950" value={activeProjectId ?? ''} onChange={(event) => setActiveProject(event.target.value || undefined)}>
+      <div className="relative flex min-w-0 flex-1 items-center rounded-lg border border-slate-200 bg-slate-50 lg:max-w-72 dark:border-slate-700 dark:bg-slate-950/60">
+        <select id="project-selector" title={activeProject?.name} className="h-8 min-w-0 flex-1 appearance-none truncate rounded-l-lg bg-transparent pl-2.5 pr-6 text-xs font-semibold dark:[color-scheme:dark]" value={activeProjectId ?? ''} onChange={(event) => setActiveProject(event.target.value || undefined)}>
           {projects.length === 0 && <option value="">No projects</option>}
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
         </select>
-        <ChevronDown aria-hidden="true" size={16} className="pointer-events-none absolute right-2" />
+        <ChevronDown aria-hidden="true" size={14} className="pointer-events-none absolute right-10 text-slate-400" />
+        <span className="header-divider !mx-0" />
+        <HeaderMenu label="Project actions" trigger={<Ellipsis size={16} />}>
+          <button type="button" onClick={() => createProject()}><Plus size={15} />New project</button>
+          <button type="button" disabled={!activeProject} onClick={() => activeProject && duplicateProject(activeProject.id)}>
+            <Copy size={15} />Duplicate project
+          </button>
+          <button type="button" onClick={() => loadExampleProject()}><FolderOpen size={15} />Load example</button>
+          <button type="button" onClick={() => fileInput.current?.click()}><FileJson size={15} />Import JSON</button>
+          <hr />
+          <button type="button" className="text-red-600 dark:text-red-400" disabled={!activeProject} onClick={() => {
+            if (activeProject && window.confirm(`Delete project "${activeProject.name}"?`)) deleteProject(activeProject.id);
+          }}><Trash2 size={15} />Delete project</button>
+        </HeaderMenu>
       </div>
-      <button type="button" className={buttonClass} onClick={() => createProject()}><Plus size={14} />New</button>
-      <button type="button" className={buttonClass} disabled={!activeProject} onClick={() => activeProject && duplicateProject(activeProject.id)}>
-        <Copy size={14} />Duplicate Project
-      </button>
-      <button type="button" className={buttonClass} onClick={() => loadExampleProject()}>Load Example</button>
-      <button type="button" className={buttonClass} disabled={!activeProject} onClick={() => {
-        if (activeProject && window.confirm(`Delete project "${activeProject.name}"?`)) deleteProject(activeProject.id);
-      }}><Trash2 size={14} />Delete</button>
-      <div role="group" aria-label="Edit history" className="flex shrink-0 items-center gap-1">
+      <div role="group" aria-label="Edit history" className="flex shrink-0 items-center">
         <button type="button" className={buttonClass} disabled={!canUndo} onClick={undo} aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" title="Undo (Ctrl/Cmd+Z)"><Undo2 size={14} /></button>
         <button type="button" className={buttonClass} disabled={!canRedo} onClick={redo} aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" title="Redo (Ctrl/Cmd+Shift+Z)"><Redo2 size={14} /></button>
       </div>
 
-      <div className="mx-1 h-6 w-px bg-slate-200 dark:bg-slate-700" />
-      <button type="button" className={buttonClass} onClick={onOpenLibrary}><Library size={14} />Library</button>
-      <button type="button" className={buttonClass} onClick={() => fileInput.current?.click()}><FileJson size={14} />Import JSON</button>
-      <button type="button" className={buttonClass} disabled={!activeProject} title="Download a backup of this project including the full shared library" onClick={() => void runExport('backup-json')}><Download size={14} />Export JSON</button>
-      <div className="relative" ref={exportMenuRef}>
-        <button
-          type="button"
-          className={buttonClass}
-          disabled={!activeProject || Boolean(exporting)}
-          aria-haspopup="menu"
-          aria-expanded={exportOpen}
-          onClick={() => setExportOpen((open) => !open)}
-        >
-          <FileDown size={14} />{exporting ? 'Exporting…' : 'Export ▾'}
-        </button>
-        {exportOpen && (
-          <div role="menu" aria-label="Export options" className="absolute left-0 z-40 mt-1 w-80 rounded-lg border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-900">
-            {exportItems.map((item) => (
-              <button key={item.kind} type="button" role="menuitem" className={menuItemClass} onClick={() => void runExport(item.kind)}>
-                {item.label}
-              </button>
-            ))}
-          </div>
-        )}
+      <div className="header-divider hidden sm:block" />
+      <button type="button" className={buttonClass} title="Library" aria-label="Library" onClick={onOpenLibrary}><Library size={16} /><span className="hidden sm:inline">Library</span></button>
+      <HeaderMenu label="Export" className="header-export" disabled={!activeProject || Boolean(exporting)} wide
+        trigger={<><FileDown size={15} />{exporting ? 'Exporting…' : 'Export'}<ChevronDown size={13} /></>}>
+        {exportItems.map(item => (
+          <button key={item.kind} type="button" onClick={() => void runExport(item.kind)}>{item.label}</button>
+        ))}
+      </HeaderMenu>
       </div>
-      {exportError && <span className="max-w-64 truncate text-xs text-red-600 dark:text-red-400" title={exportError}>Export failed: {exportError}</span>}
+      {exportError && <span role="alert" className="order-last basis-full text-xs text-red-600 dark:text-red-400">Export failed: {exportError}</span>}
       <input ref={fileInput} type="file" accept="application/json,.json" className="hidden" onChange={(event) => {
         void importFile(event.target.files?.[0], importProjectJson);
         event.currentTarget.value = '';
       }} />
 
-      <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
-        {accountControls}
-        <FeedbackButton className={buttonClass} />
-        <button type="button" className={buttonClass} onClick={() => setUnitSystem(unitSystem === 'imperial' ? 'metric' : 'imperial')} aria-label="Toggle measurement units">
-          <Ruler size={14} />{unitSystem === 'imperial' ? 'Feet' : 'Meters'}
+      <div className="header-utilities">
+        <div className="flex items-center rounded-lg bg-slate-100 dark:bg-slate-950/60">
+        <button type="button" className={buttonClass} onClick={() => setUnitSystem(unitSystem === 'imperial' ? 'metric' : 'imperial')} aria-label="Toggle measurement units" title="Switch length units">
+          <Ruler size={14} className="hidden sm:block" />{unitSystem === 'imperial' ? 'ft' : 'm'}
         </button>
+        {activeProject && <span className="header-divider !mx-0" />}
         {activeProject && <button type="button" className={buttonClass} aria-pressed={metricWire}
           aria-label="Use metric wire sizes" title="Switch automatic wire sizing for this project. Manual sizes stay fixed. Metric uses flexible copper at 20 °C; verify current limits for your installation."
           onClick={() => setWireStandard(activeProject.id, metricWire ? 'awg' : 'metric')}>
-          Wire: {metricWire ? 'mm²' : 'AWG'}
+          {metricWire ? 'mm²' : 'AWG'}
         </button>}
-        <button type="button" className={buttonClass} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle dark and light theme">
-          {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}{theme === 'dark' ? 'Light' : 'Dark'}
+        </div>
+        <FeedbackButton className={buttonClass} />
+        <button type="button" className={buttonClass} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle dark and light theme" title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
         </button>
+        {accountControls}
       </div>
     </header>
   );

@@ -144,7 +144,7 @@ function AddButton({ kind, disabled, add, canvas }: {
         // Captured pointer releases also dispatch a click. Keyboard activation has detail zero.
         if (!moved.current || event.detail === 0) latestAdd.current(kind);
       }}>
-      <Icon size={15}/>{kind === 'distro' ? 'Distro' : kind === 'psu' ? 'PSU' : titles[kind]}<Plus size={12}/>
+      <Icon size={15}/>{kind === 'distro' ? 'Distro' : kind === 'psu' ? 'PSU' : titles[kind]}
     </button>
     {ghost && <div aria-hidden className={`pointer-events-none fixed z-50 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-sm font-semibold shadow-lg ${ghost.valid ? 'border-sky-400 bg-sky-950/90 text-sky-100' : 'border-slate-400 bg-slate-800/80 text-slate-200'}`}
       style={{ left: ghost.x, top: ghost.y }}>
@@ -892,8 +892,12 @@ function Editor(props: DiagramProps) {
   }
 
   return <div onKeyDownCapture={onEditorKeyDown} className={`wiring-editor flex flex-col bg-slate-50 dark:bg-slate-950 ${expanded ? 'fixed inset-0 z-40' : 'h-[78dvh] min-h-[520px] lg:h-full lg:min-h-0'}`}>
-    <div className="wiring-toolbar relative flex flex-wrap items-center gap-1 border-b border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
-      <button className="mode" onClick={() => {
+    <div className="wiring-toolbar diagram-tools relative flex flex-wrap items-center gap-x-1 border-b border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
+      {!preview && <div role="group" aria-label="Add hardware" className="hardware-palette">
+        <span className="flex items-center gap-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-400"><Plus size={14}/>Add</span>
+        {addKinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
+      </div>}
+      <button className={preview ? 'mode' : ''} title="Schematic & SVG" aria-label={preview ? 'Back to editor' : 'Schematic & SVG'} onClick={() => {
         if (!preview) {
           setReturnViewport(flow.getViewport());
           inspect();
@@ -901,23 +905,22 @@ function Editor(props: DiagramProps) {
         setPreview(!preview);
       }}>
         {preview ? <Workflow size={15}/> : <FileDown size={15}/>}
-        {preview ? 'Back to editor' : 'Schematic & SVG'}
+        {preview ? 'Back to editor' : <span className="tool-caption">Schematic & SVG</span>}
       </button>
       {!preview && <>
         <span className="mx-1 hidden h-5 border-l border-slate-300 md:block dark:border-slate-700" />
-        {addKinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
         <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" title="Off: new and duplicated modules start disconnected. On: use automatic wiring for drops and Project Setup allocation for duplicated strips.">
           <input type="checkbox" role="switch" className="peer sr-only" checked={project.autoConnectDroppedRuns === true}
             onChange={event => store.updateProject(project.id, { autoConnectDroppedRuns: event.target.checked })} />
           <span aria-hidden="true" className="relative h-4 w-7 rounded-full bg-slate-400 transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-3 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-sky-600 peer-checked:after:translate-x-3 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400" />
-          Auto-connect on drop
+          <span>Auto-connect<span className="tool-caption"> on drop</span></span>
         </label>
         <button type="button" aria-pressed={selected==='auto-supply'} onClick={()=>inspect(selected==='auto-supply'?undefined:'auto-supply')}><Zap size={15}/>Auto supply</button>
         {project.powerOverride && <span role="status" title="Power assignments are paused. Recalculate Auto Assignment to resume."
           className="rounded-md border border-amber-400 bg-amber-100 px-2 py-1.5 text-xs font-bold tracking-wide text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
           AUTO OVERRIDDEN
         </span>}
-        <button type="button" onClick={() => setRecalculating(true)}><RefreshCw size={15}/>Recalculate Auto Assignment</button>
+        <button type="button" aria-label="Recalculate Auto Assignment" title="Recalculate Auto Assignment" onClick={() => setRecalculating(true)}><RefreshCw size={15}/><span className="tool-caption">Recalculate</span></button>
         <div role="group" aria-label="Diagram detail" className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-950">
           {[true, false].map(fast => <button key={String(fast)} type="button" aria-pressed={fastEdit === fast}
             disabled={exporting} className={fastEdit === fast ? 'mode' : ''}
@@ -926,7 +929,7 @@ function Editor(props: DiagramProps) {
         </div>
         <DiagramDetails project={project} />
         <label className="flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
-          Routing
+          <span className="routing-caption">Routing</span>
           {fastEdit ? <button type="button" aria-haspopup="dialog" aria-label="Simple curves: change wire routing"
             title="Fast Edit uses simple curves. Choose a routing style in Full Detail."
             className="border border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800"
@@ -938,7 +941,7 @@ function Editor(props: DiagramProps) {
           </select>}
         </label>
         <label className="flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
-          Layout
+          <span className="routing-caption">Layout</span>
           <select ref={layoutSelect} aria-label="Arrange layout" className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
             value={pendingLayout ?? layoutMode}
             onChange={event => {
@@ -950,7 +953,7 @@ function Editor(props: DiagramProps) {
             <option value="classic">Classic</option>
           </select>
         </label>
-        <button title="Apply the selected layout and fit diagram" onClick={() => applyArrangement(layoutMode)}><LayoutGrid size={15}/>Arrange</button>
+        <button aria-label="Arrange" title="Apply the selected layout and fit diagram" onClick={() => applyArrangement(layoutMode)}><LayoutGrid size={15}/><span className="routing-caption">Arrange</span></button>
         <DiagramDownloads projectName={project.name} onExporting={setExporting} getSource={() => canvas.current?.querySelector<HTMLElement>('.react-flow__viewport')} />
       </>}
       <button className={preview ? 'ml-auto' : ''} aria-label={expanded ? 'Exit full screen' : 'Full screen'} onClick={() => setExpanded(!expanded)}>
