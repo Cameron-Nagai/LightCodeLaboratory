@@ -5,6 +5,7 @@ import { LegalLinks } from '../components/common/LegalLinks';
 import { overview } from './overview';
 
 const link = 'text-[#82dafa] underline underline-offset-4 hover:text-white';
+const secondaryButton = 'inline-flex items-center justify-center rounded-lg border border-[#47728b] px-4 py-3 font-semibold text-white hover:bg-[#173448]';
 
 export function WorkspaceLanding() {
   return (
@@ -26,16 +27,16 @@ export function WorkspaceLanding() {
           <small className="font-mono text-[.8rem] tracking-[.08em] text-[#85cadf]">LIGHTCODE LABS / LEW</small>
           <h1 className="my-[.35em] text-[clamp(2.25rem,7vw,4.35rem)] font-bold leading-[1.1] tracking-[-.035em] text-[#f6fbff]">{overview.title}</h1>
           <p className="text-[1.3rem]">{overview.intro}</p>
-          <div className="mt-8 flex flex-wrap items-center gap-3">
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             <SignInButton mode="modal">
-              <button className="inline-flex items-center gap-3 rounded-lg bg-[#78deff] px-5 py-3 font-bold text-[#051728] hover:bg-[#aff1ff]">
+              <button className="inline-flex items-center justify-center gap-3 rounded-lg bg-[#78deff] px-5 py-3 font-bold text-[#051728] hover:bg-[#aff1ff]">
                 Sign in <ArrowRight size={18} aria-hidden="true" />
               </button>
             </SignInButton>
             <SignUpButton mode="modal">
-              <button className="rounded-lg border border-[#47728b] px-4 py-3 font-semibold text-white hover:bg-[#173448]">Create account</button>
+              <button className={secondaryButton}>Create account</button>
             </SignUpButton>
-            <a className={`${link} px-2 py-2`} href="?guest=1">Continue as guest</a>
+            <a className={secondaryButton} href="?guest=1">Continue as guest</a>
           </div>
           <p className="mt-4 text-[.92rem]">Review our <LegalLinks className={link} /> before you continue.</p>
           {overview.sections.map(({ title, text }) => (
