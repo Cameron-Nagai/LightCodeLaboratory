@@ -40,6 +40,17 @@
 .header-utilities {
   @apply ml-auto flex max-w-full flex-wrap items-center justify-end gap-1;
 }
+.header-setting {
+  @apply flex flex-col items-start text-xs font-semibold leading-4;
+}
+.header-setting > span {
+  @apply text-[10px] font-medium leading-3 text-slate-500 dark:text-slate-400;
+}
+@media (min-width: 1024px) and (max-width: 1599px) {
+  .workspace-header { @apply gap-x-2 px-3; }
+  .header-tool, .project-tools button { @apply gap-1 px-1.5; }
+  .header-utilities { @apply gap-0.5; }
+}
 @media (max-width: 1023px) {
   .workspace-header { @apply gap-x-1 px-2 py-2; }
   .header-project { @apply order-last basis-full; }
@@ -47,4 +58,12 @@
 @media (max-width: 639px) {
   .header-tool, .header-export { @apply gap-1 px-1.5; }
   .header-utilities { @apply gap-0.5; }
+}
+@media (max-width: 374px) {
+  .workspace-header { @apply gap-x-0 px-1; }
+  .header-utilities { @apply gap-0; }
+  .header-utilities .header-tool { @apply px-1 text-[11px]; }
+  .header-utilities .header-divider { @apply mx-0; }
+  .header-setting { @apply text-[11px]; }
+  .header-utilities .header-setting > span { @apply text-[9px]; }
 }

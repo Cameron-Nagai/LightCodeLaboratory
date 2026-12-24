@@ -4,7 +4,7 @@ import {
   type Connection, type Dimensions, type NodeProps, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
 } from '@xyflow/react';
 import {
-  AlertTriangle, ArrowDownToLine, Cable, ChevronDown, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
+  AlertTriangle, ArrowDownToLine, ArrowRight, Cable, ChevronDown, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
   LayoutGrid, Minimize2, Network, PlugZap, Plus, RefreshCw, Server, Sparkles, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
@@ -894,7 +894,13 @@ function Editor(props: DiagramProps) {
   return <div onKeyDownCapture={onEditorKeyDown} className={`wiring-editor flex flex-col bg-slate-50 dark:bg-slate-950 ${expanded ? 'fixed inset-0 z-40' : 'h-[78dvh] min-h-[520px] lg:h-full lg:min-h-0'}`}>
     <div className="wiring-toolbar diagram-tools relative flex flex-wrap items-center gap-x-1 border-b border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
       {!preview && <div role="group" aria-label="Add hardware" className="hardware-palette">
-        <span className="flex items-center gap-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-400"><Plus size={14}/>Add</span>
+        <h3 className="hardware-heading">
+          <span className="flex flex-col">
+            <span className="font-semibold uppercase tracking-wider">Add</span>
+            <span className="text-slate-600 dark:text-slate-400">Click or drag</span>
+          </span>
+          <ArrowRight size={16} aria-hidden="true" />
+        </h3>
         {addKinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
       </div>}
       <button className={preview ? 'mode' : ''} title="Schematic & SVG" aria-label={preview ? 'Back to editor' : 'Schematic & SVG'} onClick={() => {

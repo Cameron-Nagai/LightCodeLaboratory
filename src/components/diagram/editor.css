@@ -11,6 +11,9 @@
   @apply -mx-2 mb-1 flex flex-wrap items-center border-b border-slate-200 px-2 pb-1 dark:border-slate-800;
   flex-basis: calc(100% + 1rem);
 }
+.hardware-heading {
+  @apply flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-[10px] leading-3 text-sky-700 dark:text-sky-400;
+}
 .diagram-tools .hardware-palette button {
   @apply gap-1.5 px-2 font-medium;
 }
@@ -37,12 +40,15 @@
   .diagram-tools .hardware-palette {
     @apply grid grid-cols-5;
   }
-  .diagram-tools .hardware-palette > span { display: none; }
   .diagram-tools .hardware-palette button { @apply justify-start py-1.5; }
+}
+@container (620px < width < 920px) {
+  .hardware-heading { @apply col-span-5 px-1 py-1; }
+  .hardware-heading > span { @apply flex-row gap-2; }
+  .hardware-heading svg { @apply rotate-90; }
 }
 @container (max-width: 620px) {
   .diagram-tools .hardware-palette { @apply flex flex-nowrap overflow-x-auto; scrollbar-width: thin; }
-  .diagram-tools .hardware-palette > span { @apply flex; }
   .diagram-tools .hardware-palette button { @apply shrink-0 touch-pan-x px-2 py-2; }
 }
 .wiring-canvas .react-flow {

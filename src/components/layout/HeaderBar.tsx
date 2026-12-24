@@ -167,18 +167,20 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
       <div className="header-utilities">
         <div className="flex items-center rounded-lg bg-slate-100 dark:bg-slate-950/60">
         <button type="button" className={buttonClass} onClick={() => setUnitSystem(unitSystem === 'imperial' ? 'metric' : 'imperial')} aria-label="Toggle measurement units" title="Switch length units">
-          <Ruler size={14} className="hidden sm:block" />{unitSystem === 'imperial' ? 'ft' : 'm'}
+          <Ruler size={14} className="hidden sm:block" />
+          <span className="header-setting"><span>Length</span>{unitSystem === 'imperial' ? 'Feet' : 'Meters'}</span>
         </button>
         {activeProject && <span className="header-divider !mx-0" />}
         {activeProject && <button type="button" className={buttonClass} aria-pressed={metricWire}
           aria-label="Use metric wire sizes" title="Switch automatic wire sizing for this project. Manual sizes stay fixed. Metric uses flexible copper at 20 °C; verify current limits for your installation."
           onClick={() => setWireStandard(activeProject.id, metricWire ? 'awg' : 'metric')}>
-          {metricWire ? 'mm²' : 'AWG'}
+          <span className="header-setting"><span>Wire gauge</span>{metricWire ? 'mm²' : 'AWG'}</span>
         </button>}
         </div>
         <FeedbackButton className={buttonClass} />
         <button type="button" className={buttonClass} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle dark and light theme" title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
-          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          {theme === 'dark' ? <Sun size={16} className="hidden sm:block" /> : <Moon size={16} className="hidden sm:block" />}
+          Theme
         </button>
         {accountControls}
       </div>
