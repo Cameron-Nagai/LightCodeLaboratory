@@ -6,8 +6,9 @@ export default defineConfig({
   plugins: [react(), {
     name: 'workspace-public-pages',
     configureServer(server) {
-      // Serve the same policy revision as the local acceptance screen.
+      // Public pages use the Worker's /lew/ asset URLs even when Vite runs at the root.
       server.middlewares.use(async (req, res, next) => {
+        if (server.config.base === '/' && req.url?.startsWith('/lew/assets/')) req.url = req.url.slice('/lew'.length);
         if (!req.url?.startsWith('/lew/')) return next();
         const page = publicPage(new Request(`http://localhost${req.url}`, { method: req.method }));
         if (!page) return next();

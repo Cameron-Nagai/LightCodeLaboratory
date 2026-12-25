@@ -110,6 +110,9 @@ export function publicPage(request: Request, externalPlanner?: string): Response
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/png" sizes="192x192" href="/lew/assets/lightcode-beaker.png">
+<link rel="icon" type="image/svg+xml" sizes="any" href="/lew/assets/lightcode-beaker.svg">
+<link rel="apple-touch-icon" href="/lew/assets/lightcode-beaker.png">
 <title>${title} | LightCode Labs</title>
 <style>
 *{box-sizing:border-box}
@@ -137,7 +140,7 @@ p{margin:.5em 0 1em}.intro{font-size:1.3rem}
   return new Response(request.method === 'HEAD' ? null : html, { headers: {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'public, max-age=60',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
   } });

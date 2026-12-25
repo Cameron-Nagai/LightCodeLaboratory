@@ -25,7 +25,7 @@ export default {
       const response = new Response(html.body, html);
       response.headers.set('X-Robots-Tag', 'noindex, noarchive, noimageindex');
       response.headers.set('Referrer-Policy', 'no-referrer');
-      response.headers.set('Content-Security-Policy', "default-src 'self'; img-src blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+      response.headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
       return response as unknown as CfResponse;
     }
     if (url.pathname === '/lew' || url.pathname === '/lew/') {
