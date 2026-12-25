@@ -30,16 +30,8 @@ function SummaryCard({ label, value, danger = false }: { label: string; value: s
 export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial' }: DataPlanViewProps) {
   const updateProject = useAppStore((state) => state.updateProject);
   const updateProjectController = useAppStore((state) => state.updateProjectController);
-  const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
   const selectedRunId = useAppStore((state) => state.selectedRunId);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
-
-  const updateAssumptions = (updates: Partial<Project['assumptions']>) => {
-    updateProject(project.id, { assumptions: { ...project.assumptions, ...updates } });
-  };
-  const unitLabel = unitSystem === 'imperial' ? 'ft' : 'm';
-  const dataLengthInput = (meters: number) => Math.round((unitSystem === 'imperial' ? metersToFeet(meters) : meters) * 10) / 10;
-  const dataLengthFromInput = (value: string) => value === '' ? undefined : unitSystem === 'imperial' ? feetToMeters(Number(value)) : Number(value);
 
   const totalPixels = plan.runLoads.reduce((sum, load) => sum + load.pixels, 0);
   const decoderDmxPlan = calculateDecoderDmxPlan(
@@ -63,42 +55,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
       <PlanExports title="Data Plan" projectName={project.name} />
-      <section className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-        <div>
-          <span className="mb-1 block text-xs font-medium text-slate-500">Channels / universe</span>
-          <div className="flex overflow-hidden rounded-md border border-slate-300 dark:border-slate-700" role="group" aria-label="Channels per universe">
-            {([512, 510] as const).map((value) => (
-              <button key={value} type="button" className={`px-3 py-1.5 text-sm ${project.assumptions.channelsPerUniverse === value ? 'bg-sky-600 text-white' : 'bg-white dark:bg-slate-950'}`} onClick={() => updateAssumptions({ channelsPerUniverse: value })}>{value}</button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <span className="mb-1 block text-xs font-medium text-slate-500">Art-Net indexing</span>
-          <div className="flex overflow-hidden rounded-md border border-slate-300 dark:border-slate-700" role="group" aria-label="Art-Net universe indexing">
-            <button type="button" className={`px-3 py-1.5 text-sm ${project.assumptions.artNetUniverseIndexing === 'zero_based' ? 'bg-sky-600 text-white' : 'bg-white dark:bg-slate-950'}`} onClick={() => updateAssumptions({ artNetUniverseIndexing: 'zero_based' })}>0-based</button>
-            <button type="button" className={`px-3 py-1.5 text-sm ${project.assumptions.artNetUniverseIndexing === 'one_based' ? 'bg-sky-600 text-white' : 'bg-white dark:bg-slate-950'}`} onClick={() => updateAssumptions({ artNetUniverseIndexing: 'one_based' })}>1-based</button>
-          </div>
-        </div>
-        <label htmlFor="default-start-universe" className="text-xs font-medium text-slate-500">Default start universe
-          <input id="default-start-universe" type="number" min="0" className={`${inputClass} mt-1 w-28`} value={project.assumptions.defaultStartUniverse} onChange={(event) => updateAssumptions({ defaultStartUniverse: Math.max(0, Math.round(Number(event.target.value))) })} />
-        </label>
-        <label htmlFor="min-fps" className="text-xs font-medium text-slate-500">Min FPS warning
-          <input id="min-fps" type="number" min="1" className={`${inputClass} mt-1 w-24`} value={project.assumptions.minFpsWarning} onChange={(event) => updateAssumptions({ minFpsWarning: Math.max(1, Number(event.target.value)) })} />
-        </label>
-        <label htmlFor="data-line-warn" className="text-xs font-medium text-slate-500">Data warn ({unitLabel})
-          <input id="data-line-warn" type="number" min="0" step="0.1" className={`${inputClass} mt-1 w-24`} value={dataLengthInput(project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576)} onChange={(event) => updateAssumptions({ dataLineWarningLengthMeters: dataLengthFromInput(event.target.value) })} />
-        </label>
-        <label htmlFor="data-line-max" className="text-xs font-medium text-slate-500">Max data ({unitLabel})
-          <input id="data-line-max" type="number" min="0" step="0.1" className={`${inputClass} mt-1 w-24`} value={dataLengthInput(project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768)} onChange={(event) => updateAssumptions({ dataLineMaxLengthMeters: dataLengthFromInput(event.target.value) })} />
-        </label>
-        <div className="ml-auto flex min-w-0 flex-wrap items-end gap-3">
-          <AutoControllerPortModeSelect project={project} onChange={(mode) => updateAssumptions({ autoControllerPortMode: mode })} />
-          <button type="button" disabled={project.assumptions.autoControllerEnabled === false} title={project.assumptions.autoControllerEnabled === false ? 'Automatic controller assignment is off — enable it in Project Setup → Controllers' : 'Clears manual controller and port choices on eligible strips so automatic assignment re-routes them. Disconnected strips and data-chain children are left untouched.'} className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => bulkUpdateRuns(project.id, project.runs.filter((run) => !run.dataDisconnected && !validUpstreamId(project.runs, run, 'dataFromRunId')).map((run) => run.id), { controllerInstanceId: undefined, controllerPort: undefined })}>
-            <Wand2 size={15} />Auto-Assign Ports
-          </button>
-        </div>
-      </section>
-
+      <DataPlanSettings project={project} unitSystem={unitSystem} showPortActions />
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <h2 className="font-semibold">Protocol Settings</h2>
         {project.controllers.length === 0 ? <p className="mt-3 text-sm text-slate-500">Add a controller in the Controllers tab</p> : (
@@ -313,5 +270,53 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
         })}
       </section>
     </div>
+  );
+}
+
+export function DataPlanSettings({ project, unitSystem, showPortActions = false }: { project: Project; unitSystem: UnitSystem; showPortActions?: boolean }) {
+  const updateProject = useAppStore(state => state.updateProject);
+  const bulkUpdateRuns = useAppStore(state => state.bulkUpdateRuns);
+  const updateAssumptions = (updates: Partial<Project['assumptions']>) => {
+    updateProject(project.id, { assumptions: { ...project.assumptions, ...updates } });
+  };
+  const unitLabel = unitSystem === 'imperial' ? 'ft' : 'm';
+  const dataLengthInput = (meters: number) => Math.round((unitSystem === 'imperial' ? metersToFeet(meters) : meters) * 10) / 10;
+  const dataLengthFromInput = (value: string) => value === '' ? undefined : unitSystem === 'imperial' ? feetToMeters(Number(value)) : Number(value);
+  return (
+    <section className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+      <div>
+        <span className="mb-1 block text-xs font-medium text-slate-500">Channels / universe</span>
+        <div className="flex overflow-hidden rounded-md border border-slate-300 dark:border-slate-700" role="group" aria-label="Channels per universe">
+          {([512, 510] as const).map((value) => (
+            <button key={value} type="button" className={`px-3 py-1.5 text-sm ${project.assumptions.channelsPerUniverse === value ? 'bg-sky-600 text-white' : 'bg-white dark:bg-slate-950'}`} onClick={() => updateAssumptions({ channelsPerUniverse: value })}>{value}</button>
+          ))}
+        </div>
+      </div>
+      <div>
+        <span className="mb-1 block text-xs font-medium text-slate-500">Art-Net indexing</span>
+        <div className="flex overflow-hidden rounded-md border border-slate-300 dark:border-slate-700" role="group" aria-label="Art-Net universe indexing">
+          <button type="button" className={`px-3 py-1.5 text-sm ${project.assumptions.artNetUniverseIndexing === 'zero_based' ? 'bg-sky-600 text-white' : 'bg-white dark:bg-slate-950'}`} onClick={() => updateAssumptions({ artNetUniverseIndexing: 'zero_based' })}>0-based</button>
+          <button type="button" className={`px-3 py-1.5 text-sm ${project.assumptions.artNetUniverseIndexing === 'one_based' ? 'bg-sky-600 text-white' : 'bg-white dark:bg-slate-950'}`} onClick={() => updateAssumptions({ artNetUniverseIndexing: 'one_based' })}>1-based</button>
+        </div>
+      </div>
+      <label htmlFor="default-start-universe" className="text-xs font-medium text-slate-500">Default start universe
+        <input id="default-start-universe" type="number" min="0" className={`${inputClass} mt-1 w-28`} value={project.assumptions.defaultStartUniverse} onChange={(event) => updateAssumptions({ defaultStartUniverse: Math.max(0, Math.round(Number(event.target.value))) })} />
+      </label>
+      <label htmlFor="min-fps" className="text-xs font-medium text-slate-500">Min FPS warning
+        <input id="min-fps" type="number" min="1" className={`${inputClass} mt-1 w-24`} value={project.assumptions.minFpsWarning} onChange={(event) => updateAssumptions({ minFpsWarning: Math.max(1, Number(event.target.value)) })} />
+      </label>
+      <label htmlFor="data-line-warn" className="text-xs font-medium text-slate-500">Data warn ({unitLabel})
+        <input id="data-line-warn" type="number" min="0" step="0.1" className={`${inputClass} mt-1 w-24`} value={dataLengthInput(project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576)} onChange={(event) => updateAssumptions({ dataLineWarningLengthMeters: dataLengthFromInput(event.target.value) })} />
+      </label>
+      <label htmlFor="data-line-max" className="text-xs font-medium text-slate-500">Max data ({unitLabel})
+        <input id="data-line-max" type="number" min="0" step="0.1" className={`${inputClass} mt-1 w-24`} value={dataLengthInput(project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768)} onChange={(event) => updateAssumptions({ dataLineMaxLengthMeters: dataLengthFromInput(event.target.value) })} />
+      </label>
+      {showPortActions && <div className="ml-auto flex min-w-0 flex-wrap items-end gap-3">
+        <AutoControllerPortModeSelect project={project} onChange={(mode) => updateAssumptions({ autoControllerPortMode: mode })} />
+        <button type="button" disabled={project.assumptions.autoControllerEnabled === false} title={project.assumptions.autoControllerEnabled === false ? 'Automatic controller assignment is off — enable it in Project Setup → Controllers' : 'Clears manual controller and port choices on eligible strips so automatic assignment re-routes them. Disconnected strips and data-chain children are left untouched.'} className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => bulkUpdateRuns(project.id, project.runs.filter((run) => !run.dataDisconnected && !validUpstreamId(project.runs, run, 'dataFromRunId')).map((run) => run.id), { controllerInstanceId: undefined, controllerPort: undefined })}>
+          <Wand2 size={15} />Auto-Assign Ports
+        </button>
+      </div>}
+    </section>
   );
 }

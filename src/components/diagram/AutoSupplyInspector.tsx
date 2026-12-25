@@ -1,8 +1,15 @@
-import { X } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowDownToLine, Cable, CircuitBoard, Cpu, Network, PlugZap, Sparkles, X, Zap } from 'lucide-react';
+import { feetToMeters, metersToFeet } from '../../engine/units';
 import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey, selectedPsuSeries } from '../../engine/autoPsu';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import { AutoPsuPreferences, PreferredPsuSelect } from '../power/AutoPsuPreferences';
 import { AutoDistroSettings, AutoStepDownSection } from '../power/AutoDistroSettings';
+import { AutoMainsPreferences } from '../MainsSettings';
+import { StripPsuPreferences } from '../ProjectPowerSupplies';
+import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
+import { DataPlanSettings } from '../views/DataPlanView';
+import { THRESHOLD_FIELDS, thresholdDisplayValue, type WarningThresholdKey } from '../layout/thresholdFields';
 import type { CalculationAssumptions, Libraries, MeanWellSeries, Project } from '../../types/models';
 import type { DiagramProps } from './editorGraph';
 import { InspectorPanel } from './InspectorPanel';
@@ -126,20 +133,141 @@ export function AutoSupplyGroup({ project, group, libraries, powerPlan }: { proj
   </article>;
 }
 
-export function AutoSupplyInspector({ project, plan, libraries, close }: DiagramProps & { close: () => void }) {
+const sections = [
+  ['Connections', Cable], ['AC mains', PlugZap],
+  ['PSUs', Zap], ['Distros', CircuitBoard],
+  ['Step downs', ArrowDownToLine], ['Controllers', Cpu],
+  ['Data & DMX', Network], ['LED strips', Sparkles],
+] as const;
+
+type NumericSetting = WarningThresholdKey | 'commonInjectionPixels5V' | 'commonInjectionPixels12V'
+  | 'commonInjectionPixels24V' | 'customInjectionIntervalPixels' | 'customInjectionIntervalMeters';
+
+export function AutoSettingsInspector({ project, plan, libraries, unitSystem, close }: DiagramProps & { close: () => void }) {
+  const [section, setSection] = useState<typeof sections[number][0]>('Connections');
+  const settings = project.assumptions;
+  const store = useWorkspaceStore();
+  const update = (patch: Partial<Project>) => store.getState().updateProject(project.id, patch);
+  const change = (patch: Partial<CalculationAssumptions>) => update({ assumptions: { ...settings, ...patch } });
+  const numeric = (key: NumericSetting, label: string, percent = false) => {
+    const optional = key.startsWith('customInjection');
+    const feet = key === 'customInjectionIntervalMeters' && unitSystem === 'imperial';
+    const value = settings[key];
+    const display = value === undefined ? '' : thresholdDisplayValue(feet ? metersToFeet(value) : value, percent);
+    const pixels = key.includes('Pixels');
+    const capped = percent && key !== 'wireSlackFactor' && key !== 'fuseMultiplier';
+    return <label key={key} className="block text-xs font-medium">{label}
+      <input key={`${key}:${display}:${unitSystem}`} className={inputClass} type="number" required={!optional}
+        min={pixels ? 1 : 0} max={capped ? 100 : undefined} step={pixels ? 1 : 'any'} defaultValue={display}
+        onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+        onBlur={({ currentTarget: input }) => {
+          if (input.value === String(display)) return;
+          const n = input.valueAsNumber;
+          if (!input.validity.valid || (n === 0 && key !== 'wireSlackFactor')) {
+            input.value = String(display);
+            return;
+          }
+          change({ [key]: input.value === '' ? undefined : feet ? feetToMeters(n) : percent ? n / 100 : n });
+        }} />
+    </label>;
+  };
+  const thresholds = (...keys: WarningThresholdKey[]) => THRESHOLD_FIELDS.filter(field => keys.includes(field.key))
+    .map(field => numeric(field.key, field.label, field.percent));
+
+  return <InspectorPanel label="Auto settings">
+    <header className="flex shrink-0 items-center justify-between px-4 pt-3">
+      <h3 className="font-semibold">Auto settings</h3>
+      <button type="button" aria-label="Close auto settings" className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close}><X size={16}/></button>
+    </header>
+    <nav aria-label="Auto settings categories" className="grid shrink-0 grid-cols-2 gap-1 border-b border-slate-200 p-3 dark:border-slate-700">
+      {sections.map(([name, Icon]) => <button type="button" key={name} aria-pressed={section === name}
+        className="flex items-center gap-2 rounded-md bg-slate-100 px-2 py-2 text-xs font-medium hover:bg-slate-200 aria-pressed:bg-sky-600 aria-pressed:text-white dark:bg-slate-800 dark:hover:bg-slate-700 dark:aria-pressed:bg-sky-700"
+        onClick={() => setSection(name)}><Icon size={14}/>{name}</button>)}
+    </nav>
+    <section key={section} aria-label={section} className="auto-settings min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 text-xs">
+      {project.powerOverride && section !== 'PSUs' && <p className="rounded bg-amber-100 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+        Automatic PSU, distro and AC assignments are paused. Use Recalculate to review and resume them.
+      </p>}
+      {section === 'Connections' && <>
+        <h4 className="text-sm font-semibold">Project connections</h4>
+        <label className="flex items-center gap-2 font-medium">
+          <input type="checkbox" checked={project.autoConnectDroppedRuns === true}
+            onChange={event => update({ autoConnectDroppedRuns: event.target.checked })}/>Auto-connect new hardware
+        </label>
+        <p className="text-slate-500 dark:text-slate-400">Applies when adding hardware, including network and lighting modules. Existing connections are kept.</p>
+        <label className="flex items-center gap-2 font-medium">
+          <input type="checkbox" checked={project.optimizeAutoPower === true}
+            onChange={event => update({ optimizeAutoPower: event.target.checked })}/>Optimize automatic power assignments
+        </label>
+        <p className="text-slate-500 dark:text-slate-400">Balance loads across compatible boards and AC circuits. Changing this can reassign automatic feeds. Recalculate turns optimization on.</p>
+        <label className="block font-medium">Common DC ground topology
+          <select className={inputClass} value={plan.commonGround.topology}
+            onChange={event => update({ dcGroundTopology: event.target.value as Project['dcGroundTopology'] })}>
+            <option value="none">None (no automatic bonds)</option>
+            <option value="bridge_psu">Bridge DC - between PSUs</option>
+            <option value="bridge_distro">Bridge DC - between Distros</option>
+            <option value="busbar_psu">Common ground bus bar from PSUs</option>
+            <option value="busbar_distro">Common ground bus bar from distros</option>
+          </select>
+        </label>
+        {thresholds('wireSlackFactor', 'fuseMultiplier')}
+      </>}
+      {section === 'AC mains' && <>
+        <AutoMainsPreferences project={project}/>
+        {thresholds('breakerMaxLoadFactor')}
+      </>}
+      {section === 'PSUs' && <>
+        <AutoSupplySettings project={project} libraries={libraries}/>
+        {thresholds('psuEfficiency')}
+        <StripPsuPreferences project={project} plan={plan} libraries={libraries}/>
+        <SupplyGroups project={project} plan={plan} libraries={libraries}/>
+      </>}
+      {section === 'Distros' && <AutoDistroSettings project={project} powerPlan={plan.powerPlan} libraries={libraries} />}
+      {section === 'Step downs' && <AutoStepDownSection project={project} powerPlan={plan.powerPlan} />}
+      {section === 'Controllers' && <>
+        <h4 className="text-sm font-semibold">Controllers &amp; receivers</h4>
+        <p className="text-slate-500 dark:text-slate-400">Choose a long-range sender as a preferred model to set its receiver type.</p>
+        <AutoControllerPreferences project={project} libraries={libraries} plan={plan}/>
+      </>}
+      {section === 'Data & DMX' && <>
+        <h4 className="text-sm font-semibold">Data &amp; DMX addressing</h4>
+        <p className="text-slate-500 dark:text-slate-400">Set project addressing defaults and data cable limits. Manual decoder addresses are kept.</p>
+        <DataPlanSettings project={project} unitSystem={unitSystem}/>
+      </>}
+      {section === 'LED strips' && <>
+        <h4 className="text-sm font-semibold">Power injection</h4>
+        <p className="text-slate-500 dark:text-slate-400">Default for strips without an injection override.</p>
+        <label className="block font-medium">Injection mode
+          <select aria-label="Injection mode" className={inputClass} value={settings.injectionMode}
+            onChange={event => change({ injectionMode: event.target.value as CalculationAssumptions['injectionMode'] })}>
+            <option value="auto_voltage_drop">Auto Voltage Drop</option>
+            <option value="common_rule">Common Rule</option>
+            <option value="custom_interval">Custom Interval</option>
+          </select>
+        </label>
+        {settings.injectionMode === 'common_rule' && <>
+          {numeric('commonInjectionPixels5V', 'Pixels between injections (5 V)')}
+          {numeric('commonInjectionPixels12V', 'Pixels between injections (12 V)')}
+          {numeric('commonInjectionPixels24V', 'Pixels between injections (24 V)')}
+        </>}
+        {settings.injectionMode === 'custom_interval' && <>
+          {numeric('customInjectionIntervalPixels', 'Custom interval (pixels)')}
+          {numeric('customInjectionIntervalMeters', `Custom interval (${unitSystem === 'imperial' ? 'ft' : 'm'})`)}
+          <p>Leave pixels blank to use the length interval.</p>
+        </>}
+        <h4 className="border-t pt-3 font-semibold dark:border-slate-700">Project voltage drop limits</h4>
+        {thresholds('voltageDropLimit5V', 'voltageDropLimitPercent', 'feedDropBudgetRatio')}
+      </>}
+    </section>
+  </InspectorPanel>;
+}
+
+function SupplyGroups({ project, plan, libraries }: Omit<DiagramProps, 'unitSystem'>) {
   const autoOn = project.assumptions.autoPsuEnabled !== false;
   const store = useWorkspaceStore();
   const disconnected = project.runs.filter((run) => run.powerDisconnected);
   const disconnectedControllers = project.controllers.filter((controller) => controller.powerDisconnected);
-  return <InspectorPanel label="Auto supply settings">
-    <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
-      <h3 className="font-semibold">Auto supply</h3>
-      <button aria-label="Close properties" className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close}><X size={16}/></button>
-    </header>
-    <div className="hardware-fields flex flex-col gap-3 overflow-y-auto p-4">
-      <AutoSupplySettings project={project} libraries={libraries}/>
-      <AutoDistroSettings project={project} powerPlan={plan.powerPlan} libraries={libraries} />
-      <AutoStepDownSection project={project} powerPlan={plan.powerPlan} />
+  return <>
       {plan.powerPlan.psuGroups.length === 0
         ? <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-500 dark:bg-slate-800 dark:text-slate-400">No automatic supply groups. Strips assigned to project supplies or distribution boards are excluded.</p>
         : plan.powerPlan.psuGroups.map((group) => <AutoSupplyGroup key={group.groupId} project={project} libraries={libraries} group={group} powerPlan={plan.powerPlan}/>)}
@@ -161,6 +289,5 @@ export function AutoSupplyInspector({ project, plan, libraries, close }: Diagram
           </div>)}
         </div>
       </section>}
-    </div>
-  </InspectorPanel>;
+  </>;
 }

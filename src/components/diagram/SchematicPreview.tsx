@@ -1,26 +1,25 @@
-import { useRef, useState } from 'react';
-import { Download, Maximize2, Printer, ZoomIn, ZoomOut } from 'lucide-react';
+import { useRef, useState, type RefObject } from 'react';
+import { Maximize2, Printer, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import type { Libraries, Project, UnitSystem } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { WiringDiagramSvg } from './WiringDiagramSvg';
-import { DiagramDownloads } from './DiagramDownloads';
 
 interface WiringDiagramViewProps {
   project: Project;
   plan: ProjectPlan;
   libraries: Libraries;
   unitSystem: UnitSystem;
+  svgRef: RefObject<SVGSVGElement>;
 }
 
-export function SchematicPreview({ project, plan, libraries, unitSystem }: WiringDiagramViewProps) {
+export function SchematicPreview({ project, plan, libraries, unitSystem, svgRef }: WiringDiagramViewProps) {
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
   const [scale, setScale] = useState(0.75);
   const [offset, setOffset] = useState({ x: 20, y: 20 });
   const [dragging, setDragging] = useState<{ x: number; y: number; startX: number; startY: number }>();
   const [printPreview, setPrintPreview] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const svgRef = useRef<SVGSVGElement>(null);
 
   const zoomAt = (clientX: number, clientY: number, factor: number) => {
     const rect = viewportRef.current?.getBoundingClientRect();
@@ -51,18 +50,6 @@ export function SchematicPreview({ project, plan, libraries, unitSystem }: Wirin
     setOffset({ x: 20, y: 20 });
   };
 
-  const download = () => {
-    if (!svgRef.current) return;
-    const source = new XMLSerializer().serializeToString(svgRef.current);
-    const blob = new Blob([source], { type: 'image/svg+xml' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${project.name.replace(/[^a-z0-9]+/gi, '-') || 'wiring'}-diagram.svg`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  };
-
   const buttonClass = 'inline-flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800';
 
   return (
@@ -73,8 +60,6 @@ export function SchematicPreview({ project, plan, libraries, unitSystem }: Wirin
         <button type="button" className={buttonClass} onClick={fit}><Maximize2 size={14} />Fit to View</button>
         <span className="rounded bg-slate-100 px-2 py-1 text-xs tabular-nums dark:bg-slate-800">{Math.round(scale * 100)}%</span>
         <button type="button" className={`${buttonClass} ${printPreview ? 'bg-amber-100 dark:bg-amber-950' : ''}`} onClick={() => setPrintPreview((value) => !value)}><Printer size={14} />Print-Preview (Light)</button>
-        <button type="button" className={`${buttonClass} ml-auto`} onClick={download}><Download size={14} />Download SVG</button>
-        <DiagramDownloads projectName={project.name} getSource={() => svgRef.current} />
       </div>
       <div
         ref={viewportRef}

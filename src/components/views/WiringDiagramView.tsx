@@ -4,8 +4,8 @@ import {
   type Connection, type Dimensions, type NodeProps, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
 } from '@xyflow/react';
 import {
-  AlertTriangle, ArrowDownToLine, ArrowRight, Cable, ChevronDown, CircuitBoard, Cpu, Expand, FileDown, GripVertical,
-  LayoutGrid, Minimize2, Network, PlugZap, Plus, RefreshCw, Server, Sparkles, Workflow, Zap,
+  AlertTriangle, ArrowDownToLine, ArrowRight, Cable, ChevronDown, CircuitBoard, Cpu, Expand, GripVertical,
+  LayoutGrid, Minimize2, Network, PlugZap, Plus, RefreshCw, Server, Settings2, Sparkles, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { hint, ToolbarHint } from '../common/ToolbarHint';
@@ -13,7 +13,7 @@ import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Ca
 import { HardwareInspector } from '../diagram/HardwareInspector';
 import { BulkModuleEdit } from '../diagram/BulkModuleEdit';
 import { lightingPorts, signalNames } from '../../engine/lighting';
-import { AutoSupplyInspector } from '../diagram/AutoSupplyInspector';
+import { AutoSettingsInspector } from '../diagram/AutoSupplyInspector';
 import { RecalculateAutoPower } from '../diagram/RecalculateAutoPower';
 import { DiagramDownloads } from '../diagram/DiagramDownloads';
 import { DiagramDetails } from '../diagram/DiagramDetails';
@@ -445,6 +445,7 @@ function Editor(props: DiagramProps) {
   const [drag, setDrag] = useState<Record<string, XYPosition>>({});
   const [sizes, setSizes] = useState<Record<string, Dimensions>>({});
   const canvas = useRef<HTMLDivElement>(null);
+  const schematic = useRef<SVGSVGElement>(null);
   const draggingNode = useRef(false);
   const [frontId, setFrontId] = useState<string>();
   const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number; estimated: XYPosition }>());
@@ -459,9 +460,6 @@ function Editor(props: DiagramProps) {
   const [injectionFocusRequest, setInjectionFocusRequest] = useState<{ runId: string; count: number }>();
   const clearInjectionFocusRequest = useCallback(() => setInjectionFocusRequest(undefined), []);
   const [pendingLayout, setPendingLayout] = useState<DiagramLayout>();
-  const layoutSelect = useRef<HTMLSelectElement>(null);
-  const layoutDialog = useRef<HTMLDialogElement>(null);
-  const layoutNoButton = useRef<HTMLButtonElement>(null);
   const initialFitPending = useRef(true);
   const graph = useMemo(() => editorGraph(props), [project, libraries, props.plan, props.unitSystem]);
   const selectedModules = useMemo(() => boxSelection ? graph.nodes.filter(node => boxSelection.has(node.id)) : [], [graph.nodes, boxSelection]);
@@ -512,18 +510,6 @@ function Editor(props: DiagramProps) {
       return { id: node.id, x: position.x, y: position.y, width: dimensions.width, height: dimensions.height };
     }),
   }), [simplified, routingMode, graph.nodes, sizes, drag]);
-
-  useEffect(() => {
-    setPendingLayout(undefined);
-    if (layoutDialog.current?.open) layoutDialog.current.close();
-  }, [project.id]);
-
-  useEffect(() => {
-    if (!pendingLayout) return;
-    const dialog = layoutDialog.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    requestAnimationFrame(() => layoutNoButton.current?.focus());
-  }, [pendingLayout]);
 
   useEffect(() => () => window.clearTimeout(dropNoticeTimer.current), []);
 
@@ -733,28 +719,17 @@ function Editor(props: DiagramProps) {
     setDrag({});
   }
 
-  const storedLayout = (mode: DiagramLayout) => mode === 'classic' ? undefined : mode;
-
-  function applyArrangement(mode: DiagramLayout, preference?: { diagramLayout?: DiagramLayout }) {
+  function applyArrangement() {
+    const mode = pendingLayout ?? layoutMode;
+    setPendingLayout(undefined);
     setDrag({});
     store.updateProject(project.id, {
-      ...preference,
+      diagramLayout: mode === 'classic' ? undefined : mode,
       diagramPositions: mode === 'classic'
         ? undefined
         : arrangeDiagram(graph.nodes, graph.edges, sizes, mode),
     });
     requestAnimationFrame(() => void flow.fitView({ ...fitOptions, duration: 250 }));
-  }
-
-  function settlePendingLayout(arrangeNow: boolean) {
-    const mode = pendingLayout;
-    if (layoutDialog.current?.open) layoutDialog.current.close();
-    setPendingLayout(undefined);
-    if (mode) {
-      if (arrangeNow) applyArrangement(mode, { diagramLayout: storedLayout(mode) });
-      else store.updateProject(project.id, { diagramLayout: storedLayout(mode) });
-    }
-    layoutSelect.current?.focus({ preventScroll: true });
   }
 
   function focusCanvas() {
@@ -909,44 +884,51 @@ function Editor(props: DiagramProps) {
     }
   }
 
-  return <div onKeyDownCapture={onEditorKeyDown} className={`wiring-editor flex flex-col bg-slate-50 dark:bg-slate-950 ${expanded ? 'fixed inset-0 z-40' : 'h-[78dvh] min-h-[520px] lg:h-full lg:min-h-0'}`}>
+  return <div onKeyDownCapture={onEditorKeyDown} className={`wiring-editor flex flex-col bg-slate-50 dark:bg-slate-950 ${expanded ? 'fixed inset-0 z-40' : 'h-[78dvh] min-h-[680px] sm:min-h-[520px] lg:h-full lg:min-h-0'}`}>
     <div className="wiring-toolbar diagram-tools relative flex flex-wrap items-center gap-x-1 border-b border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
       <ToolbarHint />
-      <button className={preview ? 'mode' : ''} {...(preview ? hint('Back to editor', 'Return to the interactive wiring diagram.') : hint('Schematic & SVG', 'Preview a schematic of this project and export it as a vector drawing.'))} aria-label={preview ? 'Back to editor' : 'Schematic & SVG'} onClick={() => {
-        if (!preview) {
-          setReturnViewport(flow.getViewport());
-          inspect();
-        }
-        setPreview(!preview);
-      }}>
-        {preview ? <Workflow size={15}/> : <FileDown size={15}/>}
-        {preview ? 'Back to editor' : <span className="tool-caption">Schematic & SVG</span>}
-      </button>
+      <div role="group" aria-label="Diagram view" className="diagram-switch">
+        <button type="button" aria-pressed={!preview} disabled={exporting} className={!preview ? 'mode' : ''}
+          {...hint('Editor', 'Place modules and edit wiring on the canvas.')} onClick={() => setPreview(false)}>
+          <Workflow size={14}/>Editor
+        </button>
+        <button type="button" aria-pressed={preview} disabled={exporting} className={preview ? 'mode' : ''}
+          {...hint('Schematic', 'View the automatic schematic. Download it from Export.')} onClick={() => {
+            if (preview) return;
+            setReturnViewport(flow.getViewport());
+            inspect();
+            setPreview(true);
+          }}>
+          <CircuitBoard size={14}/>Schematic
+        </button>
+      </div>
       {!preview && <>
-        <div role="group" aria-label="Automation" className="diagram-group">
+        <div role="group" aria-label="Automation" className="diagram-group automation">
+        <span className="tool-heading">Automation</span>
         <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" {...hint('Auto-connect', 'Automatically wire new hardware when dropped. Turn off to place modules without automatic connections.')}>
           <input type="checkbox" role="switch" className="peer sr-only" checked={project.autoConnectDroppedRuns === true}
             onChange={event => store.updateProject(project.id, { autoConnectDroppedRuns: event.target.checked })} />
           <span aria-hidden="true" className="relative h-4 w-7 rounded-full bg-slate-400 transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-3 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-sky-600 peer-checked:after:translate-x-3 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400" />
           <span>Auto-connect</span>
         </label>
-        <button type="button" {...hint('Auto supply', 'Review automatic power supply settings and model choices.')} aria-pressed={selected==='auto-supply'} onClick={()=>inspect(selected==='auto-supply'?undefined:'auto-supply')}><Zap size={15}/>Auto supply</button>
+        <button type="button" {...hint('Auto settings', 'Set automatic connections, power, controller and strip preferences for this project.')}
+          aria-pressed={selected === 'auto-settings'} className={selected === 'auto-settings' ? 'mode' : ''}
+          onClick={() => inspect(selected === 'auto-settings' ? undefined : 'auto-settings')}><Settings2 size={15}/>Auto settings</button>
         {project.powerOverride && <span role="status" title="Power assignments are paused. Recalculate Auto Assignment to resume."
           className="rounded-md border border-amber-400 bg-amber-100 px-2 py-1.5 text-xs font-bold tracking-wide text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
           AUTO OVERRIDDEN
         </span>}
-        <button type="button" aria-label="Recalculate Auto Assignment" {...hint('Recalculate auto assignment', 'Preview changes to automatic supplies, distribution and mains assignments before applying them.')} onClick={() => setRecalculating(true)}><RefreshCw size={15}/><span className="tool-caption">Recalculate</span></button>
+        <button type="button" aria-label="Recalculate Auto Assignment" {...hint('Recalculate auto assignment', 'Preview changes to automatic supplies, distribution and mains assignments before applying them.')} onClick={() => setRecalculating(true)}><RefreshCw size={15}/>Recalculate…</button>
         </div>
-        <div role="group" aria-label="Display" className="diagram-group">
-        <div role="group" aria-label="Diagram detail" className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-950">
+        <div role="group" aria-label="Display" className="diagram-group diagram-display">
+        <span className="tool-heading">Display</span>
+        <div role="group" aria-label="Diagram detail" className="diagram-switch">
           {[true, false].map(fast => <button key={String(fast)} type="button" aria-pressed={fastEdit === fast}
             disabled={exporting} className={fastEdit === fast ? 'mode' : ''}
             {...(fast ? hint('Fast Edit', 'Use simple curves for smoother editing. Exports keep full detail.') : hint('Full Detail', 'Restore configured routing, wire crossings and cable labels.'))}
             onClick={() => changeDetail(fast)}>{fast ? 'Fast Edit' : 'Full Detail'}</button>)}
         </div>
         <DiagramDetails project={project} />
-        </div>
-        <div role="group" aria-label="Wire routing and layout" className="diagram-group">
         <label className="diagram-picker">
           <span className="routing-caption">Routing</span>
           {fastEdit ? <button type="button" aria-haspopup="dialog" aria-label="Simple curves: change wire routing"
@@ -960,24 +942,22 @@ function Editor(props: DiagramProps) {
           </select>}
           <ChevronDown size={14} aria-hidden="true" />
         </label>
-        <label className="diagram-picker">
-          <span className="routing-caption">Layout</span>
-          <select ref={layoutSelect} aria-label="Arrange layout" {...hint('Layout', 'Choose how to group modules when arranging the diagram.')} className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
-            value={pendingLayout ?? layoutMode}
-            onChange={event => {
-              const value = event.target.value as DiagramLayout;
-              if (value !== layoutMode) setPendingLayout(value);
-            }}>
-            <option value="circuit">Circuit banks</option>
-            <option value="controller">Controller stacks</option>
-            <option value="classic">Classic</option>
-          </select>
-          <ChevronDown size={14} aria-hidden="true" />
-        </label>
-        <button aria-label="Arrange" {...hint('Arrange modules', 'Move hardware into the selected layout and fit the diagram to the canvas.')} onClick={() => applyArrangement(layoutMode)}><LayoutGrid size={15}/><span className="routing-caption">Arrange</span></button>
         </div>
-        <DiagramDownloads projectName={project.name} onExporting={setExporting} getSource={() => canvas.current?.querySelector<HTMLElement>('.react-flow__viewport')} />
+        <div role="group" aria-label="Auto-arrange" className="diagram-group diagram-arrange">
+          <span className="tool-heading">Auto-arrange</span>
+          <div className="diagram-switch">
+            {(['classic', 'circuit', 'controller'] as const).map(mode =>
+              <button key={mode} type="button" aria-pressed={(pendingLayout ?? layoutMode) === mode}
+                className={(pendingLayout ?? layoutMode) === mode ? 'mode' : ''}
+                {...hint(layoutNames[mode], 'Select a layout, then press Apply to move modules.')}
+                onClick={() => setPendingLayout(mode === layoutMode ? undefined : mode)}>{layoutNames[mode]}</button>)}
+          </div>
+          <button type="button" className="apply-layout" data-pending={!!pendingLayout} aria-label="Apply layout"
+            {...hint('Apply layout', 'Move modules into the selected layout and fit the diagram. Undo restores their positions.')}
+            onClick={applyArrangement}><LayoutGrid size={14}/>Apply</button>
+        </div>
       </>}
+      <DiagramDownloads diagram={props} preview={preview} expanded={expanded} onExporting={setExporting} canvas={canvas} schematic={schematic} />
       <button className={preview ? 'ml-auto' : ''} aria-label={expanded ? 'Exit full screen' : 'Full screen'}
         {...(expanded ? hint('Exit full screen', 'Return to the workspace.') : hint('Full screen', 'Use the full browser window for the diagram.'))}
         onClick={() => setExpanded(!expanded)}>
@@ -997,7 +977,7 @@ function Editor(props: DiagramProps) {
         </div>)}
       </div>}
     </div>
-    {preview ? <SchematicPreview {...props} /> : <>
+    {preview ? <SchematicPreview {...props} svgRef={schematic} /> : <>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div ref={canvas} tabIndex={-1} className={`wiring-canvas relative min-h-0 min-w-0 flex-1 ${simplified ? 'fast-edit' : ''}`} onDoubleClick={e => {
             const target = e.target as HTMLElement;
@@ -1188,7 +1168,7 @@ function Editor(props: DiagramProps) {
           </ReactFlow>
           </CableRoutingProvider>
         </div>
-        {selected==='auto-supply' && <AutoSupplyInspector {...props} close={()=>inspect()} />}
+        {selected === 'auto-settings' && <AutoSettingsInspector {...props} close={() => inspect()} />}
         {active && <HardwareInspector key={active.id} {...props} item={active.data} nodes={graph.nodes} close={() => inspect()} remove={canRemoveActive ? deleteSelected : undefined}
           pwmLead={active.data.kind === 'pwmLed' ? graph.edges.find(e => e.target === active.id && e.data.kind === 'pwm') : undefined}
           injectionFocusRequest={active.data.kind === 'run' && injectionFocusRequest?.runId === active.data.key ? injectionFocusRequest.count : undefined}
@@ -1213,7 +1193,7 @@ function Editor(props: DiagramProps) {
         </span>
         <span>Drag between blue − terminals to bond supplies or distros.</span>
         <span>Powered strips accept injections only from their feeding supply. Unpowered strips can take a compatible spare PSU/distro output at strip end.</span>
-        <span className="ml-auto hidden text-slate-500 xl:block">Layout saves with project</span>
+        <span className="ml-auto hidden text-slate-500 xl:block">{pendingLayout ? 'Press Apply to move modules' : 'Layout saves with project'}</span>
       </footer>
     </>}
     {recalculating && <RecalculateAutoPower {...props} close={() => setRecalculating(false)} />}
@@ -1252,26 +1232,6 @@ function Editor(props: DiagramProps) {
         </div>
       </form>
     </dialog>}
-    <dialog ref={layoutDialog} className="w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-slate-300 bg-white p-0 text-slate-800 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
-      aria-labelledby="layout-switch-title" onCancel={event => {
-        event.preventDefault();
-        settlePendingLayout(false);
-      }}>
-      <div className="p-5">
-        <h2 id="layout-switch-title" className="text-base font-semibold">
-          Switch to {pendingLayout ? layoutNames[pendingLayout] : ''} now?
-        </h2>
-        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-          You can auto arrange the circuit diagram at any time by pressing Arrange
-        </p>
-        <div className="mt-5 flex justify-end gap-2">
-          <button ref={layoutNoButton} type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
-            onClick={() => settlePendingLayout(false)}>No</button>
-          <button type="button" className="rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-500"
-            onClick={() => settlePendingLayout(true)}>Yes</button>
-        </div>
-      </div>
-    </dialog>
   </div>;
 }
 

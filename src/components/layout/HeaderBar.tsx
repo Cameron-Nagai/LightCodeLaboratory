@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Copy, Ellipsis, FileDown, FileJson, Library, Moon, Plus, Redo2, Sun, Trash2, Undo2 } from 'lucide-react';
 import { hint, ToolbarHint } from '../common/ToolbarHint';
 import { HeaderMenu } from './HeaderMenu';
+import { DiagramExportItems, type DiagramActions } from '../diagram/DiagramDownloads';
 import './header.css';
 import { calculateProjectPlan } from '../../engine';
 import version from '../../version.txt?raw';
@@ -15,7 +16,11 @@ function exportFileName(name: string, extension: string): string {
   return `${name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'led-project'}.${extension}`;
 }
 
-export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: () => void; accountControls?: ReactNode }) {
+export function HeaderBar({ onOpenLibrary, accountControls, diagramActions }: {
+  onOpenLibrary: () => void;
+  accountControls?: ReactNode;
+  diagramActions?: DiagramActions;
+}) {
   const projects = useAppStore((state) => state.projects);
   const activeProjectId = useAppStore((state) => state.activeProjectId);
   const libraries = useAppStore((state) => state.libraries);
@@ -155,8 +160,13 @@ export function HeaderBar({ onOpenLibrary, accountControls }: { onOpenLibrary: (
 
       <div className="header-divider hidden sm:block" />
       <button type="button" className={buttonClass} {...hint('Hardware library', 'Browse products or add custom hardware for your projects.')} aria-label="Library" onClick={onOpenLibrary}><Library size={16} /><span className="hidden sm:inline">Library</span></button>
-      <HeaderMenu label="Export" className="header-export" disabled={!activeProject || Boolean(exporting)} wide
-        trigger={<><FileDown size={15} />{exporting ? 'Exporting…' : 'Export'}<ChevronDown size={13} /></>}>
+      <HeaderMenu label="Export" className="header-export" disabled={!activeProject || Boolean(exporting || diagramActions?.busy)} wide
+        trigger={<><FileDown size={15} />{exporting || diagramActions?.busy ? 'Exporting…' : 'Export'}<ChevronDown size={13} /></>}>
+        {diagramActions && <>
+          <DiagramExportItems actions={diagramActions} />
+          <hr />
+          <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Project</div>
+        </>}
         {exportItems.map(item => (
           <button key={item.kind} type="button" onClick={() => void runExport(item.kind)}>{item.label}</button>
         ))}

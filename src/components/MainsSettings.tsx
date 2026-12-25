@@ -117,8 +117,8 @@ export function AutoMainsPreferences({ project }: { project: Project }) {
       )}
       <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
         {enabled
-          ? 'When supplies outgrow the continuous capacity of the circuits below, new circuits are added at the preferred specs and supplies balance across them automatically. Existing circuits are never changed; empty ones can be removed manually.'
-          : 'Supplies balance across the circuits below only. Turn on to add circuits automatically as loads grow.'}
+          ? 'When supplies outgrow the continuous capacity of existing circuits, new circuits are added at the preferred specs and supplies balance across them automatically. Existing circuits are never changed; empty ones can be removed manually.'
+          : 'Supplies balance across existing circuits only. Turn on to add circuits automatically as loads grow.'}
       </p>
     </div>
   );

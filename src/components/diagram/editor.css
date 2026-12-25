@@ -1,4 +1,4 @@
-.wiring-toolbar button {
+.wiring-toolbar button:where(:not(.header-export, .header-menu button)) {
   @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-sky-50 hover:text-sky-700 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-sky-300;
 }
 .wiring-toolbar .mode {
@@ -7,6 +7,21 @@
 .wiring-editor {
   container-type: inline-size;
 }
+.auto-settings :is(fieldset, label, select, input) { min-width: 0; max-width: 100%; }
+.auto-settings { scrollbar-gutter: stable; overflow-wrap: anywhere; }
+.auto-settings::-webkit-scrollbar { width: 8px; }
+.auto-settings::-webkit-scrollbar-thumb { @apply rounded-full bg-slate-400 dark:bg-slate-600; }
+@media (max-width: 767px), (max-height: 820px) {
+  .wiring-editor aside:has(.auto-settings) {
+    @apply fixed inset-y-0 right-0 z-40 max-h-full max-w-full;
+    height: 100dvh;
+  }
+  .wiring-editor aside:has(.auto-settings) > [role=separator] { display: none; }
+}
+@media (max-height: 540px) {
+  .wiring-editor aside:has(.auto-settings) { overflow-y: auto; }
+  .auto-settings { flex-shrink: 0; }
+}
 .diagram-tools .hardware-palette {
   @apply -mx-2 mt-1 flex items-center border-t border-slate-200 bg-slate-50 px-2 pt-1 dark:border-slate-700/70 dark:bg-slate-950/30;
   flex-basis: calc(100% + 1rem);
@@ -14,14 +29,27 @@
 .diagram-group, .hardware-category {
   @apply relative flex items-center;
 }
-.diagram-group::before, .hardware-category::before, .diagram-tools > .wiring-toolbar::before {
+.diagram-group { @apply min-h-12 flex-wrap justify-center pl-2 pt-3; }
+.diagram-switch {
+  @apply flex items-center rounded-lg bg-slate-100 p-0.5 dark:bg-slate-950;
+}
+.tool-heading {
+  @apply absolute inset-x-0 top-0 text-center text-[9px] font-semibold uppercase leading-3 tracking-widest text-slate-500 dark:text-slate-400;
+}
+.diagram-tools .diagram-arrange .apply-layout {
+  @apply ml-1 border border-sky-200 bg-sky-50 py-1.5 text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200 dark:hover:bg-sky-900;
+}
+.diagram-tools .diagram-arrange .apply-layout[data-pending=true] {
+  @apply border-sky-600 bg-sky-600 text-white hover:bg-sky-700;
+}
+.diagram-group::before, .hardware-category::before {
   content: '';
   @apply mx-1 h-5 w-px shrink-0 bg-slate-200 dark:bg-slate-700;
 }
 .hardware-category {
   @apply grow pt-3;
 }
-.hardware-category::before {
+.hardware-category::before, .diagram-group::before {
   @apply absolute inset-y-1 left-0 mx-0 h-auto;
 }
 .hardware-category h4 {
@@ -48,27 +76,48 @@
 .diagram-picker > svg {
   @apply pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2;
 }
-.diagram-tools { justify-content: space-between; }
-@container (max-width: 1160px) {
-  .diagram-tools { justify-content: flex-start; }
-  .diagram-group::before, .diagram-tools > .wiring-toolbar::before { @apply mx-0.5; }
+.diagram-tools { @apply justify-between; }
+.diagram-tools .diagram-picker { @apply py-0; }
+@container (min-width: 1140px) and (max-width: 1480px) {
+  .diagram-tools:has(.diagram-export) .diagram-switch button > svg,
+  .diagram-tools:has(.diagram-export) .routing-caption { display: none; }
+  .diagram-tools:has(.diagram-export) .diagram-group button,
+  .diagram-tools:has(.diagram-export) .automation label { @apply gap-1 px-1 text-[11px]; }
+  .diagram-tools:has(.diagram-export) .diagram-picker :is(button, select) { @apply pr-5; }
 }
 @container (max-width: 1500px) {
-  .diagram-tools button { @apply gap-1 px-1.5; }
+  .diagram-tools button:where(:not(.header-export, .header-menu button)) { @apply gap-1 px-1.5; }
 }
-@container (max-width: 1380px) {
-  .diagram-tools .tool-caption { display: none; }
+@container (max-width: 1380px) and (min-width: 1140px) {
+  .diagram-tools button:where(:not(.header-export, .header-menu button)), .diagram-tools .automation label { @apply gap-1 px-1 text-[11px]; }
+  .diagram-tools .diagram-switch > button > svg, .diagram-tools .routing-caption { display: none; }
+  .diagram-tools .diagram-group { @apply pl-1; }
 }
-@container (min-width: 920px) and (max-width: 1160px) {
+@container (max-width: 1139px) {
+  .diagram-tools { @apply gap-y-1; }
+  .diagram-tools .automation { flex: 1 1 calc(100% - 320px); }
+  .diagram-tools .diagram-display { @apply basis-1/2 grow pl-0; }
+  .diagram-tools .diagram-display::before { display: none; }
+  .diagram-tools .diagram-arrange { @apply grow; }
+  .diagram-tools > button, .diagram-tools > .diagram-export { order: -1; }
+  .diagram-tools > .diagram-switch, .diagram-tools > .automation { order: -2; }
+}
+@container (max-width: 865px) {
   .diagram-tools .routing-caption { display: none; }
-  .diagram-tools button { @apply px-1; }
-  .diagram-tools { @apply gap-x-0.5; }
-  .diagram-tools .diagram-picker :is(select, button) { @apply pl-1 pr-5; }
+  .diagram-tools .diagram-group button, .diagram-tools .automation label { @apply gap-1 px-1 text-[11px]; }
+  .diagram-tools .diagram-group .diagram-picker :is(select, button) { @apply pl-1 pr-5; }
 }
-@container (min-width: 920px) and (max-width: 960px) {
-  .diagram-tools .diagram-group::before, .diagram-tools > .wiring-toolbar::before { display: none; }
-  .diagram-tools .diagram-picker { @apply px-0; }
-  .diagram-tools .diagram-picker > svg { @apply right-1; }
+@container (max-width: 689px) {
+  .diagram-tools > .automation { order: 0; }
+  .diagram-tools .diagram-group { @apply basis-full min-h-0 pl-0; }
+  .diagram-tools .diagram-group::before { display: none; }
+  .diagram-tools .tool-heading { @apply tracking-wider; }
+  .diagram-tools .diagram-group .diagram-switch button, .diagram-tools .automation label { @apply py-1.5; }
+}
+@container (max-width: 374px) {
+  .diagram-tools .diagram-group button > svg:first-child, .diagram-tools > .diagram-switch button > svg { display: none; }
+  .diagram-tools .diagram-group .diagram-switch button { @apply text-[10px]; }
+  .diagram-tools .diagram-group .diagram-picker select { @apply text-[11px]; }
 }
 @container (max-width: 1050px) {
   .diagram-tools .hardware-palette button { @apply gap-1 px-1 text-[11px]; }
@@ -79,8 +128,6 @@
   .hardware-category { @apply py-0 pl-2; }
   .hardware-category h4 { @apply static w-28 shrink-0 text-left; }
   .diagram-tools .hardware-palette button { @apply justify-start py-1.5; }
-  .diagram-group { @apply flex-wrap; }
-  .diagram-tools { @apply gap-y-1; }
 }
 @container (max-width: 580px) {
   .diagram-tools .hardware-palette { @apply block; }
@@ -98,7 +145,6 @@
   .diagram-tools .routing-caption { display: none; }
   .diagram-tools .diagram-picker { @apply px-0; }
   .diagram-tools .diagram-picker > svg { @apply right-1; }
-  .diagram-group::before, .diagram-tools > .wiring-toolbar::before { display: none; }
   .diagram-group { @apply gap-x-1; }
 }
 .wiring-canvas .react-flow {

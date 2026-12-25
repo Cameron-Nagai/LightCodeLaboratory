@@ -8,10 +8,12 @@ import { ValidationPanel } from './components/layout/ValidationPanel';
 import { LibraryEditorModal } from './components/LibraryEditorModal';
 import { useAppStore, useWorkspaceStore } from './store/useAppStore';
 import { bindHistoryShortcuts } from './store/historyShortcuts';
+import { DiagramExportContext, type DiagramActions } from './components/diagram/DiagramDownloads';
 
 export default function App({ accountControls }: { accountControls?: ReactNode }) {
   const store = useWorkspaceStore();
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [diagramActions, setDiagramActions] = useState<DiagramActions>();
   const projects = useAppStore((state) => state.projects);
   const activeProjectId = useAppStore((state) => state.activeProjectId);
   const libraries = useAppStore((state) => state.libraries);
@@ -29,12 +31,14 @@ export default function App({ accountControls }: { accountControls?: ReactNode }
 
   return (
     <div className={`flex min-h-screen flex-col bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100${activeProject && plan ? ' lg:h-screen lg:overflow-hidden' : ''}`}>
-      <HeaderBar onOpenLibrary={() => setLibraryOpen(true)} accountControls={accountControls} />
+      <HeaderBar onOpenLibrary={() => setLibraryOpen(true)} accountControls={accountControls} diagramActions={diagramActions} />
       {!activeProject || !plan ? (
         <EmptyState />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          <CenterWorkspace project={activeProject} plan={plan} libraries={libraries} unitSystem={unitSystem} />
+          <DiagramExportContext.Provider value={setDiagramActions}>
+            <CenterWorkspace project={activeProject} plan={plan} libraries={libraries} unitSystem={unitSystem} />
+          </DiagramExportContext.Provider>
           <ValidationPanel issues={plan.validationIssues} />
         </div>
       )}

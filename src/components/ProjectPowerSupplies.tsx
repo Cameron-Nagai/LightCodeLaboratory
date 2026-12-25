@@ -21,10 +21,8 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
   const addProjectPsu = useAppStore((state) => state.addProjectPsu);
   const updateProjectPsu = useAppStore((state) => state.updateProjectPsu);
   const deleteProjectPsu = useAppStore((state) => state.deleteProjectPsu);
-  const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
   const [quickPsuId, setQuickPsuId] = useState(libraries.powerSupplies[0]?.id ?? '');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const scope = autoPsuScope(project);
   const autoOn = project.assumptions.autoPsuEnabled !== false;
   const converterSupplyIds = new Set(plan.powerPlan.stepDownPlans.filter(stage => stage.automatic).map(stage => stage.stepDown.psuInstanceId));
   const converterSupplies = plan.powerPlan.psuInstancePlans.filter(instance => converterSupplyIds.has(instance.psu.id));
@@ -36,11 +34,6 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
     if (!selectedId) return;
     addProjectPsu(project.id, { psuProductId: selectedId });
   };
-
-  const loadByRun = new Map(plan.runLoads.map((load) => [load.runId, load]));
-  // Automatic-power roots: no explicit supply/distro, not chained, not disconnected.
-  const autoRoots = project.runs.filter((run) => !run.powerFromRunId && !run.psuInstanceId && !run.distroInstanceId && !run.powerReceiverId && !run.powerControllerId && !run.powerStepDownId && !run.powerDisconnected);
-  const excludedCount = project.runs.length - autoRoots.length;
 
   return (
     <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" aria-label="Power supplies">
@@ -55,24 +48,7 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
           <div className="mt-2"><AutoPsuPreferences project={project} libraries={libraries} /></div>
           {autoOn && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Automatic groups contribute to the BOM without adding manual PSU cards.</p>}
 
-          {autoOn && scope === 'perRun' && (
-            <div className="mt-3">
-              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Per-strip preferred models</h4>
-              {autoRoots.length === 0 && <p className="mt-1 text-[11px] text-slate-500">No automatically powered strips.</p>}
-              <ul className="mt-1 grid gap-1.5">
-                {autoRoots.map((run) => {
-                  const voltage = loadByRun.get(run.id)?.voltage;
-                  return (
-                    <li key={run.id} className="grid min-w-0 grid-cols-1 items-center gap-2 text-xs sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
-                      <span className="min-w-0 truncate font-medium">{run.name}</span>
-                      <span className="min-w-0"><PreferredPsuSelect ariaLabel={`Preferred PSU for ${run.name}`} value={run.preferredPsuId} voltage={voltage} libraries={libraries} onChange={(preferredPsuId) => bulkUpdateRuns(project.id, [run.id], { preferredPsuId })} /></span>
-                    </li>
-                  );
-                })}
-              </ul>
-              {excludedCount > 0 && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{excludedCount} strip{excludedCount === 1 ? '' : 's'} excluded — chained strips inherit their root feed; direct, distro-fed, receiver-fed, controller-fed, and disconnected strips are not automatically grouped.</p>}
-            </div>
-          )}
+          <StripPsuPreferences project={project} libraries={libraries} plan={plan} />
 
           {autoOn && (plan.powerPlan.psuGroups.length > 0 || converterSupplies.length > 0) && (
             <div className="mt-3">
@@ -170,4 +146,25 @@ export function ProjectPowerSupplies({ project, plan, libraries }: ProjectPowerS
       </div>
     </section>
   );
+}
+
+export function StripPsuPreferences({ project, plan, libraries }: ProjectPowerSuppliesProps) {
+  const bulkUpdateRuns = useAppStore(state => state.bulkUpdateRuns);
+  if (project.assumptions.autoPsuEnabled === false || autoPsuScope(project) !== 'perRun') return null;
+  const loadByRun = new Map(plan.runLoads.map(load => [load.runId, load]));
+  const autoRoots = project.runs.filter(run => !run.powerFromRunId && !run.psuInstanceId && !run.distroInstanceId && !run.powerReceiverId && !run.powerControllerId && !run.powerStepDownId && !run.powerDisconnected);
+  const excludedCount = project.runs.length - autoRoots.length;
+  return <div className="mt-3">
+    <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">Per-strip preferred models</h4>
+    {autoRoots.length === 0 && <p className="mt-1 text-[11px] text-slate-500">No automatically powered strips.</p>}
+    <ul className="mt-1 grid gap-1.5">
+      {autoRoots.map(run => (
+        <li key={run.id} className="grid min-w-0 grid-cols-1 items-center gap-2 text-xs sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+          <span className="min-w-0 truncate font-medium">{run.name}</span>
+          <span className="min-w-0"><PreferredPsuSelect ariaLabel={`Preferred PSU for ${run.name}`} value={run.preferredPsuId} voltage={loadByRun.get(run.id)?.voltage} libraries={libraries} onChange={preferredPsuId => bulkUpdateRuns(project.id, [run.id], { preferredPsuId })} /></span>
+        </li>
+      ))}
+    </ul>
+    {excludedCount > 0 && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{excludedCount} strip{excludedCount === 1 ? '' : 's'} excluded — chained strips inherit their root feed; direct, distro-fed, receiver-fed, controller-fed, and disconnected strips are not automatically grouped.</p>}
+  </div>;
 }
