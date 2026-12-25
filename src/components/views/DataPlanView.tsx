@@ -1,3 +1,4 @@
+import { PlanTable } from '../layout/PlanTable';
 import { PlanExports } from '../PlanExports';
 import { AlertTriangle, Wand2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
@@ -108,7 +109,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
           <h2 className="font-semibold">Patch Table</h2>
         </header>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1000px] text-left text-sm tabular-nums">
+          <PlanTable className="w-full min-w-[1000px] text-left text-sm tabular-nums">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950 dark:text-slate-400">
               <tr>
                 <th className="px-3 py-2">Strip</th><th className="px-3 py-2">Controller</th><th className="px-3 py-2">Port</th><th className="px-3 py-2">Universe Range</th><th className="px-3 py-2">Pixel Range</th><th className="px-3 py-2">Channels</th><th className="px-3 py-2">Protocol</th><th className="px-3 py-2">Transport / Detail</th><th className="px-3 py-2">IP</th><th className="px-3 py-2">Art-Net Net/Sub/Uni</th>
@@ -131,7 +132,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
               ))}
               {plan.dataPlan.patchTable.length === 0 && <tr><td colSpan={10} className="px-3 py-8 text-center text-slate-500">No assigned patch entries.</td></tr>}
             </tbody>
-          </table>
+          </PlanTable>
         </div>
         {unassigned.length > 0 && (
           <div className="m-3 flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">
@@ -148,7 +149,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
             <span className="text-xs text-slate-500 tabular-nums">{decoderDmxPlan.length} decoder{decoderDmxPlan.length === 1 ? '' : 's'} · {decoderChannels} ch total</span>
           </header>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-sm tabular-nums">
+            <PlanTable className="w-full min-w-[820px] text-left text-sm tabular-nums">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950 dark:text-slate-400">
                 <tr>
                   <th className="px-3 py-2">Decoder</th>
@@ -237,7 +238,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
                   );
                 })}
               </tbody>
-            </table>
+            </PlanTable>
           </div>
           <p className="border-t border-slate-200 px-4 py-2 text-xs text-slate-500 dark:border-slate-800">
             Leave Universe or Start Address blank to auto-assign offsets sequentially along each DMX chain.

@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, XCircle } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, X, XCircle } from 'lucide-react';
 import type { ValidationIssue } from '../../types/models';
 import { useAppStore, type AppTab } from '../../store/useAppStore';
+import { DisclaimerBanner } from '../common/DisclaimerBanner';
 
 type Filter = 'all' | 'errors' | 'warnings';
 
@@ -12,7 +13,24 @@ function relevantTab(issue: ValidationIssue): AppTab {
   return 'power';
 }
 
-export function ValidationPanel({ issues }: { issues: ValidationIssue[] }) {
+export function PhoneValidation({ issues }: { issues: ValidationIssue[] }) {
+  const sheet = useRef<HTMLDialogElement>(null);
+  const close = () => sheet.current?.close();
+  const errors = issues.some(issue => issue.severity === 'error');
+  return <>
+    <button type="button" className={`phone-checks ${errors ? 'text-red-500' : issues.length ? 'text-amber-500' : 'text-emerald-500'}`}
+      aria-label={`Validation: ${issues.length} issues`} aria-haspopup="dialog" onClick={() => sheet.current?.showModal()}>
+      {issues.length ? <><AlertTriangle size={18} />{issues.length}</> : <CheckCircle2 size={21} />}
+    </button>
+    <dialog className="phone-check-sheet" aria-label="Project validation" ref={sheet}
+      onClick={event => { if (event.target === event.currentTarget) close(); }}>
+      <ValidationPanel issues={issues} onClose={close} />
+      <DisclaimerBanner />
+    </dialog>
+  </>;
+}
+
+export function ValidationPanel({ issues, onClose }: { issues: ValidationIssue[]; onClose?: () => void }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [collapsed, setCollapsed] = useState(false);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
@@ -24,18 +42,19 @@ export function ValidationPanel({ issues }: { issues: ValidationIssue[] }) {
   const jump = (issue: ValidationIssue) => {
     if (issue.runId) setSelectedRunId(issue.runId);
     setActiveTab(relevantTab(issue));
+    onClose?.();
   };
 
   return (
     <aside className="flex max-h-96 w-full flex-col border-t border-slate-200 bg-white lg:max-h-none lg:w-80 lg:border-l lg:border-t-0 dark:border-slate-800 dark:bg-slate-900">
-      <button type="button" className="flex items-center justify-between border-b border-slate-200 px-4 py-3 text-left dark:border-slate-800 lg:cursor-default" onClick={() => setCollapsed((value) => !value)} aria-expanded={!collapsed}>
+      <button type="button" className="flex items-center justify-between border-b border-slate-200 px-4 py-3 text-left dark:border-slate-800 lg:cursor-default" onClick={onClose ?? (() => setCollapsed((value) => !value))} aria-label={onClose ? 'Close validation' : undefined} aria-expanded={onClose ? undefined : !collapsed}>
         <div>
           <h2 className="text-sm font-semibold">Validation</h2>
           <p className="mt-1 flex items-center gap-2 text-xs tabular-nums text-slate-500">
-            {issues.length === 0 ? <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-300"><CheckCircle2 size={13} />All clear</span> : <><span className="text-red-500">{errors} errors</span><span className="text-amber-500">{warnings} warnings</span></>}
+            {issues.length === 0 ? <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-300"><CheckCircle2 size={13} />All clear</span> : <><span className="text-red-500">{errors} {errors === 1 ? 'error' : 'errors'}</span><span className="text-amber-500">{warnings} {warnings === 1 ? 'warning' : 'warnings'}</span></>}
           </p>
         </div>
-        <span className="lg:hidden">{collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}</span>
+        <span className="lg:hidden">{onClose ? <X size={20} /> : collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}</span>
       </button>
       {!collapsed && (
         <>

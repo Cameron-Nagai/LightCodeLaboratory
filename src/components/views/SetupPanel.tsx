@@ -1,8 +1,8 @@
 import { ArrowDown, ArrowDownToLine, CircuitBoard, Cpu, PlugZap, Settings2, Zap } from 'lucide-react';
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { Children, isValidElement, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import './setupPanel.css';
 
-const sections = [
+export const sections = [
   { id: 'settings', label: 'Settings', name: 'Project Settings', icon: Settings2 },
   { id: 'mains', label: 'AC Mains', name: 'AC Mains', icon: PlugZap },
   { id: 'controllers', label: 'Controllers', name: 'Controllers', icon: Cpu },
@@ -32,7 +32,22 @@ function viewport(panel: HTMLElement) {
   return { host: host ?? window, top, bottom: top + height, height };
 }
 
-export function SetupPanel({ counts, children }: { counts?: Counts; children: ReactNode }) {
+interface PanelProps {
+  counts?: Counts;
+  children: ReactNode;
+  phoneSection?: string;
+}
+
+export function SetupPanel({ counts, children, phoneSection }: PanelProps) {
+  if (!phoneSection) return <ScrollingPanel counts={counts}>{children}</ScrollingPanel>;
+  if (counts && phoneSection === 'strips') return null;
+  return <div className="setup-panel" role="region" aria-label={counts ? 'Project configuration' : 'Strip list'}>
+    {counts ? Children.toArray(children).find(child =>
+      isValidElement<{ id: string }>(child) && child.props.id === `setup-${phoneSection}`) : children}
+  </div>;
+}
+
+function ScrollingPanel({ counts, children }: PanelProps) {
   const root = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);

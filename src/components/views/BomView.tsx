@@ -1,3 +1,4 @@
+import { PlanTable } from '../layout/PlanTable';
 import { useState } from 'react';
 import { ExternalLink, Eye, EyeOff, FileDown, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
@@ -152,7 +153,7 @@ export function BomView({ project, plan }: BomViewProps) {
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1450px] text-left text-sm">
+          <PlanTable className="w-full min-w-[1450px] text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Category</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Spec</th><th className="px-3 py-2">Quantity</th><th className="px-3 py-2">Unit Price</th><th className="px-3 py-2">Line Total</th><th className="px-3 py-2">Supplier Link</th><th className="px-3 py-2">Notes</th><th className="px-3 py-2">Actions</th></tr></thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {plan.bom.lines.map((line) => {
@@ -184,7 +185,7 @@ export function BomView({ project, plan }: BomViewProps) {
                 );
               })}
             </tbody>
-          </table>
+          </PlanTable>
         </div>
       </section>
     </div>

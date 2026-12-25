@@ -32,7 +32,7 @@ export function ExportQualityDialog({ format, note, onCancel, onConfirm }: Expor
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-quality-title"
-        className="w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
         onClick={event => event.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-700">

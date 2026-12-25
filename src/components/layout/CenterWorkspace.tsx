@@ -1,4 +1,4 @@
-import { BarChart3, ChevronDown, CircuitBoard, ClipboardList, Database, FlaskConical, Plus, SlidersHorizontal, Zap } from 'lucide-react';
+import { BarChart3, ChevronDown, CircuitBoard, ClipboardList, Database, FlaskConical, Plus, SlidersHorizontal, Workflow, Zap } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { isExampleProject } from '../../data/exampleProject';
 import type { ProjectPlan } from '../../engine';
@@ -10,6 +10,7 @@ import { PowerPlanView } from '../views/PowerPlanView';
 import { ProjectSetupView } from '../views/ProjectSetupView';
 import { BomView } from '../views/BomView';
 import { WiringDiagramView } from '../views/WiringDiagramView';
+import { usePhoneLayout } from './usePhoneLayout';
 
 interface CenterWorkspaceProps {
   project: Project;
@@ -26,6 +27,23 @@ const tabs: Array<{ id: AppTab; label: string; icon: typeof Database }> = [
   { id: 'controllers', label: 'Controllers', icon: CircuitBoard },
   { id: 'bom', label: 'BOM & Quote', icon: ClipboardList },
 ];
+
+const shortNames: Record<AppTab, string> = {
+  setup: 'Setup', diagram: 'Wiring', data: 'Data', power: 'Power', controllers: 'Control', bom: 'BOM',
+};
+
+function PhoneTabs({ activeTab }: { activeTab: AppTab }) {
+  const setActiveTab = useAppStore(state => state.setActiveTab);
+  return <nav className="phone-tabs" aria-label="Workspace views">
+    {tabs.map(({ id, label, icon }) => {
+      const Icon = id === 'diagram' ? Workflow : icon;
+      return <button key={id} type="button" aria-label={label} aria-current={id === activeTab ? 'page' : undefined}
+        onClick={() => setActiveTab(id)}>
+        <Icon size={20} aria-hidden="true" />{shortNames[id]}
+      </button>;
+    })}
+  </nav>;
+}
 
 function WorkspaceTabs({ activeTab }: { activeTab: AppTab }) {
   const setActiveTab = useAppStore((state) => state.setActiveTab);
@@ -144,12 +162,18 @@ function ExamplePrompt() {
 }
 
 export function CenterWorkspace({ project, plan, libraries, unitSystem }: CenterWorkspaceProps) {
+  const phone = usePhoneLayout();
+  const view = useRef<HTMLDivElement>(null);
   const activeTab = useAppStore((state) => state.activeTab);
   const recordUsage = useAppStore(state => state.recordUsage);
 
   useEffect(() => {
     if (activeTab !== 'setup') recordUsage(`${activeTab}_viewed`);
   }, [activeTab, recordUsage]);
+
+  useEffect(() => {
+    if (phone) view.current?.scrollTo(0, 0);
+  }, [activeTab, project.id, phone]);
 
   const content = activeTab === 'setup'
     ? <ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} />
@@ -165,9 +189,13 @@ export function CenterWorkspace({ project, plan, libraries, unitSystem }: Center
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-slate-50 dark:bg-slate-950">
-      <WorkspaceTabs activeTab={activeTab} />
-      {isExampleProject(project) && <ExamplePrompt />}
-      <div className={`min-h-0 flex-1 ${activeTab === 'setup' ? 'setup-workspace lg:overflow-y-auto' : 'overflow-y-auto'}`}>{content}</div>
+      {!phone && <WorkspaceTabs activeTab={activeTab} />}
+      {!phone && isExampleProject(project) && <ExamplePrompt />}
+      <div ref={view} data-view={activeTab} className={`min-h-0 flex-1 ${activeTab === 'setup' ? 'setup-workspace lg:overflow-y-auto' : 'overflow-y-auto'}`}>
+        {phone && activeTab === 'setup' && isExampleProject(project) && <ExamplePrompt />}
+        {content}
+      </div>
+      {phone && <PhoneTabs activeTab={activeTab} />}
     </section>
   );
 }

@@ -3,13 +3,14 @@ import { decoderLoads, newLightingModule } from '../../engine/lighting';
 import { ModuleDialog } from '../diagram/BulkModuleEdit';
 import { editorGraph } from '../diagram/editorGraph';
 import { PwmStripCard } from '../runs/PwmStripCard';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cpu, Plus, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import { countPowerSupplies, type ProjectPlan } from '../../engine';
-import { SetupPanel } from './SetupPanel';
+import { sections, SetupPanel } from './SetupPanel';
+import { usePhoneLayout } from '../layout/usePhoneLayout';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { feetToMeters, metersToFeet } from '../../engine/units';
 import { useAppStore } from '../../store/useAppStore';
@@ -47,6 +48,9 @@ function SummaryCard({ label, value }: { label: string; value: string | number }
 }
 
 export function ProjectSetupView({ project, plan, libraries, unitSystem }: ProjectSetupViewProps) {
+  const phone = usePhoneLayout();
+  const [section, setSection] = useState('strips');
+  const navigation = useRef<HTMLElement>(null);
   const updateProject = useAppStore((state) => state.updateProject);
   const recordUsage = useAppStore(state => state.recordUsage);
   const addRun = useAppStore((state) => state.addRun);
@@ -63,6 +67,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const [pwmBulkOpen, setPwmBulkOpen] = useState(false);
   const [runSelection, setRunSelection] = useState<RunSelection>({ ids: new Set() });
   useEffect(() => {
+    setSection('strips');
     setRunSelection({ ids: new Set() });
     setBulkOpen(false);
     setPwmBulkOpen(false);
@@ -73,7 +78,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const [quickReceiverSenderId, setQuickReceiverSenderId] = useState('');
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
   const [expandedControllers, setExpandedControllers] = useState<Record<string, boolean>>({});
-  const [thresholdsOpen, setThresholdsOpen] = useState(true);
+  const [thresholdsOpen, setThresholdsOpen] = useState(!phone);
 
   const loadByRun = useMemo(() => new Map(plan.runLoads.map((load) => [load.runId, load])), [plan.runLoads]);
   const patchByRun = useMemo(() => new Map(plan.dataPlan.patchTable.map((patch) => [patch.runId, patch])), [plan.dataPlan.patchTable]);
@@ -158,10 +163,18 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
     updateProject(project.id, { lightingModules: [...modules, strip] });
     recordUsage('strip_added');
     expandStrip(strip.id);
+    revealNewStrip(stripCount);
   };
+  function revealNewStrip(index: number) {
+    if (!phone) return;
+    requestAnimationFrame(() => {
+      navigation.current?.parentElement?.querySelectorAll('.strip-list .setup-panel > div > article')[index]?.scrollIntoView({ block: 'start' });
+    });
+  }
   const addRunInline = () => {
     const newId = addRun(project.id, buildNewRunInput(project, libraries, selectedRunId));
     setExpandedRuns((current) => ({ ...current, [newId]: true }));
+    revealNewStrip(project.runs.length);
   };
   const unitLabel = unitSystem === 'imperial' ? 'ft' : 'm';
   const dataLineInput = (meters: number) => Math.round((unitSystem === 'imperial' ? metersToFeet(meters) : meters) * 10) / 10;
@@ -180,8 +193,21 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
     }
   };
 
+  const counts = {
+    mains: plan.powerPlan.mains.circuits.length,
+    controllers: project.controllers.length,
+    psus: countPowerSupplies(plan.powerPlan),
+    distros: plan.powerPlan.distroPlans.length,
+    converters: plan.powerPlan.stepDownPlans.length,
+  };
+  const hardware = section !== 'settings' && section !== 'strips';
+  const switchSection = (next: string) => {
+    setSection(next);
+    const host = navigation.current?.closest('.setup-workspace');
+    if (host) host.scrollTop = 0;
+  };
   return (
-    <div className="flex flex-col gap-5 p-4 text-slate-900 xl:h-full dark:text-slate-100">
+    <div className="project-setup flex flex-col gap-5 p-4 text-slate-900 xl:h-full dark:text-slate-100">
       <section className="grid shrink-0 grid-cols-2 gap-3 md:grid-cols-4" aria-label="Project setup summary">
         <SummaryCard label="Strips" value={stripCount} />
         <SummaryCard label="Total pixels" value={totals.pixels} />
@@ -189,14 +215,20 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
         <SummaryCard label="Total amps" value={`${totals.amps.toFixed(2)} A`} />
       </section>
 
+      {phone && <nav ref={navigation} aria-label="Project setup sections" className="phone-setup-nav">
+        <button type="button" aria-pressed={section === 'strips'} onClick={() => switchSection('strips')}>Strips</button>
+        <button type="button" aria-pressed={section === 'settings'} onClick={() => switchSection('settings')}>Settings</button>
+        <label data-active={hardware}>
+          {hardware ? sections.find(item => item.id === section)?.label : 'Hardware'} <ChevronDown size={15} />
+          <select aria-label="Hardware section" value={hardware ? section : ''} onChange={event => switchSection(event.target.value)}>
+            <option value="" disabled>Hardware</option>
+            {sections.map(item => item.id !== 'settings' &&
+              <option key={item.id} value={item.id}>{item.name} ({counts[item.id]})</option>)}
+          </select>
+        </label>
+      </nav>}
       <div className="grid grid-cols-1 items-start gap-5 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-1">
-        <SetupPanel key={project.id} counts={{
-          mains: plan.powerPlan.mains.circuits.length,
-          controllers: project.controllers.length,
-          psus: countPowerSupplies(plan.powerPlan),
-          distros: plan.powerPlan.distroPlans.length,
-          converters: plan.powerPlan.stepDownPlans.length,
-        }}>
+        <SetupPanel key={project.id} counts={counts} phoneSection={phone ? section : undefined}>
           <section id="setup-settings" className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
             <header className="flex items-center gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
               <Settings2 size={17} className="text-slate-500" />
@@ -386,14 +418,14 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
           <div id="setup-converters"><AutoStepDownSection project={project} powerPlan={plan.powerPlan} /></div>
         </SetupPanel>
 
-        <section className="min-w-0 rounded-lg border border-slate-200 bg-white xl:col-span-7 xl:flex xl:max-h-full xl:flex-col dark:border-slate-800 dark:bg-slate-900">
+        <section hidden={phone && section !== 'strips'} className="strip-list min-w-0 rounded-lg border border-slate-200 bg-white xl:col-span-7 xl:flex xl:max-h-full xl:flex-col dark:border-slate-800 dark:bg-slate-900">
           <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 xl:shrink-0 dark:border-slate-800">
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="font-semibold">Strips</h2>
                 <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs tabular-nums dark:bg-slate-700">{stripCount}</span>
               </div>
-              {project.runs.length > 1 && <p className="mt-0.5 text-xs text-slate-500">Drag to reorder daisy-chain order</p>}
+              {project.runs.length > 1 && !phone && <p className="mt-0.5 text-xs text-slate-500">Drag to reorder daisy-chain order</p>}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {(selectedIds.size < stripCount || !stripCount) && (
@@ -413,7 +445,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
             </div>
           </header>
 
-          <SetupPanel key={`strips-${project.id}`}>
+          <SetupPanel key={`strips-${project.id}`} phoneSection={phone ? section : undefined}>
             {stripCount === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">No strips yet. Add your first LED strip.</div>
             ) : (

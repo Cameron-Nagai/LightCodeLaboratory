@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, ChevronUp, Copy, GripVertical, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Copy, GripVertical, Pencil, Trash2 } from 'lucide-react';
+import { usePhoneLayout } from '../layout/usePhoneLayout';
 import type { RunLoad } from '../../engine/load';
 import type { PatchEntry } from '../../engine/dataPlan';
 import { resolveEffectiveLedProduct } from '../../engine/load';
@@ -107,11 +108,12 @@ type StripCardProps = Pick<RunCardProps, 'selected' | 'expanded' | 'onToggleExpa
 export function StripCard({ name, summary, badges, children, selected, expanded, onSelect, onToggleExpanded,
   onDuplicate, onRename, onDelete, onUp, onDown, drag }: StripCardProps) {
   const [renaming, setRenaming] = useState(false);
+  const phone = usePhoneLayout();
   const [renameValue, setRenameValue] = useState('');
   const { dragging, dropBefore, dropAfter, onDragStart, onDragOver, onDrop, onDragEnd } = drag ?? {};
   return (
     <article
-      draggable={!!drag}
+      draggable={!!drag && !phone}
       className={`cursor-pointer rounded-lg border p-4 transition ${selected ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/30' : 'border-slate-200 hover:border-slate-400 dark:border-slate-800 dark:hover:border-slate-600'} ${dragging ? 'opacity-50' : ''} ${dropBefore ? 'border-t-2 border-t-sky-500' : ''} ${dropAfter ? 'border-b-2 border-b-sky-500' : ''}`}
       onClick={(event) => {
         if (!(event.target instanceof Element)) return;
@@ -124,9 +126,9 @@ export function StripCard({ name, summary, badges, children, selected, expanded,
       onDragEnd={onDragEnd}
     >
       <div className="flex gap-3">
-        {drag && <div className="mt-1 shrink-0 cursor-grab text-slate-400 active:cursor-grabbing" title="Drag to reorder (sets daisy-chain order)"><GripVertical size={16} /></div>}
+        {drag && !phone && <div className="mt-1 shrink-0 cursor-grab text-slate-400 active:cursor-grabbing" title="Drag to reorder (sets daisy-chain order)"><GripVertical size={16} /></div>}
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="strip-heading flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <input
@@ -171,6 +173,8 @@ export function StripCard({ name, summary, badges, children, selected, expanded,
                       }
                     }}
                   />
+                ) : phone ? (
+                  <button type="button" className="min-w-0 flex-1 text-left text-sm font-semibold" aria-expanded={expanded} onClick={onToggleExpanded}>{name || 'Unnamed strip'}</button>
                 ) : (
                   <h3
                     className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100"
@@ -186,6 +190,7 @@ export function StripCard({ name, summary, badges, children, selected, expanded,
               </div>
             </div>
             <div className="flex shrink-0 gap-1" onClick={(event) => event.stopPropagation()}>
+              {phone && <button type="button" aria-label={`Rename ${name}`} onClick={() => { setRenaming(true); setRenameValue(name); }}><Pencil size={16} /></button>}
               {drag && <>
                 <button type="button" aria-label={`Move ${name} up`} disabled={!onUp} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={onUp}><ChevronUp size={14} /></button>
                 <button type="button" aria-label={`Move ${name} down`} disabled={!onDown} className="rounded p-1.5 hover:bg-slate-200 disabled:opacity-35 dark:hover:bg-slate-700" onClick={onDown}><ChevronDown size={14} /></button>

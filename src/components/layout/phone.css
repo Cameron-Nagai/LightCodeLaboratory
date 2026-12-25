@@ -1,0 +1,375 @@
+.phone-workspace {
+  --panel: #fff;
+  --edge: #d9e3ed;
+  --muted: #475569;
+  --accent: #0369a1;
+  --selected: #e0f2fe;
+  height: 100dvh;
+  min-height: 0;
+  overflow: clip;
+  -webkit-text-size-adjust: 100%;
+}
+.phone-workspace > main {
+  min-height: 0;
+  overflow: auto;
+  align-items: safe center;
+  padding: 12px;
+}
+.phone-workspace > main > section { padding: 16px; }
+.dark .phone-workspace {
+  --panel: #0f172a;
+  --edge: #27364d;
+  --muted: #b1bfd2;
+  --accent: #7dd3fc;
+  --selected: #0c314d;
+}
+.phone-workspace .workspace-header {
+  flex-wrap: nowrap;
+  padding: 6px 8px;
+  gap: 4px;
+}
+.phone-workspace .header-project { flex: 1 1 0%; }
+.phone-workspace .header-project .header-tool,
+.phone-workspace .workspace-header > .header-tool,
+.phone-workspace .header-export,
+.phone-workspace .phone-checks {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 42px;
+  min-width: 40px;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.phone-workspace #project-selector { height: 40px; font-size: 16px; }
+.phone-workspace [data-view]:not([data-view=diagram]) select:not(.phone-setup-nav select) {
+  height: 42px;
+}
+.phone-workspace .header-utilities {
+  position: fixed;
+  inset: 8px 8px auto;
+  z-index: 40;
+  margin: 0;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 6px 14px 18px;
+  background: var(--panel);
+  border-radius: 18px;
+  border: 1px solid var(--edge);
+  gap: 12px 6px;
+  justify-content: space-between;
+}
+.phone-workspace .header-utilities[data-open=false] { display: none; }
+.phone-workspace .workspace-header:has(.header-utilities [role=alert]) > .header-tool {
+  color: #f43f5e;
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+.phone-workspace .header-utilities .header-tool,
+.phone-workspace .header-utilities .header-account,
+.phone-workspace .header-setting button,
+.phone-workspace .header-menu :is(button, summary) {
+  min-height: 44px;
+  min-width: 42px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+.phone-workspace .header-utilities .header-tool > :is(span,svg) { display: inline; }
+.phone-workspace .header-utilities :is([aria-live],[aria-label="Save now"]) > span { position: static; width: auto; height: auto; clip: auto; }
+.phone-workspace .header-utilities [aria-label="Save now"] { min-height: 44px; }
+.phone-workspace .header-utilities .header-divider { display: none; }
+.phone-workspace .header-utilities [aria-label="Edit history"] { gap: 8px; }
+.phone-workspace .header-utilities .header-setting { width: 48%; }
+.phone-workspace .header-setting > span { font-size: 13px; line-height: 24px; }
+.phone-workspace .header-setting > div { width: 100%; }
+.phone-workspace .header-setting button { flex: 1; padding: 0 4px; }
+.phone-workspace .header-menu {
+  max-height: min(62dvh, 32rem);
+  overscroll-behavior: contain;
+}
+.phone-check-sheet {
+  margin: auto 0 0;
+  border-radius: 20px 20px 0 0;
+  width: 100%;
+  max-width: none;
+  max-height: 92dvh;
+  background: var(--panel);
+  color: inherit;
+  padding: 0 0 env(safe-area-inset-bottom);
+}
+.phone-check-sheet::backdrop { background: #02061799; }
+.phone-check-sheet > aside { max-height: 72dvh; }
+.phone-check-sheet button { min-height: 44px; }
+.phone-tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  flex-shrink: 0;
+  border-top: 1px solid var(--edge);
+  background: var(--panel);
+  padding: 5px 4px max(5px,env(safe-area-inset-bottom));
+}
+.phone-tabs button {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
+  min-height: 52px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.phone-tabs [aria-current], .phone-setup-nav :is([aria-pressed=true], [data-active=true]) {
+  color: var(--accent);
+  background: var(--selected);
+}
+.phone-workspace [data-view] {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 62px 24px;
+}
+.phone-workspace [data-view]:not([data-view=diagram]) > div {
+  padding: 12px;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.phone-workspace :is([data-view]:not([data-view=diagram]), [role=dialog], dialog, .hardware-fields, .auto-settings) :is(.grid, .flex) > * {
+  min-width: 0;
+}
+.phone-workspace :is(input:not([type=checkbox],[type=radio],[type=range],.sr-only), select, textarea) {
+  font-size: 16px;
+  min-height: 42px;
+  min-width: 0;
+  max-width: 100%;
+}
+.phone-workspace :is(input[type=checkbox],input[type=radio]):not(.sr-only) { width: 19px; height: 19px; flex-shrink: 0; }
+.phone-workspace :is([data-view]:not([data-view=diagram]), [role=dialog], dialog, .hardware-fields, .auto-settings) :is(button, summary) {
+  min-height: 40px;
+  touch-action: manipulation;
+}
+.phone-workspace [data-view=setup] > aside { padding: 10px 14px; font-size: 13px; }
+.phone-workspace .project-setup > section:first-child {
+  gap: 0;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.phone-workspace .project-setup > section:first-child > div {
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset -1px -1px var(--edge);
+}
+.phone-workspace .project-setup .text-xl { font-size: 18px; line-height: 1.2; }
+.phone-setup-nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.25fr;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 3px 10px #02061712;
+}
+.phone-setup-nav :is(button,label) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  border-radius: 8px;
+  position: relative;
+}
+.phone-setup-nav select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+.phone-setup-nav label:focus-within { outline: 2px solid var(--accent); }
+.phone-workspace .strip-list > header { padding: 10px; gap: 8px; }
+.phone-workspace .strip-list > header > div:last-child { width: 100%; }
+.phone-workspace .strip-list > header button { justify-content: center; flex: 1 1 auto; }
+.phone-workspace .strip-list > header button:has(.lucide-plus) { order: -1; flex-basis: 45%; }
+.phone-workspace .strip-list .setup-panel { padding: 8px; }
+.phone-workspace .strip-list article { padding: 10px; scroll-margin-top: 8px; }
+.phone-workspace .strip-heading { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; }
+.phone-workspace .strip-heading > div:last-child { justify-content: space-between; }
+.phone-workspace .strip-heading button { min-width: 38px; }
+.phone-workspace .strip-heading button > svg { margin: auto; }
+.phone-workspace .strip-heading + p { padding: 0; }
+.phone-workspace .strip-heading > div:first-child button[aria-label] { display: grid; place-items: center; }
+.phone-workspace .strip-heading > div:last-child button { padding: 4px 8px; }
+.phone-workspace [aria-labelledby=library-editor-title] aside { height: 360px; }
+.phone-workspace [aria-labelledby=library-editor-title] > header { flex-wrap: wrap; }
+.phone-workspace [aria-labelledby=library-editor-title] aside > div:first-child button { flex: auto; }
+
+/* A plan row becomes a card; the original headers stay accessible to screen readers. */
+.phone-workspace table[data-cards], .phone-workspace table[data-cards] tbody { position: relative; display: block; min-width: 0; }
+.phone-workspace table[data-cards] thead { @apply sr-only; }
+.phone-workspace table[data-cards] tbody tr {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 12px;
+  padding: 14px;
+}
+.phone-workspace table[data-cards] tbody td {
+  min-width: 0;
+  white-space: normal;
+  padding: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.phone-workspace table[data-cards] td:first-child {
+  font-weight: 600;
+  color: var(--accent);
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: 8px;
+}
+.phone-workspace table[data-cards] td:is(:first-child, :last-child, :has(select)),
+.phone-workspace [data-view=bom] table[data-cards] td:is(:nth-child(2),:nth-child(3),:nth-child(7),:nth-child(8)) { grid-column: 1 / -1; }
+.phone-workspace table[data-cards] td:not(:first-child)::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--muted);
+  font: 500 12px/1.5 ui-sans-serif,sans-serif;
+  margin-bottom: 2px;
+}
+.phone-workspace table[data-cards] td :is(input,select) { width: 100%; }
+.phone-workspace table[data-cards] td .whitespace-nowrap { white-space: normal; }
+.phone-workspace section:has(> label[for=default-start-universe]),
+.phone-workspace [data-view=bom] :is(section:first-child > div:has([aria-label="Labor hours"]), dl) {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  flex-basis: 100%;
+  column-gap: 10px;
+}
+.phone-workspace section:has(> label[for=default-start-universe]) > div:last-child { grid-column: 1 / -1; }
+.phone-workspace section:has(> label[for=default-start-universe]) [role=group] button { padding-inline: 2px; flex: 1; font-size: 12px; }
+.phone-workspace section:has(> label[for=default-start-universe]) > label input,
+.phone-workspace [data-view=bom] label input[type=number] { width: 100%; }
+.dark .phone-workspace [data-view] .text-slate-500:not(.hardware-card *) { color: #99abc2; }
+.phone-workspace [data-view=bom] h2 { grid-column: 1 / -1; }
+
+.phone-workspace [data-view=diagram] { overflow: hidden; }
+.phone-workspace .wiring-editor { min-height: 0; height: 100%; }
+.phone-workspace .wiring-editor:not(.fixed) { position: relative; }
+.phone-workspace .diagram-tools {
+  flex-shrink: 0;
+  z-index: 21;
+  gap: 3px;
+  padding: 4px 6px;
+}
+.phone-workspace .diagram-tools button { min-height: 40px; font-size: 12px; justify-content: center; }
+.phone-workspace .diagram-tools > .diagram-switch > button { padding-inline: 10px; }
+.phone-workspace .diagram-tools > button { min-width: 40px; }
+.phone-workspace .diagram-tools > .diagram-switch svg,
+.phone-workspace .diagram-tools .diagram-export .header-export :is(span,svg:last-child) { display: none; }
+.phone-workspace .diagram-tools > .diagram-share { margin-left: auto; }
+.phone-workspace .diagram-tools > button.ml-auto { margin-left: 0; }
+.phone-workspace .diagram-tools .header-menu button { justify-content: flex-start; }
+.phone-diagram-actions {
+  display: flex;
+  flex-basis: 100%;
+  gap: 4px;
+}
+.phone-diagram-actions button { flex: 1; }
+.phone-diagram-actions button[aria-expanded=true] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.phone-workspace .diagram-tools .hardware-palette,
+.phone-diagram-settings {
+  display: none;
+  position: absolute;
+  inset: 100% 0 auto;
+  max-height: calc(100dvh - 240px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0 0 14px 14px;
+  box-shadow: 0 16px 22px #02061735;
+}
+.phone-workspace [data-tray=add] .hardware-palette,
+[data-tray=tools] .phone-diagram-settings { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.phone-workspace .diagram-tools .hardware-category {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 4px;
+  padding: 0;
+}
+.phone-workspace .diagram-tools .hardware-category > h4,
+.phone-workspace .diagram-tools .tool-heading {
+  position: static;
+  width: 100%;
+  grid-column: 1/-1;
+  text-align: left;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 4px;
+}
+.phone-workspace .diagram-tools .hardware-category > button {
+  justify-content: flex-start;
+  padding-inline: 10px;
+  gap: 8px;
+  background: var(--selected);
+  font-size: 13px;
+}
+.phone-workspace .diagram-tools .hardware-heading,
+.phone-workspace .diagram-tools .hardware-category::before { display: none; }
+.phone-workspace .phone-diagram-settings .diagram-group { position: static; padding: 0; flex-wrap: wrap; gap: 6px; }
+.phone-workspace .phone-diagram-settings .diagram-group::before { display: none; }
+.phone-workspace .diagram-details > section {
+  position: fixed;
+  inset: 15dvh 8px auto;
+  width: auto;
+  max-width: none;
+  max-height: 72dvh;
+}
+.phone-workspace .wiring-editor .react-flow__controls-button { width: 40px; height: 40px; }
+.phone-workspace .wiring-editor .react-flow__controls-button svg { max-width: 16px; max-height: 16px; }
+.phone-workspace .wiring-editor > footer { display: none; }
+.phone-workspace .wiring-editor:has([data-tray=tools]) > footer {
+  display: flex;
+  position: absolute;
+  bottom: 0;
+  max-height: 100px;
+  overflow-y: auto;
+  z-index: 20;
+}
+.phone-workspace .wiring-editor aside {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 25;
+  width: 100% !important;
+  max-height: 80%;
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -12px 40px #0206174d;
+}
+.phone-workspace .wiring-editor aside:has(.auto-settings) { inset: 0; max-height: 100%; height: auto; }
+.phone-workspace .wiring-editor aside > header { padding-block: 6px; flex-shrink: 0; }
+.phone-workspace .wiring-editor aside > header button { height: 40px; width: 40px; display: grid; place-items: center; }
+.phone-workspace .wiring-editor aside > [role=separator] { display: none; }
+.phone-workspace .wiring-editor [aria-label="Cable properties"] { max-height: 90%; overflow-y: auto; }
+.phone-workspace .wiring-editor .hardware-palette button { touch-action: pan-y; }
+.phone-workspace .schematic-actions { justify-content: space-between; gap: 2px; padding: 4px 6px; }
+.phone-workspace .schematic-actions button { height: 40px; }
+@media (max-width: 359px) {
+  .phone-workspace .diagram-tools .diagram-share span { display: none; }
+  .phone-workspace .diagram-tools > .diagram-switch > button { padding-inline: 6px; }
+}
+@media (max-height: 500px) {
+  .phone-tabs button { display: flex; align-items: center; min-height: 40px; }
+  .phone-tabs { padding-block: 0; }
+  .phone-workspace .diagram-tools .hardware-palette, .phone-diagram-settings { max-height: calc(100dvh - 198px); }
+  .phone-workspace .wiring-editor aside { max-height: 100%; }
+  .phone-workspace .diagram-tools .hardware-palette { grid-template-columns: repeat(auto-fit,minmax(250px,1fr)); }
+  .phone-workspace .diagram-tools .hardware-category button { padding-inline: 2px; font-size: 11px; gap: 3px; }
+  .phone-workspace .wiring-editor:has([data-tray=tools]) > footer { max-height: 44px; }
+  .phone-workspace .wiring-editor [data-tray=tools] .phone-diagram-settings { max-height: calc(100dvh - 238px); }
+  .phone-workspace .phone-check-sheet > aside { max-height: 85dvh; }
+  .phone-workspace [aria-labelledby=library-editor-title] aside { height: 280px; }
+  .phone-workspace [aria-labelledby=library-editor-title] > header p { display: none; }
+}

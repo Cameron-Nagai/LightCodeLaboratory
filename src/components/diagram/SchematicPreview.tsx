@@ -4,6 +4,7 @@ import type { ProjectPlan } from '../../engine';
 import type { Libraries, Project, UnitSystem } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { WiringDiagramSvg } from './WiringDiagramSvg';
+import { usePhoneLayout } from '../layout/usePhoneLayout';
 
 interface WiringDiagramViewProps {
   project: Project;
@@ -19,22 +20,19 @@ export function SchematicPreview({ project, plan, libraries, unitSystem, svgRef 
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
   const [scale, setScale] = useState(0.75);
   const [offset, setOffset] = useState({ x: 20, y: 20 });
-  const [dragging, setDragging] = useState<{ x: number; y: number; startX: number; startY: number }>();
+  const phone = usePhoneLayout();
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
   const [printPreview, setPrintPreview] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
 
-  const zoomAt = (clientX: number, clientY: number, factor: number) => {
+  const zoomAt = (clientX: number, clientY: number, factor: number, dx = 0, dy = 0) => {
     const rect = viewportRef.current?.getBoundingClientRect();
     if (!rect) return;
     const mouseX = clientX - rect.left;
     const mouseY = clientY - rect.top;
-    setScale((current) => {
-      const next = Math.min(3, Math.max(0.2, current * factor));
-      const worldX = (mouseX - offset.x) / current;
-      const worldY = (mouseY - offset.y) / current;
-      setOffset({ x: mouseX - worldX * next, y: mouseY - worldY * next });
-      return next;
-    });
+    const next = Math.min(3, Math.max(phone ? 0.01 : 0.2, scale * factor));
+    setOffset({ x: mouseX + dx - (mouseX - offset.x) * next / scale, y: mouseY + dy - (mouseY - offset.y) * next / scale });
+    setScale(next);
   };
 
   const fit = () => {
@@ -48,38 +46,60 @@ export function SchematicPreview({ project, plan, libraries, unitSystem, svgRef 
     const width = Number(svg.getAttribute('width')) || svg.viewBox.baseVal.width;
     const height = Number(svg.getAttribute('height')) || svg.viewBox.baseVal.height;
     const next = Math.min((viewport.clientWidth - 40) / width, (viewport.clientHeight - 40) / height, 1);
-    setScale(Math.max(0.15, next));
-    setOffset({ x: 20, y: 20 });
+    const fitted = Math.max(phone ? 0.01 : 0.15, next);
+    setScale(fitted);
+    setOffset(phone ? { x: (viewport.clientWidth - width * fitted) / 2, y: (viewport.clientHeight - height * fitted) / 2 } : { x: 20, y: 20 });
   };
+
+  useEffect(() => {
+    if (!phone || !viewportRef.current) return;
+    const resize = new ResizeObserver(fit);
+    resize.observe(viewportRef.current);
+    return () => resize.disconnect();
+  }, [phone, svgRef]);
+
+  function zoomCenter(factor: number) {
+    const rect = viewportRef.current!.getBoundingClientRect();
+    zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, factor);
+  }
 
   const buttonClass = 'inline-flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-slate-100 dark:bg-slate-950">
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
-        <button type="button" className={buttonClass} onClick={() => zoomAt((viewportRef.current?.getBoundingClientRect().left ?? 0) + 200, (viewportRef.current?.getBoundingClientRect().top ?? 0) + 200, 1.2)}><ZoomIn size={14} />Zoom In</button>
-        <button type="button" className={buttonClass} onClick={() => zoomAt((viewportRef.current?.getBoundingClientRect().left ?? 0) + 200, (viewportRef.current?.getBoundingClientRect().top ?? 0) + 200, 1 / 1.2)}><ZoomOut size={14} />Zoom Out</button>
-        <button type="button" className={buttonClass} onClick={fit}><Maximize2 size={14} />Fit to View</button>
+      <div className="schematic-actions flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+        <button type="button" className={buttonClass} aria-label="Zoom In" onClick={() => zoomCenter(1.2)}><ZoomIn size={phone ? 18 : 14} />{!phone && 'Zoom In'}</button>
+        <button type="button" className={buttonClass} aria-label="Zoom Out" onClick={() => zoomCenter(1 / 1.2)}><ZoomOut size={phone ? 18 : 14} />{!phone && 'Zoom Out'}</button>
+        <button type="button" className={buttonClass} aria-label="Fit to View" onClick={fit}><Maximize2 size={14} />{phone ? 'Fit' : 'Fit to View'}</button>
         <span className="rounded bg-slate-100 px-2 py-1 text-xs tabular-nums dark:bg-slate-800">{Math.round(scale * 100)}%</span>
-        <button type="button" className={`${buttonClass} ${printPreview ? 'bg-amber-100 dark:bg-amber-950' : ''}`} onClick={() => setPrintPreview((value) => !value)}><Printer size={14} />Print-Preview (Light)</button>
+        <button type="button" aria-pressed={printPreview} className={`${buttonClass} ${printPreview ? 'bg-amber-100 dark:bg-amber-950' : ''}`} onClick={() => setPrintPreview((value) => !value)}><Printer size={14} />{phone ? 'Print view' : 'Print-Preview (Light)'}</button>
       </div>
       <div
         ref={viewportRef}
-        className="min-h-0 flex-1 cursor-grab overflow-hidden active:cursor-grabbing"
+        className="min-h-0 flex-1 touch-none cursor-grab overflow-hidden active:cursor-grabbing"
         onWheel={(event) => {
           event.preventDefault();
           zoomAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.12 : 1 / 1.12);
         }}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
-          setDragging({ x: event.clientX, y: event.clientY, startX: offset.x, startY: offset.y });
+          pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
         }}
         onPointerMove={(event) => {
-          if (!dragging) return;
-          setOffset({ x: dragging.startX + event.clientX - dragging.x, y: dragging.startY + event.clientY - dragging.y });
+          const last = pointers.current.get(event.pointerId);
+          if (!last) return;
+          const { clientX: x, clientY: y } = event;
+          const other = [...pointers.current.values()].find(point => point !== last);
+          pointers.current.set(event.pointerId, { x, y });
+          if (!other) {
+            setOffset(start => ({ x: start.x + x - last.x, y: start.y + y - last.y }));
+            return;
+          }
+          // Scale around the two fingers' midpoint while following their movement.
+          const factor = Math.hypot(x - other.x, y - other.y) / Math.max(1, Math.hypot(last.x - other.x, last.y - other.y));
+          zoomAt((last.x + other.x) / 2, (last.y + other.y) / 2, factor, (x - last.x) / 2, (y - last.y) / 2);
         }}
-        onPointerUp={() => setDragging(undefined)}
-        onPointerCancel={() => setDragging(undefined)}
+        onLostPointerCapture={event => pointers.current.delete(event.pointerId)}
       >
         <div style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`, transformOrigin: '0 0', width: 'max-content' }}>
           <WiringDiagramSvg project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} svgRef={svgRef} forPrint={printPreview} onRunClick={setSelectedRunId} />

@@ -1,13 +1,14 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import {
   Background, ConnectionMode, Controls, EdgeLabelRenderer, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, ViewportPortal,
   type Connection, type Dimensions, type NodeProps, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
 } from '@xyflow/react';
 import {
   AlertTriangle, ArrowDownToLine, ArrowRight, Cable, ChevronDown, CircuitBoard, Cpu, Expand, GripVertical,
-  LayoutGrid, Minimize2, Monitor, Network, PlugZap, Plus, RefreshCw, Server, Settings2, Sparkles, Workflow, Zap,
+  Copy, LayoutGrid, Minimize2, Monitor, Network, PlugZap, Plus, RefreshCw, Server, Settings2, Sparkles, SquareMousePointer, Trash2, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
+import { usePhoneLayout } from '../layout/usePhoneLayout';
 import { hint, ToolbarHint } from '../common/ToolbarHint';
 import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
 import { HardwareInspector } from '../diagram/HardwareInspector';
@@ -410,7 +411,13 @@ function copyTargets(copy: { start: XYPosition; sources: HardwareNode[] }, drop:
   }));
 }
 
+function DiagramSettings({ children }: { children: ReactNode }) {
+  return usePhoneLayout() ? <div className="phone-diagram-settings">{children}</div> : <>{children}</>;
+}
+
 function Editor(props: DiagramProps) {
+  const phone = usePhoneLayout();
+  const [tray, setTray] = useState<'add' | 'tools' | 'select'>();
   const { project, libraries } = props;
   const [recalculating, setRecalculating] = useState(false);
   const [fastEdit, setFastEdit] = useState(() => {
@@ -700,6 +707,7 @@ function Editor(props: DiagramProps) {
   }, [flow, sizes, nodePresence, project.id]);
 
   const add = (kind: AddKind, point?: XYPosition) => store.batchEdits(() => {
+    setTray(undefined);
     drawingBox.current = false;
     updateBoxSelection(null);
     setCableId(undefined);
@@ -738,6 +746,7 @@ function Editor(props: DiagramProps) {
   }
 
   function applyArrangement() {
+    setTray(undefined);
     const mode = pendingLayout ?? layoutMode;
     setPendingLayout(undefined);
     setDrag({});
@@ -927,7 +936,7 @@ function Editor(props: DiagramProps) {
   }
 
   return <div onKeyDownCapture={onEditorKeyDown} className={`wiring-editor flex flex-col bg-slate-50 dark:bg-slate-950 ${expanded ? 'fixed inset-0 z-40' : 'h-[78dvh] min-h-[680px] sm:min-h-[520px] lg:h-full lg:min-h-0'}`}>
-    <div className="wiring-toolbar diagram-tools relative flex flex-wrap items-center gap-x-1 border-b border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
+    <div data-tray={phone ? tray : undefined} className="wiring-toolbar diagram-tools relative flex flex-wrap items-center gap-x-1 border-b border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
       <ToolbarHint />
       <div role="group" aria-label="Diagram view" className="diagram-switch">
         <button type="button" aria-pressed={!preview} disabled={exporting} className={!preview ? 'mode' : ''}
@@ -937,6 +946,7 @@ function Editor(props: DiagramProps) {
         <button type="button" aria-pressed={preview} disabled={exporting} className={preview ? 'mode' : ''}
           {...hint('Schematic', 'View the automatic schematic. Download it from Export.')} onClick={() => {
             if (preview) return;
+            setTray(undefined);
             setReturnViewport(flow.getViewport());
             inspect();
             setPreview(true);
@@ -945,6 +955,22 @@ function Editor(props: DiagramProps) {
         </button>
       </div>
       {!preview && <>
+        {phone && <div className="phone-diagram-actions">
+          {tray === 'select' ? <>
+            <button type="button" className="mode" onClick={() => { inspect(); setTray(undefined); }}>Done</button>
+            <button type="button" disabled={!selectedModules.length} onClick={() => {
+              duplicateAt(copyTargets({ sources: selectedModules, start: { x: 0, y: 0 } }, { x: 40, y: 40 }));
+            }}><Copy size={15} />Duplicate</button>
+            <button type="button" disabled={!selectedModules.length} onClick={deleteSelected}><Trash2 size={15} />Remove</button>
+          </> : <>
+            <button type="button" aria-expanded={tray === 'add'} className="mode"
+              onClick={() => { inspect(); setTray(tray === 'add' ? undefined : 'add'); }}><Plus size={16} />Add hardware</button>
+            <button type="button" aria-expanded={tray === 'tools'}
+              onClick={() => { inspect(); setTray(tray === 'tools' ? undefined : 'tools'); }}><Settings2 size={16} />Tools</button>
+            <button type="button" onClick={() => { inspect(); setTray('select'); }}><SquareMousePointer size={16} />Select</button>
+          </>}
+        </div>}
+        <DiagramSettings>
         <div role="group" aria-label="Automation" className="diagram-group automation">
         <span className="tool-heading">Automation</span>
         <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-slate-600 dark:text-slate-300" {...hint('Auto-connect', 'Automatically wire new hardware when dropped. Turn off to place modules without automatic connections.')}>
@@ -955,7 +981,7 @@ function Editor(props: DiagramProps) {
         </label>
         <button type="button" {...hint('Auto settings', 'Set automatic connections, power, controller and strip preferences for this project.')}
           aria-pressed={selected === 'auto-settings'} className={selected === 'auto-settings' ? 'mode' : ''}
-          onClick={() => inspect(selected === 'auto-settings' ? undefined : 'auto-settings')}><Settings2 size={15}/>Auto settings</button>
+          onClick={() => { setTray(undefined); inspect(selected === 'auto-settings' ? undefined : 'auto-settings'); }}><Settings2 size={15}/>Auto settings</button>
         {project.powerOverride && <span role="status" title="Power assignments are paused. Recalculate Auto Assignment to resume."
           className="rounded-md border border-amber-400 bg-amber-100 px-2 py-1.5 text-xs font-bold tracking-wide text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
           AUTO OVERRIDDEN
@@ -999,6 +1025,7 @@ function Editor(props: DiagramProps) {
             {...hint('Apply layout', 'Move modules into the selected layout and fit the diagram. Undo restores their positions.')}
             onClick={applyArrangement}><LayoutGrid size={14}/>Apply</button>
         </div>
+        </DiagramSettings>
       </>}
       <DiagramDownloads diagram={props} preview={preview} expanded={expanded} onExporting={setExporting} canvas={canvas} schematic={schematic}
         getPages={!preview && guides.guide.paper !== 'none' ? getPages : undefined} />
@@ -1022,7 +1049,8 @@ function Editor(props: DiagramProps) {
       </div>}
     </div>
     {preview ? <SchematicPreview {...props} svgRef={schematic} /> : <>
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row"
+        onPointerDownCapture={() => { if (phone && tray && tray !== 'select') setTray(undefined); }}>
         <div ref={canvas} tabIndex={-1} className={`wiring-canvas relative min-h-0 min-w-0 flex-1 ${simplified ? 'fast-edit' : ''}`} onDoubleClick={e => {
             const target = e.target as HTMLElement;
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
@@ -1101,7 +1129,7 @@ function Editor(props: DiagramProps) {
             }}
             selectNodesOnDrag={false}
             onNodeClick={(event, node) => {
-              selectModule(node.id, event.shiftKey);
+              selectModule(node.id, event.shiftKey || (phone && tray === 'select'));
               focusCanvas();
             }}
             onPaneClick={event => {
@@ -1219,8 +1247,10 @@ function Editor(props: DiagramProps) {
           injectionFocusRequest={active.data.kind === 'run' && injectionFocusRequest?.runId === active.data.key ? injectionFocusRequest.count : undefined}
           onInjectionFocusHandled={clearInjectionFocusRequest} />}
       </div>
+      {phone && tray === 'select' && <p className="py-1 text-center text-xs">Tap modules to select. Tap empty space to clear.</p>}
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-        <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-click or Shift-drag to toggle modules · Option/Alt-drag to copy · Cmd/Ctrl+C, click canvas, Cmd/Ctrl+V to paste · Backspace/Delete to remove</span>
+        {phone ? <span>Pinch to zoom. Tap a module to edit it or drag to move it.</span> :
+          <span className="flex items-center gap-1.5"><Cable size={14}/>Shift-click or Shift-drag to toggle modules · Option/Alt-drag to copy · Cmd/Ctrl+C, click canvas, Cmd/Ctrl+V to paste · Backspace/Delete to remove</span>}
         {canReconnectSelected && <span className="font-medium text-sky-700 dark:text-sky-300">
           {cable?.data.kind === 'power' && (source?.data.kind === 'group' || source?.data.autoGeneratedDistro || source?.data.autoSplitFrom)
             ? 'Drag the source to a free output to move, or an occupied output to swap.'

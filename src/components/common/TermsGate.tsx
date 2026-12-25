@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { UsageToggle } from '../../analytics/UsageToggle';
 import { legalEffectiveDate, termsVersion } from '../../cloud/legalVersion';
 import { privacyUrl, termsUrl } from './LegalLinks';
+import { usePhoneLayout } from '../layout/usePhoneLayout';
 
 interface TermsGateProps {
   children: ReactNode;
@@ -10,6 +11,7 @@ interface TermsGateProps {
 }
 
 export function TermsGate({ children, userId, onExit }: TermsGateProps) {
+  const phone = usePhoneLayout();
   const key = `lew:terms:${userId ? `account:${userId}` : 'guest'}`;
   const [accepted, setAccepted] = useState(() => {
     try {
@@ -34,10 +36,10 @@ export function TermsGate({ children, userId, onExit }: TermsGateProps) {
 
   const link = 'text-sky-300 underline underline-offset-4 hover:text-white';
   return (
-    <main className="grid min-h-screen place-items-center bg-gradient-to-br from-[#10283b] to-[#09111c] p-5 text-slate-200">
-      <section className="max-w-lg space-y-5 rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-xl sm:p-8">
+    <main className={`grid place-items-center bg-gradient-to-br from-[#10283b] to-[#09111c] text-slate-200 ${phone ? 'min-h-dvh p-3' : 'min-h-screen p-5'}`}>
+      <section className={`max-w-lg rounded-2xl border border-slate-700 bg-slate-900 shadow-xl ${phone ? 'space-y-4 p-4' : 'space-y-5 p-6 sm:p-8'}`}>
         <p className="font-mono text-xs tracking-widest text-sky-300">LIGHTCODE LABS / LEW</p>
-        <h1 className="text-3xl font-bold tracking-tight text-white">Before you start planning</h1>
+        <h1 className={`font-bold tracking-tight text-white ${phone ? 'text-2xl' : 'text-3xl'}`}>Before you start planning</h1>
         <p>These estimates are not certified electrical designs. Errors can cause fire, shock, serious injury, death or property damage.</p>
         <p>Have a qualified professional verify the wiring, protection and loads against equipment specifications and local codes before installation. A plan without warnings can still be unsafe.</p>
         <p className="text-sm text-slate-300">The terms include warranty and liability exclusions. The <a className={link} href={privacyUrl} target="_blank" rel="noreferrer">Privacy policy</a> explains how we count feature usage and what others can see if you share a diagram.</p>

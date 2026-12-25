@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Copy, Ellipsis, FileDown, FileJson, Library, Moon, Plus, Redo2, Sun, Trash2, Undo2 } from 'lucide-react';
+import { ChevronDown, Copy, Ellipsis, FileDown, FileJson, Library, Menu, Moon, Plus, Redo2, Sun, Trash2, Undo2, X } from 'lucide-react';
 import { hint, ToolbarHint } from '../common/ToolbarHint';
 import { HeaderMenu } from './HeaderMenu';
+import { usePhoneLayout } from './usePhoneLayout';
 import { DiagramExportItems, type DiagramActions } from '../diagram/DiagramDownloads';
 import './header.css';
 import { calculateProjectPlan } from '../../engine';
@@ -16,11 +17,14 @@ function exportFileName(name: string, extension: string): string {
   return `${name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'led-project'}.${extension}`;
 }
 
-export function HeaderBar({ onOpenLibrary, accountControls, diagramActions }: {
+export function HeaderBar({ onOpenLibrary, accountControls, diagramActions, validation }: {
   onOpenLibrary: () => void;
   accountControls?: ReactNode;
   diagramActions?: DiagramActions;
+  validation?: ReactNode;
 }) {
+  const phone = usePhoneLayout();
+  const [menuOpen, setMenuOpen] = useState(false);
   const projects = useAppStore((state) => state.projects);
   const activeProjectId = useAppStore((state) => state.activeProjectId);
   const libraries = useAppStore((state) => state.libraries);
@@ -50,14 +54,14 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions }: {
       // Cap the group at the selector and actions' combined width on wide screens.
       space.style.setProperty('--actions-width', `${tools.offsetWidth}px`);
       // Reserve a readable project name and the gap before the actions.
-      setInline(space.clientWidth >= tools.offsetWidth + 132);
+      setInline(!phone && space.clientWidth >= tools.offsetWidth + 132);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(space);
     observer.observe(tools);
     measure();
     return () => observer.disconnect();
-  }, []);
+  }, [phone]);
   const [exporting, setExporting] = useState<string>();
   const [exportError, setExportError] = useState<string>();
 
@@ -127,10 +131,21 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions }: {
     { kind: 'backup-json', label: 'Project Backup — Includes Full Library (.json)' },
   ];
 
+  const editTools = <>
+    <div role="group" aria-label="Edit history" className="flex shrink-0 items-center sm:border-l sm:border-slate-200 sm:pl-1 dark:sm:border-slate-700">
+      <button type="button" className={buttonClass} disabled={!canUndo} onClick={undo} aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" {...hint('Undo', 'Reverse the last edit · Ctrl/Cmd+Z')}><Undo2 size={14} />{phone && 'Undo'}</button>
+      <button type="button" className={buttonClass} disabled={!canRedo} onClick={redo} aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" {...hint('Redo', 'Restore the last undone edit · Ctrl/Cmd+Shift+Z')}><Redo2 size={14} />{phone && 'Redo'}</button>
+    </div>
+    <div className="header-divider hidden sm:block" />
+    <button type="button" className={buttonClass} {...hint('Hardware library', 'Browse products or add custom hardware for your projects.')} aria-label="Library" onClick={() => { setMenuOpen(false); onOpenLibrary(); }}><Library size={16} /><span className={phone ? '' : 'hidden sm:inline'}>Library</span></button>
+  </>;
+
   return (
-    <header className="workspace-header">
+    <header className="workspace-header" onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) setMenuOpen(false); }}>
       <ToolbarHint />
-      <div className="flex items-center gap-2.5 xl:mr-3" title={`LightCode Labs · LED Engineering Workspace V${version.trim()}`}>
+      {phone ? <button type="button" aria-label="Workspace tools" aria-controls="workspace-tools" aria-expanded={menuOpen}
+        className="header-tool" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button>
+        : <div className="flex items-center gap-2.5 xl:mr-3" title={`LightCode Labs · LED Engineering Workspace V${version.trim()}`}>
         <div className="grid size-8 place-items-center rounded-lg bg-sky-600 text-sm font-bold text-white">LC</div>
         <div className="hidden sm:block lg:hidden min-[1120px]:block">
           <h1 className="text-sm font-semibold leading-tight">LightCode Labs</h1>
@@ -139,7 +154,7 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions }: {
             <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">V{version.trim()}</span>
           </p>
         </div>
-      </div>
+      </div>}
 
       <div className="header-project">
       <div ref={projectSpace} className="relative flex min-w-0 flex-auto items-center gap-1 lg:w-[calc(18rem+0.25rem+var(--actions-width,0px))]">
@@ -159,15 +174,9 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions }: {
         {projectActions(true)}
       </div>
       </div>
-      <div role="group" aria-label="Edit history" className="flex shrink-0 items-center sm:border-l sm:border-slate-200 sm:pl-1 dark:sm:border-slate-700">
-        <button type="button" className={buttonClass} disabled={!canUndo} onClick={undo} aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" {...hint('Undo', 'Reverse the last edit · Ctrl/Cmd+Z')}><Undo2 size={14} /></button>
-        <button type="button" className={buttonClass} disabled={!canRedo} onClick={redo} aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" {...hint('Redo', 'Restore the last undone edit · Ctrl/Cmd+Shift+Z')}><Redo2 size={14} /></button>
-      </div>
-
-      <div className="header-divider hidden sm:block" />
-      <button type="button" className={buttonClass} {...hint('Hardware library', 'Browse products or add custom hardware for your projects.')} aria-label="Library" onClick={onOpenLibrary}><Library size={16} /><span className="hidden sm:inline">Library</span></button>
+      {phone ? validation : editTools}
       <HeaderMenu label="Export" className="header-export" disabled={!activeProject || Boolean(exporting || diagramActions?.busy)} wide
-        trigger={<><FileDown size={15} />{exporting || diagramActions?.busy ? 'Exporting…' : 'Export'}<ChevronDown size={13} /></>}>
+        trigger={phone ? <FileDown size={20} /> : <><FileDown size={15} />{exporting || diagramActions?.busy ? 'Exporting…' : 'Export'}<ChevronDown size={13} /></>}>
         {diagramActions && <>
           <DiagramExportItems actions={diagramActions} />
           <hr />
@@ -184,7 +193,15 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions }: {
         event.currentTarget.value = '';
       }} />
 
-      <div className="header-utilities">
+      {phone && menuOpen && <button type="button" aria-label="Close workspace tools" className="fixed inset-0 z-30 bg-slate-950/50" onClick={() => setMenuOpen(false)} />}
+      <div id="workspace-tools" className="header-utilities" data-open={menuOpen}>
+        {phone && <>
+          <div className="flex w-full items-center justify-between text-sm font-semibold">
+            LightCode Labs <span className="text-xs font-normal text-slate-500">V{version.trim()}</span>
+            <button type="button" className="header-tool" aria-label="Done" onClick={() => setMenuOpen(false)}><X size={20} /></button>
+          </div>
+          {editTools}
+        </>}
         <div role="group" aria-label="Length" className="header-setting">
           <span>Length</span>
           <div>

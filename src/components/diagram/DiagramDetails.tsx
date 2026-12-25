@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import { hint } from '../common/ToolbarHint';
+import { usePhoneLayout } from '../layout/usePhoneLayout';
 import { diagramDetails, type DiagramDetail, type Project } from '../../types/models';
 
 const groups: { name: string; fields: [DiagramDetail, string][] }[] = [
@@ -12,6 +13,7 @@ const groups: { name: string; fields: [DiagramDetail, string][] }[] = [
 ];
 
 export function DiagramDetails({ project }: { project: Project }) {
+  const phone = usePhoneLayout();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const hidden = project.hiddenDiagramDetails ?? [];
@@ -40,6 +42,7 @@ export function DiagramDetails({ project }: { project: Project }) {
       <div className="flex items-center justify-between">
         <strong>Diagram labels</strong>
         <div><button onClick={() => save([])}>Show all</button><button onClick={() => save([...diagramDetails])}>Hide all</button></div>
+        {phone && <button type="button" onClick={() => setOpen(false)}>Done</button>}
       </div>
       {groups.map(group => <fieldset key={group.name} className="mt-3 grid grid-cols-2 gap-2">
         <legend className="mb-2 font-semibold uppercase tracking-widest text-slate-500 dark:text-slate-400">{group.name}</legend>

@@ -1,3 +1,4 @@
+import { PlanTable } from '../layout/PlanTable';
 import { PlanExports } from '../PlanExports';
 import { decoderLoads } from '../../engine/lighting';
 import { LibraryModelSelect } from '../LibraryModelSelect';
@@ -237,7 +238,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
           {hasPowerChains && <p className="mt-1 text-xs text-slate-500">Chain totals include voltage recovery from injection. Feed wire and fuse refer to the chain input. Reverse current flows toward the previous strip.</p>}
         </header>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1580px] text-left text-sm tabular-nums">
+          <PlanTable className="w-full min-w-[1580px] text-left text-sm tabular-nums">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Strip</th><th className="px-3 py-2">Strip Length</th><th className="px-3 py-2">Voltage</th><th className="px-3 py-2">Watts</th><th className="px-3 py-2">Amps</th><th className="px-3 py-2">Feed Length</th><th className="px-3 py-2">Wire Gauge</th><th className="px-3 py-2">Feed Wire Drop</th><th className="px-3 py-2">Strip Drop</th><th className="px-3 py-2">Total Voltage Drop</th><th className="px-3 py-2">Fuse</th><th className="px-3 py-2">Injection Points</th></tr></thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {runPowerGroups.map((group) => (
@@ -341,7 +342,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                 </Fragment>
               ))}
             </tbody>
-          </table>
+          </PlanTable>
         </div>
       </section>
 
@@ -529,7 +530,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
           <div className="border-t border-slate-200 p-3 dark:border-slate-800">
             <div className="mb-3 flex justify-end"><button type="button" className="inline-flex items-center gap-1 rounded border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700" onClick={() => updateProject(project.id, { assumptions: { ...DEFAULT_ASSUMPTIONS } })}><RotateCcw size={14} />Reset Defaults</button></div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[850px] text-sm">
+              <PlanTable className="w-full min-w-[850px] text-sm">
                 <thead className="text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-2">Assumption</th><th className="px-3 py-2">Current</th><th className="px-3 py-2">Default</th><th className="px-3 py-2">Explanation</th></tr></thead>
                 <tbody>
                   {numberAssumption('psuMaxLoadFactor', 'PSU max continuous load', '80%', 'Derating factor applied to supply wattage.', true, '0.01')}
@@ -548,7 +549,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                   {dataLengthAssumption('dataLineWarningLengthMeters', 'Data line warning length', DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576, unitSystem === 'imperial' ? '12 ft' : '3.7 m', 'Warn when a single-ended data lead exceeds this length.')}
                   {dataLengthAssumption('dataLineMaxLengthMeters', 'Max data line length', DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768, unitSystem === 'imperial' ? '16 ft' : '4.9 m', 'Error when a single-ended data lead exceeds this length without a booster or differential receiver.')}
                 </tbody>
-              </table>
+              </PlanTable>
             </div>
           </div>
         )}

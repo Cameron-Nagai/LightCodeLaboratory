@@ -4,14 +4,17 @@ import { DisclaimerBanner } from './components/common/DisclaimerBanner';
 import { EmptyState } from './components/common/EmptyState';
 import { CenterWorkspace } from './components/layout/CenterWorkspace';
 import { HeaderBar } from './components/layout/HeaderBar';
-import { ValidationPanel } from './components/layout/ValidationPanel';
+import { PhoneValidation, ValidationPanel } from './components/layout/ValidationPanel';
+import { usePhoneLayout } from './components/layout/usePhoneLayout';
 import { LibraryEditorModal } from './components/LibraryEditorModal';
 import { useAppStore, useWorkspaceStore } from './store/useAppStore';
 import { bindHistoryShortcuts } from './store/historyShortcuts';
 import { DiagramExportContext, type DiagramActions } from './components/diagram/DiagramDownloads';
+import './components/layout/phone.css';
 
 export default function App({ accountControls }: { accountControls?: ReactNode }) {
   const store = useWorkspaceStore();
+  const phone = usePhoneLayout();
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [diagramActions, setDiagramActions] = useState<DiagramActions>();
   const projects = useAppStore((state) => state.projects);
@@ -31,8 +34,9 @@ export default function App({ accountControls }: { accountControls?: ReactNode }
   const plan = useMemo(() => activeProject ? calculateProjectPlan(activeProject, libraries) : undefined, [activeProject, libraries]);
 
   return (
-    <div className={`flex min-h-screen flex-col bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100${activeProject && plan ? ' lg:h-screen lg:overflow-hidden' : ''}`}>
-      <HeaderBar onOpenLibrary={() => setLibraryOpen(true)} accountControls={accountControls} diagramActions={diagramActions} />
+    <div className={`flex min-h-screen flex-col bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100${activeProject && plan ? ' lg:h-screen lg:overflow-hidden' : ''}${phone ? ' phone-workspace' : ''}`}>
+      <HeaderBar onOpenLibrary={() => setLibraryOpen(true)} accountControls={accountControls} diagramActions={diagramActions}
+        validation={phone && plan ? <PhoneValidation issues={plan.validationIssues} /> : null} />
       {!activeProject || !plan ? (
         <EmptyState />
       ) : (
@@ -40,10 +44,10 @@ export default function App({ accountControls }: { accountControls?: ReactNode }
           <DiagramExportContext.Provider value={setDiagramActions}>
             <CenterWorkspace project={activeProject} plan={plan} libraries={libraries} unitSystem={unitSystem} />
           </DiagramExportContext.Provider>
-          <ValidationPanel issues={plan.validationIssues} />
+          {!phone && <ValidationPanel issues={plan.validationIssues} />}
         </div>
       )}
-      <DisclaimerBanner />
+      {(!phone || !plan) && <DisclaimerBanner />}
       <LibraryEditorModal open={libraryOpen} onClose={() => setLibraryOpen(false)} />
     </div>
   );

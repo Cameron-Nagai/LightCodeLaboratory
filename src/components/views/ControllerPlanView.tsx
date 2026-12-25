@@ -1,3 +1,4 @@
+import { PlanTable } from '../layout/PlanTable';
 import { LibraryModelSelect } from '../LibraryModelSelect';
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
@@ -137,7 +138,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
           <button type="button" className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" disabled={project.runs.length === 0} onClick={() => bulkUpdateRuns(project.id, project.runs.map((run) => run.id), { controllerInstanceId: undefined, controllerPort: undefined })}>Reset All to Auto</button>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-left text-sm">
+          <PlanTable className="w-full min-w-[860px] text-left text-sm">
             <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800">
               <tr><th className="py-2 pr-3">Strip & LED spec</th><th className="py-2 pr-3">Controller</th><th className="py-2 pr-3">Port</th><th className="py-2">Resolved Assignment</th></tr>
             </thead>
@@ -187,7 +188,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
               })}
               {project.runs.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-slate-500">No strips to assign.</td></tr>}
             </tbody>
-          </table>
+          </PlanTable>
         </div>
       </section>
 
