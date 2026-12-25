@@ -2,7 +2,7 @@ import { wireSpec } from '../../engine/constants';
 import { voltageDropLimitVolts } from '../../engine/powerPlan';
 import { editorGraph, nodeId, titles, type CableEdge, type DiagramProps } from '../diagram/editorGraph';
 
-export const cableTypes = ['Power', 'Injection', 'AC', 'Data', 'RJ45', 'Ground', 'Art-Net', 'DMX', 'PWM'] as const;
+export const cableTypes = ['Power', 'Injection', 'AC', 'Data', 'RJ45', 'Ground', 'Art-Net', 'Ethernet', 'DMX', 'PWM'] as const;
 export type CableType = typeof cableTypes[number];
 
 interface Load {
@@ -55,7 +55,7 @@ export function buildCableSchedule(props: DiagramProps) {
     const { data } = edge;
     const source = devices.get(edge.source);
     const target = devices.get(edge.target);
-    const type = cableType(data);
+    const type = data.kind === 'artnet' && target?.kind === 'controller' ? 'Ethernet' : cableType(data);
     const run = data.kind === 'power' && data.runFeed ? runs.get(data.runFeed) : undefined;
     const load = run && runLoads.get(run.id);
     const estimate = data.estimate;

@@ -95,6 +95,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, original: Dia
     if (!source) return undefined;
     const created = store.addProjectController(project.id, {
       controllerLibraryId: source.controllerLibraryId,
+      ethernetEnabled: source.ethernetEnabled,
       label,
       protocol: source.protocol,
       ipAddress: '',

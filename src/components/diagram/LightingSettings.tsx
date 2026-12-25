@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { lostEthernetInputs } from '../../engine/controllerEthernet';
 import { calculateDecoderDmxPlan, pruneLightingInputs, pwmLoad, signalNames } from '../../engine/lighting';
 import { feetToMeters, formatLength, metersToFeet } from '../../engine/units';
 import { useWorkspaceStore } from '../../store/useAppStore';
@@ -44,14 +45,15 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
   const save = (next: LightingModule) => {
     const changed = modules.map(m => m.id === module.id ? next : m);
     const lightingModules = pruneLightingInputs(changed);
-    const lost = changed.reduce((n, m, i) => n + m.inputs.length - lightingModules[i].inputs.length, 0);
+    const lost = changed.reduce((n, m, i) => n + m.inputs.length - lightingModules[i].inputs.length,
+      lostEthernetInputs(project.controllers, lightingModules).length);
     if (lost && !window.confirm(`Removing these ports disconnects ${lost} cable(s). Continue?`)) return;
     store.getState().updateProject(project.id, { lightingModules });
   };
   const load = module.kind === 'pwmLed' ? pwmLoad(module) : undefined;
   return <>
     <label className={field}>Label<input value={module.label} onChange={e => save({ ...module, label: e.target.value })} /></label>
-    {(module.kind === 'gateway' || module.kind === 'networkSwitch') && <>
+    {module.kind !== 'decoder' && module.kind !== 'pwmLed' && <>
       <label className={field}>Rated AC input (VA)
         <input type="number" min="0.001" step="any" placeholder="Unknown" value={outputDraft ?? module.acVa ?? ''}
           onChange={({ currentTarget: input }) => {
@@ -93,14 +95,18 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
         <p className={field}>Enter the one-way cable length, not the strip length. Drop includes both conductors at full on-pulse current across all colors.</p>
       </> : <p className={field}>{setup ? 'Assign a decoder output to set cable length and gauge.' : 'Connect a decoder PWM output to the top socket to set cable length and gauge.'}</p>}
     </>}
-    {module.kind !== 'pwmLed' && <>
+    {module.kind === 'showPc' && <>
+      <Numeric ports label="Eth ports" min={1} value={module.artnetOut} change={artnetOut => save({ ...module, artnetOut })} />
+      <p className={field}>Connect AC IN to mains. Connect Eth to a controller’s Eth input, switch, gateway or Art-Net decoder. Differential pixel receiver jacks are not Ethernet.</p>
+    </>}
+    {module.kind !== 'pwmLed' && module.kind !== 'showPc' && <>
       <div className="grid grid-cols-2 gap-3">
         {module.kind !== 'networkSwitch' && <>
           <Numeric ports label="DMX inputs" value={module.dmxIn} change={dmxIn => save({ ...module, dmxIn })} />
           <Numeric ports label="DMX outputs" value={module.dmxOut} change={dmxOut => save({ ...module, dmxOut })} />
         </>}
-        <Numeric ports label="RJ45 (Art-Net) inputs" min={module.kind === 'networkSwitch' ? 1 : 0} value={module.artnetIn} change={artnetIn => save({ ...module, artnetIn })} />
-        <Numeric ports label="RJ45 (Art-Net) outputs" value={module.artnetOut} change={artnetOut => save({ ...module, artnetOut })} />
+        <Numeric ports label="Eth (Art-Net) inputs" min={module.kind === 'networkSwitch' ? 1 : 0} value={module.artnetIn} change={artnetIn => save({ ...module, artnetIn })} />
+        <Numeric ports label="Eth (Art-Net) outputs" value={module.artnetOut} change={artnetOut => save({ ...module, artnetOut })} />
         {module.kind === 'decoder' && <>
           <Numeric ports label="PWM outputs" value={module.pwmOut} change={pwmOut => save({ ...module, pwmOut })} />
           <label className={field}>DC input voltage
@@ -111,8 +117,8 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
         </>}
       </div>
       <p className={field}>{module.kind === 'networkSwitch'
-        ? `${module.artnetIn + module.artnetOut} RJ45 ports total. Place uplinks on top and device connections below. Use Art-Net Ethernet, not differential pixel data.`
-        : 'Inputs are on top, outputs below. Drag DMX out to the next DMX input to chain boards. RJ45 is Art-Net, not differential pixel data.'}</p>
+        ? `${module.artnetIn + module.artnetOut} Eth ports total. Place uplinks on top and device connections below. Use Art-Net Ethernet, not differential pixel data.`
+        : 'Inputs are on top, outputs below. Drag DMX out to the next DMX input to chain boards. Eth carries Art-Net, not differential pixel data.'}</p>
       {module.kind === 'decoder' && <>
         <label className={field}>PWM output voltage (V)
           <input type="number" min="0.001" step="any" placeholder={`Auto · ${module.voltage} V`}

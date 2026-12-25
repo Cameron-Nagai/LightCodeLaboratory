@@ -40,6 +40,22 @@ function graph(project: Project) {
 }
 
 describe('editorGraph long-range receivers', () => {
+  it('keeps sender LAN and differential receiver jacks independent', () => {
+    const project = senderProject();
+    project.lightingModules = [{ id: 'pc', label: 'Show PC', kind: 'showPc', artnetIn: 0, artnetOut: 1, inputs: [] }];
+    const { nodes } = graph(project);
+    const source = nodeId('showPc', 'pc');
+    const sender = nodeId('controller', 'ctrl-1');
+    const board = nodeId('receiver', 'board-1');
+    expect(connectionAction(project, nodes, { source, sourceHandle: 'artnet:1', target: board, targetHandle: 'rj45' })).toBeUndefined();
+    expect(connectionAction(project, nodes, { source, sourceHandle: 'artnet:1', target: sender, targetHandle: 'artnet:in:1' })).toBeDefined();
+    project.controllers[0].ethernetInput = { source: 'pc', output: 1 };
+    expect(graph(project).edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source, target: sender, targetHandle: 'artnet:in:1' }),
+      expect.objectContaining({ source: sender, target: board, targetHandle: 'rj45' }),
+    ]));
+  });
+
   it('rebuilds RJ45, pixel data and local receiver power on the copied sender', () => {
     const project = senderProject();
     Object.assign(project.runs[0], { powerReceiverId: 'board-1', receiverPowerOutput: 2 });

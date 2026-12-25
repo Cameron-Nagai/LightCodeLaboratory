@@ -16,6 +16,7 @@ const board = base.extend({
   artnetIn: count, artnetOut: count, dmxIn: count, dmxOut: count,
 });
 export const lightingModuleSchema = z.discriminatedUnion('kind', [
+  base.extend({ kind: z.literal('showPc'), artnetIn: z.literal(0), artnetOut: port, acVa: positive.optional() }),
   base.extend({ kind: z.literal('networkSwitch'), artnetIn: port, artnetOut: count, acVa: positive.optional() }),
   board.extend({ kind: z.literal('gateway'), acVa: positive.optional() }),
   board.extend({
@@ -36,3 +37,7 @@ export const lightingModuleSchema = z.discriminatedUnion('kind', [
 export type LightingModule = z.infer<typeof lightingModuleSchema>;
 export type LightingSignal = z.infer<typeof signal>;
 export type LightingInput = LightingModule['inputs'][number];
+
+export function isNetworkDevice(kind: string): kind is 'showPc' | 'networkSwitch' | 'gateway' {
+  return kind === 'showPc' || kind === 'networkSwitch' || kind === 'gateway';
+}

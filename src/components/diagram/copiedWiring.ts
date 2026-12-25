@@ -35,6 +35,12 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
   // Receiver output addresses depend on the complete RJ45 chain, in physical order.
   const oldBoards = new Map(saved.controllers.flatMap(c => (c.receivers ?? []).map(board => [nodeId('receiver', board.id), board] as const)));
   const linked = new Map(internal.filter(({ edge }) => edge.data.kind === 'rj45').map(({ target, source }) => [target.key, source]));
+  for (const { edge, source, target } of internal) {
+    const controller = controllers.get(target.key);
+    if (controller && target.kind === 'controller' && edge.data.kind === 'artnet') {
+      controller.ethernetInput = { source: source.key, output: edge.data.output };
+    }
+  }
   for (const [id, board] of boards) {
     const upstream = linked.get(id);
     if (upstream?.kind === 'controller' || (upstream && boards.get(upstream.key)?.senderPort)) {

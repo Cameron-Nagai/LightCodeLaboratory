@@ -321,6 +321,19 @@ export function HardwareInspector(props: Props) {
           }}
         /></Field>
         <Field name="Power source"><ControllerPowerSourceSelect project={project} controller={ctrl} libraries={libraries} mains={plan.powerPlan.mains} /></Field>
+        <div className="space-y-1 text-xs">
+          <label className="flex items-center gap-2 font-medium">
+            <input type="checkbox" checked={!!item.ethernetEnabled} onChange={event => {
+              const ethernetEnabled = event.target.checked;
+              if (!ethernetEnabled && ctrl.ethernetInput && !window.confirm('Remove the Ethernet cable and disable the Eth input?')) return;
+              updateCtrl({ ethernetEnabled });
+            }}/>
+            Eth input (Ethernet)
+          </label>
+          <p className="text-slate-500 dark:text-slate-400">{ctrl.ethernetInput
+            ? `Connected to ${project.lightingModules?.find(m => m.id === ctrl.ethernetInput?.source)?.label ?? 'Unknown source'} · Eth ${ctrl.ethernetInput.output}`
+            : 'Enable only for wired hardware. LAN connects to a Show PC or switch, not a pixel receiver.'}</p>
+        </div>
         <details className="rounded border border-slate-200 px-2 py-1.5 dark:border-slate-800">
           <summary className="cursor-pointer text-xs font-medium text-slate-500 dark:text-slate-400">Automatic assignment preferences</summary>
           <div className="mt-2"><AutoControllerPreferences project={project} libraries={libraries} plan={plan} /></div>

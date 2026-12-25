@@ -1,5 +1,6 @@
 import type { AcMain, Project } from '../types/models';
 import { lightingTitles } from './lighting';
+import { isNetworkDevice } from '../types/lighting';
 import type { DistroPlan, PsuGroupPlan, PsuInstancePlan } from './powerPlan';
 import { calculateMainsSummary, type MainsSummary } from './powerPlan';
 
@@ -84,7 +85,7 @@ export function projectMains(project: Project): AcMain[] {
 }
 
 export function isNetworkAcFeed(key: string) {
-  return key.startsWith('gateway:') || key.startsWith('networkSwitch:');
+  return isNetworkDevice(key.split(':', 1)[0]);
 }
 
 function needsExplicitAuto(key: string) {
@@ -196,7 +197,7 @@ export function calculateMainsPlan(
       model: plan.powerSupply?.modelNumber,
     })),
     ...controllerFeeds,
-    ...(project.lightingModules ?? []).flatMap(module => module.kind === 'gateway' || module.kind === 'networkSwitch' ? [{
+    ...(project.lightingModules ?? []).flatMap(module => module.kind !== 'pwmLed' && module.kind !== 'decoder' ? [{
       key: `${module.kind}:${module.id}`, label: module.label, model: lightingTitles[module.kind],
       dcWatts: 0, acVa: module.acVa, runIds: [],
     }] : []),

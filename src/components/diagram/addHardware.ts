@@ -1,6 +1,6 @@
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { newLightingModule } from '../../engine/lighting';
-import type { LightingModule } from '../../types/lighting';
+import { isNetworkDevice, type LightingModule } from '../../types/lighting';
 import { appendAcMain, setMainSource } from '../../engine/mains';
 import { runConfiguration } from '../../engine/runConfiguration';
 import type { AppState } from '../../store/useAppStore';
@@ -32,12 +32,12 @@ function lastRunTemplate(project: DiagramProps['project'], libraries: DiagramPro
  */
 export function addDiagramHardware(store: AppState, { project, libraries, plan }: DiagramProps, kind: 'mains' | 'run' | 'psu' | 'controller' | 'distro' | 'stepDown' | LightingModule['kind'], sources?: DropSources): string {
   const id = project.id;
-  if (kind === 'networkSwitch' || kind === 'gateway' || kind === 'decoder' || kind === 'pwmLed') {
+  if (isNetworkDevice(kind) || kind === 'decoder' || kind === 'pwmLed') {
     const modules = project.lightingModules ?? [];
     const module = newLightingModule(kind, modules);
     store.updateProject(id, {
       lightingModules: [...modules, module],
-      ...((kind === 'gateway' || kind === 'networkSwitch') && project.autoConnectDroppedRuns && setMainSource(project, `${kind}:${module.id}`, 'auto')),
+      ...(isNetworkDevice(kind) && project.autoConnectDroppedRuns && setMainSource(project, `${kind}:${module.id}`, 'auto')),
     });
     return module.id;
   }

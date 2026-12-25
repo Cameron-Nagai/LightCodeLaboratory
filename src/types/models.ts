@@ -298,6 +298,9 @@ export interface ProjectReceiver {
 export type FalconF16v4BoardMode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export interface ProjectController {
+  /** Optional Ethernet interface, separate from differential receiver jacks. */
+  ethernetEnabled?: boolean;
+  ethernetInput?: { source: string; output: number };
   id: string;
   controllerLibraryId: string;
   label: string;

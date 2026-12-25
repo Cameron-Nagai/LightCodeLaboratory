@@ -1,4 +1,5 @@
 import { pruneLightingInputs } from '../../engine/lighting';
+import { lostEthernetInputs } from '../../engine/controllerEthernet';
 import { editMains, projectMains, setMainSource } from '../../engine/mains';
 import { pwmLeadId } from '../../engine/powerPlan';
 import { feetToMeters } from '../../engine/units';
@@ -114,7 +115,7 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
       }),
     });
   }
-  if (kind === 'networkSwitch' || kind === 'gateway' || kind === 'decoder' || kind === 'pwmLed') {
+  if (kind === 'showPc' || kind === 'networkSwitch' || kind === 'gateway' || kind === 'decoder' || kind === 'pwmLed') {
     if (value('length') && value('count')) throw new Error('Enter a length or an LED count, not both.');
     const modules = (project.lightingModules ?? []).map(module => {
       if (module.kind !== kind || !ids.has(module.id)) return module;
@@ -137,9 +138,9 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
           next.ledCount = number('count');
         }
       } else {
-        if (value('artnetIn')) next.artnetIn = number('artnetIn');
+        if (next.kind !== 'showPc' && value('artnetIn')) next.artnetIn = number('artnetIn');
         if (value('artnetOut')) next.artnetOut = number('artnetOut');
-        if (next.kind !== 'networkSwitch') {
+        if ('dmxIn' in next) {
           if (value('dmxIn')) next.dmxIn = number('dmxIn');
           if (value('dmxOut')) next.dmxOut = number('dmxOut');
         }
@@ -159,7 +160,7 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
   }
   if (!projectSchema.safeParse({ ...project, ...patch }).success) throw new Error('Check the selected values. No modules were changed.');
   const modules = patch.lightingModules;
-  if (modules && pruneLightingInputs(modules).some((m, i) => m.inputs.length < modules[i].inputs.length)) {
+  if (modules && (lostEthernetInputs(project.controllers, modules).length || pruneLightingInputs(modules).some((m, i) => m.inputs.length < modules[i].inputs.length))) {
     throw new Error('These port counts would disconnect a cable. Keep the connected ports or disconnect them first.');
   }
   return patch;

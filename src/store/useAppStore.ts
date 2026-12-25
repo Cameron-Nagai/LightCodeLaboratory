@@ -3,6 +3,7 @@ import { create, useStore } from 'zustand';
 import { nextDuplicateName } from './nextDuplicateName';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { DEFAULT_AUTO_STEP_DOWN } from '../engine/stepDown';
+import { hasControllerEthernet, lostEthernetInputs } from '../engine/controllerEthernet';
 import { withoutDcGroundBonds } from '../engine/dcGround';
 import { calculateRunLoad, resolveEffectiveLedProduct } from '../engine/load';
 import { receiverPowerSpec } from '../engine/receiverPower';
@@ -939,6 +940,10 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       updateProject: (projectId, updates) => {
         mutateProject(projectId, (project) => {
           const merged = { ...project, ...updates };
+          if (updates.lightingModules) {
+            const lost = lostEthernetInputs(merged.controllers, updates.lightingModules);
+            if (lost.length) merged.controllers = merged.controllers.map(c => lost.includes(c) ? { ...c, ethernetInput: undefined } : c);
+          }
           return updates.assumptions ? withAutoControllers(merged, get().libraries) : merged;
         });
       },
@@ -1198,6 +1203,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             const modelChanged = updates.controllerLibraryId !== undefined && updates.controllerLibraryId !== controller.controllerLibraryId;
             const nextProduct = libraries.controllers.find((product) => product.id === next.controllerLibraryId);
             if (modelChanged) {
+              next = { ...next, ethernetEnabled: undefined };
               // A stale F16v4 Board Configuration must never carry across model changes —
               // not even away and back, since modes are controller firmware state.
               if (nextProduct?.id !== FALCON_F16V4_ID && next.f16v4BoardMode !== undefined) next = { ...next, f16v4BoardMode: undefined };
@@ -1222,6 +1228,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
                 next = { ...next, receivers: undefined };
               }
             }
+            if (next.ethernetInput && !hasControllerEthernet(next)) next = { ...next, ethernetInput: undefined };
             // The UI unchecks expanded mode by passing undefined, so compare effective values.
             const modeChanged = Boolean(next.expandedMode) !== Boolean(controller.expandedMode);
             const f16ModeChanged = falconF16v4Layout(nextProduct, next)?.mode !== falconF16v4Layout(nextProduct, controller)?.mode;

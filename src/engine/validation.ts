@@ -52,7 +52,8 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     if (configuredMainSource(project, feed) === 'off' || (project.powerOverride && !feed.mainId)) {
       issues.push(issue('error', 'disconnected-mains', `${feed.label} has no mains cable.`, 'Reconnect AC mains in the wiring editor.'));
     } else if (isNetworkAcFeed(feed.key) && feed.acVa === undefined) {
-      const code = feed.key.startsWith('networkSwitch:') ? 'missing-switch-va' : 'missing-gateway-va';
+      const code = feed.key.startsWith('showPc:') ? 'missing-show-pc-va'
+        : feed.key.startsWith('networkSwitch:') ? 'missing-switch-va' : 'missing-gateway-va';
       issues.push(issue('warning', code, `${feed.label} has no AC rating. Its load is excluded from breaker totals.`, `Enter the rated input VA in the ${feed.model} module settings.`));
     }
   }

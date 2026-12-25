@@ -1,6 +1,7 @@
 import { defaultAutoDistro } from '../../engine/autoDistro';
 import { calculateDecoderDmxPlan, decoderLoads, lightingPorts, lightingTitles, pwmLoad, signalNames, wireLighting } from '../../engine/lighting';
-import type { LightingModule, LightingSignal } from '../../types/lighting';
+import { isNetworkDevice, type LightingModule, type LightingSignal } from '../../types/lighting';
+import { ethernetSource, hasControllerEthernet } from '../../engine/controllerEthernet';
 import { assignOutputs, outputKey } from '../../engine/autoOutputPins';
 import { usesSeparateAutoOutputs } from '../../engine/autoController';
 import type { Connection, Edge, Node } from '@xyflow/react';
@@ -41,6 +42,7 @@ export const titles = {
 export type Kind = keyof typeof titles;
 export type HardwareNode = Node<{
   lighting?: LightingModule;
+  ethernetEnabled?: boolean;
   lightingAmps?: number;
   kind: Kind;
   key: string;
@@ -334,7 +336,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       sourceHandle: `${type}:${output}`,
       targetHandle: signalInput ? `${type}:in:${signalInput}` : type === 'power' && injectionKey !== undefined ? `injection:${injectionKey}` : primaryInjection ? 'injection:primary' : type,
       style: { stroke: color, strokeWidth: 2.5, strokeDasharray: injectionKey !== undefined || primaryInjection ? '4 3' : type === 'data' ? '6 4' : undefined },
-      label: signalInput ? `${signalNames[type as LightingSignal]} ${output} → ${signalInput}` : type === 'rj45' ? (rj45Label ?? `RJ45 ${output}`) : visible('gauge')
+      label: type === 'artnet' && target.startsWith('controller:') ? `Eth ${output} → Eth`
+        : signalInput ? `${signalNames[type as LightingSignal]} ${output} → ${signalInput}` : type === 'rj45' ? (rj45Label ?? `RJ45 ${output}`) : visible('gauge')
         ? gauge ? formatWireGauge(gauge) : project.assumptions.wireStandard === 'metric' ? '— mm²' : '— AWG'
         : undefined, interactionWidth: 14,
     });
@@ -628,6 +631,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const f16Sockets = f16 && f16Locals ? falconF16v4ChainPorts(f16).map(jack => ({ port: jack.port, pin: Math.max(...f16Locals, 0) + jack.port, label: jack.shortLabel })) : undefined;
     const id = add(1, {
       kind: 'controller', key: c.id, label: c.label, model: { model: product?.name ?? 'Missing controller' },
+      ethernetEnabled: hasControllerEthernet(c),
       signalGroundEnabled: c.signalGround !== undefined || undefined,
       mainsKey: product?.acInput ? `controller:${c.id}` : undefined,
       controllerPowerCount: product?.pixelPower?.outputs || undefined,
@@ -651,6 +655,10 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       error: !product || usage.some(p => p.overloaded) || (sender && localOutputs === 0 && !(c.receivers ?? []).some(board => board.senderPort !== undefined)),
     });
     if (product?.acInput) ac(id, `controller:${c.id}`);
+    const network = ethernetSource(modules, c.ethernetInput);
+    if (network && c.ethernetInput && hasControllerEthernet(c)) {
+      link(nodeId(network.kind, network.id), id, 'artnet', c.ethernetInput.output, undefined, undefined, undefined, 1);
+    }
     const powerCount = product?.pixelPower?.outputs ?? 0;
     for (const run of controllerFedRuns.get(c.id) ?? []) {
       const pin = run.controllerPowerOutput ?? 1;
@@ -837,22 +845,23 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       const mainsKey = module.kind === 'decoder' ? undefined : target;
       const feed = mainsKey ? mainsFeedByKey.get(mainsKey) : undefined;
       const dmxPatch = module.kind === 'decoder' ? decoderDmxById.get(module.id) : undefined;
-      const card = add(load ? 2 : 1, { ...base, mainsKey, voltage: load?.decoder.voltage, lightingAmps: load?.amps,
+      const card = add(module.kind === 'showPc' ? 0 : load ? 2 : 1, { ...base, mainsKey, voltage: load?.decoder.voltage, lightingAmps: load?.amps,
         error: Boolean((mainsKey && !feed?.mainId) || dmxPatch?.overlap || dmxPatch?.overflow),
         model: {
-          ports: module.kind === 'networkSwitch' ? `${module.artnetIn + module.artnetOut} RJ45 ports` : `DMX ${module.dmxIn} in / ${module.dmxOut} out`,
+          ports: module.kind === 'showPc' ? `${module.artnetOut} Eth ${module.artnetOut === 1 ? 'port' : 'ports'}`
+            : module.kind === 'networkSwitch' ? `${module.artnetIn + module.artnetOut} Eth ports` : `DMX ${module.dmxIn} in / ${module.dmxOut} out`,
           voltage: load && `${load.decoder.outputVoltage ?? load.decoder.voltage} V out`,
           protocol: dmxPatch && `U${dmxPatch.universe} Ch ${dmxPatch.startChannel}–${dmxPatch.endChannel} (${dmxPatch.channels}ch)`,
         },
         detail: load ? { watts: `${load.watts.toFixed(2)} W`, amps: `${load.amps.toFixed(2)} A`, load: !load.decoder.psuInstanceId ? 'No DC feed' : undefined }
-          : { protocol: `Art-Net RJ45 ${module.artnetIn} in / ${module.artnetOut} out`,
+          : { protocol: module.kind === 'showPc' ? 'Ethernet' : `Art-Net Eth ${module.artnetIn} in / ${module.artnetOut} out`,
             watts: !feed?.mainId ? 'No AC feed' : feed.acVa ? `${feed.acVa} VA` : 'AC rating unknown' },
       });
       if (mainsKey) ac(card, mainsKey);
     }
   }
   // Fan out from a separate mains tier rather than drawing through adjacent supplies.
-  if (power.mains.circuits.length > 1 || rows[0].length > 2 || modules.some(m => m.kind === 'gateway' || m.kind === 'networkSwitch')
+  if (power.mains.circuits.length > 1 || rows[0].length > 2 || modules.some(m => isNetworkDevice(m.kind))
     || [...acOutputTargets.values()].some(targets => targets.size > 1)) {
     for (const node of rows.flat()) {
       if (node.data.kind === 'mains' || node.data.mainsKey) node.data.verticalAc = true;
@@ -1034,6 +1043,16 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if ((fromData.lighting || toData.lighting) && !mainsInput) {
     const modules = project.lightingModules ?? [];
     const signal = /^(dmx|artnet|pwm):(\d+)$/.exec(sourceHandle);
+    if (signal?.[1] === 'artnet' && fromData.lighting) {
+      const input = { source: fromData.key, output: Number(signal[2]) };
+      // A physical Ethernet jack is shared by controller and lighting destinations.
+      if (project.controllers.some(c => c.ethernetInput?.source === input.source && c.ethernetInput.output === input.output)) return;
+      if (toData.kind === 'controller' && toData.ethernetEnabled && targetHandle === 'artnet:in:1') {
+        if (!ethernetSource(modules, input) || modules.some(m => m.inputs.some(i =>
+          i.signal === 'artnet' && i.source === input.source && i.output === input.output))) return;
+        return (store: AppState) => store.updateProjectController(project.id, toData.key, { ethernetInput: input });
+      }
+    }
     if (signal && fromData.lighting && toData.lighting) {
       const input = targetHandle.split(':');
       if (input.length !== 3 || input[0] !== signal[1] || input[1] !== 'in') return;
@@ -1337,6 +1356,10 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
   if (!canDisconnectCable(target, cable)) return;
   const { key } = target;
   const id = project.id;
+  if (target.kind === 'controller' && cable.kind === 'artnet') {
+    store.updateProjectController(id, key, { ethernetInput: undefined });
+    return;
+  }
   if (target.lighting && (cable.signalInput || cable.kind === 'power')) {
     store.updateProject(id, { lightingModules: project.lightingModules?.map(module => {
       if (module.id !== key) return module;

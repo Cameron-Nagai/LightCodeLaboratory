@@ -37,6 +37,94 @@ function setup() {
 }
 
 describe('generic lighting hardware', () => {
+  it('routes one controller LAN input directly or through a switch without reusing Ethernet outputs', () => {
+    const { add, connect, current, props, store } = setup();
+    const pc = add('showPc');
+    const sw = add('networkSwitch');
+    const gateway = add('gateway');
+    const id = store.getState().addProjectController(current().id, { ethernetEnabled: true, label: 'Pixel rack' });
+    const target = nodeId('controller', id);
+    const lan = 'artnet:in:1';
+    expect(connect(pc, 'artnet:1', target, 'rj45')).toBe(false);
+    expect(connect(pc, 'artnet:1', target, lan)).toBe(true);
+    expect(connect(pc, 'artnet:1', sw, lan)).toBe(false);
+    expect(connect(gateway, 'dmx:1', target, lan)).toBe(false);
+    const graph = editorGraph(props());
+    const edge = graph.edges.find(e => e.target === target && e.data.kind === 'artnet')!;
+    const moved = reconnectCable({ ...props(), ...graph, edgeId: edge.id,
+      connection: { source: sw, sourceHandle: 'artnet:3', target, targetHandle: lan } });
+    expect(moved).toBeDefined();
+    store.getState().updateProject(current().id, moved!.patch);
+    expect(connect(pc, 'artnet:1', sw, lan)).toBe(true);
+    expect(connect(pc, 'artnet:1', target, lan)).toBe(false);
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.controllers[0].ethernetInput).toEqual({ source: sw.split(':')[1], output: 3 });
+    expect(buildCableSchedule(props()).find(row => row.type === 'Ethernet')).toMatchObject({
+      from: 'Network switch 1', to: 'Pixel rack', detail: 'Eth 3 → Eth',
+    });
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('Network switch 1 Eth 3 → Eth');
+    const switches = () => editorGraph(props()).nodes.filter(n => n.data.kind === 'networkSwitch');
+    add('networkSwitch');
+    const fields = new FormData();
+    fields.set('artnetOut', '2');
+    expect(() => bulkModulePatch(props(), switches(), fields)).toThrow(/disconnect/);
+    hardwareRemoval(store, current().id, [switches()[0].data])!.apply();
+    expect(current().controllers[0].ethernetInput).toBeUndefined();
+    expect(connect(pc, 'artnet:1', target, lan)).toBe(true);
+    store.getState().updateProjectController(current().id, id, { ethernetEnabled: false });
+    expect(current().controllers[0].ethernetInput).toBeUndefined();
+    expect(connect(pc, 'artnet:1', target, lan)).toBe(false);
+  });
+
+  it('starts a Show PC with one Ethernet port and keeps AC and network wiring independent', () => {
+    const { add, connect, current, props, store } = setup();
+    const pc = add('showPc');
+    const network = add('networkSwitch');
+    const gateway = add('gateway');
+    const computer = () => editorGraph(props()).nodes.find(n => n.id === pc)!;
+    expect(computer().data.lighting).toMatchObject({ label: 'Show PC 1', artnetOut: 1 });
+    expect(connect(pc, 'artnet:1', network, 'artnet:in:1')).toBe(true);
+    expect(connect(pc, 'artnet:2', gateway, 'artnet:in:1')).toBe(false);
+    expect(connect('psu:dc', 'power:1', pc, 'ac')).toBe(false);
+    expect(connect('mains:ac', 'ac:2', pc, 'ac')).toBe(true);
+    expect(props().plan.validationIssues.some(i => i.code === 'missing-show-pc-va')).toBe(true);
+    add('showPc');
+    const computers = () => editorGraph(props()).nodes.filter(n => n.data.kind === 'showPc');
+    const fields = new FormData();
+    fields.set('artnetOut', '2');
+    fields.set('acVa', '360');
+    store.getState().updateProject(current().id, bulkModulePatch(props(), computers(), fields));
+    expect(connect(pc, 'artnet:2', gateway, 'dmx:in:1')).toBe(false);
+    expect(connect(pc, 'artnet:2', gateway, 'artnet:in:1')).toBe(true);
+    fields.set('artnetOut', '1');
+    expect(() => bulkModulePatch(props(), computers(), fields)).toThrow(/disconnect/);
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.mainsAssignments?.[pc]).toBe('ac');
+    expect(saved.lightingModules).toEqual(current().lightingModules);
+    expect(props().plan.bom.lines.some(line => line.item === 'Show PC 1')).toBe(true);
+    expect(buildCableSchedule(props()).find(row => row.edge.target === pc)).toMatchObject({ amps: 3, voltage: 120 });
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('Show PC · 2 Eth (Art-Net)');
+    const ac = editorGraph(props()).edges.find(e => e.target === pc)!;
+    disconnectCable(store.getState(), current(), computer().data, ac.data);
+    expect(props().plan.powerPlan.mains.acWatts).toBe(0);
+    expect(editorGraph(props()).edges.filter(e => e.source === pc)).toHaveLength(2);
+    hardwareRemoval(store, current().id, [computer().data])!.apply();
+    expect(current().lightingModules?.every(m => !m.inputs.length)).toBe(true);
+  });
+
+  it('auto-connects Show PC to mains and identifies it as the source of a direct Art-Net decoder feed', () => {
+    const { add, connect, current, props, store } = setup();
+    store.getState().updateProject(current().id, { autoConnectDroppedRuns: true });
+    const pc = add('showPc');
+    const decoder = add('decoder');
+    expect(props().plan.powerPlan.mains.feeds.find(feed => feed.key === pc)?.mainId).toBe('ac');
+    store.getState().updateProject(current().id, {
+      lightingModules: current().lightingModules?.map(m => m.kind === 'decoder' ? { ...m, artnetIn: 1 } : m),
+    });
+    expect(connect(pc, 'artnet:1', decoder, 'artnet:in:1')).toBe(true);
+    expect(calculateDecoderDmxPlan(current().lightingModules)[0].sourceLabel).toBe('Show PC 1 · Eth 1');
+  });
+
   it('wires switch uplinks and downstream devices independently of rated mains power', () => {
     const { add, connect, current, props, store } = setup();
     const upstream = add('gateway');
@@ -60,7 +148,7 @@ describe('generic lighting hardware', () => {
     expect(projectSchema.parse(JSON.parse(JSON.stringify(current()))).lightingModules).toEqual(current().lightingModules);
     expect(props().plan.powerPlan.mains.circuits[0].acWatts).toBe(72);
     const svg = renderToStaticMarkup(<WiringDiagramSvg {...props()} />);
-    expect(svg).toContain('Network switch · RJ45 2 in / 6 out');
+    expect(svg).toContain('Network switch · Eth 2 in / 6 out');
     expect(svg).toContain('120 V AC · 36 VA');
     const ac = editorGraph(props()).edges.find(e => e.target === network && e.data.kind === 'ac')!;
     disconnectCable(store.getState(), current(), switches()[0].data, ac.data);

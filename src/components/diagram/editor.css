@@ -64,7 +64,7 @@
 .hardware-palette [data-kind=mains] svg { @apply text-amber-700 dark:text-amber-400; }
 .hardware-palette :is([data-kind=psu], [data-kind=stepDown], [data-kind=distro]) svg { @apply text-red-600 dark:text-red-400; }
 .hardware-palette [data-kind=controller] svg { @apply text-blue-600 dark:text-blue-400; }
-.hardware-palette :is([data-kind=networkSwitch], [data-kind=gateway]) svg { @apply text-teal-700 dark:text-teal-400; }
+.hardware-palette :is([data-kind=showPc], [data-kind=networkSwitch], [data-kind=gateway]) svg { @apply text-teal-700 dark:text-teal-400; }
 .hardware-palette [data-kind=run] svg { @apply text-emerald-700 dark:text-emerald-400; }
 .hardware-palette :is([data-kind=decoder], [data-kind=pwmLed]) svg { @apply text-violet-600 dark:text-violet-400; }
 .diagram-picker {
@@ -119,17 +119,17 @@
   .diagram-tools .diagram-group .diagram-switch button { @apply text-[10px]; }
   .diagram-tools .diagram-group .diagram-picker select { @apply text-[11px]; }
 }
-@container (max-width: 1050px) {
+@container (max-width: 1160px) {
   .diagram-tools .hardware-palette button { @apply gap-1 px-1 text-[11px]; }
 }
-@container (max-width: 919px) {
+@container (max-width: 1000px) {
   .diagram-tools .hardware-palette { @apply grid grid-cols-[auto_1fr]; }
   .hardware-heading { @apply row-span-3; }
   .hardware-category { @apply py-0 pl-2; }
   .hardware-category h4 { @apply static w-28 shrink-0 text-left; }
   .diagram-tools .hardware-palette button { @apply justify-start py-1.5; }
 }
-@container (max-width: 580px) {
+@container (max-width: 660px) {
   .diagram-tools .hardware-palette { @apply block; }
   .hardware-heading { @apply mb-1; }
   .hardware-heading > span { @apply flex-row gap-2; }
@@ -171,9 +171,10 @@
 .hardware-psu, .hardware-dedicated, .hardware-group { --accent: #ca760f; }
 .hardware-distro { --accent: #dd5c32; }
 .hardware-controller { --accent: #008e83; }
+.hardware-controller:has([data-handleid="artnet:in:1"]) { padding-top: 30px; }
 .hardware-run { --accent: #247ac4; }
 .hardware-gateway { --accent: #0284c7; padding-top: 30px; }
-.hardware-networkSwitch { --accent: #0d9488; padding-top: 30px; }
+.hardware-showPc, .hardware-networkSwitch { --accent: #0d9488; padding-top: 30px; }
 .hardware-decoder { --accent: #c04493; padding-top: 30px; }
 .hardware-pwmLed { --accent: #d97706; padding-top: 30px; }
 .hardware-card header { color: var(--accent); }

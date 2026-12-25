@@ -17,6 +17,7 @@ function voltageBadge(percent?: number, limit?: number) {
 
 const tones: Record<CableType, string> = {
   'Art-Net': 'text-sky-700 dark:text-sky-400',
+  Ethernet: 'text-sky-700 dark:text-sky-400',
   DMX: 'text-pink-700 dark:text-pink-400',
   PWM: 'text-amber-700 dark:text-amber-400',
   Power: 'text-red-600 dark:text-red-400',
@@ -97,7 +98,7 @@ export function CableSchedule(props: DiagramProps) {
                     ariaLabel={`${name} length (${unit})`} className={`${field} w-28`} />
                 </td>
                 <td data-label="Gauge" className="px-3 py-2">
-                  {type === 'DMX' ? <span className={muted}>DMX cable</span> : type === 'RJ45' || type === 'Art-Net' ? <span className={muted}>Cat cable</span> :
+                  {type === 'DMX' ? <span className={muted}>DMX cable</span> : type === 'RJ45' || type === 'Art-Net' || type === 'Ethernet' ? <span className={muted}>Cat cable</span> :
                     <CableGauge edge={edge} run={run} project={project} ariaLabel={`${name} gauge`} className={`${field} w-32`} />}
                 </td>
                 <td data-label="Wire drop" className="px-3 py-2">

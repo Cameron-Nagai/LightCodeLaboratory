@@ -5,7 +5,7 @@ import {
 } from '@xyflow/react';
 import {
   AlertTriangle, ArrowDownToLine, ArrowRight, Cable, ChevronDown, CircuitBoard, Cpu, Expand, GripVertical,
-  LayoutGrid, Minimize2, Network, PlugZap, Plus, RefreshCw, Server, Settings2, Sparkles, Workflow, Zap,
+  LayoutGrid, Minimize2, Monitor, Network, PlugZap, Plus, RefreshCw, Server, Settings2, Sparkles, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { hint, ToolbarHint } from '../common/ToolbarHint';
@@ -36,10 +36,10 @@ import '@xyflow/react/dist/style.css';
 import '../diagram/editor.css';
 
 const icons = { mains: PlugZap, psu: Zap, dedicated: Zap, group: Zap, controller: Cpu, distro: CircuitBoard, run: Sparkles, receiver: Network, stepDown: ArrowDownToLine,
-  networkSwitch: Server, gateway: Network, decoder: CircuitBoard, pwmLed: Sparkles };
+  showPc: Monitor, networkSwitch: Server, gateway: Network, decoder: CircuitBoard, pwmLed: Sparkles };
 const hardwareGroups = [
   { label: 'Power', kinds: ['mains', 'psu', 'stepDown', 'distro'] },
-  { label: 'Control & network', kinds: ['controller', 'networkSwitch', 'gateway'] },
+  { label: 'Control & network', kinds: ['controller', 'showPc', 'networkSwitch', 'gateway'] },
   { label: 'Lighting', kinds: ['run', 'decoder', 'pwmLed'] },
 ] as const;
 type AddKind = typeof hardwareGroups[number]['kinds'][number];
@@ -48,8 +48,9 @@ const hardwareHelp: Record<AddKind, string> = {
   psu: 'Convert AC mains to DC power for your installation.',
   stepDown: 'Reduce DC voltage between a power supply and lower-voltage equipment.',
   distro: 'Split a DC feed across multiple outputs.',
-  controller: 'Send pixel data to addressable strips or compatible receivers.',
-  networkSwitch: 'Connect Ethernet devices using configurable RJ45 ports.',
+  controller: 'Connect an Ethernet-capable controller to a Show PC or switch and send pixel data to strips or receivers.',
+  showPc: 'Connect an AC-powered show computer to controllers and switches over Ethernet.',
+  networkSwitch: 'Connect Ethernet devices using configurable Eth ports.',
   gateway: 'Connect an Art-Net network to DMX devices.',
   run: 'Add an addressable LED strip with pixel data and power connections.',
   decoder: 'Convert DMX or Art-Net control into PWM outputs for non-addressable LEDs.',
@@ -202,10 +203,10 @@ function LightingSockets({ data }: { data: HardwareNode['data'] }) {
       {power && data.mainsKey && <Socket id="ac" side={Position.Top} type="target" label="AC IN" left={left(0)} />}
       {sockets.map(({ signal, port }, index) => {
         const handle = input ? `${signal}:in:${port}` : `${signal}:${port}`;
-        const name = signal === 'dmx' ? `DMX ${side.toUpperCase()}` : signal === 'artnet' ? 'RJ45' : signalNames[signal];
+        const name = signal === 'dmx' ? `DMX ${side.toUpperCase()}` : signal === 'artnet' ? 'Eth' : signalNames[signal];
         return <Socket key={handle} id={handle} left={left(index + Number(power))}
           side={input ? Position.Top : Position.Bottom} type={input ? 'target' : 'source'}
-          label={`${name} ${port}`} title={`${signalNames[signal]} ${side} ${port}`} />;
+          label={`${name} ${port}`} title={`${signal === 'artnet' && (module.kind === 'showPc' || module.kind === 'networkSwitch') ? 'Ethernet' : signalNames[signal]} ${side} ${port}`} />;
       })}
     </div>;
   })}</>;
@@ -215,7 +216,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
   useEffect(() => { if (data.lighting) refresh(id); }, [refresh, id, data.lighting]);
-  useEffect(() => refresh(id), [refresh, id, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.receiverStepDown, data.controllerPowerCount, data.pixelGroundPortCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
+  useEffect(() => refresh(id), [refresh, id, data.ethernetEnabled, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.receiverStepDown, data.controllerPowerCount, data.pixelGroundPortCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
@@ -331,8 +332,9 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       <Socket id="power:1" side={Position.Bottom} type="source" label={`${data.voltage} V +`} left="30%" title={`Drag to each ${data.voltage} V strip to add a parallel feed`} unused={!data.usedOutputs?.length} />
       <Socket id="gnd" side={Position.Bottom} type="source" label="OUT −" left="70%" title={`${data.voltage} V output return (−) / signal reference`} />
     </>}
-    {(supply || (kind === 'controller' && data.mainsKey)) && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} type="target" label={kind === 'controller' ? 'AC IN' : undefined} />}
-    {(kind === 'distro' || (kind === 'controller' && !data.mainsKey)) && <Socket id="power" side={Position.Top} type="target" />}
+    {data.ethernetEnabled && <Socket id="artnet:in:1" side={Position.Top} type="target" left="27%" label="Eth" title="Ethernet input from Show PC or network switch" />}
+    {(supply || (kind === 'controller' && data.mainsKey)) && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} left={data.ethernetEnabled && data.verticalAc ? '70%' : undefined} type="target" label={kind === 'controller' ? 'AC IN' : undefined} />}
+    {(kind === 'distro' || (kind === 'controller' && !data.mainsKey)) && <Socket id="power" side={Position.Top} type="target" left={data.ethernetEnabled ? '70%' : undefined} label={data.ethernetEnabled ? 'DC IN' : undefined} />}
     {kind === 'receiver' && <>
       {(data.receiverPowerCount ?? 0) > 0 && <Socket id="power" side={Position.Top} type="target" label={data.receiverStepDown ? 'IN +' : 'PWR IN'} left={data.receiverStepDown ? '18%' : '30%'} />}
       <Socket id="rj45" side={Position.Top} type="target" label="RJ45 IN" left={(data.receiverPowerCount ?? 0) > 0 ? '70%' : '50%'} />
@@ -710,7 +712,7 @@ function Editor(props: DiagramProps) {
     if (active) select(addedId);
   });
   const available: Partial<Record<Kind, number>> = {
-    networkSwitch: 1, gateway: 1, decoder: 1, pwmLed: 1,
+    showPc: 1, networkSwitch: 1, gateway: 1, decoder: 1, pwmLed: 1,
     run: libraries.leds.length, psu: libraries.powerSupplies.length, distro: libraries.distros.length, controller: libraries.controllers.length, mains: 1, stepDown: 1,
   };
   function savePositions(updates: Record<string, XYPosition>) {
@@ -1186,7 +1188,7 @@ function Editor(props: DiagramProps) {
           {Object.entries({
             'DC +': wireColors.power, Data: wireColors.data, 'DC −': wireColors.negative,
             'Common GND': commonGroundColor, Injection: injectionColor,
-            ...(project.lightingModules?.length ? { 'Art-Net': wireColors.artnet, DMX: wireColors.dmx, PWM: wireColors.pwm } : {}),
+            ...(project.lightingModules?.length ? { 'Ethernet / Art-Net': wireColors.artnet, DMX: wireColors.dmx, PWM: wireColors.pwm } : {}),
           }).map(([label, color]) => <span key={label} className="inline-flex items-center gap-1 whitespace-nowrap">
             <i className="h-2 w-2 rounded-full" style={{ background: color }} />{label}
           </span>)}

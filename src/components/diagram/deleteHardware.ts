@@ -8,6 +8,7 @@ type Hardware = HardwareNode['data'];
 
 function canRemoveHardware(project: Project, { kind, key, senderId }: Hardware): boolean {
   switch (kind) {
+    case 'showPc':
     case 'networkSwitch':
     case 'gateway':
     case 'decoder':

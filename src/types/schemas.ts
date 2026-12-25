@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { METRIC_WIRE_SPECS } from '../engine/constants';
 import type { WireGauge } from './models';
-import { lightingModuleSchema } from './lighting';
+import { lightingModuleSchema, maxLightingPorts } from './lighting';
 import { diagramDetails, type DcGroundNodeId } from './models';
 
 const voltageSchema = z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]);
@@ -191,6 +191,8 @@ export const projectReceiverSchema = z.object({
 });
 
 export const projectControllerSchema = z.object({
+  ethernetEnabled: z.boolean().optional(),
+  ethernetInput: z.object({ source: z.string().min(1), output: z.number().int().min(1).max(maxLightingPorts) }).optional(),
   id: z.string().min(1),
   controllerLibraryId: z.string().min(1),
   label: z.string(),

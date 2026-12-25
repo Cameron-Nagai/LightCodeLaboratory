@@ -2,6 +2,7 @@ import type { Ref } from 'react';
 import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { decoderLoads, pwmLoad, signalNames } from '../../engine/lighting';
+import { ethernetSource, hasControllerEthernet } from '../../engine/controllerEthernet';
 import { validUpstreamId } from '../../engine/runChains';
 import { controllerPortCount } from '../../engine/dataPlan';
 import { chainPortCount, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, receiverCapacity, senderPortNumbers } from '../../engine/receivers';
@@ -1078,13 +1079,22 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       const feed = mains.feeds.find(candidate => candidate.key === `${module.kind}:${module.id}`);
       const main = mains.circuits.find(candidate => candidate.id === feed?.mainId);
       feeds.unshift(main ? `${truncate(main.name, 24)} · ${main.voltage} V AC · ${module.acVa ? `${module.acVa} VA` : 'VA unknown'}` : 'No AC feed');
-      spec = module.kind === 'networkSwitch' ? `Network switch · RJ45 ${module.artnetIn} in / ${module.artnetOut} out`
+      spec = module.kind === 'showPc' ? `Show PC · ${module.artnetOut} Eth (Art-Net)`
+        : module.kind === 'networkSwitch' ? `Network switch · Eth ${module.artnetIn} in / ${module.artnetOut} out`
         : `Art-Net ${module.artnetIn} in / ${module.artnetOut} out · DMX ${module.dmxIn} in / ${module.dmxOut} out`;
     }
     return (feeds.length ? feeds : ['No input connected']).map((feed, index) => ({
       label: index ? '' : module.label, spec: index ? '' : spec, feed,
     }));
   });
+  for (const controller of controllers) {
+    const source = ethernetSource(modules, controller.ethernetInput);
+    if (!source || !controller.ethernetInput || !hasControllerEthernet(controller)) continue;
+    lightingRows.push({
+      label: controller.label, spec: `Ethernet · ${controller.protocol}`,
+      feed: `${truncate(source.label, 28)} Eth ${controller.ethernetInput.output} → Eth`,
+    });
+  }
   const FOOTER_Y = bottomOfContent + 32 + (lightingRows.length ? 52 + lightingRows.length * 22 : 0);
   const height = FOOTER_Y + 94;
   const mainsBottom = MAINS_Y + MAINS_H;
