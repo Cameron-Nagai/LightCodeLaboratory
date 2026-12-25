@@ -41,7 +41,7 @@ export function WorkspaceLanding() {
           <h1 className="my-[.35em] text-balance text-[clamp(2.25rem,7vw,3.75rem)] font-bold leading-[1.08] tracking-[-.035em] text-[#f6fbff]">
             Design your LED installation <span className="text-[#78deff]">with confidence.</span>
           </h1>
-          <p className="text-lg sm:text-[1.3rem] sm:leading-relaxed">Calculate power requirements, plan voltage injection, configure controllers and generate professional wiring diagrams &mdash; all in one free engineering workspace.</p>
+          <p className="text-lg sm:text-[1.3rem] sm:leading-relaxed">Calculate power requirements, plan voltage injection, configure controllers and generate professional wiring diagrams, all in one free engineering workspace.</p>
           <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             <a href="?guest=1&start=design" onClick={() => enterGuest('design')} className="inline-flex items-center justify-center gap-3 rounded-lg bg-[#78deff] px-5 py-3 font-bold text-[#051728] hover:bg-[#aff1ff]">
               Start Designing Free <ArrowRight size={18} aria-hidden="true" />
