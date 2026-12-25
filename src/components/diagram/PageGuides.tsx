@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
-import { useReactFlow, useStore, type XYPosition } from '@xyflow/react';
-import { ChevronDown, File, Maximize } from 'lucide-react';
+import { useReactFlow, useStore, type Rect, type XYPosition } from '@xyflow/react';
+import { ChevronDown, File, Maximize, Printer } from 'lucide-react';
 import { HeaderMenu } from '../layout/HeaderMenu';
 
 const papers = {
@@ -62,9 +62,31 @@ export function pageAt(guide: Guide, { x, y }: XYPosition) {
   };
 }
 
-export function PageGuideSettings({ guide, change, fit }: ReturnType<typeof usePageGuides> & { fit: () => void }) {
+export function occupiedPages(guide: Guide, modules: Rect[]): Rect[] {
+  if (guide.paper === 'none') return [];
+  const pages = new Map<string, Rect>();
+  for (const module of modules) {
+    if (module.width <= 0 || module.height <= 0) continue;
+    const first = pageAt(guide, module)!;
+    // Strict upper bounds exclude a card that merely touches the next sheet.
+    const rows = Math.ceil((module.y - first.y + module.height) / first.height);
+    const columns = Math.ceil((module.x - first.x + module.width) / first.width);
+    for (let row = 0; row < rows; row++) {
+      const y = first.y + row * first.height;
+      for (let column = 0; column < columns; column++) {
+        const x = first.x + column * first.width;
+        pages.set(`${x}:${y}`, { ...first, x, y });
+      }
+    }
+  }
+  return [...pages.values()].sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+export function PageGuideSettings({ guide, change, fit, print, disabled }: ReturnType<typeof usePageGuides> & {
+  fit: () => void; print?: () => void; disabled: boolean;
+}) {
   const name = useId();
-  return <HeaderMenu label="Page guides" className=""
+  return <HeaderMenu label="Page guides" className="" disabled={disabled}
     trigger={<><File size={15} />Page guides<ChevronDown size={13} /></>}>
     <fieldset className="p-2 text-xs">
       <legend className="px-2 font-semibold">Page guides</legend>
@@ -86,7 +108,10 @@ export function PageGuideSettings({ guide, change, fit }: ReturnType<typeof useP
       </div>}
     </fieldset>
     {guide.paper !== 'none' && <button type="button" onClick={fit} title="Fit the page at the center of the canvas"><Maximize size={15} />Fit page</button>}
-    <p className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">Editor only, at 96 units per inch. Guides do not change exports.</p>
+    {guide.paper !== 'none' && <button type="button" onClick={print} disabled={!print}><Printer size={15} />Print pages</button>}
+    <p className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">{guide.paper === 'none'
+      ? 'Select a paper size to print by page.'
+      : 'Print and editor PDF include only pages with modules. Empty and wire-only pages are skipped.'}</p>
   </HeaderMenu>;
 }
 

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
+import type { Rect } from '@xyflow/react';
 import { ChevronDown, FileDown, FileText, ImageDown, PenTool, Share2 } from 'lucide-react';
 import { diagramSnapshot, downloadDiagram, type DiagramFormat, type ExportQuality } from '../../export/diagramExport';
 import { downloadTextFile } from '../../export/csvExport';
@@ -36,9 +37,10 @@ interface Props {
   preview: boolean;
   expanded: boolean;
   onExporting: (exporting: boolean) => void;
+  getPages?: () => Rect[];
 }
 
-export function DiagramDownloads({ diagram, canvas, schematic, preview, expanded, onExporting }: Props) {
+export function DiagramDownloads({ diagram, canvas, schematic, preview, expanded, onExporting, getPages }: Props) {
   const register = useContext(DiagramExportContext);
   const recordUsage = useAppStore(state => state.recordUsage);
   const projectName = diagram.project.name;
@@ -106,7 +108,12 @@ export function DiagramDownloads({ diagram, canvas, schematic, preview, expanded
       if (!preview) flushSync(() => onExporting(true));
       const source = preview ? schematic.current : canvas.current?.querySelector<HTMLElement>('.react-flow__viewport');
       if (!source) throw new Error('Diagram unavailable.');
-      await downloadDiagram(source, projectName, format, selectedQuality);
+      const pages = format === 'PDF' ? getPages?.() : undefined;
+      if (pages && !pages.length) {
+        setError('Add a module before exporting pages.');
+        return;
+      }
+      await downloadDiagram(source, projectName, format, selectedQuality, pages);
       recordUsage('diagram_exported');
     } catch (cause) {
       console.error(cause);
@@ -135,7 +142,9 @@ export function DiagramDownloads({ diagram, canvas, schematic, preview, expanded
     {pendingFormat && (
       <ExportQualityDialog
         format={pendingFormat}
-        note={preview && pendingFormat === 'PDF' ? 'Schematic PDFs are exported as vector graphics and stay sharp at any zoom.' : undefined}
+        note={pendingFormat !== 'PDF' ? undefined
+          : preview ? 'Schematic PDFs are exported as vector graphics and stay sharp at any zoom.'
+          : getPages ? 'Uses your page guides. Only sheets containing modules are included.' : undefined}
         onCancel={() => setPendingFormat(undefined)}
         onConfirm={selectedQuality => void download(pendingFormat, selectedQuality)}
       />

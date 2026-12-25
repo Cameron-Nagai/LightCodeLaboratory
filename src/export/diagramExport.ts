@@ -1,4 +1,6 @@
 import { toCanvas } from 'html-to-image';
+import type { Rect } from '@xyflow/react';
+import { pageTransform } from './diagramPages';
 import { maxImageBytes } from '../sharing/schema';
 
 export type DiagramFormat = 'PDF' | 'PNG';
@@ -45,10 +47,15 @@ async function editorCanvas(viewport: HTMLElement, quality: ExportQuality) {
   const height = Math.ceil((bottom - top) / zoom) + padding * 2;
   const x = padding + (origin.left - left) / zoom;
   const y = padding + (origin.top - top) / zoom;
+  return renderRegion(viewport, { x: -x, y: -y, width, height }, quality);
+}
+
+function renderRegion(viewport: HTMLElement, region: Rect, quality: ExportQuality, paper = false) {
+  const { width, height } = region;
   return toCanvas(viewport, {
     width, height, pixelRatio: pixelRatio(width, height, quality),
-    style: { transform: `translate(${x}px, ${y}px)`, transformOrigin: '0 0' },
-    backgroundColor: viewport.closest('.dark') ? '#0f1e32' : '#f8fafc',
+    style: { transform: pageTransform(region), transformOrigin: '0 0' },
+    backgroundColor: paper ? '#ffffff' : viewport.closest('.dark') ? '#0f1e32' : '#f8fafc',
     filter: element => !element.classList?.contains('lucide-grip-vertical'),
   });
 }
@@ -83,10 +90,26 @@ export function normalizePdfText(svg: SVGSVGElement): void {
   }
 }
 
-export async function downloadDiagram(source: HTMLElement | SVGSVGElement, projectName: string, format: DiagramFormat, quality: ExportQuality = 'medium') {
+export async function downloadDiagram(source: HTMLElement | SVGSVGElement, projectName: string, format: DiagramFormat, quality: ExportQuality = 'medium', pages?: Rect[]) {
   const schematic = source instanceof SVGSVGElement;
   const name = projectName.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'project';
   const filename = `${name}-${schematic ? 'wiring-schematic' : 'wiring-layout'}`;
+  if (format === 'PDF' && !schematic && pages?.length) {
+    const { jsPDF } = await import('jspdf');
+    const { width, height } = pages[0];
+    const size: [number, number] = [width / 96, height / 96];
+    const orientation = width > height ? 'landscape' : 'portrait';
+    const doc = new jsPDF({ unit: 'in', format: size, orientation, compress: true });
+    // Render one sheet at a time, never a giant bitmap spanning empty regions.
+    for (const [index, page] of pages.entries()) {
+      if (index) doc.addPage(size, orientation);
+      const sheet = await renderRegion(source, page, quality, true);
+      doc.addImage(sheet, 'PNG', 0, 0, size[0], size[1]);
+      sheet.width = sheet.height = 0;
+    }
+    doc.save(`${filename}.pdf`);
+    return;
+  }
   const output = schematic ? source : await editorCanvas(source, quality);
   if (format === 'PDF') {
     const { jsPDF } = await import('jspdf');

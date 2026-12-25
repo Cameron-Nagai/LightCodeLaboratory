@@ -17,7 +17,9 @@ import { AutoSettingsInspector } from '../diagram/AutoSupplyInspector';
 import { RecalculateAutoPower } from '../diagram/RecalculateAutoPower';
 import { DiagramDownloads } from '../diagram/DiagramDownloads';
 import { DiagramDetails } from '../diagram/DiagramDetails';
-import { pageAt, PageGuides, PageGuideSettings, usePageGuides } from '../diagram/PageGuides';
+import { occupiedPages, pageAt, PageGuides, PageGuideSettings, usePageGuides } from '../diagram/PageGuides';
+import { prepareDiagramPrint } from '../../export/diagramPages';
+import { flushSync } from 'react-dom';
 import { SchematicPreview } from '../diagram/SchematicPreview';
 import { placeDrop, revealDrop } from '../diagram/dropPlacement';
 import {
@@ -424,12 +426,15 @@ function Editor(props: DiagramProps) {
     if (value !== routingMode) store.updateProject(project.id, { diagramRouting: value === DEFAULT_ROUTING ? undefined : value });
   }
   const [exporting, setExporting] = useState(false);
-  const simplified = fastEdit && !exporting;
+  const [printing, setPrinting] = useState(false);
+  const simplified = fastEdit && !exporting && !printing;
   const workspaceStore = useWorkspaceStore();
   const store = workspaceStore.getState();
   const theme = useAppStore(state => state.theme);
   const flow = useReactFlow<HardwareNode, CableEdge>();
   const guides = usePageGuides(project.id);
+  const getPages = useCallback(() => occupiedPages(guides.guide,
+    flow.getNodes().map(node => flow.getNodesBounds([node.id]))), [flow, guides.guide]);
   function fitPage() {
     const bounds = canvas.current?.getBoundingClientRect();
     if (!bounds) return;
@@ -855,6 +860,30 @@ function Editor(props: DiagramProps) {
     return true;
   }
 
+  useEffect(() => {
+    if (preview || guides.guide.paper === 'none' || !graph.nodes.length) return;
+    let removeSheets: (() => void) | undefined;
+    function beforePrint() {
+      const viewport = canvas.current?.querySelector<HTMLElement>('.react-flow__viewport');
+      if (!viewport || removeSheets) return;
+      // Browser menu, keyboard shortcut and Print pages all use the same snapshot.
+      if (fastEdit) flushSync(() => setPrinting(true));
+      removeSheets = prepareDiagramPrint(viewport, getPages());
+    }
+    function afterPrint() {
+      removeSheets?.();
+      removeSheets = undefined;
+      setPrinting(false);
+    }
+    window.addEventListener('beforeprint', beforePrint);
+    window.addEventListener('afterprint', afterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', beforePrint);
+      window.removeEventListener('afterprint', afterPrint);
+      afterPrint();
+    };
+  }, [preview, guides.guide.paper, graph.nodes.length, getPages, fastEdit]);
+
   function onEditorKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (preview || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || event.altKey) return;
     const shortcut = event.metaKey || event.ctrlKey;
@@ -942,7 +971,7 @@ function Editor(props: DiagramProps) {
             onClick={() => changeDetail(fast)}>{fast ? 'Fast Edit' : 'Full Detail'}</button>)}
         </div>
         <DiagramDetails project={project} />
-        <PageGuideSettings {...guides} fit={fitPage} />
+        <PageGuideSettings {...guides} fit={fitPage} print={graph.nodes.length ? () => window.print() : undefined} disabled={exporting} />
         <label className="diagram-picker">
           <span className="routing-caption">Routing</span>
           {fastEdit ? <button type="button" aria-haspopup="dialog" aria-label="Simple curves: change wire routing"
@@ -971,7 +1000,8 @@ function Editor(props: DiagramProps) {
             onClick={applyArrangement}><LayoutGrid size={14}/>Apply</button>
         </div>
       </>}
-      <DiagramDownloads diagram={props} preview={preview} expanded={expanded} onExporting={setExporting} canvas={canvas} schematic={schematic} />
+      <DiagramDownloads diagram={props} preview={preview} expanded={expanded} onExporting={setExporting} canvas={canvas} schematic={schematic}
+        getPages={!preview && guides.guide.paper !== 'none' ? getPages : undefined} />
       <button className={preview ? 'ml-auto' : ''} aria-label={expanded ? 'Exit full screen' : 'Full screen'}
         {...(expanded ? hint('Exit full screen', 'Return to the workspace.') : hint('Full screen', 'Use the full browser window for the diagram.'))}
         onClick={() => setExpanded(!expanded)}>
