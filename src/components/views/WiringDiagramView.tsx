@@ -17,6 +17,7 @@ import { AutoSettingsInspector } from '../diagram/AutoSupplyInspector';
 import { RecalculateAutoPower } from '../diagram/RecalculateAutoPower';
 import { DiagramDownloads } from '../diagram/DiagramDownloads';
 import { DiagramDetails } from '../diagram/DiagramDetails';
+import { pageAt, PageGuides, PageGuideSettings, usePageGuides } from '../diagram/PageGuides';
 import { SchematicPreview } from '../diagram/SchematicPreview';
 import { placeDrop, revealDrop } from '../diagram/dropPlacement';
 import {
@@ -428,6 +429,14 @@ function Editor(props: DiagramProps) {
   const store = workspaceStore.getState();
   const theme = useAppStore(state => state.theme);
   const flow = useReactFlow<HardwareNode, CableEdge>();
+  const guides = usePageGuides(project.id);
+  function fitPage() {
+    const bounds = canvas.current?.getBoundingClientRect();
+    if (!bounds) return;
+    const center = flow.screenToFlowPosition({ x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }, { snapToGrid: false });
+    const page = pageAt(guides.guide, center);
+    if (page) void flow.fitBounds(page, { padding: 0.06, duration: 250 });
+  }
   const refreshInternals = useUpdateNodeInternals();
   const flowState = useStoreApi<HardwareNode, CableEdge>();
   const selectionBeforeBox = useRef(new Set<string>());
@@ -931,6 +940,7 @@ function Editor(props: DiagramProps) {
             onClick={() => changeDetail(fast)}>{fast ? 'Fast Edit' : 'Full Detail'}</button>)}
         </div>
         <DiagramDetails project={project} />
+        <PageGuideSettings {...guides} fit={fitPage} />
         <label className="diagram-picker">
           <span className="routing-caption">Routing</span>
           {fastEdit ? <button type="button" aria-haspopup="dialog" aria-label="Simple curves: change wire routing"
@@ -1153,6 +1163,7 @@ function Editor(props: DiagramProps) {
             }}
           >
             {!simplified && <Background gap={20} size={1.2} color={theme === 'dark' ? '#33465c' : '#c0cfdf'} />}
+            {guides.guide.paper !== 'none' && <PageGuides guide={guides.guide} />}
             <Controls showInteractive={false} fitViewOptions={fitOptions} />
             {copyGhosts.length > 0 && <ViewportPortal>
               {copyGhosts.map(copyGhost => <div key={copyGhost.node.id} aria-hidden className="pointer-events-none absolute rounded-xl border-2 border-dashed border-sky-400 bg-sky-200/40 dark:bg-sky-800/30"
