@@ -341,6 +341,7 @@ export const acMainsSchema = z.array(acMainSchema).min(1).refine((mains) => new 
 });
 
 export const projectSchema = z.object({
+  isExample: z.boolean().optional(),
   lightingModules: z.array(lightingModuleSchema).optional(),
   diagramRouting: z.enum(['classic', 'orthogonal', 'rounded']).optional(),
   diagramLayout: z.enum(['classic', 'circuit', 'controller']).optional(),

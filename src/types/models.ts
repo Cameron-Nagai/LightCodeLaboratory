@@ -469,6 +469,7 @@ export type DcGroundNodeId = `${'psu' | 'group' | 'dedicated' | 'distro' | 'step
 export type DcGroundPair = [DcGroundNodeId, DcGroundNodeId];
 
 export interface Project {
+  isExample?: boolean;
   lightingModules?: LightingModule[];
   id: string;
   diagramRouting?: 'classic' | 'orthogonal' | 'rounded';

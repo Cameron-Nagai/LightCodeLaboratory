@@ -1,5 +1,6 @@
-import { BarChart3, ChevronDown, CircuitBoard, ClipboardList, Database, SlidersHorizontal, Zap } from 'lucide-react';
+import { BarChart3, ChevronDown, CircuitBoard, ClipboardList, Database, FlaskConical, Plus, SlidersHorizontal, Zap } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { isExampleProject } from '../../data/exampleProject';
 import type { ProjectPlan } from '../../engine';
 import type { Libraries, Project, UnitSystem } from '../../types/models';
 import { useAppStore, type AppTab } from '../../store/useAppStore';
@@ -19,11 +20,11 @@ interface CenterWorkspaceProps {
 
 const tabs: Array<{ id: AppTab; label: string; icon: typeof Database }> = [
   { id: 'setup', label: 'Project Setup', icon: SlidersHorizontal },
+  { id: 'diagram', label: 'Wiring Diagram', icon: BarChart3 },
   { id: 'data', label: 'Data Plan', icon: Database },
   { id: 'power', label: 'Power Plan', icon: Zap },
   { id: 'controllers', label: 'Controllers', icon: CircuitBoard },
   { id: 'bom', label: 'BOM & Quote', icon: ClipboardList },
-  { id: 'diagram', label: 'Wiring Diagram', icon: BarChart3 },
 ];
 
 function WorkspaceTabs({ activeTab }: { activeTab: AppTab }) {
@@ -120,6 +121,28 @@ function WorkspaceTabs({ activeTab }: { activeTab: AppTab }) {
   );
 }
 
+function ExamplePrompt() {
+  const hasOwnProject = useAppStore(state => state.projects.some(project => !isExampleProject(project)));
+  const createProject = useAppStore(state => state.createProject);
+  const setActiveTab = useAppStore(state => state.setActiveTab);
+  const recordUsage = useAppStore(state => state.recordUsage);
+
+  return <aside className="flex shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-950 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-100">
+    <p className="flex items-center gap-2">
+      <FlaskConical className="shrink-0 text-sky-700 dark:text-sky-300" size={18} aria-hidden="true" />
+      <span><strong>You're exploring an example installation.</strong> Ready to design your own?</span>
+    </p>
+    <button type="button" className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 dark:bg-sky-300 dark:text-sky-950 dark:hover:bg-sky-200"
+      onClick={() => {
+        createProject();
+        setActiveTab('setup');
+        recordUsage('project_created_from_example');
+      }}>
+      <Plus size={15} aria-hidden="true" />{hasOwnProject ? 'Create New Project' : 'Create My First Project'}
+    </button>
+  </aside>;
+}
+
 export function CenterWorkspace({ project, plan, libraries, unitSystem }: CenterWorkspaceProps) {
   const activeTab = useAppStore((state) => state.activeTab);
   const recordUsage = useAppStore(state => state.recordUsage);
@@ -143,6 +166,7 @@ export function CenterWorkspace({ project, plan, libraries, unitSystem }: Center
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-slate-50 dark:bg-slate-950">
       <WorkspaceTabs activeTab={activeTab} />
+      {isExampleProject(project) && <ExamplePrompt />}
       <div className={`min-h-0 flex-1 ${activeTab === 'setup' ? 'setup-workspace lg:overflow-y-auto' : 'overflow-y-auto'}`}>{content}</div>
     </section>
   );

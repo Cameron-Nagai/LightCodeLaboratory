@@ -4,6 +4,7 @@ import { z } from 'zod';
 export const usageSchema = z.object({
   event: z.enum([
     'landing_viewed', 'guest_selected', 'signup_selected', 'signin_selected',
+    'design_selected', 'example_selected', 'project_created_from_example',
     'workspace_opened', 'returning_browser', 'project_created', 'example_loaded',
     'project_imported', 'project_duplicated', 'second_project_created', 'strip_added',
     'data_viewed', 'power_viewed', 'controllers_viewed', 'diagram_viewed',

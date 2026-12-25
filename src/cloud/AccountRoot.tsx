@@ -10,7 +10,7 @@ import { createSeedLibraries } from '../data/seedLibraries';
 import { memoryRepository } from '../data/repository';
 import { SharingContext } from '../sharing/links';
 import { SharedLinksDialog } from '../sharing/ShareDialog';
-import { AppStoreContext, createAppStore, guestStore, type AppStore } from '../store/useAppStore';
+import { AppStoreContext, createAppStore, guestStore, openGuestProject, type AppStore } from '../store/useAppStore';
 import { createWorkspaceSync, fetchWorkspace, WorkspaceSyncError, type WorkspaceSync, type WorkspaceSyncState } from './sync';
 import { WorkspaceBackups } from './WorkspaceBackups';
 import { WorkspaceLanding } from './WorkspaceLanding';
@@ -289,6 +289,22 @@ function AccountWorkspace({ userId, sessionId }: { userId: string; sessionId: st
   return <ReadyWorkspace key={`${userId}:${sessionId}`} store={load.store} revision={load.revision} userId={userId} sessionId={sessionId} />;
 }
 
+function GuestWorkspace() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    // Consume the landing action only after terms acceptance, once per navigation.
+    const url = new URL(window.location.href);
+    const start = url.searchParams.get('start');
+    if (url.searchParams.get('guest') === '1' && (start === 'design' || start === 'example')) {
+      url.searchParams.delete('start');
+      window.history.replaceState(window.history.state, '', url);
+      openGuestProject(guestStore.getState(), start);
+    }
+    setReady(true);
+  }, []);
+  return ready ? <App accountControls={<SignedOutControls />} /> : null;
+}
+
 export function AccountRoot() {
   const auth = useAuth();
   const clerk = useClerk();
@@ -299,7 +315,7 @@ export function AccountRoot() {
     if (import.meta.env.BASE_URL === '/lew/' && !guest) return <WorkspaceLanding />;
     return <TermsGate key="guest">
       <SharingContext.Provider value={{ signIn: import.meta.env.BASE_URL === '/lew/' ? () => clerk.openSignIn() : undefined }}>
-        <App accountControls={<SignedOutControls />} />
+        <GuestWorkspace />
       </SharingContext.Provider>
     </TermsGate>;
   }

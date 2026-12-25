@@ -6,7 +6,7 @@ import { calculateProjectPlan } from '../../engine';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { librariesSchema } from '../../types/schemas';
 import { WARNING_THRESHOLD_KEYS, warningThresholdDefaults } from '../../components/layout/thresholdFields';
-import { createAppStore } from '../useAppStore';
+import { createAppStore, openGuestProject } from '../useAppStore';
 
 class MemoryRepository implements StorageRepository {
   projects: Project[] = [];
@@ -24,6 +24,38 @@ class MemoryRepository implements StorageRepository {
 }
 
 describe('useAppStore', () => {
+  it('reopens the guest example and personal plan without replacing edits or creating extra copies', () => {
+    const repository = new MemoryRepository();
+    const store = createAppStore(repository);
+    openGuestProject(store.getState(), 'example');
+    const example = repository.projects[0];
+    store.getState().updateProject(example.id, { siteNotes: 'Keep my edits' });
+    openGuestProject(store.getState(), 'design');
+    const personal = repository.projects[1];
+    expect(personal.runs).toHaveLength(0);
+    store.getState().updateProject(personal.id, { name: example.name });
+
+    const reopened = createAppStore(repository);
+    openGuestProject(reopened.getState(), 'example');
+    expect(reopened.getState().activeProjectId).toBe(example.id);
+    expect(repository.projects[0].siteNotes).toBe('Keep my edits');
+    openGuestProject(reopened.getState(), 'design');
+    expect(reopened.getState().activeProjectId).toBe(personal.id);
+    expect(repository.projects).toHaveLength(2);
+  });
+
+  it('treats renamed and duplicated examples as independent designs', () => {
+    const store = createAppStore(new MemoryRepository());
+    const example = store.getState().loadExampleProject();
+    const copy = store.getState().duplicateProject(example);
+    openGuestProject(store.getState(), 'example');
+    expect(store.getState().activeProjectId).toBe(example);
+    store.getState().updateProject(example, { name: 'My roofline' });
+    openGuestProject(store.getState(), 'example');
+    expect(store.getState().projects).toHaveLength(3);
+    expect([example, copy]).not.toContain(store.getState().activeProjectId);
+  });
+
   it('opens independent numbered project copies with wiring and layout preserved', () => {
     const repository = new MemoryRepository();
     const store = createAppStore(repository);

@@ -1,6 +1,15 @@
 import type { Project } from '../types/models';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 
+const exampleName = 'House Roofline Holiday & Permanent Install';
+const exampleClient = 'Sample Residential Client';
+
+export function isExampleProject(project: Project) {
+  // Older saved examples predate the explicit marker.
+  return project.isExample ?? (project.name === exampleName && project.client === exampleClient
+    && project.siteNotes.startsWith('Two-story front elevation. Controller location in garage'));
+}
+
 /** Creates a realistic editable example rather than a validated installation design. */
 export function createExampleProject(): Project {
   const now = new Date().toISOString();
@@ -11,8 +20,9 @@ export function createExampleProject(): Project {
   return {
     id: projectId,
     schemaVersion: 1,
-    name: 'House Roofline Holiday & Permanent Install',
-    client: 'Sample Residential Client',
+    isExample: true,
+    name: exampleName,
+    client: exampleClient,
     siteNotes: 'Two-story front elevation. Controller location in garage near 120V receptacle. Measure final cable paths on site; use drip loops and UV-rated outdoor cable. Verify all seeded product data against manufacturer datasheets before ordering.',
     mainsVoltage: 120,
     breakerRatingAmps: 15,

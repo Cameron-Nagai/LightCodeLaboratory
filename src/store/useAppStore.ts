@@ -41,7 +41,7 @@ import type {
   UnitSystem,
 } from '../types/models';
 import { librariesSchema, projectBackupSchema, projectSchema, projectStepDownSchema } from '../types/schemas';
-import { createExampleProject } from '../data/exampleProject';
+import { createExampleProject, isExampleProject } from '../data/exampleProject';
 import { localStorageRepository, normalizeImportedLibraries, refreshAuditedControllerSpecs, withLegacyControllerModes, withStockCatalogAdditions, type StorageRepository } from '../data/repository';
 import { createSeedLibraries } from '../data/seedLibraries';
 import { correctDroppedPositions, editSnapshot, sameWorkspaceValue, workspaceEdited, type DiagramDropCorrections, type WorkspaceEdit } from './workspaceHistory';
@@ -906,7 +906,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const { projects, activeProjectId } = get();
         const standard = projects.find(p => p.id === activeProjectId)?.assumptions.wireStandard;
         if (!partial.assumptions && standard) project.assumptions.wireStandard = standard;
-        mutate((state) => ({ projects: [...state.projects, project], activeProjectId: project.id }));
+        mutate((state) => ({ projects: [...state.projects, project], activeProjectId: project.id, selectedRunId: undefined }));
         recordUsage('project_created');
         if (projects.length === 1) recordUsage('second_project_created');
         return project.id;
@@ -922,6 +922,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         for (let n = 2; names.has(name); n++) name = `${base} (Copy ${n})`;
 
         const copy = structuredClone(source);
+        if (isExampleProject(source)) copy.isExample = false;
         const now = timestamp();
         copy.id = id();
         copy.name = name;
@@ -949,6 +950,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       updateProject: (projectId, updates) => {
         mutateProject(projectId, (project) => {
           const merged = { ...project, ...updates };
+          if (updates.name !== undefined && updates.name !== project.name && isExampleProject(project)) merged.isExample = false;
           if (updates.lightingModules) {
             const lost = lostEthernetInputs(merged.controllers, updates.lightingModules);
             if (lost.length) merged.controllers = merged.controllers.map(c => lost.includes(c) ? { ...c, ethernetInput: undefined } : c);
@@ -1756,6 +1758,21 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
 }
 
 export type AppStore = ReturnType<typeof createAppStore>;
+
+export function openGuestProject(state: AppState, start: 'design' | 'example') {
+  const matches = (project: Project) => isExampleProject(project) === (start === 'example');
+  const existing = state.projects.find(project => project.id === state.activeProjectId && matches(project))
+    ?? state.projects.find(matches);
+  if (existing) {
+    if (existing.id !== state.activeProjectId) state.setActiveProject(existing.id);
+    if (start === 'example') state.recordUsage('example_loaded');
+  } else if (start === 'example') {
+    state.loadExampleProject();
+  } else {
+    state.createProject();
+  }
+}
+
 export const guestStore = createAppStore(localStorageRepository, guestUsage);
 export const AppStoreContext = createContext<AppStore>(guestStore);
 
