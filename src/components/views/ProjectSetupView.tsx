@@ -48,6 +48,7 @@ function SummaryCard({ label, value }: { label: string; value: string | number }
 
 export function ProjectSetupView({ project, plan, libraries, unitSystem }: ProjectSetupViewProps) {
   const updateProject = useAppStore((state) => state.updateProject);
+  const recordUsage = useAppStore(state => state.recordUsage);
   const addRun = useAppStore((state) => state.addRun);
   const duplicateRun = useAppStore((state) => state.duplicateRun);
   const addProjectController = useAppStore((state) => state.addProjectController);
@@ -155,6 +156,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
     const modules = project.lightingModules ?? [];
     const strip = newLightingModule('pwmLed', modules);
     updateProject(project.id, { lightingModules: [...modules, strip] });
+    recordUsage('strip_added');
     expandStrip(strip.id);
   };
   const addRunInline = () => {

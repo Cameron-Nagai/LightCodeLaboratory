@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
-import { Cloud, CloudOff, CloudUpload, Copy, History, LogOut, RefreshCw, Save, UserRound, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Cloud, CloudOff, CloudUpload, Copy, History, LogOut, RefreshCw, Save, Share2, UserRound, X } from 'lucide-react';
 import { SignInButton, SignUpButton, useAuth, useClerk, useUser } from '@clerk/react';
 import App from '../App';
+import { accountUsage, guestUsage } from '../analytics/usage';
 import { HeaderMenu } from '../components/layout/HeaderMenu';
 import { LegalLinks } from '../components/common/LegalLinks';
 import { TermsGate } from '../components/common/TermsGate';
 import { createSeedLibraries } from '../data/seedLibraries';
 import { memoryRepository } from '../data/repository';
+import { SharingContext } from '../sharing/links';
+import { SharedLinksDialog } from '../sharing/ShareDialog';
 import { AppStoreContext, createAppStore, guestStore, type AppStore } from '../store/useAppStore';
 import { createWorkspaceSync, fetchWorkspace, WorkspaceSyncError, type WorkspaceSync, type WorkspaceSyncState } from './sync';
 import { WorkspaceBackups } from './WorkspaceBackups';
@@ -50,11 +53,11 @@ function GuestSavePrompt({ close }: { close: () => void }) {
           <button
             type="button"
             className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-sky-500"
-            onClick={() => { close(); clerk.openSignUp(); }}
+            onClick={() => { guestUsage('signup_selected'); close(); clerk.openSignUp(); }}
           >
             Create free account
           </button>
-          <button type="button" className={buttonClass} onClick={() => { close(); clerk.openSignIn(); }}>Sign in</button>
+          <button type="button" className={buttonClass} onClick={() => { guestUsage('signin_selected'); close(); clerk.openSignIn(); }}>Sign in</button>
           <button type="button" className={`${buttonClass} ml-auto`} onClick={close}>Continue without an account</button>
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400">Review our <LegalLinks /> before creating an account.</p>
@@ -78,8 +81,8 @@ function SignedOutControls() {
     <HeaderMenu label="Guest account" className="header-account" trigger={<UserRound size={16} />}>
       <p className="px-3 py-2 leading-5">Guest workspace · Projects are stored only on this device.</p>
       <hr />
-      <SignInButton mode="modal"><button type="button">Sign in</button></SignInButton>
-      <SignUpButton mode="modal"><button type="button">Create account</button></SignUpButton>
+      <SignInButton mode="modal"><button type="button" onClick={() => guestUsage('signin_selected')}>Sign in</button></SignInButton>
+      <SignUpButton mode="modal"><button type="button" onClick={() => guestUsage('signup_selected')}>Create account</button></SignUpButton>
     </HeaderMenu>
     {savePromptOpen && <GuestSavePrompt close={() => setSavePromptOpen(false)} />}
   </>;
@@ -158,6 +161,9 @@ function ReadyWorkspace({ store, revision, userId, sessionId }: { store: AppStor
   const [sync, setSync] = useState<WorkspaceSync>();
   const [syncState, setSyncState] = useState<WorkspaceSyncState>({ phase: 'saved', dirty: false, conflict: false });
   const [backupsOpen, setBackupsOpen] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
+  const sharing = useMemo(() => import.meta.env.BASE_URL === '/lew/' ? { userId, getToken: auth.getToken } : undefined,
+    [userId, auth.getToken]);
 
   useEffect(() => {
     const instance = createWorkspaceSync({
@@ -200,6 +206,7 @@ function ReadyWorkspace({ store, revision, userId, sessionId }: { store: AppStor
       <hr />
       <button type="button" onClick={() => clerk.openUserProfile()}><UserRound size={14} />Account</button>
       <button type="button" disabled={!sync} onClick={() => setBackupsOpen(true)}><History size={14} />Backups</button>
+      {sharing && <button type="button" onClick={() => setLinksOpen(true)}><Share2 size={14} />Shared diagrams</button>}
       <CopyLocalProject store={store} />
       <hr />
       <button type="button" disabled={saving} title={saving ? 'Wait for the current save to finish' : undefined} onClick={signOut}><LogOut size={14} />Sign out</button>
@@ -207,7 +214,10 @@ function ReadyWorkspace({ store, revision, userId, sessionId }: { store: AppStor
   </>;
 
   return <AppStoreContext.Provider value={store}>
-    <App accountControls={controls} />
+    <SharingContext.Provider value={{ account: sharing }}>
+      <App accountControls={controls} />
+    </SharingContext.Provider>
+    {linksOpen && sharing && <SharedLinksDialog account={sharing} close={() => setLinksOpen(false)} />}
     {backupsOpen && sync && <WorkspaceBackups
       store={store}
       sync={sync}
@@ -246,7 +256,7 @@ function AccountWorkspace({ userId, sessionId }: { userId: string; sessionId: st
           activeProjectId: workspace?.activeProjectId,
         },
       });
-      const store = createAppStore(repository);
+      const store = createAppStore(repository, accountUsage);
       if (!cancelled) setLoad({ status: 'ready', store, revision: result.revision });
     }).catch((error) => {
       if (!cancelled) setLoad({ status: 'error', attempt, accessDenied: error instanceof WorkspaceSyncError && error.status === 403 });
@@ -281,12 +291,17 @@ function AccountWorkspace({ userId, sessionId }: { userId: string; sessionId: st
 
 export function AccountRoot() {
   const auth = useAuth();
+  const clerk = useClerk();
   useEffect(() => { if (auth.isLoaded && auth.isSignedIn) guestStore.getState().clearHistory(); }, [auth.isLoaded, auth.isSignedIn]);
   if (!auth.isLoaded) return <LoadingScreen>Loading account…</LoadingScreen>;
   if (!auth.isSignedIn) {
     const guest = new URLSearchParams(window.location.search).get('guest') === '1';
     if (import.meta.env.BASE_URL === '/lew/' && !guest) return <WorkspaceLanding />;
-    return <TermsGate key="guest"><App accountControls={<SignedOutControls />} /></TermsGate>;
+    return <TermsGate key="guest">
+      <SharingContext.Provider value={{ signIn: import.meta.env.BASE_URL === '/lew/' ? () => clerk.openSignIn() : undefined }}>
+        <App accountControls={<SignedOutControls />} />
+      </SharingContext.Provider>
+    </TermsGate>;
   }
   if (!auth.userId || !auth.sessionId) return <LoadingScreen>Loading account…</LoadingScreen>;
   return <TermsGate key={`${auth.userId}:${auth.sessionId}`} userId={auth.userId} onExit={() => void auth.signOut()}>

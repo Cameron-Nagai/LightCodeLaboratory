@@ -1,5 +1,5 @@
 import { BarChart3, ChevronDown, CircuitBoard, ClipboardList, Database, SlidersHorizontal, Zap } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ProjectPlan } from '../../engine';
 import type { Libraries, Project, UnitSystem } from '../../types/models';
 import { useAppStore, type AppTab } from '../../store/useAppStore';
@@ -122,6 +122,11 @@ function WorkspaceTabs({ activeTab }: { activeTab: AppTab }) {
 
 export function CenterWorkspace({ project, plan, libraries, unitSystem }: CenterWorkspaceProps) {
   const activeTab = useAppStore((state) => state.activeTab);
+  const recordUsage = useAppStore(state => state.recordUsage);
+
+  useEffect(() => {
+    if (activeTab !== 'setup') recordUsage(`${activeTab}_viewed`);
+  }, [activeTab, recordUsage]);
 
   const content = activeTab === 'setup'
     ? <ProjectSetupView project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} />

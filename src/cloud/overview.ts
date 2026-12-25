@@ -11,6 +11,10 @@ export const overview = {
       text: 'Sign in to sync your projects and custom hardware to a private cloud workspace. Google sign-in is optional. We use your Google identity to sign you in, not to access Gmail or Drive.',
     },
     {
+      title: 'Share a wiring diagram',
+      text: 'Share an image from your device, or sign in to create a read-only link you can revoke. Anyone with the link can view the snapshot without an account. Your editable project stays private.',
+    },
+    {
       title: 'Before installation',
       text: 'These are planning estimates. Check ratings and wiring against manufacturer specifications and local electrical codes.',
     },

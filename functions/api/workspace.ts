@@ -1,6 +1,7 @@
 import { createClerkClient } from '@clerk/backend';
 import type { D1Database, PagesFunction, Response as CfResponse, Request as CfRequest } from '@cloudflare/workers-types';
 import { saveSchema, workspaceSchema, type WorkspaceReadResponse } from '../../src/cloud/schema';
+import { contentType, fromApp, readBody } from '../../worker/http';
 
 export interface WorkspaceEnv {
   DB: D1Database;
@@ -26,34 +27,6 @@ function json(body: unknown, status = 200): CfResponse {
 
 function failure(status: number): CfResponse {
   return json({ error: 'workspace unavailable' }, status);
-}
-
-async function readLimited(request: Request, limit: number): Promise<{ text?: string; oversized: boolean }> {
-  if (!request.body) return { text: '', oversized: false };
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel().catch(() => undefined);
-        return { oversized: true };
-      }
-      chunks.push(value);
-    }
-  } catch {
-    return { oversized: false };
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return { text: new TextDecoder().decode(bytes), oversized: false };
 }
 
 function bearerRequest(request: Request): Request {
@@ -94,62 +67,63 @@ function historyRequest(request: Request): HistoryRequest {
 export const onRequest: PagesFunction<WorkspaceEnv & { LEW_REDIRECT?: string }> = ({ request, env }) =>
   env.LEW_REDIRECT === 'true' ? failure(410) : handleWorkspace(request, env);
 
+export async function verifiedWorkspaceUser(request: Request, env: WorkspaceEnv) {
+  if (!env.DB || !env.CLERK_SECRET_KEY || !env.VITE_CLERK_PUBLISHABLE_KEY || !env.APP_ORIGIN) return 500;
+  if (!fromApp(request, env.APP_ORIGIN)) return 403;
+  const authorization = request.headers.get('Authorization');
+  if (!authorization?.startsWith('Bearer ') || authorization.length <= 7) return 401;
+
+  const clerk = createClerkClient({
+    secretKey: env.CLERK_SECRET_KEY,
+    publishableKey: env.VITE_CLERK_PUBLISHABLE_KEY,
+  });
+  const state = await clerk.authenticateRequest(bearerRequest(request), {
+    authorizedParties: [env.APP_ORIGIN],
+    acceptsToken: 'session_token',
+  });
+  if (!state.isAuthenticated) return 401;
+  const auth = state.toAuth();
+  const userId = auth?.userId;
+  if (!userId || !auth.sessionId) return 401;
+  if (auth.actor || auth.sessionClaims?.act || auth.sessionStatus === 'pending') return 403;
+  if (request.headers.get('X-Workspace-User') !== userId) return 403;
+  const issuer = canonicalHttpsOrigin(auth.sessionClaims?.iss);
+  if (!issuer) return 403;
+
+  const user = await clerk.users.getUser(userId);
+  const verified = user.emailAddresses.some((email) => email.id === user.primaryEmailAddressId && email.verification?.status === 'verified');
+  if (!verified || user.banned || user.locked) return 403;
+  if (request.method !== 'GET' && env.WORKSPACE_READ_ONLY === 'true') return 503;
+  return { issuer, userId };
+}
+
+export async function workspaceAccount(env: WorkspaceEnv, { issuer, userId }: { issuer: string; userId: string }) {
+  const blocked = await env.DB.prepare('SELECT 1 AS blocked FROM accounts WHERE issuer=\'legacy:unbound\' LIMIT 1').first();
+  if (blocked) return 503;
+  const account = await env.DB.prepare('SELECT account_id,storage_key FROM accounts WHERE issuer=? AND subject=?')
+    .bind(issuer, userId).first<{ account_id: string; storage_key: string }>();
+  if (!account && env.DISABLE_ACCOUNT_CREATION === 'true') return 403;
+  return account;
+}
+
 export async function handleWorkspace(incoming: CfRequest, env: WorkspaceEnv) {
   const request = incoming as unknown as Request;
-  if (!env.DB || !env.CLERK_SECRET_KEY || !env.VITE_CLERK_PUBLISHABLE_KEY || !env.APP_ORIGIN) return failure(500);
   if (request.method !== 'GET' && request.method !== 'PUT') return failure(405);
 
-  let appOrigin: string;
   try {
-    appOrigin = new URL(env.APP_ORIGIN).origin;
-    if (new URL(request.url).origin !== appOrigin) return failure(403);
-  } catch {
-    return failure(500);
-  }
-  const origin = request.headers.get('Origin');
-  if (origin && origin !== appOrigin) return failure(403);
-  if (request.method === 'PUT' && origin !== appOrigin) return failure(403);
-  const authorization = request.headers.get('Authorization');
-  if (!authorization?.startsWith('Bearer ') || authorization.length <= 7) return failure(401);
-  const history = request.method === 'GET' ? historyRequest(request) : (new URL(request.url).searchParams.keys().next().done ? { mode: 'none' } as const : { mode: 'invalid' } as const);
-  if (history.mode === 'invalid') return failure(400);
-
-  try {
-    const clerk = createClerkClient({
-      secretKey: env.CLERK_SECRET_KEY,
-      publishableKey: env.VITE_CLERK_PUBLISHABLE_KEY,
-    });
-    const state = await clerk.authenticateRequest(bearerRequest(request), {
-      authorizedParties: [appOrigin],
-      acceptsToken: 'session_token',
-    });
-    if (!state.isAuthenticated) return failure(401);
-    const auth = state.toAuth();
-    const userId = auth?.userId;
-    if (!userId || !auth.sessionId) return failure(401);
-    if (auth.actor || auth.sessionClaims?.act) return failure(403);
-    if (auth.sessionStatus === 'pending') return failure(403);
-    if (request.headers.get('X-Workspace-User') !== userId) return failure(403);
-    const issuer = canonicalHttpsOrigin(auth.sessionClaims?.iss);
-    if (!issuer) return failure(403);
-
-    const user = await clerk.users.getUser(userId);
-    const verified = user.emailAddresses.some((email) => email.id === user.primaryEmailAddressId && email.verification?.status === 'verified');
-    if (!verified || user.banned || user.locked) return failure(403);
-
-    if (request.method === 'PUT' && env.WORKSPACE_READ_ONLY === 'true') return failure(503);
+    const identity = await verifiedWorkspaceUser(request, env);
+    if (typeof identity === 'number') return failure(identity);
+    const { issuer, userId } = identity;
+    const history = historyRequest(request);
+    if (history.mode === 'invalid' || (request.method === 'PUT' && history.mode !== 'none')) return failure(400);
 
     let input: ReturnType<typeof saveSchema.parse> | undefined;
     if (request.method === 'PUT') {
-      const contentType = request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
-      if (contentType !== 'application/json') return failure(400);
-      const contentLength = Number(request.headers.get('Content-Length'));
-      if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) return failure(413);
-      const body = await readLimited(request, MAX_BODY_BYTES);
-      if (body.oversized) return failure(413);
-      if (body.text === undefined) return failure(400);
+      if (contentType(request) !== 'application/json') return failure(400);
+      const body = await readBody(request, MAX_BODY_BYTES);
+      if (typeof body === 'number') return failure(body);
       try {
-        input = saveSchema.parse(JSON.parse(body.text));
+        input = saveSchema.parse(JSON.parse(new TextDecoder().decode(body)));
       } catch {
         return failure(400);
       }
@@ -161,11 +135,8 @@ export async function handleWorkspace(incoming: CfRequest, env: WorkspaceEnv) {
       if (new TextEncoder().encode(payload).byteLength > MAX_WORKSPACE_BYTES) return failure(413);
     }
 
-    const blocked = await env.DB.prepare('SELECT 1 AS blocked FROM accounts WHERE issuer=\'legacy:unbound\' LIMIT 1').first();
-    if (blocked) return failure(503);
-
-    let account = await env.DB.prepare('SELECT account_id,storage_key FROM accounts WHERE issuer=? AND subject=?').bind(issuer, userId).first<{ account_id: string; storage_key: string }>();
-    if (!account && env.DISABLE_ACCOUNT_CREATION === 'true') return failure(403);
+    const account = await workspaceAccount(env, identity);
+    if (typeof account === 'number') return failure(account);
 
     if (!account && request.method === 'GET') {
       if (history.mode === 'list') return json({ versions: [] });

@@ -78,24 +78,29 @@
 }
 .diagram-tools { @apply justify-between; }
 .diagram-tools .diagram-picker { @apply py-0; }
-@container (min-width: 1140px) and (max-width: 1480px) {
+@container (min-width: 1180px) and (max-width: 1519px) {
   .diagram-tools:has(.diagram-export) .diagram-switch button > svg,
   .diagram-tools:has(.diagram-export) .routing-caption { display: none; }
   .diagram-tools:has(.diagram-export) .diagram-group button,
   .diagram-tools:has(.diagram-export) .automation label { @apply gap-1 px-1 text-[11px]; }
   .diagram-tools:has(.diagram-export) .diagram-picker :is(button, select) { @apply pr-5; }
 }
-@container (max-width: 1500px) {
+@container (max-width: 1639px) {
   .diagram-tools button:where(:not(.header-export, .header-menu button)) { @apply gap-1 px-1.5; }
 }
-@container (max-width: 1380px) and (min-width: 1140px) {
+@container (max-width: 1409px) and (min-width: 1180px) {
   .diagram-tools button:where(:not(.header-export, .header-menu button)), .diagram-tools .automation label { @apply gap-1 px-1 text-[11px]; }
   .diagram-tools .diagram-switch > button > svg, .diagram-tools .routing-caption { display: none; }
   .diagram-tools .diagram-group { @apply pl-1; }
 }
-@container (max-width: 1139px) {
+@container (min-width: 1180px) and (max-width: 1279px) {
+  .diagram-tools:has(.diagram-export):has(.automation) .diagram-share span,
+  .diagram-tools:has(.automation) .diagram-export .header-export :is(span, svg:last-child) { display: none; }
+}
+@container (max-width: 1179px) {
   .diagram-tools { @apply gap-y-1; }
   .diagram-tools .automation { flex: 1 1 calc(100% - 320px); }
+  .diagram-tools:has(.diagram-export) .automation { flex-basis: calc(100% - 400px); }
   .diagram-tools .diagram-display { @apply basis-1/2 grow pl-0; }
   .diagram-tools .diagram-display::before { display: none; }
   .diagram-tools .diagram-arrange { @apply grow; }
@@ -109,12 +114,14 @@
 }
 @container (max-width: 689px) {
   .diagram-tools > .automation { order: 0; }
+  .diagram-tools:has(.diagram-export) .automation { @apply basis-full; }
   .diagram-tools .diagram-group { @apply basis-full min-h-0 pl-0; }
   .diagram-tools .diagram-group::before { display: none; }
   .diagram-tools .tool-heading { @apply tracking-wider; }
   .diagram-tools .diagram-group .diagram-switch button, .diagram-tools .automation label { @apply py-1.5; }
 }
 @container (max-width: 374px) {
+  .diagram-tools:has(.diagram-export) .diagram-share span { display: none; }
   .diagram-tools .diagram-group button > svg:first-child, .diagram-tools > .diagram-switch button > svg { display: none; }
   .diagram-tools .diagram-group .diagram-switch button { @apply text-[10px]; }
   .diagram-tools .diagram-group .diagram-picker select { @apply text-[11px]; }

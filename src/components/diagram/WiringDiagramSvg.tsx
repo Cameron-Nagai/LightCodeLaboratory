@@ -22,6 +22,7 @@ interface WiringDiagramSvgProps {
   unitSystem: UnitSystem;
   svgRef?: Ref<SVGSVGElement>;
   forPrint?: boolean;
+  forSharing?: boolean;
   onRunClick?: (runId: string) => void;
 }
 
@@ -276,7 +277,7 @@ function spreadPositions(entries: Array<{ id: string; desired: number }>, minimu
   return result;
 }
 
-export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef, forPrint = false, onRunClick }: WiringDiagramSvgProps) {
+export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef, forPrint = false, forSharing = false, onRunClick }: WiringDiagramSvgProps) {
   const distroPlans = plan.powerPlan.distroPlans;
   const stepDownPlans = plan.powerPlan.stepDownPlans;
   const stageByController = new Map(stepDownPlans.flatMap(stage => stage.controllerIds.map(id => [id, stage] as const)));
@@ -1415,7 +1416,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   return (
     <svg ref={svgRef} width={width} height={height} viewBox={`0 0 ${width} ${height}`} xmlns="http://www.w3.org/2000/svg" role="img" aria-label="LED installation wiring diagram">
       <rect x="0" y="0" width={width} height={height} fill={background} stroke="none" />
-      <text x="24" y="34" fill={colors.text} fontFamily="sans-serif" fontSize="20" fontWeight="700">{project.name} — Wiring Diagram</text>
+      <text x="24" y="34" fill={colors.text} fontFamily="sans-serif" fontSize="20" fontWeight="700">{forSharing ? 'LightCode Labs' : project.name} — Wiring Diagram</text>
       {tierLabel('MAINS AC', MAINS_Y + 50)}
       {tierLabel('POWER SUPPLIES', PSU_Y + 57)}
       {hasPowerModules && tierLabel('POWER DISTRO', DISTRO_Y + 61)}
@@ -2202,7 +2203,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             ) : (
               <text x={left + 14} y={CTRL_Y + 50} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{portsUsed > 0 ? `${portsUsed} / ${controllerPortCount(product, controller) || '?'} ports used` : 'No strips assigned'}</text>
             )}
-            <text x={left + 14} y={CTRL_Y + 86} fill={colors.muted} fontFamily="monospace" fontSize="9.5">IP: {controller.ipAddress || 'not set'}</text>
+            {!forSharing && <text x={left + 14} y={CTRL_Y + 86} fill={colors.muted} fontFamily="monospace" fontSize="9.5">IP: {controller.ipAddress || 'not set'}</text>}
             <text x={left + 14} y={CTRL_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">{product?.longRange ? (isChainSender(product) && (product.longRange.localOutputs ?? 0) > 0 ? 'DATA OUT' : 'RJ45 OUT') : 'DATA OUT'}</text>
             {controllerFeeds.filter((feed) => !feed.receiverId).map((feed) => (
               <g key={`${feed.key}-port`}>

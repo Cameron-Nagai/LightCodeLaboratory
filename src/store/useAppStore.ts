@@ -1,5 +1,7 @@
 import { createContext, useContext } from 'react';
 import { create, useStore } from 'zustand';
+import type { RecordUsage } from '../analytics/schema';
+import { guestUsage } from '../analytics/usage';
 import { nextDuplicateName } from './nextDuplicateName';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { DEFAULT_AUTO_STEP_DOWN } from '../engine/stepDown';
@@ -55,6 +57,7 @@ export interface ImportResult {
 }
 
 export interface AppState {
+  recordUsage: RecordUsage;
   projects: Project[];
   activeProjectId?: string;
   libraries: Libraries;
@@ -789,7 +792,7 @@ function initialState(repository: StorageRepository) {
   };
 }
 
-export function createAppStore(repository: StorageRepository = localStorageRepository) {
+export function createAppStore(repository: StorageRepository = localStorageRepository, recordUsage: RecordUsage = () => {}) {
   return create<AppState>()((set, get) => {
     const past: WorkspaceEdit[] = [];
     const future: WorkspaceEdit[] = [];
@@ -864,6 +867,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
     return {
       ...initialState(repository),
       ...availability(),
+      recordUsage,
       undo: () => moveHistory(past, future),
       redo: () => moveHistory(future, past),
       clearHistory: () => {
@@ -903,6 +907,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const standard = projects.find(p => p.id === activeProjectId)?.assumptions.wireStandard;
         if (!partial.assumptions && standard) project.assumptions.wireStandard = standard;
         mutate((state) => ({ projects: [...state.projects, project], activeProjectId: project.id }));
+        recordUsage('project_created');
+        if (projects.length === 1) recordUsage('second_project_created');
         return project.id;
       },
 
@@ -924,12 +930,15 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         // Keep project-local IDs so wiring, layout and BOM references still resolve.
         for (const run of copy.runs) run.projectId = copy.id;
         mutate(state => ({ projects: [...state.projects, copy], activeProjectId: copy.id, selectedRunId: undefined }));
+        recordUsage('project_duplicated');
+        if (projects.length === 1) recordUsage('second_project_created');
         return copy.id;
       },
 
       loadExampleProject: () => {
         const project = createExampleProject();
         mutate((state) => ({ projects: [...state.projects, project], activeProjectId: project.id }));
+        recordUsage('example_loaded');
         return project.id;
       },
 
@@ -1017,6 +1026,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             libraries,
             unitSystem: backup?.unitSystem ?? state.unitSystem,
           }));
+          recordUsage('project_imported');
           return { success: true, projectId: project.id };
         } catch (error) {
           return { success: false, error: error instanceof Error ? error.message : 'Invalid JSON' };
@@ -1044,6 +1054,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         });
         set({ selectedRunId: runId });
         persist();
+        recordUsage('strip_added');
         return runId;
       },
 
@@ -1745,7 +1756,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
 }
 
 export type AppStore = ReturnType<typeof createAppStore>;
-export const guestStore = createAppStore();
+export const guestStore = createAppStore(localStorageRepository, guestUsage);
 export const AppStoreContext = createContext<AppStore>(guestStore);
 
 export function useWorkspaceStore(): AppStore {

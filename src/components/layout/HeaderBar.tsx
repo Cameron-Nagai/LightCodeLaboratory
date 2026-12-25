@@ -32,6 +32,7 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions }: {
   const deleteProject = useAppStore((state) => state.deleteProject);
   const exportProjectJson = useAppStore((state) => state.exportProjectJson);
   const importProjectJson = useAppStore((state) => state.importProjectJson);
+  const recordUsage = useAppStore(state => state.recordUsage);
   const setTheme = useAppStore((state) => state.setTheme);
   const setUnitSystem = useAppStore((state) => state.setUnitSystem);
   const setWireStandard = useAppStore(state => state.setWireStandard);
@@ -68,6 +69,7 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions }: {
     const json = exportProjectJson(activeProject.id);
     if (!json) return;
     downloadTextFile(exportFileName(activeProject.name, 'json'), json, 'application/json');
+    recordUsage('backup_exported');
   };
 
   const runExport = async (kind: 'client-pdf' | 'installer-pdf' | 'bom-pdf' | 'bom-csv' | 'patch-csv' | 'wled-json' | 'patch-txt' | 'backup-json') => {
@@ -88,6 +90,10 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions }: {
       else if (kind === 'patch-csv') downloadTextFile(`${base}-patch-table.csv`, generatePatchTableCsv(activeProject, plan), 'text/csv');
       else if (kind === 'wled-json') downloadTextFile(`${base}-wled-stub.json`, generateWledJsonConfig(activeProject, plan, libraries), 'application/json');
       else downloadTextFile(`${base}-patch-list.txt`, generatePlainTextPatchList(activeProject, plan), 'text/plain');
+      if (kind === 'client-pdf') recordUsage('proposal_exported');
+      else if (kind === 'installer-pdf') recordUsage('installer_pdf_exported');
+      else if (kind === 'bom-pdf' || kind === 'bom-csv') recordUsage('bom_exported');
+      else recordUsage('patch_exported');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown export error';
       setExportError(message);

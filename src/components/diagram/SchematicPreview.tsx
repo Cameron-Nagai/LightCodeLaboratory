@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Maximize2, Printer, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import type { Libraries, Project, UnitSystem } from '../../types/models';
@@ -14,6 +14,8 @@ interface WiringDiagramViewProps {
 }
 
 export function SchematicPreview({ project, plan, libraries, unitSystem, svgRef }: WiringDiagramViewProps) {
+  const recordUsage = useAppStore(state => state.recordUsage);
+  useEffect(() => recordUsage('schematic_viewed'), [recordUsage]);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
   const [scale, setScale] = useState(0.75);
   const [offset, setOffset] = useState({ x: 20, y: 20 });

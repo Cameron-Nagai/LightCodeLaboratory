@@ -9,6 +9,7 @@ import { onRequest } from '../../../functions/api/workspace';
 import { onRequest as legacyHome } from '../../../functions/index';
 import lew from '../../../worker/entry';
 import { testLibraries, testProject } from '../../engine/__tests__/helpers';
+import { maxImageBytes, maxLinks, type DiagramLink } from '../../sharing/schema';
 import type { Workspace } from '../schema';
 // @ts-expect-error the checked-in migration planner is executable Node ESM without TypeScript declarations
 import { planAccountMigrationSql } from '../../../scripts/plan-account-migration.mjs';
@@ -38,7 +39,7 @@ function workspace(projectCount = 1): Workspace {
   };
 }
 
-type BindValue = string | number | null;
+type BindValue = string | number | Uint8Array | null;
 
 class SQLiteStatement {
   constructor(private readonly db: DatabaseSync, readonly sql: string, readonly args: BindValue[] = []) {}
@@ -104,6 +105,8 @@ function database({ legacy = false }: { legacy?: boolean } = {}) {
     sqlite.prepare('INSERT INTO workspaces(owner_id,revision,payload) VALUES(?,?,?)').run('user-legacy', 1, JSON.stringify(workspace()));
   }
   applyMigration(sqlite, '0002_accounts_history.sql');
+  applyMigration(sqlite, '0003_usage.sql');
+  applyMigration(sqlite, '0004_diagram_links.sql');
   return new SQLiteD1(sqlite);
 }
 
@@ -171,6 +174,120 @@ async function save(db: SQLiteD1, revision: number, data = workspace()) {
 function scalar<T>(db: SQLiteD1, sql: string, ...args: BindValue[]): T | undefined {
   return db.sqlite.prepare(sql).get(...args) as T | undefined;
 }
+
+describe('anonymous product counts', () => {
+  it('only increments fixed daily buckets and never exposes a read or arbitrary metadata endpoint', async () => {
+    const db = database();
+    const payload = { event: 'diagram_viewed', mode: 'guest', screen: 'wide' };
+    const post = (body: unknown, origin = ORIGIN, extra = {}) => lew.fetch(
+      new Request(`${ORIGIN}/lew/api/usage`, {
+        method: 'POST', body: JSON.stringify(body), headers: { Origin: origin, 'Content-Type': 'application/json' },
+      }) as never, { ...env(db, extra), ASSETS: {} as never },
+    );
+    expect((await post(payload, 'https://elsewhere.example')).status).toBe(403);
+    expect((await post(payload, ORIGIN, { WORKSPACE_READ_ONLY: 'true' })).status).toBe(503);
+    expect((await post({ ...payload, event: 'custom' })).status).toBe(400);
+    expect((await post({ ...payload, project: 'not allowed' })).status).toBe(400);
+    expect((await post('x'.repeat(257))).status).toBe(413);
+    for (const header of ['DNT', 'Sec-GPC']) {
+      const response = await lew.fetch(new Request(`${ORIGIN}/lew/api/usage`, {
+        method: 'POST', body: JSON.stringify(payload), headers: { Origin: ORIGIN, 'Content-Type': 'application/json', [header]: '1' },
+      }) as never, { ...env(db), ASSETS: {} as never });
+      expect(response.status).toBe(204);
+    }
+    expect((await lew.fetch(new Request(`${ORIGIN}/lew/api/usage`) as never, { ...env(db), ASSETS: {} as never })).status).toBe(405);
+    expect(db.prepareCount).toBe(0);
+    expect((await post(payload)).status).toBe(204);
+    expect((await post(payload)).status).toBe(204);
+    expect((await post({ ...payload, mode: 'account', screen: 'compact' })).status).toBe(204);
+    expect(db.sqlite.prepare('SELECT * FROM usage_last_7_days').all()).toEqual([
+      { event: 'diagram_viewed', total: 3, public: 0, guest: 2, account: 1, wide: 2, compact: 1 },
+    ]);
+    expect(scalar(db, 'SELECT count(*) AS n FROM accounts')).toEqual({ n: 0 });
+  });
+});
+
+describe('read-only wiring diagrams', () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const ownerHeaders = {
+    Origin: ORIGIN, Authorization: 'Bearer session-token', 'X-Workspace-User': 'user-a',
+    'X-Diagram-Project': 'project-1', 'X-Diagram-View': 'schematic', 'Content-Type': 'image/png',
+  };
+  function api(db: SQLiteD1, path: string, init?: RequestInit, extra?: Record<string, string>) {
+    return lew.fetch(new Request(`${ORIGIN}/lew/api/${path}`, init) as never, { ...env(db, extra), ASSETS: {} as never });
+  }
+  const publish = (db: SQLiteD1, headers = ownerHeaders, body: BodyInit = png) =>
+    api(db, 'diagram-links', { method: 'POST', headers, body });
+  const view = (db: SQLiteD1, id: string) => api(db, 'shared-diagram', { headers: { 'X-Diagram-Token': id } });
+
+  it('rejects malformed, cross-origin and write requests to the viewer without querying D1', async () => {
+    const db = database();
+    const headers = { 'X-Diagram-Token': crypto.randomUUID() };
+    expect((await view(db, 'invalid')).status).toBe(404);
+    expect((await api(db, 'shared-diagram', { method: 'POST', headers })).status).toBe(405);
+    expect((await api(db, 'shared-diagram', { headers: { ...headers, Origin: 'https://elsewhere.example' } })).status).toBe(403);
+    expect((await api(db, 'workspace', { headers })).status).toBe(401);
+    expect((await api(db, 'diagram-links', { headers })).status).toBe(401);
+    expect(db.prepareCount).toBe(0);
+  });
+
+  it('serves only a PNG to viewers, isolates the owner by issuer and revokes immediately', async () => {
+    const db = database();
+    mockClerk();
+    expect((await publish(db)).status).toBe(409);
+    await save(db, 0);
+    const created = await publish(db);
+    expect(created.status).toBe(201);
+    const link = await created.json() as DiagramLink;
+    expect(link).toMatchObject({ view: 'schematic', projectId: 'project-1', id: expect.any(String) });
+    expect((await save(db, 1, { ...workspace(), projects: [] })).status).toBe(200);
+    expect(await (await api(db, 'diagram-links', { headers: ownerHeaders })).json()).toEqual([link]);
+    const revoke = () => api(db, 'diagram-links', { method: 'DELETE', headers: { ...ownerHeaders, 'X-Diagram-Token': link.id } });
+
+    mockClerk({ issuer: OTHER_ISSUER });
+    await save(db, 0);
+    expect(await (await api(db, 'diagram-links', { headers: ownerHeaders })).json()).toEqual([]);
+    expect((await revoke()).status).toBe(404);
+    mockClerk({ authenticated: false });
+    const image = await view(db, link.id);
+    expect(image.status).toBe(200);
+    expect(image.headers.get('Content-Type')).toBe('image/png');
+    expect(image.headers.get('Cache-Control')).toContain('no-store');
+    expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+    expect((await api(db, `shared-diagram?token=${link.id}`)).status).toBe(404);
+    expect((await api(db, 'diagram-links', { headers: ownerHeaders })).status).toBe(401);
+    expect((await revoke()).status).toBe(401);
+
+    mockClerk();
+    expect((await revoke()).status).toBe(204);
+    expect((await view(db, link.id)).status).toBe(404);
+    expect(scalar(db, 'SELECT count(*) AS n FROM workspaces')).toEqual({ n: 2 });
+  });
+
+  it('rejects unauthorised or unsafe uploads and caps active links without displacing an existing snapshot', async () => {
+    const db = database();
+    mockClerk();
+    await save(db, 0);
+    expect((await publish(db, { ...ownerHeaders, Origin: 'https://other.example' })).status).toBe(403);
+    expect((await publish(db, { ...ownerHeaders, 'X-Diagram-Project': 'not-saved' })).status).toBe(409);
+    expect((await publish(db, { ...ownerHeaders, 'Content-Type': 'image/svg+xml' })).status).toBe(415);
+    expect((await publish(db, ownerHeaders, '<svg/>')).status).toBe(400);
+    const oversizedDimensions = Buffer.from(png);
+    oversizedDimensions.writeUInt32BE(100_000, 16);
+    expect((await publish(db, ownerHeaders, oversizedDimensions)).status).toBe(400);
+    expect((await publish(db, ownerHeaders, Buffer.concat([png, Buffer.from('secret')]))).status).toBe(400);
+    expect((await publish(db, ownerHeaders, new Uint8Array(maxImageBytes + 1))).status).toBe(413);
+    expect((await api(db, 'diagram-links', { method: 'POST', headers: ownerHeaders, body: png },
+      { WORKSPACE_READ_ONLY: 'true' })).status).toBe(503);
+    mockClerk({ verified: false });
+    expect((await publish(db)).status).toBe(403);
+    mockClerk();
+    const first = await (await publish(db)).json() as DiagramLink;
+    for (let i = 1; i < maxLinks; i++) expect((await publish(db)).status).toBe(201);
+    expect((await publish(db)).status).toBe(429);
+    expect((await view(db, first.id)).status).toBe(200);
+  });
+});
 
 describe('workspace Pages function', () => {
   beforeEach(() => {

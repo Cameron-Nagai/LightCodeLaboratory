@@ -12,6 +12,7 @@ Push to `main`, or run **Actions > Deploy LED workspace > Run workflow** on
 `main`. The workflow runs the tests, typechecks and builds the app, checks
 the live Worker bindings, then publishes the exact uploaded version. It keeps
 the existing Worker variables, secrets and routes. It does not run D1 migrations.
+Complete the [one-time rollout](#product-counts-and-diagram-links) before pushing a version that uses the new tables.
 It checks that the live HTML matches the build and anonymous workspace requests
 still return 401. If a post-deploy check fails, inspect the live version in
 Cloudflare before retrying; a failed check does not roll back traffic.
@@ -45,6 +46,85 @@ enabled there: `LEW_REDIRECT`, `WORKSPACE_READ_ONLY`, `DISABLE_ACCOUNT_CREATION`
 The original `lightcode-workspaces` database is a frozen rollback copy, not
 the live database. Never point the new Worker at it. A rollback after writes
 resume requires the reverse migration procedure, not simply a binding change.
+
+## Product counts and diagram links
+
+### One-time rollout
+
+1. Review the revised privacy policy and terms, confirm the actual effective
+   date and give any required notices before release. Changing `termsVersion`
+   prompts guests and signed-in users to accept again. The December 23 text is
+   archived in Git at `6571368f955dcce2a0849d3453486f17556cfe94`
+   (`worker/publicPages.ts` and `src/cloud/legalVersion.ts`).
+2. Rehearse on disposable D1 first. Check the production backup, migration
+   history and ignored `wrangler.lew.local.jsonc` binding. **Only** `0003_usage.sql`
+   and `0004_diagram_links.sql` should be pending on `lightcode-lew-production`.
+   If older migrations appear, stop and reconcile the migration ledger; never
+   rerun account provisioning or backfill. No new secrets or bindings are needed.
+
+   ```sh
+   npx wrangler d1 migrations list DB --remote --config wrangler.lew.local.jsonc
+   # Only after approval, before the first push to main:
+   npx wrangler d1 migrations apply DB --remote --config wrangler.lew.local.jsonc
+   ```
+
+3. Keep `/lew/api/*` out of edge caches and request-body logging. Rate-limit
+   `/lew/api/usage`, `/lew/api/shared-diagram` and `/lew/api/diagram-links`
+   at the edge; never log authorization or diagram-token headers.
+   `WORKSPACE_READ_ONLY=true` stops product counts and link mutations as well as saves.
+4. After deploying, check anonymous `/lew/api/workspace` and `/lew/api/diagram-links`
+   still return 401. With a disposable account, preview both diagram views, create
+   a link and open it signed out on mobile. Check labels, zoom, PNG download and
+   the planner link. Revoke under **Account > Shared diagrams**, reload the public
+   page and confirm the image request returns 404. A missing migration makes the
+   corresponding API unavailable; do not relax authentication to fix it.
+
+### Owner report
+
+Use `npm run usage:report` with an authorized Wrangler login and the local
+production config, or run `SELECT * FROM usage_last_7_days ORDER BY total DESC;`
+in the production D1 console. This covers today (partial) and six preceding UTC
+days. There is no public reporting endpoint. For daily detail:
+
+```sql
+SELECT day, event, mode, screen, total FROM usage_daily
+WHERE day >= date('now', '-6 days') ORDER BY day DESC, event, mode, screen;
+```
+
+- The production `/lew/` build sends only an allowlisted event, mode (`public`,
+  `guest`, `account`) and screen group (`compact` under 1024 CSS pixels, otherwise
+  `wide`). D1 increments a daily counter, not a stream of identifiable visits.
+  See `src/analytics/schema.ts` for the event list.
+- Each milestone counts at most once per browser tab, mode and UTC day, not
+  once per person or action. `signin_selected` and `signup_selected` are clicks,
+  not completed registrations. `workspace_opened` in account mode requires a
+  successful private load. `first_cloud_save` is a confirmed revision 1.
+  `second_project_created` counts creating or duplicating with one existing
+  project, which may be the example. `returning_browser` uses the last workspace
+  open date stored locally. Compare `shared_diagram_viewed` with
+  `shared_planner_selected` for interest, not attribution to particular links.
+- To exclude testing from the first event, start at
+  `https://lightcodelabs.studio/lew?analytics=off` on each browser profile. Use
+  **Anonymous usage stats** on a normal URL to toggle it again. Clearing site
+  data clears the preference **and guest projects**. DNT, Global Privacy Control,
+  WebDriver and blocked storage also suppress tracking. This does not filter
+  separate Cloudflare Web Analytics or HTTP traffic. Counts are best effort:
+  opt-outs, multiple tabs, network failures and fabricated events affect totals.
+
+### Snapshot lifecycle
+
+Guests can send or download a local image. Creating a link requires a verified
+owner and a project saved to that account. The preview is the actual PNG,
+not a project backup. The server accepts up to 1,500,000 bytes per snapshot
+and 10 active links per account. Custom labels are visible. The random token
+in `/lew/share#<token>` is a bearer capability; keep it out of tickets and logs.
+The viewer sends it in `X-Diagram-Token` to fetch only the PNG, without Clerk.
+
+Editing, restoring or deleting a project never changes a published snapshot.
+Revoking deletes the live row, not prior copies. Database backups include active
+links; protect them like workspace data. Before restoring any backup to service,
+reconcile revocations and account deletions to avoid republishing old images.
+Rolling back to a Worker without sharing disables access but does not remove rows.
 
 ## Original migration checklist
 

@@ -1,4 +1,5 @@
 import { toCanvas } from 'html-to-image';
+import { maxImageBytes } from '../sharing/schema';
 
 export type DiagramFormat = 'PDF' | 'PNG';
 export type ExportQuality = 'low' | 'medium' | 'high' | 'max';
@@ -110,9 +111,34 @@ export async function downloadDiagram(source: HTMLElement | SVGSVGElement, proje
   await savePng(image, filename);
 }
 
-export async function savePng(image: HTMLCanvasElement, filename: string) {
+async function encodePng(image: HTMLCanvasElement) {
   const blob = await new Promise<Blob | null>(resolve => image.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('Could not encode PNG.');
+  return blob;
+}
+
+export async function diagramSnapshot(source: HTMLElement | SVGSVGElement) {
+  let canvas = source instanceof SVGSVGElement
+    ? await schematicCanvas(source, 'medium')
+    : await editorCanvas(source, 'medium');
+  let image = await encodePng(canvas);
+  // Resize before previewing, so the owner sees the exact pixels that will be shared.
+  for (let attempt = 0; image.size > maxImageBytes && attempt < 3; attempt++) {
+    const scale = Math.min(0.8, Math.sqrt(maxImageBytes / image.size) * 0.9);
+    const smaller = document.createElement('canvas');
+    smaller.width = Math.max(1, Math.floor(canvas.width * scale));
+    smaller.height = Math.max(1, Math.floor(canvas.height * scale));
+    const context = smaller.getContext('2d');
+    if (!context) throw new Error('Canvas unavailable.');
+    context.drawImage(canvas, 0, 0, smaller.width, smaller.height);
+    image = await encodePng(smaller);
+    canvas = smaller;
+  }
+  return new File([image], 'wiring-diagram.png', { type: 'image/png' });
+}
+
+export async function savePng(image: HTMLCanvasElement, filename: string) {
+  const blob = await encodePng(image);
   const anchor = document.createElement('a');
   anchor.href = URL.createObjectURL(blob);
   anchor.download = `${filename}.png`;

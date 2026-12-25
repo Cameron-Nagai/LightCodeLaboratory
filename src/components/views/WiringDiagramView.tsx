@@ -699,6 +699,8 @@ function Editor(props: DiagramProps) {
     updateBoxSelection(null);
     setCableId(undefined);
     const key = addDiagramHardware(store, props, kind, point ? dropSources.current : undefined);
+    store.recordUsage('diagram_hardware_added');
+    if (kind === 'pwmLed') store.recordUsage('strip_added');
     const addedId = nodeId(kind, key);
     if (point) dropSources.current = recordDrop(dropSources.current, kind, key);
     if (!point) {

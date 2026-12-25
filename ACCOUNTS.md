@@ -1,9 +1,11 @@
 # Private accounts and Cloudflare deployment
 
-For the move from Pages to `lightcodelabs.studio/lew`, follow the
-[domain cutover checklist](docs/LEW_CUTOVER.md) before changing DNS or Clerk.
+Production now uses the `lightcodelabs.studio/lew` Worker, not Pages. Use the
+[Worker runbook](docs/LEW_CUTOVER.md) for deployment and the
+[product counts and diagram links checklist](docs/LEW_CUTOVER.md#product-counts-and-diagram-links)
+for the new migrations. The Pages instructions below describe the original deployment.
 
-LightCode Laboratory can run without an account: projects remain in browser `localStorage` on the current device. Optional sign-in adds one private cloud workspace per Clerk user, synchronized through a Cloudflare Pages Function and D1. There is no public project database and no sharing feature.
+LightCode Laboratory can run without an account: guest projects remain in browser `localStorage` on the current device. Optional sign-in adds one private cloud workspace per Clerk user. The Worker can publish a separate PNG snapshot by explicit request. A viewer never receives project JSON or access to the account.
 
 ## 1. Clerk authentication setup
 
@@ -88,11 +90,10 @@ mkdir -p .wrangler/local-d1
 npx wrangler d1 migrations apply DB \
   --local \
   --config wrangler.local.jsonc \
-  --persist-to .wrangler/local-d1 \
-  -y
+  --persist-to .wrangler/local-d1
 ```
 
-This does not contact live D1. It applies the checked-in migrations (`0001_workspaces.sql` and `0002_accounts_history.sql`) to local SQLite state under the ignored `.wrangler/` directory.
+This does not contact live D1. It applies the checked-in migrations to local SQLite state under the ignored `.wrangler/` directory.
 
 ### Apply migrations to the remote production database
 
@@ -170,7 +171,7 @@ No public identity linking and no automatic email-based account joins are suppor
 
 `workspace_history` stores automatic bounded snapshots created only by successful revision-checked saves. Retention is the 10 most recent overwritten revisions plus the first archived revision per UTC day inside the trailing seven days. This is application history, not a complete backup system. Cloudflare D1 Time Travel is separate platform protection, and operators should make an independent encrypted export before risky maintenance such as issuer migration. None of these mechanisms is foolproof.
 
-Deleting a Clerk user does not automatically delete D1 data in this implementation. Operators should document a retention period and delete the matching account mapping, workspace row, and workspace-history rows when processing account-deletion requests. Users can download a full workspace backup or project JSON before deletion. Operators should avoid retaining exports/backups longer than their stated policy and should document Cloudflare/D1 backup behavior separately.
+Deleting a Clerk user does not automatically delete D1 data or disable existing diagram links. When processing a verified deletion request, include the matching account mapping, workspace, workspace history and hosted diagrams. `diagram_links` references `accounts.account_id` with `ON DELETE CASCADE`; verify the matching links are gone. `usage_daily` has no user or account identifiers. Workspace exports and restores do not include or modify either table. Keep independent backups only for the published retention period.
 
 ## 8. Workspace backups and version recovery
 

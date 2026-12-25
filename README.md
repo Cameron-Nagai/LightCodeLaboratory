@@ -34,6 +34,7 @@ A desktop-first engineering planner for addressable LED installations. It combin
   - Print-compatible SVG using explicit dimensions and SVG attributes.
   - Mains, PSU, fuse, controller, data, run, and injection topology.
   - Pan/zoom interactive viewer, print preview, SVG download, and run selection.
+  - **Wiring Diagram > Share** previews a PNG of the editor layout or schematic. Share the file locally, or sign in to create a read-only link for a saved project. Manage or revoke links under **Account > Shared diagrams**.
 
 - **BOM & Quote**
   - Generated LED, PSU, controller, wire, fuse, and accessory lines.
@@ -79,18 +80,26 @@ Pushes to `main` run [Deploy LED workspace](.github/workflows/deploy-lew.yml) fo
 tab for the release result. The separate Pages deployment only maintains the
 old-domain redirect. See [production setup](docs/LEW_CUTOVER.md) for credentials and manual recovery.
 
+Before the first release with sharing and product counts, apply the two new D1
+migrations in the [rollout checklist](docs/LEW_CUTOVER.md#product-counts-and-diagram-links).
+Use `npm run usage:report` for the private seven-day report. To exclude your browser
+from product counts before testing, open `/lew?analytics=off` once on each device.
+
 ## Architecture
 
 ```text
 functions/api/      Cloudflare Pages Functions (private workspace API)
+worker/             Production router, public pages, usage and diagram APIs
 migrations/        D1 schema migrations
 public/            Static security headers
 src/
+  analytics/        Product milestones, browser preferences and counter schema
   components/       React UI components, layout, views, modals, SVG diagram
   cloud/            Workspace schema, account UI, and revision-aware cloud sync
   data/             Seed libraries, example project, storage repository
   engine/           Pure calculation/validation engine; no UI imports
   export/           CSV, text/JSON controller exports, PDF generation
+  sharing/          Snapshot preview, owner controls and read-only viewer
   store/            Zustand application store and persistence side effects
   types/            TypeScript models and Zod schemas
 ```
@@ -123,7 +132,7 @@ If no controller instances are defined, `effectiveProject` contains cheapest sug
 
 ### Persistence adapter
 
-`src/data/repository.ts` exposes a small `StorageRepository` interface for projects, libraries, and UI preferences. Guest sessions use `LocalStorageRepository` with safe JSON parsing and schema-validation fallbacks. Signed-in sessions use an in-memory repository hydrated from the validated private Cloudflare workspace; all remote writes go through the revision-aware sync layer, never localStorage.
+`src/data/repository.ts` exposes a small `StorageRepository` interface for projects, libraries, and UI preferences. Guest sessions use `LocalStorageRepository` with safe JSON parsing and schema-validation fallbacks. Signed-in sessions use an in-memory repository hydrated from the validated private Cloudflare workspace; all workspace writes go through the revision-aware sync layer, never localStorage. Public snapshots and aggregate product counts are separate from the workspace.
 
 ### State management
 

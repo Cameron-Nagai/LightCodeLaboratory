@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:lew": "tsc --noEmit && vite build --base=/lew/ --outDir=dist-lew",
+    "usage:report": "wrangler d1 execute lightcode-lew-production --remote --config wrangler.lew.local.jsonc --command \"SELECT * FROM usage_last_7_days ORDER BY total DESC, event\"",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

@@ -40,6 +40,7 @@ function money(value: number, project: Project): string {
 }
 
 export function BomView({ project, plan }: BomViewProps) {
+  const recordUsage = useAppStore(state => state.recordUsage);
   const updateProject = useAppStore((state) => state.updateProject);
   const setBomOverride = useAppStore((state) => state.setBomOverride);
   const clearBomOverride = useAppStore((state) => state.clearBomOverride);
@@ -77,6 +78,7 @@ export function BomView({ project, plan }: BomViewProps) {
     setExportError(undefined);
     try {
       (await import('../../export/pdfExport')).exportBomPdf(project, plan);
+      recordUsage('bom_exported');
     } catch (error) {
       setExportError(error instanceof Error ? error.message : 'Could not export the BOM PDF.');
     } finally {

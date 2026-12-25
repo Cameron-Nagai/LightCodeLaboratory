@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
 import { FileText, Image } from 'lucide-react';
 import type { DiagramFormat, ExportQuality } from '../export/diagramExport';
+import { useAppStore } from '../store/useAppStore';
 import { ExportQualityDialog } from './ExportQualityDialog';
 
 export function PlanExports({ title, projectName }: { title: string; projectName: string }) {
+  const recordUsage = useAppStore(state => state.recordUsage);
   const toolbar = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<DiagramFormat>();
   const [pendingFormat, setPendingFormat] = useState<DiagramFormat>();
@@ -18,6 +20,7 @@ export function PlanExports({ title, projectName }: { title: string; projectName
     try {
       const { downloadPlan } = await import('../export/planExport');
       await downloadPlan(view, title, projectName, format, quality);
+      recordUsage('plan_exported');
     } catch (cause) {
       console.error(cause);
       setError(true);

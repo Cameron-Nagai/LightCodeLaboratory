@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { UsageToggle } from '../../analytics/UsageToggle';
 import { legalEffectiveDate, termsVersion } from '../../cloud/legalVersion';
 import { privacyUrl, termsUrl } from './LegalLinks';
 
@@ -39,7 +40,8 @@ export function TermsGate({ children, userId, onExit }: TermsGateProps) {
         <h1 className="text-3xl font-bold tracking-tight text-white">Before you start planning</h1>
         <p>These estimates are not certified electrical designs. Errors can cause fire, shock, serious injury, death or property damage.</p>
         <p>Have a qualified professional verify the wiring, protection and loads against equipment specifications and local codes before installation. A plan without warnings can still be unsafe.</p>
-        <p className="text-sm text-slate-300">The terms include warranty and liability exclusions. Review the <a className={link} href={privacyUrl} target="_blank" rel="noreferrer">Privacy policy</a> for how we handle your data.</p>
+        <p className="text-sm text-slate-300">The terms include warranty and liability exclusions. The <a className={link} href={privacyUrl} target="_blank" rel="noreferrer">Privacy policy</a> explains how we count feature usage and what others can see if you share a diagram.</p>
+        <UsageToggle />
         <div className="flex items-start gap-3">
           <input id="accept-terms" className="mt-1 h-5 w-5 shrink-0 accent-sky-400" type="checkbox" checked={checked}
             onChange={event => setChecked(event.target.checked)} />

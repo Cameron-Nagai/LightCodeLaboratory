@@ -187,6 +187,8 @@ export function createWorkspaceSync({
       }
       if (destroyed || generation !== saveGeneration) return;
       revision = body.revision;
+      store.getState().recordUsage('cloud_saved');
+      if (revision === 1) store.getState().recordUsage('first_cloud_save');
       if (sameSnapshot(workspaceSnapshot(store.getState()), savedSnapshot)) {
         dirty = false;
         setPhase('saved');

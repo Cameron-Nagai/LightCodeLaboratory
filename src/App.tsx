@@ -21,6 +21,7 @@ export default function App({ accountControls }: { accountControls?: ReactNode }
   const unitSystem = useAppStore((state) => state.unitSystem);
 
   useEffect(() => bindHistoryShortcuts(store), [store]);
+  useEffect(() => store.getState().recordUsage('workspace_opened'), [store]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
