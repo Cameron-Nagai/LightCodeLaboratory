@@ -138,6 +138,7 @@ interface ControllerFeed {
   label: string;
   dataColor: string;
   startX: number;
+  bypass?: { x: number; lane: number };
   lane: number;
 }
 
@@ -161,7 +162,7 @@ const colors = {
   injection: '#7c3aed',
 };
 
-const LEFT_MARGIN = 128;
+const LABEL_MARGIN = 128;
 const RIGHT_MARGIN = 56;
 const RUN_W = 240;
 const RUN_H = 158;
@@ -170,7 +171,7 @@ const PITCH = 344;
 const PSU_W = 280;
 const PSU_H = 114;
 const DISTRO_H = 122;
-const CTRL_W = 256;
+const MIN_CTRL_W = 256;
 const CTRL_H = 98;
 const MAINS_W = 320;
 const MAINS_Y = 64;
@@ -202,6 +203,25 @@ function round(value: number): number {
 function orthogonalDrop(x1: number, y1: number, x2: number, y2: number, laneY: number): string {
   if (Math.abs(x1 - x2) < 0.5) return pathFrom([[x1, y1], [x2, y2]]);
   return pathFrom([[x1, y1], [x1, laneY], [x2, laneY], [x2, y2]]);
+}
+
+// A lead that skips a tier needs a clear vertical corridor beside its cards.
+function tierBypass(cards: { x: number; width: number }[], occupied: number[], min: number, max: number) {
+  const clear = (x: number) => cards.every(card => Math.abs(card.x - x) >= card.width / 2 + 6);
+  const detours = new Map<number, { x: number; lane: number }>();
+  for (const pin of occupied.slice()) {
+    if (clear(pin) || detours.has(pin)) continue;
+    for (let distance = 6; distance < max - min; distance += 6) {
+      const x = [pin - distance, pin + distance].find(candidate =>
+        candidate >= min && candidate <= max && clear(candidate)
+        && occupied.every(other => Math.abs(candidate - other) >= 5));
+      if (x === undefined) continue;
+      occupied.push(x);
+      detours.set(pin, { x, lane: detours.size });
+      break;
+    }
+  }
+  return detours;
 }
 
 function terminalBadge(x: number, y: number, label: string, fill: string, width = 16, height = 14, stroke?: string, textFill = '#ffffff') {
@@ -317,6 +337,20 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const autoGroupByController = new Map(plan.powerPlan.psuGroups.filter((group) => group.powerSupply).flatMap((group) => group.poweredControllerIds.map((id) => [id, group.groupId] as const)));
   const autoFedDistroIds = new Set(plan.powerPlan.psuGroups.filter((group) => group.powerSupply).flatMap((group) => group.fedDistroIds));
   const controllers = project.controllers;
+  const outputsByControllerId = new Map(controllers.map((controller) => [controller.id, controllerOutputs(controller, libraries)]));
+  const controllerSlots = new Map(controllers.map(({ id, controllerLibraryId }) => {
+    const outputs = outputsByControllerId.get(id);
+    const direct = plan.dataPlan.portUsage.filter(usage => usage.controllerId === id && usage.runIds.length
+      && !outputs?.find(output => output.port === usage.port)?.receiver).length;
+    const capacity = libraries.controllers.find(product => product.id === controllerLibraryId)?.pixelPower?.outputs ?? 0;
+    const power = new Set(project.runs.filter(run => run.powerControllerId === id)
+      .map(run => run.controllerPowerOutput ?? 1).filter(output => output > 0 && output <= capacity));
+    return [id, { direct, power: [...power].sort((a, b) => a - b) }];
+  }));
+  // Reserve separate slots for signal and fused power terminals.
+  const controllerWidths = new Map([...controllerSlots].map(([id, { direct, power }]) =>
+    [id, Math.max(MIN_CTRL_W, 76 + (direct + power.length - 1) * 36)]));
+  const controllerRowWidth = [...controllerWidths.values()].reduce((sum, size) => sum + size + 40, 0);
   const projectControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
   const validPoweredControllerCount = controllers.filter((controller) => {
     const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
@@ -332,6 +366,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   }).length;
   const receiverInputCount = controllers.flatMap((controller) => controller.receivers ?? []).filter((board) => board.powerPsuInstanceId || board.powerDistroInstanceId || stageByReceiver.has(board.id)).length;
   const acControllerCount = controllers.filter((controller) => libraries.controllers.find((product) => product.id === controller.controllerLibraryId)?.acInput).length;
+  const auxiliaryCount = validPoweredControllerCount + receiverInputCount;
+  const LEFT_MARGIN = LABEL_MARGIN + (auxiliaryCount ? 42 + auxiliaryCount * 30 : 0);
   const rightMargin = RIGHT_MARGIN + (validPoweredControllerCount > 0 ? Math.max(168, 48 + validPoweredControllerCount * 30) : 0) + (receiverInputCount > 0 ? 48 + receiverInputCount * 30 : 0) + (acControllerCount > 0 ? 48 + acControllerCount * 30 : 0);
   const runs = receiverFedRuns(project.runs, plan.powerPlan.receiverPlans);
   const runById = new Map(runs.map((run) => [run.id, run]));
@@ -382,7 +418,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     980,
     laidOutRuns.length * PITCH + 80,
     groups.length * (PSU_W + psuGroundSpacing) + 80,
-    controllers.length * 296 + 80,
+    controllerRowWidth + 80,
     controllers.reduce((count, controller) => count + (controller.receivers?.length ?? 0), 0) * 224 + 80,
     (distroPlans.length + stepDownPlans.length) * (maxDistroWidth + distroGroundSpacing) + 80,
     mainsTotalWidth + 80,
@@ -542,7 +578,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     });
   }
 
-  const controllerDesired = controllers.map((controller, index) => {
+  let idleEdge = width - rightMargin - 8;
+  const controllerDesired = controllers.map(controller => {
     const fedXs = plan.dataPlan.portUsage
       .filter((usage) => usage.controllerId === controller.id && usage.runIds.length > 0)
       .map((usage) => {
@@ -550,23 +587,26 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         return x === undefined ? undefined : x - 138;
       })
       .filter((x): x is number => x !== undefined);
-    const unassignedIndex = controllers.slice(0, index).filter((candidate) => !plan.dataPlan.portUsage.some((usage) => usage.controllerId === candidate.id && usage.runIds.length > 0)).length;
+    const size = controllerWidths.get(controller.id) ?? MIN_CTRL_W;
     const desired = fedXs.length > 0
       ? fedXs.reduce((sum, x) => sum + x, 0) / fedXs.length
-      : width - rightMargin - CTRL_W / 2 - 8 - unassignedIndex * (CTRL_W + 36);
-    return { id: controller.id, desired };
-  });
-  const controllerX = spreadPositions(
-    controllerDesired,
-    CTRL_W + 36,
-    LEFT_MARGIN + CTRL_W / 2 + 8,
-    width - rightMargin - CTRL_W / 2 - 8,
-  );
+      : idleEdge - size / 2;
+    if (!fedXs.length) idleEdge -= size + 36;
+    return { id: controller.id, desired, size };
+  }).sort((a, b) => a.desired - b.desired);
+  const controllerX = new Map<string, number>();
+  let leftEdge = LEFT_MARGIN + 8;
+  let remainingWidth = controllerRowWidth;
+  for (const { id, desired, size } of controllerDesired) {
+    remainingWidth -= size + 40;
+    const x = Math.max(leftEdge + size / 2, Math.min(desired, width - rightMargin - 8 - remainingWidth - size / 2));
+    controllerX.set(id, x);
+    leftEdge = x + size / 2 + 36;
+  }
 
   // Long-range receiver boards: a reserved tier above the controllers with room for idle boards.
   const REC_W = 200;
   const REC_H = 92;
-  const RJ45_CHANNEL_H = 46 + receiverInputCount * 16;
   interface ReceiverCard {
     receiverId: string;
     controllerId: string;
@@ -609,9 +649,11 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     LEFT_MARGIN + REC_W / 2 + 8,
     width - rightMargin - REC_W / 2 - 8,
   );
+  const senderDistance = (card: ReceiverCard) =>
+    Math.abs((receiverX.get(card.receiverId) ?? centerX) - (controllerX.get(card.controllerId) ?? centerX));
+  const receiverLinks = receiverCards.filter(card => !card.disconnected).sort((a, b) => senderDistance(b) - senderDistance(a));
   // Local output pin x positions per receiver board, spread across the card width.
   const receiverPinX = new Map<string, Map<number, number>>();
-  const outputsByControllerId = new Map(controllers.map((controller) => [controller.id, controllerOutputs(controller, libraries)]));
   for (const card of receiverCards) {
     const cx = receiverX.get(card.receiverId) ?? centerX;
     const boardOutputs = (outputsByControllerId.get(card.controllerId) ?? []).filter((output) => output.receiver?.id === card.receiverId);
@@ -640,16 +682,21 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     const dataCount = receiverPinX.get(card.receiverId)?.size ?? 0;
     return receiverSlotX(card, dataCount + (output - 1));
   };
-  const controllerPowerPinX = (controllerId: string, output: number): number => {
-    const controller = controllers.find((candidate) => candidate.id === controllerId);
-    const product = controller ? libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId) : undefined;
-    const count = Math.max(1, product?.pixelPower?.outputs ?? 1);
+  const controllerPinX = (controllerId: string, index: number): number => {
+    const slots = controllerSlots.get(controllerId);
+    const count = slots ? slots.direct + slots.power.length : 0;
     const cx = controllerX.get(controllerId) ?? centerX;
-    return cx - (CTRL_W - 56) / 2 + ((output - 0.5) * (CTRL_W - 56)) / count;
+    const span = (controllerWidths.get(controllerId) ?? MIN_CTRL_W) - 76;
+    return count <= 1 ? cx : cx - span / 2 + index * span / (count - 1);
+  };
+  const controllerPowerPinX = (controllerId: string, output: number): number => {
+    const slots = controllerSlots.get(controllerId);
+    return controllerPinX(controllerId, slots ? slots.direct + slots.power.indexOf(output) : 0);
   };
 
   const groupByKey = new Map(groups.map((group) => [group.groupId, group]));
   const acRoutes: AcRoute[] = [];
+  const acControllerPins = new Map<string, number>();
   let nextAcLane = 0;
   for (const main of mains.circuits) {
     const mainCenter = mainsCenters.get(main.id) ?? centerX;
@@ -660,21 +707,35 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         return group ? [group] : [];
       })
       .sort((a, b) => (groupX.get(a.groupId) ?? 0) - (groupX.get(b.groupId) ?? 0) || a.groupId.localeCompare(b.groupId));
-    connected.forEach((group, index) => {
+    const acControllers = controllers.filter(controller =>
+      mains.feeds.some(feed => feed.mainId === main.id && feed.key === `controller:${controller.id}`))
+      .sort((a, b) => (controllerX.get(a.id) ?? 0) - (controllerX.get(b.id) ?? 0));
+    const exitAt = (index: number) => mainCenter + (index - (connected.length + acControllers.length - 1) / 2) * 68;
+    acControllers.forEach((controller, index) => acControllerPins.set(controller.id, exitAt(connected.length + index)));
+    const bundles = connected.map((group, index): AcRoute => {
       const psuX = groupX.get(group.groupId) ?? centerX;
-      const exitX = mainCenter + (index - (connected.length - 1) / 2) * 68;
+      const exitX = exitAt(index);
       const side = psuX < exitX - 2 ? 'left' : psuX > exitX + 2 ? 'right' : 'center';
-      acRoutes.push({
+      return {
         groupId: group.groupId,
         mainId: main.id,
         psuX,
         exitX,
         side,
-        laneIndex: side === 'center' ? 0 : nextAcLane++,
-      });
+        laneIndex: 0,
+      };
     });
+    // The outermost conductor must turn first on both sides of the mains.
+    const left = bundles.filter(route => route.side === 'left');
+    const right = bundles.filter(route => route.side === 'right').reverse();
+    for (const side of [left, right]) {
+      side.forEach((route, index) => { route.laneIndex = nextAcLane + index; });
+    }
+    nextAcLane += Math.max(left.length, right.length);
+    acRoutes.push(...bundles);
   }
-  const acChannelH = nextAcLane === 0 ? 52 : Math.max(64, nextAcLane * 34 + 34);
+  const auxiliaryGap = auxiliaryCount * 22;
+  const acChannelH = (nextAcLane === 0 ? 52 : Math.max(64, nextAcLane * 34 + 34)) + auxiliaryGap + acControllerCount * 30;
   const PSU_Y = MAINS_Y + MAINS_H + acChannelH;
 
   const distroFeedGroupId = new Map<string, string>();
@@ -855,6 +916,13 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     });
   }
 
+  const powerBypasses = tierBypass([
+    ...Array.from(distroX, ([id, x]) => ({ x, width: distroWidthById.get(id) ?? 296 })),
+    ...Array.from(stepDownX.values(), x => ({ x, width: 296 })),
+  ], [
+    ...psuOutputRoutes.filter(route => route.targetKind === 'run').flatMap(route => [route.negX, route.posX]),
+    ...laidOutRuns.filter(run => directInjectionGroup.has(run.id)).map(run => injectionTrunkX(runPositions.get(run.id)!.x)),
+  ], LEFT_MARGIN, width - rightMargin);
   const psuOutputChannelH = maxPsuOutputLanes === 0 ? 46 : Math.max(60, maxPsuOutputLanes * 30 + 34);
   const distroOutputChannelH = hasPowerModules
     ? Math.max(54, maxDistroOutputLanes * 26 + 34, stepDownPlans.length > 0 ? 34 + maxDistroOutputLanes * 30 : 0)
@@ -866,9 +934,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const psuBondChannel = connectorChannel(groundRoutes.length - distroBondCount);
   const distroBondChannel = connectorChannel(distroBondCount);
   const PSU_BOTTOM_Y = PSU_Y + PSU_H;
-  const DISTRO_Y = PSU_BOTTOM_Y + (hasPowerModules ? psuOutputChannelH + psuGroundStripH + psuBondChannel : 0);
+  const DISTRO_Y = PSU_BOTTOM_Y + (hasPowerModules ? psuOutputChannelH + psuGroundStripH + psuBondChannel + auxiliaryGap : 0);
   const DISTRO_BOTTOM = DISTRO_Y + DISTRO_H;
-  const FUSE_TOP_Y = hasPowerModules ? DISTRO_BOTTOM + distroOutputChannelH + distroGroundStripH + distroBondChannel : PSU_BOTTOM_Y + psuOutputChannelH + psuGroundStripH + psuBondChannel;
+  const FUSE_TOP_Y = hasPowerModules ? DISTRO_BOTTOM + distroOutputChannelH + distroGroundStripH + distroBondChannel + powerBypasses.size * 10 : PSU_BOTTOM_Y + psuOutputChannelH + psuGroundStripH + psuBondChannel;
   const RUN_Y = FUSE_TOP_Y + FUSE_BAND_H + 12;
   const runHeight = (count: number) => Math.max(RUN_H, 138 + count * 17);
   const RUN_BOTTOM = RUN_Y + runHeight(Math.max(0, ...plan.powerPlan.runPowerPlans.map((power) => power.injection.injectionCount)));
@@ -912,11 +980,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   for (const controllerFeeds of feedsByController.values()) {
     controllerFeeds.sort((a, b) => a.targetX - b.targetX || a.port - b.port);
     const directFeeds = controllerFeeds.filter((feed) => !feed.receiverId);
-    const usableWidth = CTRL_W - 76;
     directFeeds.forEach((feed, index) => {
-      feed.startX = directFeeds.length === 1
-        ? controllerX.get(feed.controllerId) ?? centerX
-        : (controllerX.get(feed.controllerId) ?? centerX) - usableWidth / 2 + (usableWidth * index) / (directFeeds.length - 1);
+      feed.startX = controllerPinX(feed.controllerId, index);
     });
     // Receiver-fed runs start at the receiver board's local output pin, never at fictitious sender pins.
     for (const feed of controllerFeeds) {
@@ -925,26 +990,31 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     }
   }
 
+  // Local data must pass between, not through, receiver cards in mixed installations.
+  const direct = rawFeeds.filter(feed => !feed.receiverId);
+  const dataBypasses = tierBypass(Array.from(receiverX.values(), x => ({ x, width: REC_W })),
+    direct.map(feed => feed.startX), LEFT_MARGIN, width - rightMargin);
+  for (const feed of direct) feed.bypass = dataBypasses.get(feed.startX);
+  const bypassCount = dataBypasses.size;
+  const RJ45_CHANNEL_H = 46 + receiverInputCount * 22 + Math.max(0, receiverLinks.length - 1) * 20 + bypassCount * 10;
+  const dataExit = (feed: ControllerFeed) => feed.bypass?.x ?? feed.startX;
   const laneIntervals: Array<Array<{ start: number; end: number }>> = [];
-  const feeds = [...rawFeeds].sort((a, b) => b.startX - a.startX || b.endX - a.endX || a.key.localeCompare(b.key));
+  // Lanes count downwards from the strips. Route inside-out so that long leads
+  // turn closest to the controller, and never cut across the shorter leads.
+  const feeds = [...rawFeeds].sort((a, b) =>
+    Math.abs(a.endX - dataExit(a)) - Math.abs(b.endX - dataExit(b)) || a.startX - b.startX || a.key.localeCompare(b.key));
   for (const feed of feeds) {
     const labelHalfW = Math.max(42, feed.label.length * 3.1 + 12);
     const interval = {
-      start: Math.min(feed.startX, feed.endX) - labelHalfW - 8,
-      end: Math.max(feed.startX, feed.endX) + labelHalfW + 8,
+      start: Math.min(dataExit(feed), feed.endX) - labelHalfW - 8,
+      end: Math.max(dataExit(feed), feed.endX) + labelHalfW + 8,
     };
-    let lane = laneIntervals.findIndex((intervals) => !intervals.some((existing) => interval.start <= existing.end && existing.start <= interval.end));
-    if (lane === -1) {
-      lane = laneIntervals.length;
-      laneIntervals.push([]);
-    }
+    let lane = laneIntervals.length;
+    while (lane > 0 && !laneIntervals[lane - 1].some(existing => interval.start <= existing.end && existing.start <= interval.end)) lane--;
+    if (lane === laneIntervals.length) laneIntervals.push([]);
     laneIntervals[lane].push(interval);
     feed.lane = lane;
   }
-  const feedByKey = new Map(feeds.map((feed) => [feed.key, feed]));
-  rawFeeds.forEach((feed) => {
-    feed.lane = feedByKey.get(feed.key)?.lane ?? 0;
-  });
   const distroFedRunIds = new Set(distroPlans.flatMap((distroPlan) => distroPlan.runIds));
   const directOutputRunIds = new Set([...psuOutputRoutes.filter((route) => route.targetKind === 'run'), ...stepDownOutputRoutes].map((route) => route.targetId));
   const distroInjectionRuns = new Set(distroOutputRoutes.filter((route) => route.injX !== undefined).map((route) => route.runId));
@@ -981,7 +1051,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   for (const feed of rawFeeds) {
     feed.startY = feed.receiverId ? REC_Y : CTRL_Y;
   }
-  const bottomOfContent = controllers.length > 0 ? CTRL_Y + CTRL_H + (validPoweredControllerCount > 0 ? 32 + validPoweredControllerCount * 20 : 0) : RUN_BOTTOM;
+  const bottomOfContent = controllers.length > 0 ? CTRL_Y + CTRL_H + (validPoweredControllerCount + acControllerCount > 0 ? 32 + validPoweredControllerCount * 22 + acControllerCount * 32 : 0) : RUN_BOTTOM;
   const modules = project.lightingModules ?? [];
   const pwm = decoderLoads(modules);
   const leads = pwmLeadEstimates(project);
@@ -1098,14 +1168,13 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
     if (!product?.acInput) return [];
     const feed = mains.feeds.find((candidate) => candidate.key === `controller:${controller.id}`);
-    const mainX = feed?.mainId ? mainsCenters.get(feed.mainId) : undefined;
+    const mainX = acControllerPins.get(controller.id);
     const ctrlX = controllerX.get(controller.id);
     if (!feed?.mainId || mainX === undefined || ctrlX === undefined) return [];
     return [{ controllerId: controller.id, mainId: feed.mainId, mainX, ctrlX, laneIndex: 0 }];
   }).map((route, laneIndex) => ({ ...route, laneIndex }));
 
-  // Local DC input routes for receiver boards, drawn through the same right-side channel
-  // as controller power, lane-indexed after those routes.
+  // Controllers and receivers share the perimeter channels.
   interface ReceiverInputRoute {
     receiverId: string;
     sourceKey: string;
@@ -1144,6 +1213,46 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     return [];
   }).map((route, laneIndex) => ({ ...route, laneIndex: controllerPowerRoutes.length + laneIndex }));
 
+  function powerLead(route: ControllerPowerRoute | ReceiverInputRoute) {
+    const psu = route.sourceKind === 'psu';
+    const target = 'ctrlX' in route ? route.ctrlX : route.recX;
+    const left = route.sourceX + target < 2 * centerX;
+    const direction = left ? -1 : 1;
+    const halfWidth = psu ? PSU_W / 2 : (distroWidthById.get(route.sourceKey) ?? 296) / 2;
+    const edge = route.sourceX + direction * halfWidth;
+    const peers = psu ? groupX : moduleX;
+    const blocked = [...peers.values()].some(x => (x - route.sourceX) * direction > 0);
+    const inner = left ? LEFT_MARGIN - 30 - route.laneIndex * 30 : width - rightMargin + 48 + route.laneIndex * 30;
+    const laneY = 'ctrlX' in route ? CTRL_Y + CTRL_H + 24 + route.laneIndex * 22
+      : REC_Y + REC_H + 18 + (route.laneIndex - controllerPowerRoutes.length) * 22;
+    const bottom = 'ctrlX' in route ? CTRL_Y + CTRL_H : REC_Y + REC_H;
+    const wire = (positive: boolean) => {
+      const start = route.sourceY + (positive ? -9 : 9);
+      const end = target + direction * (positive ? -24 : 24);
+      const channel = inner + direction * (positive ? 14 : 0);
+      const y = laneY + (positive ? 8 : 0);
+      const points: Array<[number, number]> = [[edge, start]];
+      if (blocked) {
+        // Escape between cards, then travel above the tier instead of through its neighbors.
+        const bend = edge + direction * (positive ? 10 : 20);
+        const gap = (psu ? PSU_Y : DISTRO_Y) - 16 - route.laneIndex * 22 - (positive ? 8 : 0);
+        points.push([bend, start], [bend, gap], [channel, gap]);
+      } else points.push([channel, start]);
+      points.push([channel, y], [end, y], [end, bottom]);
+      return pathFrom(points);
+    };
+    const paired = !('controllerId' in route) || dcReturnOverride(`controller:${route.controllerId}`) === undefined;
+    return <>
+      <path d={wire(true)} fill="none" stroke={colors.dcPositive} strokeWidth="2.6" strokeLinejoin="round" />
+      {paired && <path d={wire(false)} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round" />}
+      {terminalBadge(edge, route.sourceY - 9, '+', colors.dcPositive)}
+      {terminalBadge(edge, route.sourceY + 9, '-', colors.dcGround)}
+      {terminalBadge(target - direction * 24, bottom, '+', colors.dcPositive)}
+      {terminalBadge(target + direction * 24, bottom, '-', colors.dcGround)}
+      {centeredPill((inner + target) / 2, laneY + 4, route.label, colors.dcPositive, 7.5)}
+    </>;
+  }
+
   const tierLabel = (label: string, y: number) => (
     <text x="24" y={round(y)} fill={colors.faint} fontFamily="sans-serif" fontSize="9" fontWeight="700" letterSpacing="1.2">{label}</text>
   );
@@ -1153,7 +1262,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     const color = wire === 'L' ? colors.mainsL : wire === 'N' ? colors.mainsN : colors.mainsG;
     const sourceX = route.exitX + offset;
     const targetX = route.psuX + offset;
-    let laneY = mainsBottom + 18;
+    let laneY = mainsBottom + 18 + acControllerCount * 30;
     if (route.side === 'left') {
       laneY += route.laneIndex * 34 + (wire === 'L' ? 0 : wire === 'N' ? 7 : 14);
     } else if (route.side === 'right') {
@@ -1167,6 +1276,12 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     return <path key={`${route.groupId}-${wire}`} d={d} fill="none" stroke={color} strokeWidth="2.4" strokeLinejoin="round" />;
   };
 
+  const directPowerDrop = (sourceX: number, targetX: number, endY: number, laneY: number) => {
+    const bypass = powerBypasses.get(targetX);
+    if (!bypass) return orthogonalDrop(sourceX, psuBottom, targetX, endY, laneY);
+    const lowerY = FUSE_TOP_Y - 10 - bypass.lane * 10;
+    return pathFrom([[sourceX, psuBottom], [sourceX, laneY], [bypass.x, laneY], [bypass.x, lowerY], [targetX, lowerY], [targetX, endY]]);
+  };
   const psuOutputWire = (route: PsuOutputRoute, positive: boolean, sourceY = psuBottom, paired = false) => {
     if (!positive && !paired && route.targetKind !== 'stepDown' && dcReturnOverride(route.targetKind === 'run' ? `run:${route.targetId}` : `distro:${route.targetId}`) !== undefined) return null;
     const sourceX = positive ? route.sourcePosX : route.sourceNegX;
@@ -1179,7 +1294,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     if (route.side === 'left') laneY += positive ? 10 : 0;
     if (route.side === 'right') laneY += positive ? 0 : 10;
     if (route.side === 'center') laneY += positive ? 10 : 0;
-    let d = orthogonalDrop(sourceX, sourceY, targetX, endY, laneY);
+    let d = sourceY === psuBottom && route.targetKind === 'run'
+      ? directPowerDrop(sourceX, targetX, endY, laneY)
+      : orthogonalDrop(sourceX, sourceY, targetX, endY, laneY);
     if (route.targetKind === 'run' && !positive) d = `${d} L ${round(inputEdgeX)} ${round(terminalY)}`;
     return (
       <path
@@ -1261,7 +1378,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     <g key={key} data-alt-return="true">
       <path d={pathFrom([[x, y], [x, y + 15], [x + 26, y + 15]])} fill="none" stroke={dcReturnColor} strokeWidth="2" strokeDasharray="5 3" strokeLinejoin="round" />
       {centeredPill(x + 30, y + 15, `− → ${dcSourceLabel(source)}`, dcReturnColor, 7, 66)}
-      <title>Negative return bonded to {dcSourceLabel(source)} instead of the paired feed. Diagram-only notation; verify a common DC reference.</title>
+      <title>{`Negative return bonded to ${dcSourceLabel(source)} instead of the paired feed. Diagram-only notation; verify a common DC reference.`}</title>
     </g>
   );
   const dcOverlay = (target: string, injectionKey: InjectionPointKey | undefined, x: number, y: number, key: string) => {
@@ -1305,22 +1422,27 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           </g>
         ))}
         {controllerAcRoutes.map((route) => {
-          const mainWidth = mainsWidthById.get(route.mainId) ?? MAINS_W;
-          const startX = route.mainX + mainWidth / 2;
+          const startX = route.mainX;
           const channelBaseX = width - rightMargin + 42 + (controllerPowerRoutes.length + receiverInputRoutes.length + route.laneIndex) * 30;
-          const targetY = CTRL_Y + CTRL_H / 2;
-          const targetX = route.ctrlX + CTRL_W / 2;
+          const targetY = CTRL_Y + CTRL_H;
+          const targetX = route.ctrlX + 68;
+          const laneY = targetY + 26 + validPoweredControllerCount * 22 + route.laneIndex * 32;
           return (
             <g key={`${route.controllerId}-ac`} data-controller-ac={route.controllerId}>
               {(['L', 'N', 'G'] as const).map((wire, wireIndex) => {
                 const color = wire === 'L' ? colors.mainsL : wire === 'N' ? colors.mainsN : colors.mainsG;
                 const offset = wireIndex * 8;
-                return <path key={wire} d={pathFrom([[startX, mainsBottom + offset], [channelBaseX + offset, mainsBottom + offset], [channelBaseX + offset, targetY + offset - 8], [targetX, targetY + offset - 8]])} fill="none" stroke={color} strokeWidth="2.4" strokeLinejoin="round" />;
+                const x = startX + (wireIndex - 1) * 16;
+                const exitY = mainsBottom + 12 + route.laneIndex * 30 + 16 - offset;
+                const outer = channelBaseX + 16 - offset;
+                const end = targetX + (wireIndex - 1) * 18;
+                const y = laneY + 16 - offset;
+                return <path key={wire} d={pathFrom([[x, mainsBottom], [x, exitY], [outer, exitY], [outer, y], [end, y], [end, targetY]])} fill="none" stroke={color} strokeWidth="2.4" strokeLinejoin="round" />;
               })}
-              {centeredPill((channelBaseX + targetX) / 2, targetY - 24, truncate(`${mains.circuits.find((main) => main.id === route.mainId)?.name ?? 'AC mains'} AC`, 22).toUpperCase(), colors.mainsL, 7.5)}
-              {terminalBadge(targetX, targetY - 8, 'L', colors.mainsL, 14, 13)}
+              {centeredPill((channelBaseX + targetX) / 2, laneY + 8, truncate(`${mains.circuits.find((main) => main.id === route.mainId)?.name ?? 'AC mains'} AC`, 22).toUpperCase(), colors.mainsL, 7.5)}
+              {terminalBadge(targetX - 18, targetY, 'L', colors.mainsL, 14, 13)}
               {terminalBadge(targetX, targetY, 'N', colors.mainsN, 14, 13)}
-              {terminalBadge(targetX, targetY + 8, 'G', colors.mainsG, 14, 13)}
+              {terminalBadge(targetX + 18, targetY, 'G', colors.mainsG, 14, 13)}
             </g>
           );
         })}
@@ -1357,7 +1479,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           const groupId = directInjectionGroup.get(run.id);
           if (!pos || !groupId || distroInjectionRuns.has(run.id)) return null;
           return <path key={`${run.id}-injection-feed`} data-direct-injection-feed={run.id}
-            d={orthogonalDrop(psuInjectionX(groupId), PSU_BOTTOM_Y, injectionTrunkX(pos.x), injectionTapY(0), PSU_BOTTOM_Y + 12)}
+            d={directPowerDrop(psuInjectionX(groupId), injectionTrunkX(pos.x), injectionTapY(0), PSU_BOTTOM_Y + 12)}
             fill="none" stroke={colors.injection} strokeWidth="1.8" strokeDasharray="4 3" strokeLinejoin="round" />;
         })}
         {distroOutputRoutes.map((route) => (
@@ -1402,6 +1524,14 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                 {terminalBadge(route.exitX + 22, mainsBottom, 'G', colors.mainsG)}
               </g>
             ))}
+            {controllerAcRoutes.filter(route => route.mainId === main.id).map(route => {
+              const x = route.mainX;
+              return <g key={route.controllerId}>
+                {terminalBadge(x - 16, mainsBottom, 'L', colors.mainsL, 14, 13)}
+                {terminalBadge(x, mainsBottom, 'N', colors.mainsN, 14, 13)}
+                {terminalBadge(x + 16, mainsBottom, 'G', colors.mainsG, 14, 13)}
+              </g>;
+            })}
           </g>
         );
       })}
@@ -1657,70 +1787,27 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       {/* Controller data distribution channel */}
       {rawFeeds.map((feed) => {
         const laneY = dataLaneY(feed.lane);
+        const x = dataExit(feed);
+        const points: Array<[number, number]> = [[feed.startX, feed.startY ?? CTRL_Y]];
+        if (feed.bypass) {
+          const bendY = CTRL_Y - 14 - feed.bypass.lane * 10;
+          points.push([feed.startX, bendY], [x, bendY]);
+        }
+        points.push([x, laneY], [feed.endX, laneY], [feed.endX, stripY], [feed.endX + 4, stripY]);
         return (
           <g key={feed.key} data-controller-feed={feed.runId}>
-            <path d={pathFrom([[feed.startX, feed.startY ?? CTRL_Y], [feed.startX, laneY], [feed.endX, laneY], [feed.endX, stripY], [feed.endX + 4, stripY]])} fill="none" stroke={feed.dataColor} strokeWidth="2.4" strokeLinejoin="round" />
-            {centeredPill((feed.startX + feed.endX) / 2, laneY, feed.label, feed.dataColor, 8.5)}
+            <path d={pathFrom(points)} fill="none" stroke={feed.dataColor} strokeWidth="2.4" strokeLinejoin="round" />
+            {centeredPill((x + feed.endX) / 2, laneY, feed.label, feed.dataColor, 8.5)}
           </g>
         );
       })}
 
-      {/* Controller DC power feeds routed through the reserved right-side channel */}
-      {controllerPowerRoutes.map((route) => {
-        const laneY = CTRL_Y + CTRL_H + 24 + route.laneIndex * 20;
-        const channelBaseX = width - rightMargin + 48 + route.laneIndex * 30;
-        const negChannelX = channelBaseX;
-        const posChannelX = channelBaseX + 18;
-        const sourceRightX = route.sourceKind === 'psu'
-          ? route.sourceX + PSU_W / 2
-          : route.sourceX + (distroWidthById.get(route.sourceKey) ?? 296) / 2;
-        const posSourceY = route.sourceY - 9;
-        const negSourceY = route.sourceY + 9;
-        const posEndX = route.ctrlX - 24;
-        const negEndX = route.ctrlX + 24;
-        const ctrlBottom = CTRL_Y + CTRL_H;
-        return (
-          <g key={`${route.controllerId}-power`} data-controller-power={route.controllerId}>
-            <path d={pathFrom([[sourceRightX, posSourceY], [posChannelX, posSourceY], [posChannelX, laneY + 8], [posEndX, laneY + 8], [posEndX, ctrlBottom]])} fill="none" stroke={colors.dcPositive} strokeWidth="2.6" strokeLinejoin="round" />
-            {dcReturnOverride(`controller:${route.controllerId}`) === undefined && <path d={pathFrom([[sourceRightX, negSourceY], [negChannelX, negSourceY], [negChannelX, laneY], [negEndX, laneY], [negEndX, ctrlBottom]])} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round" />}
-            {terminalBadge(sourceRightX, posSourceY, '+', colors.dcPositive)}
-            {terminalBadge(sourceRightX, negSourceY, '-', colors.dcGround)}
-            {terminalBadge(posEndX, ctrlBottom, '+', colors.dcPositive)}
-            {terminalBadge(negEndX, ctrlBottom, '-', colors.dcGround)}
-            <text x={sourceRightX + 22} y={route.sourceY + 3} fill={colors.faint} fontFamily="monospace" fontSize="7.5" fontWeight="700">{route.output ? `O${route.output} CTRL` : 'CTRL'}</text>
-            {centeredPill((negChannelX + posEndX) / 2, laneY + 4, route.label, colors.dcPositive, 7.5, 74)}
-          </g>
-        );
-      })}
-
-      {/* Receiver board local DC inputs, sharing the right-side power channel */}
-      {receiverInputRoutes.map((route, inputIndex) => {
-        // Horizontal lane in the gap below the receiver / above the controller cards.
-        const laneY = REC_Y + REC_H + 16 + inputIndex * 16;
-        const channelBaseX = width - rightMargin + 48 + route.laneIndex * 30;
-        const negChannelX = channelBaseX;
-        const posChannelX = channelBaseX + 18;
-        const sourceRightX = route.sourceKind === 'psu'
-          ? route.sourceX + PSU_W / 2
-          : route.sourceX + (distroWidthById.get(route.sourceKey) ?? 296) / 2;
-        const posSourceY = route.sourceY - 9;
-        const negSourceY = route.sourceY + 9;
-        const posEndX = route.recX - 24;
-        const negEndX = route.recX + 24;
-        const recBottom = REC_Y + REC_H;
-        return (
-          <g key={`${route.receiverId}-power`} data-receiver-power={route.receiverId}>
-            <path d={pathFrom([[sourceRightX, posSourceY], [posChannelX, posSourceY], [posChannelX, laneY + 8], [posEndX, laneY + 8], [posEndX, recBottom]])} fill="none" stroke={colors.dcPositive} strokeWidth="2.6" strokeLinejoin="round" />
-            <path d={pathFrom([[sourceRightX, negSourceY], [negChannelX, negSourceY], [negChannelX, laneY], [negEndX, laneY], [negEndX, recBottom]])} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round" />
-            {terminalBadge(sourceRightX, posSourceY, '+', colors.dcPositive)}
-            {terminalBadge(sourceRightX, negSourceY, '-', colors.dcGround)}
-            {terminalBadge(posEndX, recBottom, '+', colors.dcPositive)}
-            {terminalBadge(negEndX, recBottom, '-', colors.dcGround)}
-            <text x={sourceRightX + 22} y={route.sourceY + 3} fill={colors.faint} fontFamily="monospace" fontSize="7.5" fontWeight="700">{route.output ? `O${route.output} RCVR` : 'RCVR'}</text>
-            {centeredPill((negChannelX + posEndX) / 2, laneY + 4, route.label, colors.dcPositive, 7.5, 74)}
-          </g>
-        );
-      })}
+      {controllerPowerRoutes.map(route => (
+        <g key={`${route.controllerId}-power`} data-controller-power={route.controllerId}>{powerLead(route)}</g>
+      ))}
+      {receiverInputRoutes.map(route => (
+        <g key={`${route.receiverId}-power`} data-receiver-power={route.receiverId}>{powerLead(route)}</g>
+      ))}
 
       {/* Receiver physical power outputs feeding run primary power */}
       {receiverPowerRuns.map((entry, index) => {
@@ -2002,7 +2089,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const activeSenderPorts = product && controller ? senderPortNumbers(product, controller) : [];
         const maxSenders = activeSenderPorts.length || (product?.longRange ? chainPortCount(product) : 1);
         const senderIndex = card.senderPort !== undefined && activeSenderPorts.length ? Math.max(0, activeSenderPorts.indexOf(card.senderPort)) : card.senderPort !== undefined ? card.senderPort - 1 : 0;
-        const senderPinX = maxSenders <= 1 ? senderCx : senderCx - (CTRL_W - 76) / 2 + ((CTRL_W - 76) * senderIndex) / (maxSenders - 1);
+        const senderSpan = (controllerWidths.get(card.controllerId) ?? MIN_CTRL_W) - 76;
+        const senderPinX = maxSenders <= 1 ? senderCx : senderCx - senderSpan / 2 + (senderSpan * senderIndex) / (maxSenders - 1);
         const chainedSender = Boolean(product && isChainSender(product));
         const f16Layout = product ? falconF16v4Layout(product, controller) : undefined;
         const f16Jack = f16Layout && card.senderPort !== undefined
@@ -2015,19 +2103,20 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const upstreamCard = chainIndex > 0 ? receiverCards.find((candidate) => candidate.receiverId === chainSiblings[chainIndex - 1].id) : undefined;
         const upstreamX = upstreamCard ? receiverX.get(upstreamCard.receiverId) : undefined;
         const fromUpstream = upstreamX !== undefined;
+        const linkY = CTRL_Y - 23 - bypassCount * 10 - Math.max(0, receiverLinks.indexOf(card)) * 20;
         return (
           <g key={`${card.receiverId}-receiver`} data-receiver-card={card.receiverId}>
             {pins.size > 0 && (
               <g data-rj45-link={`${card.controllerId}:${card.senderPort}`}>
                 {fromUpstream ? (
                   <>
-                    <path d={pathFrom([[upstreamX, REC_Y + REC_H], [upstreamX, CTRL_Y - 31], [cx, CTRL_Y - 31], [cx, REC_Y + REC_H]])} fill="none" stroke="#4385dc" strokeWidth="2.4" strokeLinejoin="round" />
-                    {centeredPill((upstreamX + cx) / 2, CTRL_Y - 23, `chain`, '#4385dc', 7.5)}
+                    <path d={pathFrom([[upstreamX + 46, REC_Y + REC_H], [upstreamX + 46, linkY], [cx, linkY], [cx, REC_Y + REC_H]])} fill="none" stroke="#4385dc" strokeWidth="2.4" strokeLinejoin="round" />
+                    {centeredPill((upstreamX + cx) / 2, linkY, `chain`, '#4385dc', 7.5)}
                   </>
                 ) : (
                   <>
-                    <path d={pathFrom([[senderPinX, CTRL_Y], [senderPinX, CTRL_Y - 23], [cx, CTRL_Y - 23], [cx, REC_Y + REC_H]])} fill="none" stroke="#4385dc" strokeWidth="2.4" strokeLinejoin="round" />
-                    {centeredPill(cx, CTRL_Y - 15, f16Jack ? `${f16Jack.shortLabel} · Cat` : chainedSender ? `Chain ${card.senderPort} · Cat` : `RJ45 ${card.senderPort} · Cat`, '#4385dc', 7.5)}
+                    <path d={pathFrom([[senderPinX, CTRL_Y], [senderPinX, linkY], [cx, linkY], [cx, REC_Y + REC_H]])} fill="none" stroke="#4385dc" strokeWidth="2.4" strokeLinejoin="round" />
+                    {centeredPill((senderPinX + cx) / 2, linkY, f16Jack ? `${f16Jack.shortLabel} · Cat` : chainedSender ? `Chain ${card.senderPort} · Cat` : `RJ45 ${card.senderPort} · Cat`, '#4385dc', 7.5)}
                   </>
                 )}
               </g>
@@ -2078,6 +2167,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       {/* Controllers */}
       {controllers.map((controller) => {
         const ctrlX = controllerX.get(controller.id) ?? centerX;
+        const CTRL_W = controllerWidths.get(controller.id) ?? MIN_CTRL_W;
         const left = ctrlX - CTRL_W / 2;
         const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
         const controllerFeeds = (feedsByController.get(controller.id) ?? []).slice().sort((a, b) => a.startX - b.startX);
@@ -2136,7 +2226,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           return dcOverlay(`run:${hop.runId}`, undefined, pos.x - RUN_W / 2, RUN_Y + 72, `${hop.prevRunId}-${hop.runId}-dc-ret`);
         })}
         {controllerPowerRoutes.map((route) =>
-          dcOverlay(`controller:${route.controllerId}`, undefined, route.ctrlX + 24, CTRL_Y + CTRL_H, `${route.controllerId}-dc-ret`))}
+          dcOverlay(`controller:${route.controllerId}`, undefined, route.ctrlX + (route.sourceX + route.ctrlX < 2 * centerX ? -24 : 24), CTRL_Y + CTRL_H, `${route.controllerId}-dc-ret`))}
         {laidOutRuns.map((run) => {
           const pos = runPositions.get(run.id);
           const power = plan.powerPlan.runPowerPlans.find((candidate) => candidate.runId === run.id);

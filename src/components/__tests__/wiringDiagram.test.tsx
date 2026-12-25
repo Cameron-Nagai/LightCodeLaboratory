@@ -92,7 +92,79 @@ function svgHeight(markup: string): number {
   return Number(match?.[1]);
 }
 
+function cablePaths(svg: string, attribute: string) {
+  return Array.from(svg.matchAll(new RegExp(`<g ${attribute}="[^"]+">((?:<path [^>]+>(?:</path>)?)+)`, 'g')), group =>
+    Array.from(group[1].matchAll(/ d="([^"]+)"/g), path =>
+      Array.from(path[1].matchAll(/[ML] ([\d.]+) ([\d.]+)/g), point => ({ x: Number(point[1]), y: Number(point[2]) })))
+  ).flat();
+}
+
+function crossings(paths: ReturnType<typeof cablePaths>) {
+  const segments = paths.flatMap(path => path.slice(1).map((end, i) => ({ start: path[i], end, path })));
+  const vertical = segments.filter(({ start, end }) => start.x === end.x);
+  const horizontal = segments.filter(({ start, end }) => start.y === end.y);
+  const between = (x: number, a: number, b: number) => Math.min(a, b) < x && x < Math.max(a, b);
+  return vertical.flatMap(v => horizontal.filter(h => h.path !== v.path &&
+    between(v.start.x, h.start.x, h.end.x) && between(h.start.y, v.start.y, v.end.y)));
+}
+
 describe('WiringDiagramSvg', () => {
+  it('keeps interior PSU leads clear of adjacent supplies with multiple controllers', () => {
+    const project = createDirectPsuProject();
+    project.psus = ['left', 'middle', 'right'].map(id => ({ id, label: id, psuProductId: 'psu-lrs-350-12' }));
+    project.controllers = ['middle', 'right'].map(id => ({
+      ...project.controllers[0], id: `ctrl-${id}`, powerPsuInstanceId: id,
+    }));
+    project.runs = project.psus.map(({ id }, index) => ({
+      ...project.runs[0], id: `strip-${id}`, controllerInstanceId: index < 2 ? 'ctrl-middle' : 'ctrl-right',
+      controllerPort: index === 1 ? 2 : 1, psuInstanceId: id,
+    }));
+    const svg = renderDiagram(project);
+    const leads = cablePaths(svg, 'data-controller-power');
+    expect(leads).toHaveLength(4);
+    const cards = Array.from(svg.matchAll(/data-psu-card="[^"]+"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g),
+      match => match.slice(1).map(Number));
+    expect(cards).toHaveLength(3);
+    for (const path of leads) {
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1], b = path[i];
+        for (const [x, y, w, h] of cards) {
+          expect(Math.max(a.x, b.x) <= x || Math.min(a.x, b.x) >= x + w
+            || Math.max(a.y, b.y) <= y || Math.min(a.y, b.y) >= y + h).toBe(true);
+        }
+      }
+    }
+  });
+
+  it.each([4, 15, 32])('fans out %i direct feeds without crossing or crowding port badges', count => {
+    const project = createDirectPsuProject();
+    const controller = project.controllers[0];
+    controller.controllerLibraryId = 'ctrl-advatek-pixlite-e16-s-mk3';
+    controller.expandedMode = true;
+    controller.protocol = 'Art-Net';
+    project.psus = Array.from({ length: Math.ceil(count / 4) }, (_, i) => ({
+      id: `s${i}`, label: `PSU ${i + 1}`, psuProductId: 'psu-lrs-350-12',
+    }));
+    controller.powerPsuInstanceId = 's0';
+    project.runs = Array.from({ length: count }, (_, i) => ({
+      ...project.runs[0], id: `r${i}`, pixelCount: 30, controllerPort: count - i, psuInstanceId: `s${Math.floor(i / 4)}`,
+    }));
+    const svg = renderDiagram(project);
+    const data = cablePaths(svg, 'data-controller-feed');
+    const ac = cablePaths(svg, 'data-psu-ac-to');
+    expect(data).toHaveLength(count);
+    expect(ac).toHaveLength(project.psus.length * 3);
+    expect(crossings(data)).toHaveLength(0);
+    expect(crossings(ac)).toHaveLength(0);
+    const pins = data.map(path => path[0].x).sort((a, b) => a - b);
+    for (let i = 1; i < pins.length; i++) expect(pins[i] - pins[i - 1]).toBeGreaterThan(26);
+    if (project.psus.length > 1) {
+      const power = cablePaths(svg, 'data-controller-power');
+      expect(power).toHaveLength(2);
+      for (const path of power) expect(path[1].x).toBeLessThan(path[0].x);
+    }
+  });
+
   it('renders deterministic print-compatible SVG markup', () => {
     const project = createExampleProject();
     const libraries = createSeedLibraries();

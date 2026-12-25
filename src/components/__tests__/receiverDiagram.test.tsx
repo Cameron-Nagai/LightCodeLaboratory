@@ -226,6 +226,16 @@ describe('editorGraph cross-sender receiver moves', () => {
 });
 
 describe('WiringDiagramSvg receiver tier', () => {
+  it('separates RJ45 lanes when a sender drives multiple receiver boards', () => {
+    const project = senderProject(Array.from({ length: 6 }, (_, i) => ({
+      id: `board-${i}`, label: `Receiver ${i}`, receiverProductId: R2F, senderPort: i + 1,
+    })));
+    const plan = calculateProjectPlan(project, libraries);
+    const svg = renderToStaticMarkup(<WiringDiagramSvg project={project} plan={plan} libraries={libraries} unitSystem="imperial" />);
+    const levels = [...svg.matchAll(/data-rj45-link="[^"]+"><path d="M [\d.]+ [\d.]+ L [\d.]+ ([\d.]+)/g)].map(match => Number(match[1]));
+    expect(new Set(levels).size).toBe(6);
+  });
+
   it('renders receiver cards and physical RJ45 links, no fictitious sender data wires', () => {
     const project = senderProject();
     const plan = calculateProjectPlan(project, libraries);
