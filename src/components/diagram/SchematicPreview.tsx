@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useEffect, useRef, useState, type RefObject } from 'react';
 import { Maximize2, Printer, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import type { Libraries, Project, UnitSystem } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { WiringDiagramSvg } from './WiringDiagramSvg';
 import { usePhoneLayout } from '../layout/usePhoneLayout';
+
+const SchematicDrawing = memo(WiringDiagramSvg);
 
 interface WiringDiagramViewProps {
   project: Project;
@@ -18,10 +20,10 @@ export function SchematicPreview({ project, plan, libraries, unitSystem, svgRef 
   const recordUsage = useAppStore(state => state.recordUsage);
   useEffect(() => recordUsage('schematic_viewed'), [recordUsage]);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
-  const [scale, setScale] = useState(0.75);
-  const [offset, setOffset] = useState({ x: 20, y: 20 });
+  const [view, setView] = useState({ x: 20, y: 20, scale: 0.75 });
   const phone = usePhoneLayout();
   const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinching = useRef(false);
   const [printPreview, setPrintPreview] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
 
@@ -30,25 +32,29 @@ export function SchematicPreview({ project, plan, libraries, unitSystem, svgRef 
     if (!rect) return;
     const mouseX = clientX - rect.left;
     const mouseY = clientY - rect.top;
-    const next = Math.min(3, Math.max(phone ? 0.01 : 0.2, scale * factor));
-    setOffset({ x: mouseX + dx - (mouseX - offset.x) * next / scale, y: mouseY + dy - (mouseY - offset.y) * next / scale });
-    setScale(next);
+    // Both fingers can move in one React batch. Apply both deltas to the latest transform.
+    setView(({ x, y, scale }) => {
+      const next = Math.min(3, Math.max(phone ? 0.01 : 0.2, scale * factor));
+      return { x: mouseX + dx - (mouseX - x) * next / scale, y: mouseY + dy - (mouseY - y) * next / scale, scale: next };
+    });
   };
 
   const fit = () => {
     const viewport = viewportRef.current;
     const svg = svgRef.current;
     if (!viewport || !svg) {
-      setScale(1);
-      setOffset({ x: 0, y: 0 });
+      setView({ x: 0, y: 0, scale: 1 });
       return;
     }
     const width = Number(svg.getAttribute('width')) || svg.viewBox.baseVal.width;
     const height = Number(svg.getAttribute('height')) || svg.viewBox.baseVal.height;
     const next = Math.min((viewport.clientWidth - 40) / width, (viewport.clientHeight - 40) / height, 1);
     const fitted = Math.max(phone ? 0.01 : 0.15, next);
-    setScale(fitted);
-    setOffset(phone ? { x: (viewport.clientWidth - width * fitted) / 2, y: (viewport.clientHeight - height * fitted) / 2 } : { x: 20, y: 20 });
+    setView({
+      scale: fitted,
+      x: phone ? (viewport.clientWidth - width * fitted) / 2 : 20,
+      y: phone ? (viewport.clientHeight - height * fitted) / 2 : 20,
+    });
   };
 
   useEffect(() => {
@@ -71,7 +77,7 @@ export function SchematicPreview({ project, plan, libraries, unitSystem, svgRef 
         <button type="button" className={buttonClass} aria-label="Zoom In" onClick={() => zoomCenter(1.2)}><ZoomIn size={phone ? 18 : 14} />{!phone && 'Zoom In'}</button>
         <button type="button" className={buttonClass} aria-label="Zoom Out" onClick={() => zoomCenter(1 / 1.2)}><ZoomOut size={phone ? 18 : 14} />{!phone && 'Zoom Out'}</button>
         <button type="button" className={buttonClass} aria-label="Fit to View" onClick={fit}><Maximize2 size={14} />{phone ? 'Fit' : 'Fit to View'}</button>
-        <span className="rounded bg-slate-100 px-2 py-1 text-xs tabular-nums dark:bg-slate-800">{Math.round(scale * 100)}%</span>
+        <span className="rounded bg-slate-100 px-2 py-1 text-xs tabular-nums dark:bg-slate-800">{Math.round(view.scale * 100)}%</span>
         <button type="button" aria-pressed={printPreview} className={`${buttonClass} ${printPreview ? 'bg-amber-100 dark:bg-amber-950' : ''}`} onClick={() => setPrintPreview((value) => !value)}><Printer size={14} />{phone ? 'Print view' : 'Print-Preview (Light)'}</button>
       </div>
       <div
@@ -84,6 +90,7 @@ export function SchematicPreview({ project, plan, libraries, unitSystem, svgRef 
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
           pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          pinching.current = pointers.current.size > 1;
         }}
         onPointerMove={(event) => {
           const last = pointers.current.get(event.pointerId);
@@ -92,7 +99,7 @@ export function SchematicPreview({ project, plan, libraries, unitSystem, svgRef 
           const other = [...pointers.current.values()].find(point => point !== last);
           pointers.current.set(event.pointerId, { x, y });
           if (!other) {
-            setOffset(start => ({ x: start.x + x - last.x, y: start.y + y - last.y }));
+            if (!pinching.current) setView(start => ({ ...start, x: start.x + x - last.x, y: start.y + y - last.y }));
             return;
           }
           // Scale around the two fingers' midpoint while following their movement.
@@ -101,8 +108,8 @@ export function SchematicPreview({ project, plan, libraries, unitSystem, svgRef 
         }}
         onLostPointerCapture={event => pointers.current.delete(event.pointerId)}
       >
-        <div style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`, transformOrigin: '0 0', width: 'max-content' }}>
-          <WiringDiagramSvg project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} svgRef={svgRef} forPrint={printPreview} onRunClick={setSelectedRunId} />
+        <div style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, transformOrigin: '0 0', width: 'max-content' }}>
+          <SchematicDrawing project={project} plan={plan} libraries={libraries} unitSystem={unitSystem} svgRef={svgRef} forPrint={printPreview} onRunClick={setSelectedRunId} />
         </div>
       </div>
     </div>

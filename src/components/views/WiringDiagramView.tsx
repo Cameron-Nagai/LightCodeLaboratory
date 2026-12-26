@@ -12,6 +12,8 @@ import { usePhoneLayout } from '../layout/usePhoneLayout';
 import { hint, ToolbarHint } from '../common/ToolbarHint';
 import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
 import { HardwareInspector } from '../diagram/HardwareInspector';
+import { PhoneCablePicker } from '../diagram/PhoneCablePicker';
+import { useEditorPinch } from '../diagram/useEditorPinch';
 import { BulkModuleEdit } from '../diagram/BulkModuleEdit';
 import { lightingPorts, signalNames } from '../../engine/lighting';
 import { AutoSettingsInspector } from '../diagram/AutoSupplyInspector';
@@ -418,6 +420,8 @@ function DiagramSettings({ children }: { children: ReactNode }) {
 function Editor(props: DiagramProps) {
   const phone = usePhoneLayout();
   const [tray, setTray] = useState<'add' | 'tools' | 'select'>();
+  const [picked, setPicked] = useState<string[]>();
+  const connecting = phone && !!picked;
   const { project, libraries } = props;
   const [recalculating, setRecalculating] = useState(false);
   const [fastEdit, setFastEdit] = useState(() => {
@@ -473,12 +477,21 @@ function Editor(props: DiagramProps) {
   const [frontId, setFrontId] = useState<string>();
   const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number; estimated: XYPosition }>());
   const dropSources = useRef<DropSources>({});
-  const [dropNotice, setDropNotice] = useState<'placed' | 'copied' | 'copy-failed' | 'move-failed'>();
+  const [dropNotice, setDropNotice] = useState<'placed' | 'copied' | 'copy-failed' | 'move-failed' | 'connected' | 'connect-failed'>();
   const dropNoticeTimer = useRef<number>();
   const clipboard = useRef<{ original: DiagramProps; sources: HardwareNode[]; start: XYPosition }>();
   const pastePoint = useRef<XYPosition>();
   const copyDrag = useRef<CopyDragState & { sources: HardwareNode[] }>();
   const [copyGhosts, setCopyGhosts] = useState<{ node: HardwareNode; position: XYPosition }[]>([]);
+  const cancelTouchDrag = useCallback(() => {
+    if (draggingNode.current) {
+      draggingNode.current = false;
+      setDrag({});
+      setFrontId(undefined);
+    }
+    if (reconnectEdgeId.current) reconnectCancelled.current = true;
+  }, []);
+  const pinching = useEditorPinch(canvas, phone && !preview, cancelTouchDrag);
   const [returnViewport, setReturnViewport] = useState<Viewport>();
   const [injectionFocusRequest, setInjectionFocusRequest] = useState<{ runId: string; count: number }>();
   const clearInjectionFocusRequest = useCallback(() => setInjectionFocusRequest(undefined), []);
@@ -516,13 +529,16 @@ function Editor(props: DiagramProps) {
   const cards = useMemo(() => interactiveNodes.map(n => ({
     ...n,
     // React Flow's nokey class prevents Shift + pointer jitter starting a marquee on a card.
-    className: 'nokey',
+    className: connecting && picked.includes(n.id) ? 'nokey cable-endpoint' : 'nokey',
     measured: sizes[n.id], selected: boxSelection?.has(n.id) ?? (selected === n.id),
     zIndex: n.id === frontId ? 1 : 0,
     ariaLabel: `${titles[n.data.kind]}: ${n.data.label}`,
-  })), [interactiveNodes, sizes, boxSelection, selected, frontId]);
+  })), [interactiveNodes, sizes, boxSelection, selected, frontId, connecting, picked]);
   const nodes = useMemo(() => cards.map(node => drag[node.id] ? { ...node, position: drag[node.id] } : node), [cards, drag]);
   const nodePresence = graph.nodes.map(node => node.id).join('|');
+  useEffect(() => {
+    if (picked && (!phone || picked.some(id => !graph.nodes.some(node => node.id === id)))) setPicked(undefined);
+  }, [phone, graph.nodes, picked]);
   const routingMode = project.diagramRouting ?? DEFAULT_ROUTING;
   const layoutMode = project.diagramLayout ?? 'classic';
   const routingScene = useMemo<RoutingScene>(() => simplified ? fastScene : routingMode === 'classic' ? classicScene : ({
@@ -625,12 +641,17 @@ function Editor(props: DiagramProps) {
   }
 
   function inspectCable(id: string) {
+    if (connecting) return;
     setFrontId(undefined);
     select(undefined);
     setCableId(id);
   }
 
   function selectModule(id: string, additive: boolean) {
+    if (connecting) {
+      pickEndpoint(id);
+      return;
+    }
     if (!additive) {
       inspect(id);
       return;
@@ -642,6 +663,25 @@ function Editor(props: DiagramProps) {
     setCableId(undefined);
     setInjectionFocusRequest(undefined);
     updateBoxSelection(next.size ? next : null);
+  }
+
+  function startCable(id?: string) {
+    inspect();
+    setTray(undefined);
+    setDropNotice(undefined);
+    setPicked(id ? [id] : []);
+  }
+
+  function pickEndpoint(id: string) {
+    setPicked(current => current?.[0] === id ? [] : [...(current ?? []), id]);
+  }
+
+  function connectCable(connection: Connection) {
+    const action = connectionAction(project, graph.nodes, connection, props.plan.powerPlan.mains.feeds);
+    setPicked(undefined);
+    if (!action) return showDropNotice('connect-failed');
+    action(store);
+    showDropNotice('connected');
   }
 
   // Once dropped cards have rendered, correct their estimated positions using measured dimensions
@@ -895,6 +935,10 @@ function Editor(props: DiagramProps) {
 
   function onEditorKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (preview || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || event.altKey) return;
+    if (connecting && event.key === 'Escape') {
+      setPicked(undefined);
+      return;
+    }
     const shortcut = event.metaKey || event.ctrlKey;
     if (!shortcut && (event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLElement
       && event.target.matches('.react-flow__node-hardware') && event.target.dataset.id) {
@@ -947,6 +991,7 @@ function Editor(props: DiagramProps) {
           {...hint('Schematic', 'View the automatic schematic. Download it from Export.')} onClick={() => {
             if (preview) return;
             setTray(undefined);
+            setPicked(undefined);
             setReturnViewport(flow.getViewport());
             inspect();
             setPreview(true);
@@ -956,15 +1001,18 @@ function Editor(props: DiagramProps) {
       </div>
       {!preview && <>
         {phone && <div className="phone-diagram-actions">
-          {tray === 'select' ? <>
+          {picked ? <PhoneCablePicker diagram={props} nodes={graph.nodes} edges={graph.edges} picked={picked}
+            pick={pickEndpoint} back={() => setPicked(picked.slice(0, -1))} cancel={() => setPicked(undefined)} connect={connectCable} />
+          : tray === 'select' ? <>
             <button type="button" className="mode" onClick={() => { inspect(); setTray(undefined); }}>Done</button>
             <button type="button" disabled={!selectedModules.length} onClick={() => {
               duplicateAt(copyTargets({ sources: selectedModules, start: { x: 0, y: 0 } }, { x: 40, y: 40 }));
             }}><Copy size={15} />Duplicate</button>
             <button type="button" disabled={!selectedModules.length} onClick={deleteSelected}><Trash2 size={15} />Remove</button>
           </> : <>
-            <button type="button" aria-expanded={tray === 'add'} className="mode"
-              onClick={() => { inspect(); setTray(tray === 'add' ? undefined : 'add'); }}><Plus size={16} />Add hardware</button>
+            <button type="button" aria-expanded={tray === 'add'} aria-label="Add hardware" className="mode"
+              onClick={() => { inspect(); setTray(tray === 'add' ? undefined : 'add'); }}><Plus size={16} />Add</button>
+            <button type="button" disabled={graph.nodes.length < 2} onClick={() => startCable()}><Cable size={16} />Connect</button>
             <button type="button" aria-expanded={tray === 'tools'}
               onClick={() => { inspect(); setTray(tray === 'tools' ? undefined : 'tools'); }}><Settings2 size={16} />Tools</button>
             <button type="button" onClick={() => { inspect(); setTray('select'); }}><SquareMousePointer size={16} />Select</button>
@@ -1051,12 +1099,14 @@ function Editor(props: DiagramProps) {
     {preview ? <SchematicPreview {...props} svgRef={schematic} /> : <>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row"
         onPointerDownCapture={() => { if (phone && tray && tray !== 'select') setTray(undefined); }}>
-        <div ref={canvas} tabIndex={-1} className={`wiring-canvas relative min-h-0 min-w-0 flex-1 ${simplified ? 'fast-edit' : ''}`} onDoubleClick={e => {
+        <div ref={canvas} tabIndex={-1} data-connecting={connecting || undefined} className={`wiring-canvas relative min-h-0 min-w-0 flex-1 ${simplified ? 'fast-edit' : ''}`} onDoubleClick={e => {
             const target = e.target as HTMLElement;
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
           }}>
           {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice.endsWith('failed') ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
-            {dropNotice === 'move-failed' ? 'Cable not moved. Check the connection type, voltage and output.'
+            {dropNotice === 'connected' ? 'Cable connected'
+              : dropNotice === 'connect-failed' ? 'Connection unavailable. Check the ports.'
+              : dropNotice === 'move-failed' ? 'Cable not moved. Check the connection type, voltage and output.'
               : dropNotice === 'copied' ? 'Copied. Click the canvas and press Cmd/Ctrl+V to paste.'
               : dropNotice === 'copy-failed' ? "Couldn't duplicate one or more modules" : 'Placed nearby to avoid overlap'}
           </div>}
@@ -1069,9 +1119,9 @@ function Editor(props: DiagramProps) {
           <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
             defaultViewport={returnViewport} fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={4} nodeClickDistance={4} autoPanOnNodeDrag autoPanSpeed={8}
-            selectionKeyCode="Shift" selectionMode={SelectionMode.Partial}
+            selectionKeyCode={connecting ? null : 'Shift'} selectionMode={SelectionMode.Partial}
             multiSelectionKeyCode="Shift" deleteKeyCode={null}
-            nodesConnectable={!selectingModules} autoPanOnNodeFocus={false} connectOnClick={!selectingModules}
+            nodesDraggable={!connecting} nodesConnectable={!selectingModules && !connecting} autoPanOnNodeFocus={false} connectOnClick={!selectingModules && !connecting}
             edgesReconnectable={false}
             onMouseDownCapture={event => {
               // Stop only the downstream mouse gesture used by D3 node dragging/panning;
@@ -1096,7 +1146,7 @@ function Editor(props: DiagramProps) {
               let moving = false;
               for (const change of changes) {
                 if (change.type === 'dimensions' && change.dimensions) measurements[change.id] = change.dimensions;
-                if (change.type === 'position' && change.position) {
+                if (change.type === 'position' && change.position && !pinching.current) {
                   // An Option/Alt-drag copies instead of moving: suppress every position
                   // update (including the final dragging:false emitted before drag stop)
                   // and track the snapped drop point with the ghost footprint instead.
@@ -1199,11 +1249,11 @@ function Editor(props: DiagramProps) {
               reconnectCancelled.current = false;
             }}
             onReconnect={(oldEdge, connection) => {
-              if (reconnectCancelled.current || reconnectEdgeId.current !== oldEdge.id || boxSelectionRef.current || drawingBox.current) return;
+              if (pinching.current || reconnectCancelled.current || reconnectEdgeId.current !== oldEdge.id || boxSelectionRef.current || drawingBox.current) return;
               applyCableReconnect(oldEdge.id, connection);
             }}
             onConnect={connection => {
-              if (boxSelectionRef.current || drawingBox.current) return;
+              if (pinching.current || boxSelectionRef.current || drawingBox.current) return;
               if (reconnectEdgeId.current) {
                 if (reconnectCancelled.current) return;
                 const grabbed = grabbedSocketConnection(connection);
@@ -1243,6 +1293,7 @@ function Editor(props: DiagramProps) {
         </div>
         {selected === 'auto-settings' && <AutoSettingsInspector {...props} close={() => inspect()} />}
         {active && <HardwareInspector key={active.id} {...props} item={active.data} nodes={graph.nodes} close={() => inspect()} remove={canRemoveActive ? deleteSelected : undefined}
+          connect={phone && graph.nodes.length > 1 ? () => startCable(active.id) : undefined}
           pwmLead={active.data.kind === 'pwmLed' ? graph.edges.find(e => e.target === active.id && e.data.kind === 'pwm') : undefined}
           injectionFocusRequest={active.data.kind === 'run' && injectionFocusRequest?.runId === active.data.key ? injectionFocusRequest.count : undefined}
           onInjectionFocusHandled={clearInjectionFocusRequest} />}

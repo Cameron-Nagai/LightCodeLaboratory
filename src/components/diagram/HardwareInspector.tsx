@@ -1,6 +1,6 @@
 import { LibraryModelSelect } from '../LibraryModelSelect';
 import type { ReactNode } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { Cable, Trash2, X } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
 import { ProductPicker, type PickerProduct } from '../runs/LedProductPicker';
@@ -25,6 +25,7 @@ interface Props extends DiagramProps {
   item: HardwareNode['data'];
   nodes?: HardwareNode[];
   close: () => void;
+  connect?: () => void;
   remove?: () => void;
   injectionFocusRequest?: number;
   onInjectionFocusHandled?: () => void;
@@ -83,7 +84,8 @@ export function HardwareInspector(props: Props) {
   const updateCtrl = (patch: Partial<ProjectController>) => store.updateProjectController(id, key, patch);
   return <InspectorPanel label="Component properties">
     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
-      <h3 className="font-semibold">{titles[kind]}</h3>
+      <h3 className="mr-auto font-semibold">{titles[kind]}</h3>
+      {props.connect && <button type="button" className="phone-connect" onClick={props.connect}><Cable size={16} />Connect</button>}
       <button aria-label="Close properties" className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close}><X size={16}/></button>
     </header>
     <div className="hardware-fields flex flex-col gap-3 overflow-y-auto p-4">
