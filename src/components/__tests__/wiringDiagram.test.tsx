@@ -109,6 +109,31 @@ function crossings(paths: ReturnType<typeof cablePaths>) {
 }
 
 describe('WiringDiagramSvg', () => {
+  it('routes injection beside the DC pair and above outgoing strip jumpers', () => {
+    const project = createDirectPsuProject();
+    project.psus = [{ id: 'supply', psuProductId: 'psu-lrs-350-12', label: 'Shared PSU' }];
+    project.runs = ['a', 'b', 'c'].map((id, i) => ({
+      ...project.runs[0], id, lengthMeters: 5, pixelCount: 100,
+      psuInstanceId: i === 2 ? undefined : 'supply',
+      powerFromRunId: i === 2 ? 'b' : undefined,
+      injectionModeOverride: 'manual', manualInjectionPositionsMeters: [1, 3],
+      controllerPort: i + 1,
+    }));
+    const svg = renderDiagram(project);
+    const dc = cablePaths(svg, 'data-psu-dc-from');
+    const injections = Array.from(svg.matchAll(/data-direct-injection-feed="([^"]+)" d="([^"]+)"/g), match => ({
+      id: match[1], path: Array.from(match[2].matchAll(/[ML] ([\d.]+) ([\d.]+)/g), point => ({ x: Number(point[1]), y: Number(point[2]) })),
+    }));
+    expect(dc).toHaveLength(4);
+    expect(injections).toHaveLength(3);
+    expect(crossings([...dc, ...injections.map(i => i.path)])).toHaveLength(0);
+    const jumper = svg.replace(/&gt;/g, '>').match(/data-power-chain-hop="b->c"><line x1="([\d.]+)" y1="([\d.]+)"/);
+    expect(jumper).not.toBeNull();
+    const landing = injections.find(i => i.id === 'b')!.path.at(-1)!;
+    expect(landing.y).toBeLessThan(Number(jumper![2]));
+    expect(landing.x).toBeLessThan(Number(jumper![1]));
+  });
+
   it('keeps interior PSU leads clear of adjacent supplies with multiple controllers', () => {
     const project = createDirectPsuProject();
     project.psus = ['left', 'middle', 'right'].map(id => ({ id, label: id, psuProductId: 'psu-lrs-350-12' }));

@@ -1,4 +1,6 @@
 import { DistroSupplyPicker } from './DistroSupplyPicker';
+import { barModels, isBusBar, suppliesPower } from '../../engine/busBar';
+import { BusBarSettings, changeBoard } from './BusBarSettings';
 import { useId } from 'react';
 import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
 import type { DistroPlan, PowerPlan } from '../../engine';
@@ -12,7 +14,7 @@ import { LoadBar } from './LoadBar';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
-function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { project: Project; distroPlan: DistroPlan; libraries: Libraries; compact: boolean; unitSystem: UnitSystem }) {
+function DistroCard({ project, distroPlan, libraries, compact, unitSystem, power }: { project: Project; distroPlan: DistroPlan; libraries: Libraries; compact: boolean; unitSystem: UnitSystem; power: PowerPlan }) {
   const updateProjectDistro = useAppStore((state) => state.updateProjectDistro);
   const deleteProjectDistro = useAppStore((state) => state.deleteProjectDistro);
   const updateRun = useAppStore((state) => state.updateRun);
@@ -30,17 +32,22 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
         <DistroModelSelect
           label="Distro board"
           className={`${inputClass} w-56 max-w-full`}
-          products={libraries.distros}
+          products={[...barModels, ...libraries.distros]}
           value={distro.distroLibraryId}
           projectLabel={distro.label}
           missingLabel="Missing product"
-          formatProduct={(candidate) => `${candidate.name} — ${candidate.outputCount} outputs · ${candidate.continuousAmps}A`}
-          onChange={(productId, label) => updateProjectDistro(project.id, distro.id, { distroLibraryId: productId, ...(label !== undefined ? { label } : {}) })}
+          formatProduct={(candidate) => isBusBar(candidate.id) ? `${candidate.name} — configurable` : `${candidate.name} — ${candidate.outputCount} outputs · ${candidate.continuousAmps}A`}
+          onChange={(productId, label) => {
+            const patch = changeBoard(distroPlan, productId, label);
+            if (patch) updateProjectDistro(project.id, distro.id, patch);
+          }}
         />
         <button type="button" aria-label="Delete distro" className="ml-auto rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/40" onClick={() => deleteProjectDistro(project.id, distro.id)}><Trash2 size={15} /></button>
       </div>}
       {!product && <p className="mt-2 text-xs font-semibold text-red-500">Library product is missing — pick a distribution board.</p>}
 
+      {isBusBar(distro.distroLibraryId) && <BusBarSettings project={project} plan={distroPlan} power={power} />}
+      {suppliesPower(distro) && <>
       {!derived && <div className={`mt-3 grid gap-2 ${compact ? '' : 'sm:grid-cols-2'}`}>
         <label className="min-w-0 text-xs font-medium text-slate-500">Feeding power supply
           <DistroSupplyPicker project={project} libraries={libraries} distro={distro} />
@@ -101,7 +108,7 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
 
       {distroPlan.outputAssignments.length > 0 && product && (
         <details className="mt-3">
-          <summary className="cursor-pointer text-xs font-medium text-slate-500">Fused output allocation ({distroPlan.outputAssignments.length})</summary>
+          <summary className="cursor-pointer text-xs font-medium text-slate-500">{isBusBar(distro.distroLibraryId) ? 'Branch' : 'Fused output'} allocation ({distroPlan.outputAssignments.length})</summary>
           <table className="mt-1 w-full text-xs tabular-nums">
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {distroPlan.outputAssignments.map((output) => {
@@ -123,6 +130,7 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
           </table>
         </details>
       )}
+      </>}
     </article>
   );
 }
@@ -139,7 +147,7 @@ export function DistroSection({ project, powerPlan, libraries, compact = false, 
       <div className="mt-3"><AutoDistroSettings project={project} powerPlan={powerPlan} libraries={libraries} /></div>
       {powerPlan.distroPlans.length === 0
         ? <p className="mt-3 text-sm text-slate-500">No distribution boards yet. Add a distro (for example a QuinLED Dig-Octa Power-5 or Power-7), assign one power supply to feed it, then assign strips so their primary and injection feeds are fused per output.</p>
-        : <div className={`mt-4 grid gap-3 ${compact ? '' : 'lg:grid-cols-2'}`}>{powerPlan.distroPlans.map((distroPlan) => <DistroCard key={distroPlan.distro.id} project={project} distroPlan={distroPlan} libraries={libraries} compact={compact} unitSystem={unitSystem} />)}</div>}
+        : <div className={`mt-4 grid gap-3 ${compact ? '' : 'lg:grid-cols-2'}`}>{powerPlan.distroPlans.map((distroPlan) => <DistroCard key={distroPlan.distro.id} project={project} distroPlan={distroPlan} libraries={libraries} compact={compact} unitSystem={unitSystem} power={powerPlan} />)}</div>}
     </section>
   );
 }

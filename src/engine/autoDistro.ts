@@ -1,3 +1,4 @@
+import { isBusBar } from './busBar';
 import type { Libraries, Project, Run, Voltage } from '../types/models';
 import { calculateProjectPlan, type PowerPlan } from './index';
 import { distroRunFeeds, explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
@@ -13,6 +14,7 @@ function poweredBoards(project: Project, power: PowerPlan) {
   const instanceById = new Map(power.psuInstancePlans.map((instance) => [instance.psu.id, instance]));
   return power.distroPlans.flatMap((board) => {
     const { distro, product, autoPsu } = board;
+    if (isBusBar(distro.distroLibraryId)) return [];
     const supply = board.powerSupply ?? autoPsu?.powerSupply;
     if (board.outputAssignments.some((feed) => feed.unverified)) return [];
     if (!supply || !product || !existingDistroIds.has(board.autoSplitFrom ?? distro.id)
@@ -71,7 +73,7 @@ function hasFixedRunPower(run: Run, useRunPreference: boolean): boolean {
 
 export function defaultAutoDistro(project: Project) {
   return project.assumptions.autoDistroEnabled === undefined && project.autoAssignDistroEnabled === true
-    ? project.distros.find(({ id }) => id === project.autoAssignDistroId)
+    ? project.distros.find(({ id, distroLibraryId }) => id === project.autoAssignDistroId && !isBusBar(distroLibraryId))
     : undefined;
 }
 

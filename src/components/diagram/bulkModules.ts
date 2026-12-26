@@ -145,6 +145,7 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
           if (value('dmxOut')) next.dmxOut = number('dmxOut');
         }
         if (next.kind !== 'decoder' && value('acVa')) next.acVa = number('acVa');
+        if (next.kind !== 'decoder' && value('acWatts')) next.acWatts = number('acWatts');
         if (next.kind === 'decoder') {
           if (value('pwmOut')) next.pwmOut = number('pwmOut');
           if (value('voltage')) next.voltage = number('voltage') as Voltage;

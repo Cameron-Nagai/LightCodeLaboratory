@@ -177,6 +177,8 @@
 }
 .hardware-psu, .hardware-dedicated, .hardware-group { --accent: #ca760f; }
 .hardware-distro { --accent: #dd5c32; }
+.hardware-distro:has(.socket-label) { padding-top: 30px; }
+.hardware-distro:has([data-handleid="gnd:1"]) { --accent: #3b82f6; }
 .hardware-controller { --accent: #008e83; }
 .hardware-controller:has([data-handleid="artnet:in:1"]) { padding-top: 30px; }
 .hardware-run { --accent: #247ac4; }

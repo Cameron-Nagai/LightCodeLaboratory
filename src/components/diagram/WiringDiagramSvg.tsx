@@ -1,7 +1,8 @@
+import { barBranches, barSettings, isBusBar, negativeBar, positiveBar } from '../../engine/busBar';
 import type { Ref } from 'react';
 import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
-import { decoderLoads, pwmLoad, signalNames } from '../../engine/lighting';
+import { decoderLoads, networkPowerLabel, pwmLoad, signalNames } from '../../engine/lighting';
 import { ethernetSource, hasControllerEthernet } from '../../engine/controllerEthernet';
 import { validUpstreamId } from '../../engine/runChains';
 import { controllerPortCount } from '../../engine/dataPlan';
@@ -170,7 +171,6 @@ const RUN_W = 240;
 const RUN_H = 158;
 const injectionTrunkX = (runX: number) => runX + RUN_W / 2 + 16;
 const PITCH = 344;
-const PSU_W = 280;
 const PSU_H = 114;
 const DISTRO_H = 122;
 const MIN_CTRL_W = 256;
@@ -300,7 +300,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       voltage: instance.voltage ?? instance.product?.voltage,
       runIds: [...new Set([...instance.directRunIds, ...distroRunIds, ...instance.stepDownRunIds])],
       directRunIds: instance.directRunIds,
-      fedDistroIds: instance.fedDistroIds,
+      fedDistroIds: [...instance.fedDistroIds, ...project.distros.filter(d => d.distroLibraryId === negativeBar && d.busBar?.returnPsuId === instance.psu.id).map(d => d.id)],
       fedStepDownIds: instance.fedStepDownIds,
       groupWatts: instance.totalWatts,
       mixedVoltage: instance.mixedVoltage,
@@ -381,6 +381,11 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     return upstreamId && voltageByRun.get(upstreamId) === voltageByRun.get(run.id) ? upstreamId : undefined;
   };
   const dataUpstream = (run: typeof runs[number] | undefined) => run ? validUpstreamId(runs, run, 'dataFromRunId') : undefined;
+  const PSU_W = Math.max(280, ...groups.map(group => {
+    const slots = group.directRunIds.reduce((n, id) =>
+      n + Number(!powerUpstream(runById.get(id))) + Number(!!injectionByRun.get(id)?.injectionCount), 0);
+    return 80 + 46 * (slots + group.fedDistroIds.length + (group.fedStepDownIds?.length ?? 0));
+  }));
   const orderedRunIds: string[] = [];
   const pushRun = (runId: string) => {
     if (runById.has(runId) && !orderedRunIds.includes(runId)) orderedRunIds.push(runId);
@@ -742,6 +747,10 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
 
   const distroFeedGroupId = new Map<string, string>();
   for (const distroPlan of distroPlans) {
+    if (distroPlan.distro.distroLibraryId === negativeBar && distroPlan.distro.busBar?.returnPsuId) {
+      distroFeedGroupId.set(distroPlan.distro.id, `instance:${distroPlan.distro.busBar.returnPsuId}`);
+      continue;
+    }
     if (distroPlan.distro.psuInstanceId) {
       const instance = plan.powerPlan.psuInstancePlans.find((candidate) => candidate.psu.id === distroPlan.distro.psuInstanceId);
       if (instance) distroFeedGroupId.set(distroPlan.distro.id, `instance:${instance.psu.id}`);
@@ -752,8 +761,11 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   }
 
   const directInjectionGroup = new Map(groups.flatMap((group) => group.directRunIds.filter((runId) => injectionByRun.get(runId)?.injectionCount).map((runId) => [runId, group.groupId] as const)));
-  const psusWithInjection = new Set(directInjectionGroup.values());
-  const psuInjectionX = (groupId: string) => (groupX.get(groupId) ?? centerX) + PSU_W / 2 - 22;
+  // Keep the right edge free for downstream DC and data jumpers.
+  const topInjections = new Set([...powerHops, ...chainHops].map(hop => hop.prevRunId));
+  // The feed specification ends at x + 23; distro output labels start at x + 63.
+  const injectionX = (id: string, x: number) => topInjections.has(id) ? x + 42 : injectionTrunkX(x);
+  const injectionRoutes = new Map<string, { groupId: string; sourceX: number; targetX: number; lane: number }>();
 
   const psuOutputRoutes: PsuOutputRoute[] = [];
   let maxPsuOutputLanes = 0;
@@ -761,7 +773,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     const psuX = groupX.get(group.groupId) ?? centerX;
     type OutputTarget = {
       targetId: string;
-      targetKind: 'run' | 'distro' | 'stepDown';
+      targetKind: 'run' | 'distro' | 'stepDown' | 'injection';
       targetX: number;
       sortX: number;
       posX: number;
@@ -769,9 +781,13 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     };
     const targets: OutputTarget[] = [];
     for (const runId of group.directRunIds) {
-      if (powerUpstream(runById.get(runId))) continue;
       const runX = runPositions.get(runId)?.x;
       if (runX === undefined) continue;
+      if (directInjectionGroup.get(runId) === group.groupId) {
+        const x = injectionX(runId, runX);
+        targets.push({ targetId: runId, targetKind: 'injection', targetX: x, sortX: x, posX: x, negX: x });
+      }
+      if (powerUpstream(runById.get(runId))) continue;
       targets.push({
         targetId: runId,
         targetKind: 'run',
@@ -808,17 +824,17 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     }
     targets.sort((a, b) => a.sortX - b.sortX || a.targetId.localeCompare(b.targetId));
     if (targets.length === 0) continue;
-    const pairSpacing = targets.length <= 1 ? 0 : Math.min(52, (PSU_W - (psusWithInjection.has(group.groupId) ? 112 : 48)) / (targets.length - 1));
-    const outputCenter = new Map<string, number>();
-    targets.forEach((target, index) => {
-      outputCenter.set(`${target.targetKind}:${target.targetId}`, psuX + (index - (targets.length - 1) / 2) * pairSpacing);
-    });
-    const leftTargets = targets.filter((target) => target.sortX < psuX - 2).sort((a, b) => a.sortX - b.sortX);
-    const rightTargets = targets.filter((target) => target.sortX > psuX + 2).sort((a, b) => b.sortX - a.sortX);
-    const centerTargets = targets.filter((target) => Math.abs(target.sortX - psuX) <= 2);
-    maxPsuOutputLanes = Math.max(maxPsuOutputLanes, leftTargets.length, rightTargets.length, centerTargets.length > 0 ? 1 : 0);
-    const addRoute = (target: OutputTarget, side: PsuOutputRoute['side'], laneIndex: number) => {
-      const outputX = outputCenter.get(`${target.targetKind}:${target.targetId}`) ?? psuX;
+    // Keep source pins in destination order, including injection-only chain members.
+    // Turn the outermost leads first, on each side of their actual source pins.
+    const pins = targets.map((target, i) => ({ target, x: psuX + (i - (targets.length - 1) / 2) * 46 }));
+    const left = pins.filter(pin => pin.target.sortX < pin.x);
+    const right = pins.filter(pin => pin.target.sortX >= pin.x).reverse();
+    maxPsuOutputLanes = Math.max(maxPsuOutputLanes, left.length, right.length);
+    const addRoute = ({ target, x: outputX }: typeof pins[number], side: PsuOutputRoute['side'], laneIndex: number) => {
+      if (target.targetKind === 'injection') {
+        injectionRoutes.set(target.targetId, { groupId: group.groupId, sourceX: outputX, targetX: target.targetX, lane: laneIndex });
+        return;
+      }
       psuOutputRoutes.push({
         targetId: target.targetId,
         targetKind: target.targetKind,
@@ -832,9 +848,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         laneIndex,
       });
     };
-    leftTargets.forEach((target, index) => addRoute(target, 'left', index));
-    rightTargets.forEach((target, index) => addRoute(target, 'right', index));
-    centerTargets.forEach((target, index) => addRoute(target, 'center', index));
+    left.forEach((pin, index) => addRoute(pin, 'left', index));
+    right.forEach((pin, index) => addRoute(pin, 'right', index));
   }
 
   const distroOutputClusters = new Map<string, { centerX: number; posX: number; negX: number; injX?: number }>();
@@ -881,7 +896,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         sourceInjX: cluster.injX,
         posX: entry.x - 138,
         negX: entry.x - 174,
-        injX: hasInjection ? injectionTrunkX(entry.x) : undefined,
+        injX: hasInjection ? injectionX(entry.runId, entry.x) : undefined,
         side,
         laneIndex: entry.laneIndex,
       });
@@ -923,7 +938,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     ...Array.from(stepDownX.values(), x => ({ x, width: 296 })),
   ], [
     ...psuOutputRoutes.filter(route => route.targetKind === 'run').flatMap(route => [route.negX, route.posX]),
-    ...laidOutRuns.filter(run => directInjectionGroup.has(run.id)).map(run => injectionTrunkX(runPositions.get(run.id)!.x)),
+    ...Array.from(injectionRoutes.values(), route => route.targetX),
   ], LEFT_MARGIN, width - rightMargin);
   const psuOutputChannelH = maxPsuOutputLanes === 0 ? 46 : Math.max(60, maxPsuOutputLanes * 30 + 34);
   const distroOutputChannelH = hasPowerModules
@@ -943,6 +958,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const runHeight = (count: number) => Math.max(RUN_H, 138 + count * 17);
   const RUN_BOTTOM = RUN_Y + runHeight(Math.max(0, ...plan.powerPlan.runPowerPlans.map((power) => power.injection.injectionCount)));
   const injectionTapY = (index: number) => RUN_Y + 135 + index * 17;
+  const injectionEndY = (id: string) => topInjections.has(id) ? RUN_Y : injectionTapY(0);
   const stripY = RUN_Y + 114;
   const chainChannelH = underCardLanes > 0 ? 26 + underCardLanes * 28 + 16 : 0;
 
@@ -1079,7 +1095,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     } else {
       const feed = mains.feeds.find(candidate => candidate.key === `${module.kind}:${module.id}`);
       const main = mains.circuits.find(candidate => candidate.id === feed?.mainId);
-      feeds.unshift(main ? `${truncate(main.name, 24)} · ${main.voltage} V AC · ${module.acVa ? `${module.acVa} VA` : 'VA unknown'}` : 'No AC feed');
+      feeds.unshift(main ? `${truncate(main.name, 24)} · ${main.voltage} V AC · ${networkPowerLabel(module)}` : 'No AC feed');
       spec = module.kind === 'showPc' ? `Show PC · ${module.artnetOut} Eth (Art-Net)`
         : module.kind === 'networkSwitch' ? `Network switch · Eth ${module.artnetIn} in / ${module.artnetOut} out`
         : `Art-Net ${module.artnetIn} in / ${module.artnetOut} out · DMX ${module.dmxIn} in / ${module.dmxOut} out`;
@@ -1294,6 +1310,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     return pathFrom([[sourceX, psuBottom], [sourceX, laneY], [bypass.x, laneY], [bypass.x, lowerY], [targetX, lowerY], [targetX, endY]]);
   };
   const psuOutputWire = (route: PsuOutputRoute, positive: boolean, sourceY = psuBottom, paired = false) => {
+    if (route.targetKind === 'distro' && distroPlanById.get(route.targetId)?.distro.distroLibraryId === (positive ? negativeBar : positiveBar)) return null;
     if (!positive && !paired && route.targetKind !== 'stepDown' && dcReturnOverride(route.targetKind === 'run' ? `run:${route.targetId}` : `distro:${route.targetId}`) !== undefined) return null;
     const sourceX = positive ? route.sourcePosX : route.sourceNegX;
     const targetX = positive ? route.posX : route.negX;
@@ -1328,7 +1345,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     if (sourceX === undefined || targetX === undefined) return null;
     const inputEdgeX = route.runX - RUN_W / 2;
     const terminalY = wire === 'positive' ? RUN_Y + 50 : RUN_Y + 72;
-    const endY = wire === 'injection' ? injectionTapY(0) : terminalY;
+    const endY = wire === 'injection' ? injectionEndY(route.runId) : terminalY;
     const baseLaneY = DISTRO_BOTTOM + 16 + route.laneIndex * 26;
     const leftward = route.posX < route.sourcePosX;
     const wireOrder = leftward
@@ -1356,9 +1373,24 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   // The default paired -V wire is suppressed wherever a custom override exists; alternates are
   // annotated with a dashed stub toward their source label and disconnected returns are flagged.
   const dcReturnColor = '#3d7be0';
-  const hasCustomReturns = Boolean(project.dcReturns && Object.keys(project.dcReturns).length > 0) || project.controllers.some((controller) => controller.signalGround !== undefined);
+  const barSources = new Map<string, string | null>();
+  for (const board of distroPlans) {
+    const d = board.distro;
+    if (d.distroLibraryId !== positiveBar) continue;
+    const source = d.psuInstanceId ? `psu:${d.psuInstanceId}` : board.autoPsu ? `group:${board.autoPsu.groupId}` : d.psuProductId ? `dedicated:${d.id}` : null;
+    for (const output of board.outputAssignments) {
+      const target = output.runId ? `run:${output.runId}` : output.controllerId ? `controller:${output.controllerId}` : `receiver:${output.receiverId}`;
+      barSources.set(returnKey(target, output.injectionKey), source);
+    }
+  }
+  for (const d of project.distros) {
+    if (d.distroLibraryId !== negativeBar || !d.busBar?.returnPsuId) continue;
+    const loads = barBranches(project, distroPlans, plan.powerPlan.runPowerPlans, d.busBar.returnPsuId);
+    for (const key of Object.values(d.busBar.returns ?? {})) if (loads.has(key)) barSources.set(key, `distro:${d.id}`);
+  }
+  const hasCustomReturns = barSources.size > 0 || Boolean(project.dcReturns && Object.keys(project.dcReturns).length > 0) || project.controllers.some((controller) => controller.signalGround !== undefined);
   const dcReturnOverride = (target: string, injectionKey?: InjectionPointKey): string | null | undefined =>
-    project.dcReturns?.[returnKey(target, injectionKey)];
+    project.dcReturns?.[returnKey(target, injectionKey)] !== undefined ? project.dcReturns[returnKey(target, injectionKey)] : barSources.get(returnKey(target, injectionKey));
   const dcSourceLabel = (node: string): string => {
     const sep = node.indexOf(':');
     const kind = node.slice(0, sep);
@@ -1481,16 +1513,15 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           return stage.runIds.filter((runId) => stepDownInjectionRuns.has(runId)).map((runId) => {
             const pos = runPositions.get(runId);
             return pos ? <path key={`${runId}-step-down-injection`} data-step-down-injection={runId}
-              d={orthogonalDrop(stageX + 18, DISTRO_BOTTOM, injectionTrunkX(pos.x), injectionTapY(0), DISTRO_BOTTOM + 10)}
+              d={orthogonalDrop(stageX + 18, DISTRO_BOTTOM, injectionX(runId, pos.x), injectionEndY(runId), DISTRO_BOTTOM + 10)}
               fill="none" stroke={colors.injection} strokeWidth="1.8" strokeDasharray="4 3" strokeLinejoin="round" /> : null;
           });
         })}
         {laidOutRuns.map((run) => {
-          const pos = runPositions.get(run.id);
-          const groupId = directInjectionGroup.get(run.id);
-          if (!pos || !groupId || distroInjectionRuns.has(run.id)) return null;
+          const route = injectionRoutes.get(run.id);
+          if (!route || distroInjectionRuns.has(run.id)) return null;
           return <path key={`${run.id}-injection-feed`} data-direct-injection-feed={run.id}
-            d={directPowerDrop(psuInjectionX(groupId), injectionTrunkX(pos.x), injectionTapY(0), PSU_BOTTOM_Y + 12)}
+            d={directPowerDrop(route.sourceX, route.targetX, injectionEndY(run.id), PSU_BOTTOM_Y + 18 + route.lane * 30)}
             fill="none" stroke={colors.injection} strokeWidth="1.8" strokeDasharray="4 3" strokeLinejoin="round" />;
         })}
         {distroOutputRoutes.map((route) => (
@@ -1578,18 +1609,21 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
               {terminalBadge(psuX + 22, PSU_Y, 'G', colors.mainsG)}
             </>}
             <text x={left + 14} y={psuBottom - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">DC OUT</text>
-            {groupOutputRoutes.length === 0 ? (
+            {groupOutputRoutes.length === 0 && !group.directRunIds.some(id => injectionRoutes.has(id)) ? (
               <g>
                 {terminalBadge(psuX - 11, psuBottom, '-', colors.dcGround)}
                 {terminalBadge(psuX + 11, psuBottom, '+', colors.dcPositive)}
               </g>
             ) : groupOutputRoutes.map((route) => (
               <g key={`${route.targetKind}-${route.targetId}-psu-dc-terminals`}>
-                {terminalBadge(route.sourcePosX, psuBottom, '+', colors.dcPositive)}
-                {terminalBadge(route.sourceNegX, psuBottom, '-', colors.dcGround)}
+                {(route.targetKind !== 'distro' || distroPlanById.get(route.targetId)?.distro.distroLibraryId !== negativeBar) && terminalBadge(route.sourcePosX, psuBottom, '+', colors.dcPositive)}
+                {(route.targetKind !== 'distro' || distroPlanById.get(route.targetId)?.distro.distroLibraryId !== positiveBar) && terminalBadge(route.sourceNegX, psuBottom, '-', colors.dcGround)}
               </g>
             ))}
-            {psusWithInjection.has(group.groupId) && terminalBadge(psuInjectionX(group.groupId), psuBottom, 'INJ', colors.injection, 24, 14)}
+            {group.directRunIds.map(id => {
+              const route = injectionRoutes.get(id);
+              return route?.groupId === group.groupId && <g key={id}>{terminalBadge(route.sourceX, psuBottom, 'INJ', colors.injection, 24, 14)}</g>;
+            })}
           </g>
         );
       })}
@@ -1600,7 +1634,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const distroWidth = distroWidthById.get(distroPlan.distro.id) ?? 296;
         const left = x - distroWidth / 2;
         const product = distroPlan.product;
-        const feed = distroPlan.powerSupply ?? distroPlan.autoPsu?.powerSupply;
+        const bar = isBusBar(distroPlan.distro.distroLibraryId) ? barSettings(distroPlan.distro) : undefined;
+        const negative = distroPlan.distro.distroLibraryId === negativeBar;
+        const feed = negative ? plan.powerPlan.psuInstancePlans.find(p => p.psu.id === bar?.returnPsuId)?.product : distroPlan.powerSupply ?? distroPlan.autoPsu?.powerSupply;
         const danger = distroPlan.inputOverloaded || distroPlan.outputOverloaded || distroPlan.outputCountExceeded || distroPlan.mixedVoltage || distroPlan.unsupportedVoltage || distroPlan.psuVoltageMismatch || distroPlan.psuOverloaded || plan.validationIssues.some((issue) => issue.distroId === distroPlan.distro.id && issue.code === 'multiple-distro-power-sources') || !feed;
         const accent = danger ? colors.danger : '#4f46e5';
         const headerFill = danger ? '#fef2f2' : '#eef2ff';
@@ -1620,13 +1656,13 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <rect x={left} y={DISTRO_Y} width={distroWidth} height={DISTRO_H} rx="9" fill="none" stroke={accent} strokeWidth="2" />
             <text x={left + 14} y={DISTRO_Y + 18} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="700">{truncate(title, 26)}</text>
             <rect x={left + distroWidth - 88} y={DISTRO_Y + 5} width="74" height="16" rx="8" fill="#ffffff" stroke={distroPlan.outputCountExceeded ? colors.danger : accent} strokeWidth="1" />
-            <text x={left + distroWidth - 51} y={DISTRO_Y + 16.5} fill={distroPlan.outputCountExceeded ? colors.danger : accent} fontFamily="monospace" fontSize="8" fontWeight="700" textAnchor="middle">{distroPlan.outputCountRequired}/{product?.outputCount ?? '?'} fused</text>
+            <text x={left + distroWidth - 51} y={DISTRO_Y + 16.5} fill={distroPlan.outputCountExceeded ? colors.danger : accent} fontFamily="monospace" fontSize="8" fontWeight="700" textAnchor="middle">{distroPlan.outputCountRequired}/{product?.outputCount ?? '?'} {bar ? 'branches' : 'fused'}</text>
             <text x={left + 14} y={DISTRO_Y + 36} fill={colors.faint} fontFamily="monospace" fontSize="8">DC IN{distroPlan.inputWire?.awg ? ` · ${formatWireGauge(distroPlan.inputWire.awg)}` : ''}</text>
             {product && product.inputCount > 1 && (
               <text x={left + distroWidth - 14} y={DISTRO_Y + 36} fill={accent} fontFamily="monospace" fontSize="7.5" fontWeight="700" textAnchor="end">{product.inputCount}×{product.inputMaxAmps}A parallel</text>
             )}
             {showModel && <text x={left + 14} y={DISTRO_Y + 53} fill={colors.muted} fontFamily="sans-serif" fontSize="9.5">{truncate(product?.name ?? '', 38)}</text>}
-            <text x={left + 14} y={DISTRO_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{distroPlan.voltage ?? feed?.voltage ?? 'Mixed'}V · {distroPlan.totalWatts.toFixed(1)}W · {distroPlan.totalAmps.toFixed(1)}A / {distroPlan.inputLimitAmps}A</text>
+            <text x={left + 14} y={DISTRO_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="9.5">{distroPlan.voltage ?? feed?.voltage ?? (bar ? '?' : 'Mixed')}V · {distroPlan.totalWatts.toFixed(1)}W · {distroPlan.totalAmps.toFixed(1)}A / {Number(distroPlan.inputLimitAmps.toFixed(2))}A</text>
             {!feed && (
               <g>
                 <rect x={left + distroWidth - 70} y={DISTRO_Y + 58} width="56" height="17" rx="8" fill="#fee2e2" stroke={colors.danger} strokeWidth="1" />
@@ -1635,9 +1671,10 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             )}
             <rect x={left + 14} y={DISTRO_Y + 81} width="120" height="6" rx="3" fill="#e2e8f0" stroke="none" />
             <rect x={left + 14} y={DISTRO_Y + 81} width={loadWidth} height="6" rx="3" fill={danger ? colors.danger : accent} stroke="none" />
-            {terminalBadge(x - 18, DISTRO_Y, '-', colors.dcGround)}
-            {terminalBadge(x + 18, DISTRO_Y, '+', colors.dcPositive)}
-            <text x={left + 14} y={DISTRO_BOTTOM - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">FUSED OUT</text>
+            {(!bar || negative) && terminalBadge(x - 18, DISTRO_Y, '-', colors.dcGround)}
+            {!negative && terminalBadge(x + 18, DISTRO_Y, '+', colors.dcPositive)}
+            <text x={left + 14} y={DISTRO_BOTTOM - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">{bar ? `${negative ? '-' : '+'} UNFUSED` : 'FUSED OUT'}</text>
+            {negative && bar && <text x={x} y={DISTRO_BOTTOM - 14} fill={colors.dcGround} fontFamily="monospace" fontSize="9" textAnchor="middle">{bar.terminals} terminals · {bar.terminalAmps} A/branch</text>}
             {sortedRuns.map(({ runId }) => {
               const cluster = distroOutputClusters.get(`${distroPlan.distro.id}:${runId}`);
               if (!cluster) return null;
@@ -1650,7 +1687,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                     <g data-distro-output={`${distroPlan.distro.id}:${primary.output}`}>
                       <text x={(cluster.posX + cluster.negX) / 2} y={DISTRO_BOTTOM - 18} fill={accent} fontFamily="monospace" fontSize="7.5" fontWeight="700" textAnchor="middle">O{primary.output}</text>
                       {terminalBadge(cluster.posX, DISTRO_BOTTOM, '+', colors.dcPositive)}
-                      {terminalBadge(cluster.negX, DISTRO_BOTTOM, '-', colors.dcGround)}
+                      {!bar && terminalBadge(cluster.negX, DISTRO_BOTTOM, '-', colors.dcGround)}
                     </g>
                   )}
                   {cluster.injX !== undefined && injections.length > 0 && (
@@ -1713,7 +1750,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           return (
             <g key={`${run.id}-distro-feed-spec`}>
               <rect x={pos.x - 88} y={fuseCenterY - 15} width="104" height="30" rx="6" fill="#ffffff" stroke="#cbd5e1" strokeWidth="1" />
-              <text x={pos.x - 36} y={fuseCenterY - 3} fill="#4f46e5" fontFamily="monospace" fontSize="8.5" fontWeight="700" textAnchor="middle">O{primary.output} fused</text>
+              <text x={pos.x - 36} y={fuseCenterY - 3} fill="#4f46e5" fontFamily="monospace" fontSize="8.5" fontWeight="700" textAnchor="middle">O{primary.output} {distroPlan?.distro.distroLibraryId === positiveBar ? 'unfused' : 'fused'}</text>
               <text x={pos.x - 36} y={fuseCenterY + 9} fill={colors.muted} fontFamily="monospace" fontSize="8" textAnchor="middle">{formatWireGauge(power.recommendedWire.awg)} · {len(run.feedWireLengthMeters).toFixed(1)}{lengthUnit}</text>
               {power.injection.pixelPositions.length > 0 && injectionLabel && centeredPill(pos.x + 80, fuseCenterY, injectionLabel, colors.injection, 7.5, 34)}
             </g>
@@ -2028,7 +2065,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                 const x = left + 26 + Math.max(0, Math.min(1, ratio)) * (RUN_W - 52);
                 return <circle key={`${pixel}-${index}`} cx={x} cy={stripY} r="5" fill={colors.injection} stroke="#ffffff" strokeWidth="1.5" />;
               })}
-              {injectionPositions.length > 1 && hasInjectionCable(run.id) && <path
+              {topInjections.has(run.id) && hasInjectionCable(run.id) && terminalBadge(injectionX(run.id, pos.x), RUN_Y, 'INJ', colors.injection, 26, 14)}
+              {!topInjections.has(run.id) && injectionPositions.length > 1 && hasInjectionCable(run.id) && <path
                 d={pathFrom([[injectionTrunkX(pos.x), injectionTapY(0)], [injectionTrunkX(pos.x), injectionTapY(injectionPositions.length - 1)]])}
                 stroke={colors.injection} strokeWidth="1.8" strokeDasharray="4 3" fill="none" />}
               {power.injection.pointKeys.map((key, index) => {
@@ -2039,7 +2077,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
                 const distance = Number(len(power.injection.positionsMeters[index]).toFixed(2));
                 return <g key={`tap-${key}`} data-injection-terminal={`${run.id}:${key}`}>
                   {warning && <title>{warning}</title>}
-                  {cabled && <line x1={injectionTrunkX(pos.x)} x2={right} y1={y} y2={y} stroke={colors.injection} strokeWidth="1.8" strokeDasharray="4 3" />}
+                  {cabled && !topInjections.has(run.id) && <line x1={injectionTrunkX(pos.x)} x2={right} y1={y} y2={y} stroke={colors.injection} strokeWidth="1.8" strokeDasharray="4 3" />}
                   <circle cx={right} cy={y} r="4" fill={cabled ? colors.injection : colors.panel} stroke={colors.injection} strokeWidth="1.4" />
                   <text x={right - 12} y={y + 3} fill={warning ? colors.danger : colors.injection} fontFamily="monospace" fontSize={cabled && tap ? 7.5 : 9} textAnchor="end">Injection at {distance} {lengthUnit}{cabled ? ' from start' : ' (no cable)'}{cabled && tap ? ` · ${tap.amps.toFixed(2)}A · ${formatWireGauge(tap.wire.awg).replace(' ', '')}` : ''}</text>
                 </g>;

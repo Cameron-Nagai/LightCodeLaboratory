@@ -1,3 +1,4 @@
+import { suppliesPower } from '../../engine/busBar';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Pencil, X } from 'lucide-react';
@@ -54,7 +55,7 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
         extraGroup={autoSupply ? { label: 'Sizing', products: [{ id: 'auto', name: 'Automatic', detail: 'Use project PSU settings', badges: [] }] } : undefined} />
     </label>}
     {manual && kind === 'psu' && <Numeric label="DC outputs" name="outputs" min={outputs} max={10000} integer />}
-    {manual && kind === 'distro' && <>
+    {manual && kind === 'distro' && !selection.some(n => n.data.barPolarity) && <>
       <Choice label="Board model" name="model">
         {libraries.distros.filter(p => p.outputCount >= outputs && selection.every(({ data }) =>
           !data.voltage || p.supportedVoltages.includes(data.voltage))).map(p =>
@@ -92,9 +93,12 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
         return model && specs.every(spec => spec?.voltages.includes(model.voltage))
           ? <option key={psu.id} value={`psu:${psu.id}`}>PSU: {psu.label} · {model.voltage} V</option> : null;
       })}
-      {project.distros.map(d => <option key={d.id} value={`distro:${d.id}`}>Distro: {d.label}</option>)}
+      {project.distros.filter(suppliesPower).map(d => <option key={d.id} value={`distro:${d.id}`}>Distro: {d.label}</option>)}
     </Choice>}
-    {(kind === 'showPc' || kind === 'gateway' || kind === 'networkSwitch') && <Numeric name="acVa" label="Rated AC input (VA)" min={0.001} />}
+    {(kind === 'showPc' || kind === 'gateway' || kind === 'networkSwitch') && <>
+      <Numeric name="acWatts" label="Power consumption (W)" min={0.001} />
+      <Numeric name="acVa" label="Rated AC input (VA)" min={0.001} />
+    </>}
     {kind === 'showPc' && <Numeric name="artnetOut" label="Eth ports" min={1} max={maxLightingPorts} integer />}
     {kind === 'networkSwitch' && <>
       <Numeric name="artnetIn" label="Eth (Art-Net) inputs" min={1} max={maxLightingPorts} integer />

@@ -1,3 +1,4 @@
+import { suppliesPower } from '../../engine/busBar';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { parseWireGauge, PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
@@ -434,7 +435,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
             <select id={`distro-${run.id}`} className={inputClass} value={run.powerDisconnected ? 'off' : run.distroInstanceId ?? ''} disabled={Boolean(run.powerFromRunId)} onChange={(event) => update({ powerDisconnected: undefined, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : run.psuInstanceId })}>
               {run.powerDisconnected && <option disabled value="off">Disconnected</option>}
               <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
-              {project.distros.map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}
+              {project.distros.filter(suppliesPower).map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}
             </select>
           </Field>
           {(run.powerReceiverId || receiverPowerOptions(project).length > 0) && (

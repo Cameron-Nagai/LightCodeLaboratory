@@ -1,3 +1,4 @@
+import { suppliesPower } from '../../engine/busBar';
 import type { ReactNode } from 'react';
 import { wireTable } from '../../engine/constants';
 import { canLink, linkPatch } from '../../engine/runChains';
@@ -60,7 +61,7 @@ export function BulkRunFields({ project, libraries, unitSystem, updates, setUpda
     { label: 'Automatic / unassigned', patch: {} },
     { label: 'Disconnect power', patch: { powerDisconnected: true } },
     ...project.psus.map(p => ({ label: `PSU: ${p.label}`, patch: { psuInstanceId: p.id } })),
-    ...project.distros.map(d => ({ label: `Distro: ${d.label}`, patch: { distroInstanceId: d.id } })),
+    ...project.distros.filter(suppliesPower).map(d => ({ label: `Distro: ${d.label}`, patch: { distroInstanceId: d.id } })),
     ...(project.stepDowns ?? []).map(s => ({ label: `Step down: ${s.label}`, patch: { powerStepDownId: s.id } })),
     ...receiverPowerOptions(project).map(r => ({ label: r.label, patch: { powerReceiverId: r.receiverId, receiverPowerOutput: r.output } })),
     ...controllerPowerOptions(project, libraries).map(c => ({ label: c.label, patch: { powerControllerId: c.controllerId, controllerPowerOutput: c.output } })),

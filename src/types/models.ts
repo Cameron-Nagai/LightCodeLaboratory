@@ -348,6 +348,16 @@ export interface ProjectStepDown {
 }
 
 export interface ProjectDistro {
+  busBar?: {
+    terminals: number;
+    maxVoltage: number;
+    continuousAmps: number;
+    terminalAmps: number;
+    ratedWatts?: number;
+    returnPsuId?: string;
+    /** Negative branch terminal number to the serialized load input key. */
+    returns?: Record<string, string>;
+  };
   id: string;
   distroLibraryId: string;
   label: string;

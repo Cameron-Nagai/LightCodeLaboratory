@@ -1,0 +1,88 @@
+import { barBranches, barModels, barSettings, isBusBar, negativeBar, suppliesPower } from '../../engine/busBar';
+import type { DistroPlan, PowerPlan } from '../../engine';
+import { useWorkspaceStore } from '../../store/useAppStore';
+import type { Project, ProjectDistro } from '../../types/models';
+
+type Settings = NonNullable<ProjectDistro['busBar']>;
+const field = 'mt-1 block w-full min-w-0 rounded border border-slate-300 bg-white p-2 dark:border-slate-700 dark:bg-slate-950';
+
+export function changeBoard(plan: DistroPlan, id: string, label?: string): Partial<ProjectDistro> | undefined {
+  const d = plan.distro;
+  if (id === negativeBar && plan.outputAssignments.length) {
+    window.alert('Disconnect positive loads before changing this board to a negative bus bar.');
+    return;
+  }
+  if (id !== d.distroLibraryId && d.busBar?.returns && Object.keys(d.busBar.returns).length &&
+    !window.confirm('Changing this model removes its negative bus bar connections. Continue?')) return;
+  const name = barModels.find(m => m.id === id)?.name ?? 'Distro';
+  const defaultLabel = /^(?:Distro|Positive bus bar \(\+\)|Negative bus bar \(-\)) (\d+)$/.exec(d.label);
+  return {
+    distroLibraryId: id, label: label ?? (defaultLabel ? `${name} ${defaultLabel[1]}` : d.label),
+    ...(id !== d.distroLibraryId && { busBar: isBusBar(id) ? { ...barSettings(d), returns: undefined,
+      returnPsuId: id === negativeBar ? d.psuInstanceId : undefined } : undefined }),
+    ...(id === negativeBar && { psuInstanceId: undefined, psuProductId: undefined, autoSupply: undefined, psuOutput: undefined }),
+  };
+}
+
+export function BusBarSettings({ project, plan, power }: { project: Project; plan: DistroPlan; power: PowerPlan }) {
+  const store = useWorkspaceStore();
+  const d = plan.distro;
+  const bar = barSettings(d);
+  const negative = !suppliesPower(d);
+  const update = (patch: Partial<Settings>) => store.getState().updateProjectDistro(project.id, d.id, { busBar: { ...bar, ...patch } });
+  const branches = barBranches(project, power.distroPlans, power.runPowerPlans, bar.returnPsuId ?? '');
+  const used = new Set(project.distros.flatMap(b => Object.values(b.busBar?.returns ?? {})));
+  const voltage = plan.powerSupply?.voltage ?? plan.autoPsu?.powerSupply?.voltage ?? plan.voltage;
+  const minimum = Math.max(2, ...Object.keys(bar.returns ?? {}).map(pin => +pin + 1), ...plan.outputAssignments.map(out => out.output + 1));
+  const fields = [
+    ['terminals', 'Total terminals'], ['maxVoltage', 'Max DC voltage (V)'], ['continuousAmps', 'Bar / feed (A)'],
+    ['terminalAmps', 'Per branch (A)'], ['ratedWatts', 'Max power (W)'],
+  ] as const;
+  return <div className="my-2 space-y-2 rounded-lg border border-slate-300 p-3 text-xs dark:border-slate-700">
+    <strong className={negative ? 'text-blue-500' : 'text-red-500'}>{plan.product?.name} · Unfused</strong>
+    <p>1 {negative ? 'return to PSU' : 'supply input'} + {bar.terminals - 1} {negative ? 'negative' : 'positive'} branches. Verify these example ratings against your hardware.</p>
+    <div className="grid grid-cols-2 gap-2">{fields.map(([key, label]) =>
+      <label key={key} className="min-w-0">{label}
+        <input key={`${d.id}:${bar[key]}`} className={field} type="number" min={key === 'terminals' ? minimum : 0.001}
+          max={key === 'terminals' ? 129 : undefined} step={key === 'terminals' ? 1 : 'any'} required={key !== 'ratedWatts'}
+          defaultValue={bar[key]} placeholder="Optional" onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+          onBlur={({ currentTarget: input }) => {
+            if (!input.checkValidity()) { input.value = String(bar[key] ?? ''); return; }
+            const value = input.value === '' ? undefined : input.valueAsNumber;
+            if (value !== bar[key]) update({ [key]: value });
+          }} />
+      </label>)}</div>
+    <p className="font-medium">{plan.totalAmps.toFixed(2)} A used · {voltage ? `${(plan.inputLimitAmps * voltage).toFixed(1)} W limit at ${voltage} V` : 'Connect a supply for the watt limit'}</p>
+    {minimum > 2 && <p>Minimum {minimum} terminals with the current wiring. Disconnect high-numbered branches before reducing the count.</p>}
+    {plan.inputOverloaded || plan.outputOverloaded || plan.outputCountExceeded || plan.unsupportedVoltage
+      ? <p className="text-red-500">Rating exceeded. Check voltage, branch and total load.</p> : null}
+    {!negative ? <p>Use external fuses. Negative leads return to the supply unless routed through a negative bar.</p> : <>
+      <label className="block">Return PSU (-)
+        <select className={field} value={bar.returnPsuId ?? ''} onChange={e => {
+          if (Object.keys(bar.returns ?? {}).length && !window.confirm('Changing the PSU resets branch returns to their original supply. Continue?')) return;
+          update({ returnPsuId: e.target.value || undefined, returns: undefined });
+        }}>
+          <option value="">Not connected</option>
+          {project.psus.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+        </select>
+      </label>
+      <p>Choose a direct strip or positive bus branch on the same PSU. Unassigned loads keep their normal return.</p>
+      {bar.returnPsuId && Array.from({ length: bar.terminals - 1 }, (_, i) => {
+        const pin = i + 1;
+        const value = bar.returns?.[pin] ?? '';
+        return <label key={pin} className="block">Negative {pin}
+          <select className={field} value={value} onChange={e => {
+            const returns = { ...bar.returns };
+            if (e.target.value) returns[pin] = e.target.value;
+            else delete returns[pin];
+            update({ returns });
+          }}>
+            <option value="">Free</option>
+            {value && !branches.has(value) && <option value={value}>Check disconnected load</option>}
+            {[...branches].map(([key, load]) => <option key={key} value={key} disabled={key !== value && used.has(key)}>{load.label} · {load.amps.toFixed(2)} A</option>)}
+          </select>
+        </label>;
+      })}
+    </>}
+  </div>;
+}

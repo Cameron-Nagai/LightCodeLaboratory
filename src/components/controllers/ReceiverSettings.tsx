@@ -1,3 +1,4 @@
+import { suppliesPower } from '../../engine/busBar';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, isChainSender, localOutputCount, receiverCapacity, receiverChainSlots, receiverIdsForMode, senderHasCapacityFor, senderPortNumbers, usesT8LimitedPinout } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout } from '../../engine/falconF16v4';
@@ -235,7 +236,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
                     const psuProduct = libraries.powerSupplies.find((candidate) => candidate.id === psu.psuProductId);
                     return <option key={psu.id} value={`psu:${psu.id}`}>PSU: {psu.label}{psuProduct ? ` (${psuProduct.voltage} V)` : ''}</option>;
                   })}
-                  {project.distros.map((distro) => <option key={distro.id} value={`distro:${distro.id}`}>Distro: {distro.label}</option>)}
+                  {project.distros.filter(suppliesPower).map((distro) => <option key={distro.id} value={`distro:${distro.id}`}>Distro: {distro.label}</option>)}
                 </select>
               </label>
               <div className="mt-0.5 text-[10px] tabular-nums text-slate-500">

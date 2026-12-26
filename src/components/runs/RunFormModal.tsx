@@ -1,3 +1,4 @@
+import { suppliesPower } from '../../engine/busBar';
 import { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import { parseWireGauge, PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
@@ -331,7 +332,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
               <select id="distro-assignment" className={inputClass} value={draft.powerDisconnected ? 'off' : draft.distroInstanceId ?? ''} disabled={Boolean(draft.powerFromRunId)} onChange={(event) => setDraft((current) => ({ ...current, powerDisconnected: undefined, powerReceiverId: event.target.value ? undefined : current.powerReceiverId, receiverPowerOutput: event.target.value ? undefined : current.receiverPowerOutput, powerControllerId: event.target.value ? undefined : current.powerControllerId, controllerPowerOutput: event.target.value ? undefined : current.controllerPowerOutput, powerFromRunId: event.target.value ? undefined : current.powerFromRunId, powerStepDownId: event.target.value ? undefined : current.powerStepDownId, distroInstanceId: event.target.value || undefined, psuInstanceId: event.target.value ? undefined : current.psuInstanceId }))}>
                 {draft.powerDisconnected && <option disabled value="off">Disconnected</option>}
                 <option value="">{project.assumptions.autoPsuEnabled === false ? 'None — manual only' : 'None — automatic grouping'}</option>
-                {project.distros.map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}
+                {project.distros.filter(suppliesPower).map((distro) => <option key={distro.id} value={distro.id}>{distro.label}</option>)}
               </select>
             </Field>
             <label htmlFor="run-notes" className={`${labelClass} md:col-span-2`}><span className="mb-1 block">Notes</span><textarea id="run-notes" className={`${inputClass} min-h-20`} value={draft.notes ?? ''} onChange={(event) => set('notes', event.target.value)} /></label>

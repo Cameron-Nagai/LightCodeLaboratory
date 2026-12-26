@@ -1,3 +1,4 @@
+import { isBusBar } from './busBar';
 import type { DcGroundNodeId, DcGroundPair, DcGroundTopology, Project } from '../types/models';
 import type { CommonGroundGroup, DistroPlan, PsuGroupPlan, PsuInstancePlan } from './powerPlan';
 
@@ -50,7 +51,7 @@ export function planDcGroundBonds(
   }
   const distroNodes = new Map<string, DcGroundNodeId>();
   for (const { distro, product } of power.distroPlans) {
-    if (product) distroNodes.set(distro.id, `distro:${distro.id}`);
+    if (product && !isBusBar(distro.distroLibraryId)) distroNodes.set(distro.id, `distro:${distro.id}`);
   }
   const dcGroundNodes = [...supplyNodes.values(), ...distroNodes.values()];
   const validNodes = new Set(dcGroundNodes);

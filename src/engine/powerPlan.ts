@@ -1,3 +1,4 @@
+import { barProduct, isBusBar, negativeBar } from './busBar';
 import type { CalculationAssumptions, DcGroundNodeId, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, RunInjectionMode, Voltage, AutoSupplyBinding } from '../types/models';
 import { planDcGroundBonds, type DcGroundBond } from './dcGround';
 import { applyFeedSources } from './autoOutputPins';
@@ -551,7 +552,7 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
   const controllerProducts = new Map(libraries.controllers.map((product) => [product.id, product]));
 
   return project.distros.map((distro) => {
-    const product = distroProducts.get(distro.distroLibraryId);
+    const product = isBusBar(distro.distroLibraryId) ? barProduct(distro.distroLibraryId, distro.busBar) : distroProducts.get(distro.distroLibraryId);
     const feedingInstance = distro.psuInstanceId ? project.psus.find((candidate) => candidate.id === distro.psuInstanceId) : undefined;
     const powerSupply = distro.psuInstanceId
       ? (feedingInstance ? powerSupplies.get(feedingInstance.psuProductId) : undefined)
@@ -574,7 +575,9 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
     // A board-internal mix (e.g. first board idle, second carrying two voltages) must not
     // be masked by the distro-level union landing on a single voltage.
     const mixedVoltage = voltages.size > 1 || fedReceiverPlans.some((plan) => plan.mixedVoltage) || fedControllerPlans.some((plan) => plan.mixedVoltage);
-    const voltage = mixedVoltage ? undefined : [...voltages][0];
+    const voltage = distro.distroLibraryId === negativeBar
+      ? powerSupplies.get(project.psus.find(p => p.id === distro.busBar?.returnPsuId)?.psuProductId ?? '')?.voltage
+      : mixedVoltage ? undefined : [...voltages][0];
     const totalWatts = plans.reduce((sum, plan) => sum + plan.watts, 0) + fedReceiverPlans.reduce((sum, plan) => sum + plan.totalWatts, 0) + fedControllerPlans.reduce((sum, plan) => sum + plan.totalWatts, 0);
     const totalAmps = plans.reduce((sum, plan) => sum + plan.amps, 0) + fedReceiverPlans.reduce((sum, plan) => sum + plan.totalAmps, 0) + fedControllerPlans.reduce((sum, plan) => sum + plan.totalAmps, 0);
     const outputAssignments: DistroOutputAssignment[] = [];
@@ -1159,7 +1162,7 @@ export function planAutomaticPower(
         for (const load of circuit.loads) {
           if (!load.board || load.board.index !== 1 || splitSourceIds.has(load.board.distro.id)) continue;
           const boardPlan = context.distroPlans.find((candidate) => candidate.distro.id === load.board?.distro.id);
-          if (!boardPlan?.product) continue;
+          if (!boardPlan?.product || isBusBar(boardPlan.distro.distroLibraryId)) continue;
           feedBoards.push({
             distroId: load.board.distro.id,
             runIds: boardPlan.runIds,

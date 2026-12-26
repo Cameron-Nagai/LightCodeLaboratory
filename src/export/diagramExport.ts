@@ -83,10 +83,15 @@ async function schematicCanvas(svg: SVGSVGElement, quality: ExportQuality) {
 }
 
 export function normalizePdfText(svg: SVGSVGElement): void {
-  // jsPDF's built-in fonts lack Greek delta and semibold.
+  // A single unsupported glyph can make jsPDF encode the entire label as UTF-16
+  // for a single-byte font. Only transliterate the PDF copy, not the live SVG.
+  const symbols: Record<string, string> = { '→': '->', '←': '<-', '≤': '<=', '≥': '>=', '−': '-', 'ΔV': 'Drop' };
   for (const text of svg.querySelectorAll('text')) {
     if (text.getAttribute('font-weight') === '600') text.setAttribute('font-weight', '700');
-    if (/^ΔV \d/.test(text.textContent ?? '')) text.textContent = text.textContent!.replace(/^ΔV /, 'Drop ');
+    const nodes = svg.ownerDocument.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+      node.nodeValue = node.nodeValue!.replace(/ΔV|[→←≤≥−]/g, symbol => symbols[symbol]);
+    }
   }
 }
 

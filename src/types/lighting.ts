@@ -15,10 +15,11 @@ const base = z.object({
 const board = base.extend({
   artnetIn: count, artnetOut: count, dmxIn: count, dmxOut: count,
 });
+const acRatings = { acWatts: positive.optional(), acVa: positive.optional() };
 export const lightingModuleSchema = z.discriminatedUnion('kind', [
-  base.extend({ kind: z.literal('showPc'), artnetIn: z.literal(0), artnetOut: port, acVa: positive.optional() }),
-  base.extend({ kind: z.literal('networkSwitch'), artnetIn: port, artnetOut: count, acVa: positive.optional() }),
-  board.extend({ kind: z.literal('gateway'), acVa: positive.optional() }),
+  base.extend({ kind: z.literal('showPc'), artnetIn: z.literal(0), artnetOut: port, ...acRatings }),
+  base.extend({ kind: z.literal('networkSwitch'), artnetIn: port, artnetOut: count, ...acRatings }),
+  board.extend({ kind: z.literal('gateway'), ...acRatings }),
   board.extend({
     kind: z.literal('decoder'), pwmOut: count,
     voltage: z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]),

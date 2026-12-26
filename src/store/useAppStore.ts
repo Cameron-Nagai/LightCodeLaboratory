@@ -1576,7 +1576,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           lightingModules: project.lightingModules?.map(module => module.kind === 'decoder' && module.psuInstanceId === psuId
             ? { ...module, psuInstanceId: undefined, psuOutput: undefined } : module),
           runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined, powerInputAtInjection: undefined } : run),
-          distros: project.distros.map((distro) => distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined, psuOutput: undefined } : distro),
+          distros: project.distros.map((distro) => distro.busBar?.returnPsuId === psuId
+            ? { ...distro, busBar: { ...distro.busBar, returnPsuId: undefined, returns: undefined } }
+            : distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined, psuOutput: undefined } : distro),
           controllers: project.controllers.map((controller) => ({
             ...(controller.powerPsuInstanceId === psuId ? { ...controller, powerPsuInstanceId: undefined, psuOutput: undefined } : controller),
             receivers: controller.receivers?.map((receiver) => receiver.powerPsuInstanceId === psuId ? { ...receiver, powerPsuInstanceId: undefined, psuOutput: undefined } : receiver),

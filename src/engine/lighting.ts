@@ -5,6 +5,11 @@ import { toArtNetAddress, type ArtNetAddress } from './dataPlan';
 export const lightingTitles = { showPc: 'Show PC', networkSwitch: 'Network switch', gateway: 'Art-Net / DMX', decoder: 'PWM decoder', pwmLed: 'PWM LED' };
 export const signalNames = { artnet: 'Art-Net', dmx: 'DMX', pwm: 'PWM' };
 
+export function networkPowerLabel(module: { acWatts?: number; acVa?: number }) {
+  if (module.acWatts) return `${module.acWatts} W`;
+  return module.acVa ? `${module.acVa} VA` : 'Power: — W';
+}
+
 export function newLightingModule(kind: LightingModule['kind'], modules: LightingModule[]): LightingModule {
   let number = modules.filter(m => m.kind === kind).length + 1;
   while (modules.some(m => m.label === `${lightingTitles[kind]} ${number}`)) number++;

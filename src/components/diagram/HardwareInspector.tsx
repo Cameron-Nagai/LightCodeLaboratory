@@ -1,3 +1,5 @@
+import { barModels, isBusBar, suppliesPower } from '../../engine/busBar';
+import { BusBarSettings, changeBoard } from '../power/BusBarSettings';
 import { ControllerModelSelect, PsuModelSelect } from '../LibraryModelSelect';
 import { groupProducts } from '../hardwarePickerGroups';
 import { DistroSupplyPicker } from '../power/DistroSupplyPicker';
@@ -165,22 +167,28 @@ export function HardwareInspector(props: Props) {
         {kind === 'distro' && <>
           <Field name="Label"><input value={board.label} onChange={e => store.updateProjectDistro(id, key, { label: e.target.value })} /></Field>
           <Field name="Board model"><ProductPicker kind="distro" ariaLabel="Board model"
-            groups={groupProducts(libraries.distros.map(p => ({
+            groups={groupProducts([...barModels, ...libraries.distros].map(p => isBusBar(p.id) ? {
+              id: p.id, name: p.name, group: 'Bus bars', detail: 'Configurable terminals and ratings', badges: ['Unfused'],
+            } : ({
               id: p.id, name: p.name, group: `${p.outputCount} outputs`,
               detail: `${p.supportedVoltages.join('/')}V · ${p.continuousAmps}A`, badges: [`${p.outputCount} outputs`, `${p.continuousAmps}A`],
             })))}
             value={board.distroLibraryId}
             projectLabel={board.label}
-            onChange={(productId, label) => store.updateProjectDistro(id, key, { distroLibraryId: productId, ...(label !== undefined ? { label } : {}) })}
+            onChange={(productId, label) => {
+              const patch = distroPlan && changeBoard(distroPlan, productId, label);
+              if (patch) store.updateProjectDistro(id, key, patch);
+            }}
           /></Field>
-          <Field name="Associated controller"><select value={board.controllerInstanceId ?? ''} onChange={e => store.updateProjectDistro(id, key, { controllerInstanceId: e.target.value || undefined })}>
+          {distroPlan && isBusBar(board.distroLibraryId) && <BusBarSettings project={project} plan={distroPlan} power={plan.powerPlan} />}
+          {suppliesPower(board) && <Field name="Associated controller"><select value={board.controllerInstanceId ?? ''} onChange={e => store.updateProjectDistro(id, key, { controllerInstanceId: e.target.value || undefined })}>
             <option value="">None</option>{project.controllers.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
-          </select></Field>
+          </select></Field>}
         </>}
-        <Field name="Feeding power supply">
+        {suppliesPower(board) && <Field name="Feeding power supply">
           <DistroSupplyPicker project={project} libraries={libraries} distro={board} emptyLabel="Not connected"
             autoLabel={distroPlan?.autoPsu ? autoPsuModuleLabel(distroPlan.autoPsu, libraries) : undefined} />
-        </Field>
+        </Field>}
       </>}
       {(psu || (board && kind === 'distro')) && <>
         <Field name="Notes"><textarea rows={2} value={(psu ? psu.notes : board ? board.notes : undefined) ?? ''} onChange={e => {
@@ -188,12 +196,12 @@ export function HardwareInspector(props: Props) {
           if (psu) store.updateProjectPsu(id, key, patch);
           else store.updateProjectDistro(id, key, patch);
         }} /></Field>
-        <Field name="Assign or move a strip"><select value="" onChange={e => store.updateRun(id, e.target.value, {
+        {(!board || suppliesPower(board)) && <Field name="Assign or move a strip"><select value="" onChange={e => store.updateRun(id, e.target.value, {
           psuInstanceId: psu ? key : undefined, distroInstanceId: board ? key : undefined,
         })}>
           <option disabled value="">Choose strip...</option>
           {project.runs.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-        </select></Field>
+        </select></Field>}
       </>}
       {stepDownPlan && (() => {
         const connected = project.runs.filter(run => stepDownPlan.runIds.includes(run.id) && !run.powerFromRunId);

@@ -53,7 +53,7 @@ const hardwareHelp: Record<AddKind, string> = {
   mains: 'Add an AC circuit and set its voltage and breaker rating.',
   psu: 'Convert AC mains to DC power for your installation.',
   stepDown: 'Reduce DC voltage between a power supply and lower-voltage equipment.',
-  distro: 'Split a DC feed across multiple outputs.',
+  distro: 'Add a fused distribution board or a positive or negative DC bus bar.',
   controller: 'Connect an Ethernet-capable controller to a Show PC or switch and send pixel data to strips or receivers.',
   showPc: 'Connect an AC-powered show computer to controllers and switches over Ethernet.',
   networkSwitch: 'Connect Ethernet devices using configurable Eth ports.',
@@ -225,7 +225,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   useEffect(() => refresh(id), [refresh, id, data.ethernetEnabled, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.receiverStepDown, data.controllerPowerCount, data.pixelGroundPortCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
-  const role = data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
+  const role = data.barPolarity === 'negative' ? 'gnd' : data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
   const outputs = data.outputCount ?? 0;
   const horizontal = kind === 'mains' && !data.verticalAc;
   const bottomSockets = outputs + (kind === 'receiver' ? (data.receiverPowerCount ?? 0) + (data.chainOut ? 1 : 0) : 0) + (kind === 'controller' ? (data.controllerPowerCount ?? 0) + (data.pixelGroundPortCount ?? 0) : 0);
@@ -258,7 +258,8 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       // the RJ45 chain ports — matching the logical address space the data plan uses.
       const socketRole = data.chainSender && (data.localOutputCount ?? 0) > 0 && i < (data.localOutputCount ?? 0) ? 'data' : role;
       return <Socket key={i} id={`${socketRole}:${i + 1}`} type="source" side={horizontal ? Position.Right : Position.Bottom}
-        index={horizontal || !data.showPorts ? undefined : i + 1} unused={!used}
+        label={data.barPolarity ? `${role === 'gnd' ? '-' : '+'}${i + 1}` : undefined}
+        index={horizontal || !data.showPorts || data.barPolarity ? undefined : i + 1} unused={!used}
         left={horizontal ? undefined : `${(i + 0.5) * 92 / outputs + 4}%`}
         fixed={kind === 'dedicated'} />;
     })}
@@ -340,7 +341,8 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     </>}
     {data.ethernetEnabled && <Socket id="artnet:in:1" side={Position.Top} type="target" left="27%" label="Eth" title="Ethernet input from Show PC or network switch" />}
     {(supply || (kind === 'controller' && data.mainsKey)) && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} left={data.ethernetEnabled && data.verticalAc ? '70%' : undefined} type="target" label={kind === 'controller' ? 'AC IN' : undefined} />}
-    {(kind === 'distro' || (kind === 'controller' && !data.mainsKey)) && <Socket id="power" side={Position.Top} type="target" left={data.ethernetEnabled ? '70%' : undefined} label={data.ethernetEnabled ? 'DC IN' : undefined} />}
+    {data.barPolarity && <Socket id={data.barPolarity === 'negative' ? 'gnd' : 'power'} side={Position.Top} type="target" label={data.barPolarity === 'negative' ? 'PSU -' : 'PSU +'} />}
+    {((kind === 'distro' && !data.barPolarity) || (kind === 'controller' && !data.mainsKey)) && <Socket id="power" side={Position.Top} type="target" left={data.ethernetEnabled ? '70%' : undefined} label={data.ethernetEnabled ? 'DC IN' : undefined} />}
     {kind === 'receiver' && <>
       {(data.receiverPowerCount ?? 0) > 0 && <Socket id="power" side={Position.Top} type="target" label={data.receiverStepDown ? 'IN +' : 'PWR IN'} left={data.receiverStepDown ? '18%' : '30%'} />}
       <Socket id="rj45" side={Position.Top} type="target" label="RJ45 IN" left={(data.receiverPowerCount ?? 0) > 0 ? '70%' : '50%'} />
@@ -351,7 +353,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     </>}
     {data.dcGroundNode && kind !== 'stepDown' ? <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−"
       title="DC negative — connect to another power device's negative terminal" />
-    : (kind === 'psu' || kind === 'dedicated' || kind === 'group' || kind === 'distro' || kind === 'run' || kind === 'controller') && <>
+    : !data.barPolarity && (kind === 'psu' || kind === 'dedicated' || kind === 'group' || kind === 'distro' || kind === 'run' || kind === 'controller') && <>
       {(kind !== 'controller' || data.signalGroundEnabled) && <Socket id="gnd" side={Position.Bottom} type="source" left="3%" label="−" />}
       <Socket id={kind === 'run' ? RUN_GROUND_INPUT : 'gnd'} side={Position.Top} type="target" left="97%" label="−" title={kind === 'run' ? 'Strip GND — DC return / pixel signal reference' : undefined} />
     </>}

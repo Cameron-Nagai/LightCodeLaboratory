@@ -1,3 +1,4 @@
+import { barBranches, barSettings, isBusBar, negativeBar, positiveBar } from './busBar';
 import type { Libraries, Project, ValidationIssue, Voltage, WireGauge } from '../types/models';
 import { autoPsuScope } from './autoPsu';
 import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS, wireSpec } from './constants';
@@ -54,7 +55,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     } else if (isNetworkAcFeed(feed.key) && feed.acVa === undefined) {
       const code = feed.key.startsWith('showPc:') ? 'missing-show-pc-va'
         : feed.key.startsWith('networkSwitch:') ? 'missing-switch-va' : 'missing-gateway-va';
-      issues.push(issue('warning', code, `${feed.label} has no AC rating. Its load is excluded from breaker totals.`, `Enter the rated input VA in the ${feed.model} module settings.`));
+      issues.push(issue('warning', code, `${feed.label} has no VA rating. Its load is excluded from breaker totals.`, `Enter the rated input VA in the ${feed.model} module settings.`));
     }
   }
 
@@ -616,9 +617,26 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   if (preferredPsu && fallbackModels.size > 0) {
     issues.push(issue('warning', 'preferred-psu-voltage-mismatch', `The project-wide ${preferredPsu.modelNumber} is ${preferredPsu.voltage} V. Automatic loads at other voltages use ${[...fallbackModels].join(', ')} instead.`, 'Keep a voltage-matched supply for each load. To choose another automatic model, use per-strip preferences.'));
   }
+  const claimedReturns = new Set<string>();
   for (const distroPlan of plan.powerPlan.distroPlans) {
     const { distro } = distroPlan;
     const label = distro.label || distroPlan.product?.name || distro.id;
+    const bar = barSettings(distro);
+    if (distro.distroLibraryId === positiveBar) {
+      issues.push(issue('warning', 'unfused-bus', `${label} is an unfused positive bus bar.`, 'Provide external overcurrent protection for the feeder and each branch.', { distroId: distro.id }));
+    }
+    if (distro.distroLibraryId === negativeBar) {
+      const branches = barBranches(project, plan.powerPlan.distroPlans, plan.powerPlan.runPowerPlans, bar.returnPsuId ?? '');
+      if (!distroPlan.voltage || distroPlan.outputAssignments.length || distro.psuInstanceId || distro.autoSupply || distro.psuProductId) {
+        issues.push(issue('error', 'negative-bus-source', `${label} requires a PSU negative connection only.`, 'Choose a return PSU and remove any positive feeds.', { distroId: distro.id }));
+      }
+      for (const [pin, key] of Object.entries(bar.returns ?? {})) {
+        if (!branches.has(key) || claimedReturns.has(key) || branches.get(key)?.unverified) {
+          issues.push(issue('error', 'invalid-bus-return', `${label} terminal -${pin} has an unverified or duplicate return.`, 'Check the load, its positive feed and the return PSU.', { distroId: distro.id }));
+        }
+        claimedReturns.add(key);
+      }
+    }
     if (distroPlan.inputWire?.warning) {
       issues.push(issue('warning', 'distro-input-wire', `PSU feed to "${label}": ${distroPlan.inputWire.warning}`,
         'Check the cable length, conductor size and total distribution board load.', { distroId: distro.id, psuId: distro.psuInstanceId }));
@@ -676,7 +694,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('error', 'distro-input-overload', `Power distro "${label}" input load is ${distroPlan.totalAmps.toFixed(1)}A, above its ${distroPlan.inputLimitAmps.toFixed(1)}A continuous input rating.`, 'Move strips to another distro or use a higher-current distribution board.', { distroId: distro.id }));
     }
     if (distroPlan.outputCountExceeded) {
-      issues.push(issue('error', 'distro-output-count-exceeded', `Power distro "${label}" needs ${distroPlan.outputCountRequired} fused feed output(s), above its ${distroPlan.product.outputCount}-output capacity.`, 'Reduce injection feeds, move strips to another distro, or use a board with more outputs.', { distroId: distro.id }));
+      issues.push(issue('error', 'distro-output-count-exceeded', isBusBar(distro.distroLibraryId) ? `${label} exceeds its ${bar.terminals - 1} branch terminals.` : `Power distro "${label}" needs ${distroPlan.outputCountRequired} fused feed output(s), above its ${distroPlan.product.outputCount}-output capacity.`, 'Reduce injection feeds, move strips to another distro, or use a board with more outputs.', { distroId: distro.id }));
     }
     if (distroPlan.outputOverloaded) {
       issues.push(issue('error', 'distro-output-overload', `Power distro "${label}" has an estimated ${distroPlan.maxEstimatedOutputAmps.toFixed(2)}A feed, above its ${distroPlan.product.outputMaxAmps}A per-output rating.`, 'Split the load across more injection outputs or reduce the strip current.', { distroId: distro.id }));

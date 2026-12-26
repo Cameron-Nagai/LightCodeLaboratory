@@ -34,6 +34,7 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
 }) {
   const store = useWorkspaceStore();
   const [outputDraft, setOutputDraft] = useState<string>();
+  const [wattsDraft, setWattsDraft] = useState<string>();
   const [universeDraft, setUniverseDraft] = useState<string>();
   const [addressDraft, setAddressDraft] = useState<string>();
   const imperial = unitSystem === 'imperial';
@@ -54,6 +55,13 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
   return <>
     <label className={field}>Label<input value={module.label} onChange={e => save({ ...module, label: e.target.value })} /></label>
     {module.kind !== 'decoder' && module.kind !== 'pwmLed' && <>
+      <label className={field}>Power consumption (W)
+        <input type="number" min="0.001" step="any" placeholder="Not set" value={wattsDraft ?? module.acWatts ?? ''}
+          onChange={({ currentTarget: input }) => {
+            setWattsDraft(input.value);
+            if (input.validity.valid) save({ ...module, acWatts: input.value === '' ? undefined : input.valueAsNumber });
+          }} onBlur={() => setWattsDraft(undefined)} />
+      </label>
       <label className={field}>Rated AC input (VA)
         <input type="number" min="0.001" step="any" placeholder="Unknown" value={outputDraft ?? module.acVa ?? ''}
           onChange={({ currentTarget: input }) => {
@@ -61,7 +69,7 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
             if (input.validity.valid) save({ ...module, acVa: input.value === '' ? undefined : input.valueAsNumber });
           }} onBlur={() => setOutputDraft(undefined)} />
       </label>
-      <p className={field}>Use the device or adapter input rating. Check its voltage against the selected mains. Blank ratings are excluded from breaker totals.</p>
+      <p className={field}>Watts appear on the diagram and BOM. Enter the device or adapter input VA for breaker calculations. Without VA this load is excluded from breaker totals.</p>
     </>}
     {module.kind === 'pwmLed' && load && <>
       <label className={field}>Size by

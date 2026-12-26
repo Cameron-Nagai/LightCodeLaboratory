@@ -95,7 +95,13 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
       }
       run.dataDisconnected = undefined;
     } else if (kind === 'negative') {
-      if (edge.data.groundControllerId) {
+      if (edge.data.barReturn) {
+        const pin = edge.data.barReturn.pin;
+        const copy = distros.get(pin ? source.key : target.key);
+        const bar = copy?.busBar && (copy.busBar = { ...copy.busBar });
+        if (bar && !pin) bar.returnPsuId = source.key;
+        if (bar && pin) bar.returns = { ...bar.returns, [pin]: returnKey(target.id, injectionKey) };
+      } else if (edge.data.groundControllerId) {
         const owner = controllers.get(source.key);
         if (owner) owner.signalGround = target.id;
       } else if (edge.data.pixelSignalGround && run) {

@@ -1,3 +1,4 @@
+import { positiveBar, suppliesPower } from '../../engine/busBar';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { MainsPlan } from '../../engine';
 import { MainsSourceSelect } from '../MainsSettings';
@@ -66,9 +67,9 @@ export function ControllerPowerSourceSelect({ project, controller, libraries, cl
       })}
     </optgroup>
     <optgroup label="Power distribution boards">
-      {project.distros.map((distro) => {
+      {project.distros.filter(suppliesPower).map((distro) => {
         const distroProduct = libraries.distros.find((candidate) => candidate.id === distro.distroLibraryId);
-        return <option key={distro.id} value={`distro:${distro.id}`}>{distro.label}{distroProduct ? ` — ${distroProduct.name}` : ''} (uses 1 fused output)</option>;
+        return <option key={distro.id} value={`distro:${distro.id}`}>{distro.label}{distroProduct ? ` — ${distroProduct.name}` : ''} {distro.distroLibraryId === positiveBar ? '(unfused branch)' : '(uses 1 fused output)'}</option>;
       })}
     </optgroup>
   </select>;

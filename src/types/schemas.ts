@@ -235,6 +235,15 @@ export const projectStepDownSchema = z.object({
 });
 
 export const projectDistroSchema = z.object({
+  busBar: z.object({
+    terminals: z.number().int().min(2).max(129),
+    maxVoltage: z.number().finite().positive(),
+    continuousAmps: z.number().finite().positive(),
+    terminalAmps: z.number().finite().positive(),
+    ratedWatts: z.number().finite().positive().optional(),
+    returnPsuId: z.string().min(1).optional(),
+    returns: z.record(z.string().regex(/^[1-9]\d*$/), z.string().min(1)).optional(),
+  }).optional(),
   id: z.string().min(1),
   distroLibraryId: z.string().min(1),
   label: z.string(),

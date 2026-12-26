@@ -1,6 +1,7 @@
 import type { AccessoryProduct, Libraries, Project, WireGauge } from '../types/models';
 import { formatWireGauge, metersToFeet } from './units';
-import { lightingTitles, pwmLoad } from './lighting';
+import { lightingTitles, networkPowerLabel, pwmLoad } from './lighting';
+import { barSettings, isBusBar } from './busBar';
 import type { ControllerPlan } from './controllerPlan';
 import type { StepDownPlan } from './stepDown';
 import { F16V4_EXPANSION_PARTS, falconF16v4Layout } from './falconF16v4';
@@ -72,11 +73,13 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
       lines.push(line(id, 'led', module.label, `PWM, ${module.ledsPerMeter} LEDs/m, ${module.wattsPerLed} W/LED`, load.meters, 'm', 0));
     } else {
       const spec = module.kind === 'showPc'
-        ? `Show PC, ${module.artnetOut} Eth (Art-Net)${module.acVa ? `, ${module.acVa} VA` : ''}`
+        ? `Show PC, ${module.artnetOut} Eth (Art-Net)`
         : module.kind === 'networkSwitch'
-        ? `Network switch, Eth ${module.artnetIn} in / ${module.artnetOut} out${module.acVa ? `, ${module.acVa} VA` : ''}`
+        ? `Network switch, Eth ${module.artnetIn} in / ${module.artnetOut} out`
         : `${lightingTitles[module.kind]}, DMX ${module.dmxIn} in / ${module.dmxOut} out, Art-Net ${module.artnetIn} in / ${module.artnetOut} out`;
-      lines.push(line(id, 'controller', module.label, module.kind === 'decoder' ? `${spec}, ${module.pwmOut} PWM, ${module.voltage} V` : spec, 1, 'each', 0));
+      const power = module.kind === 'decoder' ? `, ${module.pwmOut} PWM, ${module.voltage} V`
+        : module.acWatts || module.acVa ? `, ${networkPowerLabel(module)}` : '';
+      lines.push(line(id, 'controller', module.label, spec + power, 1, 'each', 0));
     }
   }
   const includedCategories = new Set<AccessoryProduct['category']>(project.bomIncludedCategories ?? []);
@@ -140,6 +143,12 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
   }
   const distroCounts = new Map<string, number>();
   for (const distroPlan of plan.distroPlans) {
+    if (distroPlan.product && isBusBar(distroPlan.distro.distroLibraryId)) {
+      const bar = barSettings(distroPlan.distro);
+      const spec = `${bar.terminals} terminals, ${bar.maxVoltage} V DC max, ${bar.continuousAmps} A, ${bar.terminalAmps} A/branch${bar.ratedWatts ? `, ${bar.ratedWatts} W` : ''}`;
+      lines.push(line(`bus:${distroPlan.distro.id}`, 'distro', distroPlan.product.name, spec, 1, 'each', 0, undefined, distroPlan.product.notes));
+      continue;
+    }
     if (distroPlan.product) distroCounts.set(distroPlan.product.id, (distroCounts.get(distroPlan.product.id) ?? 0) + 1);
   }
   for (const [id, quantity] of distroCounts) {

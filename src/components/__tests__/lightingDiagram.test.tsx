@@ -88,11 +88,13 @@ describe('generic lighting hardware', () => {
     expect(connect('psu:dc', 'power:1', pc, 'ac')).toBe(false);
     expect(connect('mains:ac', 'ac:2', pc, 'ac')).toBe(true);
     expect(props().plan.validationIssues.some(i => i.code === 'missing-show-pc-va')).toBe(true);
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('120 V AC · Power: — W');
     add('showPc');
     const computers = () => editorGraph(props()).nodes.filter(n => n.data.kind === 'showPc');
     const fields = new FormData();
     fields.set('artnetOut', '2');
     fields.set('acVa', '360');
+    fields.set('acWatts', '275');
     store.getState().updateProject(current().id, bulkModulePatch(props(), computers(), fields));
     expect(connect(pc, 'artnet:2', gateway, 'dmx:in:1')).toBe(false);
     expect(connect(pc, 'artnet:2', gateway, 'artnet:in:1')).toBe(true);
@@ -100,6 +102,8 @@ describe('generic lighting hardware', () => {
     expect(() => bulkModulePatch(props(), computers(), fields)).toThrow(/disconnect/);
     const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
     expect(saved.mainsAssignments?.[pc]).toBe('ac');
+    expect(saved.lightingModules?.[0]).toMatchObject({ acWatts: 275, acVa: 360 });
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('120 V AC · 275 W');
     expect(saved.lightingModules).toEqual(current().lightingModules);
     expect(props().plan.bom.lines.some(line => line.item === 'Show PC 1')).toBe(true);
     expect(buildCableSchedule(props()).find(row => row.edge.target === pc)).toMatchObject({ amps: 3, voltage: 120 });

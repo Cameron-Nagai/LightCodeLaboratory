@@ -69,7 +69,10 @@ export function buildCableSchedule(props: DiagramProps) {
     let limit: number | undefined;
     let warning = wire?.warning ?? data.feedWarning;
     let note: string | undefined;
-    if (data.kind === 'power') {
+    if (data.barReturn) {
+      amps = data.barReturn.amps;
+      note = 'Negative bus bar';
+    } else if (data.kind === 'power') {
       const board = inputs.get(edge.target);
       const nominal = load?.voltage ?? board?.voltage;
       voltage = outputs.get(edge.source) ?? nominal;
@@ -112,7 +115,7 @@ export function buildCableSchedule(props: DiagramProps) {
     if (voltage && gauge && !spec) warning ??= 'Gauge outside wire table';
     if (amps !== undefined && spec && Math.abs(amps) > spec.ampacityAmps) warning ??= 'Over wire rating';
     if (percent !== undefined && limit !== undefined && percent > limit + 1e-8) warning ??= 'Over drop limit';
-    const port = data.kind === 'negative'
+    const port = data.barReturn ? data.barReturn.pin ? `Negative ${data.barReturn.pin}` : 'PSU negative' : data.kind === 'negative'
       ? data.pairedSource ? 'Custom return' : data.dcGroundBond ? 'DC bond' : 'Signal ground'
       : data.kind === 'rj45' || data.signalInput ? String(edge.label) : `${data.kind === 'data' ? 'Port' : 'Out'} ${data.output}`;
     const detail = data.injectionPixel !== undefined ? `${port} · pixel ${data.injectionPixel}`

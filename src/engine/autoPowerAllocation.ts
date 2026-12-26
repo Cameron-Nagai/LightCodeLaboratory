@@ -1,3 +1,4 @@
+import { isBusBar } from './busBar';
 import type { CalculationAssumptions, DistroProduct, Project, ProjectDistro, Run } from '../types/models';
 import type { DistroOutputAssignment, DistroPlan, RunPowerPlan } from './powerPlan';
 import { runFeedEstimate } from './powerNetwork';
@@ -95,6 +96,7 @@ function runBundles(plans: RunPowerPlan[], rootOf: AllocationInput['rootOf']): R
 function splitBoard(plan: DistroPlan, { limitWatts, powerByRun, runById, rootOf, optimize }: AllocationInput): { watts: number; board: BoardPart }[] {
   const { distro, product } = plan;
   const original = [{ watts: plan.totalWatts, board: { distro, index: 1, runIds: plan.runIds } }];
+  if (isBusBar(distro.distroLibraryId)) return original;
   if (plan.outputAssignments.some((feed) => feed.unverified)) return original;
   if (!product || !distro.autoSupply || plan.mixedVoltage || plan.unsupportedVoltage || plan.voltage !== distro.autoSupply.voltage) return original;
   if (plan.totalWatts <= limitWatts + POWER_CAPACITY_EPSILON && !plan.inputOverloaded && !plan.outputCountExceeded && !plan.outputOverloaded) return original;

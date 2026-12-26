@@ -39,6 +39,8 @@ describe('distro model selectors', () => {
     expect(selectMarkup(markup, 'Distro board')).toContain(`<option value="product:${modelId}" selected="">${libraries.distros[0].name} — ${libraries.distros[0].outputCount} outputs · ${libraries.distros[0].continuousAmps}A</option>`);
     expect(optionValues(markup, 'Distro board')).toEqual([
       'action:add-custom-distro',
+      'product:bus-bar-positive',
+      'product:bus-bar-negative',
       ...libraries.distros.map((product) => `product:${product.id}`),
     ]);
 
