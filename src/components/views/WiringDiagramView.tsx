@@ -681,6 +681,7 @@ function Editor(props: DiagramProps) {
     setPicked(undefined);
     if (!action) return showDropNotice('connect-failed');
     action(store);
+    inspect();
     showDropNotice('connected');
   }
 
@@ -904,7 +905,7 @@ function Editor(props: DiagramProps) {
     }
     store.updateProject(project.id, result.patch);
     select(undefined);
-    setCableId(result.edgeId);
+    setCableId(cableId === edgeId ? result.edgeId : undefined);
     focusCanvas();
     return true;
   }
@@ -1179,6 +1180,8 @@ function Editor(props: DiagramProps) {
             }}
             selectNodesOnDrag={false}
             onNodeClick={(event, node) => {
+              // Socket taps bubble through the card, but are wiring actions, not requests to edit it.
+              if (event.target instanceof Element && event.target.closest('.react-flow__handle.connectable')) return;
               selectModule(node.id, event.shiftKey || (phone && tray === 'select'));
               focusCanvas();
             }}
@@ -1266,10 +1269,7 @@ function Editor(props: DiagramProps) {
                   return;
                 }
               }
-              const action = connectionAction(project, graph.nodes, connection, props.plan.powerPlan.mains.feeds);
-              if (!action) return;
-              action(store);
-              inspect(connection.target);
+              connectCable(connection);
             }}
           >
             {!simplified && <Background gap={20} size={1.2} color={theme === 'dark' ? '#33465c' : '#c0cfdf'} />}
