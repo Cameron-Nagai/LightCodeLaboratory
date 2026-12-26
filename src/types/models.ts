@@ -50,8 +50,7 @@ export type FeedPosition = 'start' | 'end' | 'center' | 'both';
 export type ArtNetIndexing = 'zero_based' | 'one_based';
 export type AutoControllerPortMode = 'daisyChain' | 'onePerOutput';
 export type WattageMode = 'product_default' | 'preset' | 'custom' | 'custom_led' | 'custom_meter' | 'custom_amps';
-export type InjectionMode = 'auto_voltage_drop' | 'common_rule' | 'custom_interval';
-export type RunInjectionMode = InjectionMode | 'manual';
+export type InjectionMode = 'auto_voltage_drop' | 'common_rule' | 'custom_interval' | 'manual';
 export type MeanWellSeries = 'LRS' | 'HLG' | 'ELG' | 'RSP' | 'SE' | 'Custom';
 export type DcGroundTopology = 'none' | 'bridge_psu' | 'bridge_distro' | 'busbar_psu' | 'busbar_distro';
 export type BomOptionalCategory = AccessoryProduct['category'];
@@ -73,6 +72,9 @@ export interface CalculationAssumptions {
   dataLineWarningLengthMeters?: number;
   dataLineMaxLengthMeters?: number;
   injectionMode: InjectionMode;
+  /** Only applies at creation. An unset mode leaves the strip linked to the project default. */
+  autoInjectionEnabled?: boolean;
+  newStripInjectionMode?: InjectionMode;
   commonInjectionPixels5V: number;
   commonInjectionPixels12V: number;
   commonInjectionPixels24V: number;
@@ -407,7 +409,7 @@ export interface Run {
   manualInjectionPositionsMeters?: number[];
   /** Persisted source/pin wiring for injection taps, keyed by stringified injection point key. */
   injectionOutputs?: Record<string, { source: string; output: number }>;
-  injectionModeOverride?: RunInjectionMode;
+  injectionModeOverride?: InjectionMode;
   customInjectionIntervalPixels?: number;
   customInjectionIntervalMeters?: number;
   controllerInstanceId?: string;

@@ -16,7 +16,7 @@ import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
 import { preferredControllerId, usesSeparateAutoOutputs } from '../engine/autoController';
 import { resolvePortAssignments } from '../engine/dataPlan';
 import { chainRoot, sanitizeRunLinks } from '../engine/runChains';
-import { runConfiguration } from '../engine/runConfiguration';
+import { newStripInjection, runConfiguration } from '../engine/runConfiguration';
 import { editMains, projectMains, setMainSource } from '../engine/mains';
 import { calculateProjectPlan, configuredInjections, editableInjectionGauges } from '../engine';
 import { defaultAutoDistro, withDefaultDistroForNewRun } from '../engine/autoDistro';
@@ -1051,7 +1051,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const runId = id();
         mutateProject(projectId, (project) => {
           const { libraries } = get();
-          const runs = sanitizeProjectRuns([...project.runs, defaultRun(projectId, libraries, { ...run, id: runId })], libraries);
+          const defaults = 'injectionModeOverride' in run ? {} : newStripInjection(project.assumptions);
+          const added = defaultRun(projectId, libraries, { ...defaults, ...run, id: runId });
+          const runs = sanitizeProjectRuns([...project.runs, added], libraries);
           return withAutoControllers(withDefaultDistroForNewRun(project, runs, runId, libraries), libraries);
         });
         set({ selectedRunId: runId });

@@ -1,5 +1,6 @@
 import { defaultAutoDistro } from '../../engine/autoDistro';
 import { usesAutomaticDistros } from '../../engine/autoPowerAllocation';
+import { newStripInjection } from '../../engine/runConfiguration';
 import type { Libraries, Project, Run } from '../../types/models';
 
 export function buildNewRunInput(project: Project, libraries: Libraries, lastUsedRunId?: string): Partial<Run> {
@@ -14,6 +15,7 @@ export function buildNewRunInput(project: Project, libraries: Libraries, lastUse
       wattageMode: 'product_default',
       feedPosition: 'start',
       feedWireLengthMeters: 3,
+      ...newStripInjection(project.assumptions),
     };
   }
 
@@ -34,7 +36,7 @@ export function buildNewRunInput(project: Project, libraries: Libraries, lastUse
     omittedInjectionPixels: undefined,
     manualInjectionPositionsMeters: undefined,
     injectionOutputs: undefined,
-    injectionModeOverride: template.injectionModeOverride === 'manual' ? undefined : template.injectionModeOverride,
+    ...newStripInjection(project.assumptions),
     ...(automatic || legacy ? {
       distroInstanceId: undefined,
       psuInstanceId: undefined,

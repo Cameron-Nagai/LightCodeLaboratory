@@ -1,4 +1,14 @@
-import type { Run } from '../types/models';
+import type { CalculationAssumptions, Run } from '../types/models';
+
+/** A fresh strip gets its mode and interval from settings, not the last edited strip. */
+export function newStripInjection(settings: CalculationAssumptions) {
+  const mode = settings.autoInjectionEnabled ? settings.newStripInjectionMode : undefined;
+  return {
+    injectionModeOverride: mode,
+    customInjectionIntervalPixels: mode === 'custom_interval' ? settings.customInjectionIntervalPixels : undefined,
+    customInjectionIntervalMeters: mode === 'custom_interval' ? settings.customInjectionIntervalMeters : undefined,
+  };
+}
 
 /**
  * The configuration a new run inherits from the last configured run: LED product

@@ -19,6 +19,7 @@ import { DistroSection } from '../power/DistroSection';
 import { AutoStepDownSection } from '../power/AutoDistroSettings';
 import { LoadBar } from '../power/LoadBar';
 import { CableSchedule } from '../power/CableSchedule';
+import { InjectionModeOptions } from '../runs/InjectionModeOptions';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -540,7 +541,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                   {numberAssumption('wireSlackFactor', 'Wire slack factor', '10%', 'Extra wire added for routing, service loops, and termination.', true, '0.01')}
                   {numberAssumption('voltageDropLimitPercent', 'Voltage drop limit 12V/24V', '5%', 'Percent voltage-drop budget for 12V and 24V systems.', false, '0.1')}
                   {numberAssumption('voltageDropLimit5V', 'Voltage drop limit 5V', '0.5 V', 'Absolute voltage-drop budget for 5V systems.', false, '0.05')}
-                  <tr className="border-t border-slate-200 dark:border-slate-800"><td className="px-3 py-2 font-medium">Injection mode</td><td className="px-3 py-2"><select aria-label="Injection mode" className={inputClass} value={project.assumptions.injectionMode} onChange={(event) => updateAssumptions({ injectionMode: event.target.value as InjectionMode })}><option value="auto_voltage_drop">Auto Voltage Drop</option><option value="common_rule">Common Rule</option><option value="custom_interval">Custom Interval</option></select></td><td className="px-3 py-2 text-slate-500">Auto Voltage Drop</td><td className="px-3 py-2 text-xs text-slate-500">Default injection strategy for strips without an override.</td></tr>
+                  <tr className="border-t border-slate-200 dark:border-slate-800"><td className="px-3 py-2 font-medium">Injection mode</td><td className="px-3 py-2"><select aria-label="Injection mode" className={inputClass} value={project.assumptions.injectionMode} onChange={(event) => updateAssumptions({ injectionMode: event.target.value as InjectionMode })}><InjectionModeOptions /></select></td><td className="px-3 py-2 text-slate-500">Auto voltage drop</td><td className="px-3 py-2 text-xs text-slate-500">Default injection strategy for strips without an override.</td></tr>
                   {numberAssumption('commonInjectionPixels5V', 'Common rule pixels — 5V', '50 px', 'Pixels between injections for 5V common-rule mode.')}
                   {numberAssumption('commonInjectionPixels12V', 'Common rule pixels — 12V', '100 px', 'Pixels between injections for 12V common-rule mode.')}
                   {numberAssumption('commonInjectionPixels24V', 'Common rule pixels — 24V', '200 px', 'Pixels between injections for 24V common-rule mode.')}

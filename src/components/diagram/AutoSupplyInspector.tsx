@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowDownToLine, Cable, CircuitBoard, Cpu, Network, PlugZap, Sparkles, X, Zap } from 'lucide-react';
-import { feetToMeters, metersToFeet } from '../../engine/units';
+import { InjectionSettings } from '../runs/InjectionSettings';
 import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey, selectedPsuSeries } from '../../engine/autoPsu';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import { AutoPsuPreferences, PreferredPsuSelect } from '../power/AutoPsuPreferences';
@@ -140,25 +140,18 @@ const sections = [
   ['Data & DMX', Network], ['LED strips', Sparkles],
 ] as const;
 
-type NumericSetting = WarningThresholdKey | 'commonInjectionPixels5V' | 'commonInjectionPixels12V'
-  | 'commonInjectionPixels24V' | 'customInjectionIntervalPixels' | 'customInjectionIntervalMeters';
-
 export function AutoSettingsInspector({ project, plan, libraries, unitSystem, close }: DiagramProps & { close: () => void }) {
   const [section, setSection] = useState<typeof sections[number][0]>('Connections');
   const settings = project.assumptions;
   const store = useWorkspaceStore();
   const update = (patch: Partial<Project>) => store.getState().updateProject(project.id, patch);
   const change = (patch: Partial<CalculationAssumptions>) => update({ assumptions: { ...settings, ...patch } });
-  const numeric = (key: NumericSetting, label: string, percent = false) => {
-    const optional = key.startsWith('customInjection');
-    const feet = key === 'customInjectionIntervalMeters' && unitSystem === 'imperial';
-    const value = settings[key];
-    const display = value === undefined ? '' : thresholdDisplayValue(feet ? metersToFeet(value) : value, percent);
-    const pixels = key.includes('Pixels');
+  const numeric = (key: WarningThresholdKey, label: string, percent = false) => {
+    const display = thresholdDisplayValue(settings[key], percent);
     const capped = percent && key !== 'wireSlackFactor' && key !== 'fuseMultiplier';
     return <label key={key} className="block text-xs font-medium">{label}
-      <input key={`${key}:${display}:${unitSystem}`} className={inputClass} type="number" required={!optional}
-        min={pixels ? 1 : 0} max={capped ? 100 : undefined} step={pixels ? 1 : 'any'} defaultValue={display}
+      <input key={`${key}:${display}`} className={inputClass} type="number" required
+        min={0} max={capped ? 100 : undefined} step="any" defaultValue={display}
         onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
         onBlur={({ currentTarget: input }) => {
           if (input.value === String(display)) return;
@@ -167,7 +160,7 @@ export function AutoSettingsInspector({ project, plan, libraries, unitSystem, cl
             input.value = String(display);
             return;
           }
-          change({ [key]: input.value === '' ? undefined : feet ? feetToMeters(n) : percent ? n / 100 : n });
+          change({ [key]: percent ? n / 100 : n });
         }} />
     </label>;
   };
@@ -235,26 +228,7 @@ export function AutoSettingsInspector({ project, plan, libraries, unitSystem, cl
         <DataPlanSettings project={project} unitSystem={unitSystem}/>
       </>}
       {section === 'LED strips' && <>
-        <h4 className="text-sm font-semibold">Power injection</h4>
-        <p className="text-slate-500 dark:text-slate-400">Default for strips without an injection override.</p>
-        <label className="block font-medium">Injection mode
-          <select aria-label="Injection mode" className={inputClass} value={settings.injectionMode}
-            onChange={event => change({ injectionMode: event.target.value as CalculationAssumptions['injectionMode'] })}>
-            <option value="auto_voltage_drop">Auto Voltage Drop</option>
-            <option value="common_rule">Common Rule</option>
-            <option value="custom_interval">Custom Interval</option>
-          </select>
-        </label>
-        {settings.injectionMode === 'common_rule' && <>
-          {numeric('commonInjectionPixels5V', 'Pixels between injections (5 V)')}
-          {numeric('commonInjectionPixels12V', 'Pixels between injections (12 V)')}
-          {numeric('commonInjectionPixels24V', 'Pixels between injections (24 V)')}
-        </>}
-        {settings.injectionMode === 'custom_interval' && <>
-          {numeric('customInjectionIntervalPixels', 'Custom interval (pixels)')}
-          {numeric('customInjectionIntervalMeters', `Custom interval (${unitSystem === 'imperial' ? 'ft' : 'm'})`)}
-          <p>Leave pixels blank to use the length interval.</p>
-        </>}
+        <InjectionSettings settings={settings} unitSystem={unitSystem} change={change} />
         <h4 className="border-t pt-3 font-semibold dark:border-slate-700">Project voltage drop limits</h4>
         {thresholds('voltageDropLimit5V', 'voltageDropLimitPercent', 'feedDropBudgetRatio')}
       </>}

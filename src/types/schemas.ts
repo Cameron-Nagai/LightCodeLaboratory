@@ -10,7 +10,7 @@ const wireGauge = z.union([z.number().int(), metricGauge]);
 const stripCopperOzSchema = z.union([z.literal(4), z.literal(3), z.literal(2), z.literal(1)]);
 const protocolTypeSchema = z.enum(['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED']);
 const artNetIndexingSchema = z.enum(['zero_based', 'one_based']);
-const injectionModeSchema = z.enum(['auto_voltage_drop', 'common_rule', 'custom_interval']);
+const injectionModeSchema = z.enum(['auto_voltage_drop', 'common_rule', 'custom_interval', 'manual']);
 const meanWellSeriesSchema = z.enum(['LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom']);
 const dcGroundTopologySchema = z.enum(['none', 'bridge_psu', 'bridge_distro', 'busbar_psu', 'busbar_distro']);
 const dcGroundNodeIdSchema = z.string().regex(/^(?:psu|group|dedicated|distro|stepDown):.+$/)
@@ -35,6 +35,8 @@ export const calculationAssumptionsSchema = z.object({
   dataLineWarningLengthMeters: z.number().nonnegative().optional(),
   dataLineMaxLengthMeters: z.number().nonnegative().optional(),
   injectionMode: injectionModeSchema,
+  autoInjectionEnabled: z.boolean().optional(),
+  newStripInjectionMode: injectionModeSchema.optional(),
   commonInjectionPixels5V: z.number().positive(),
   commonInjectionPixels12V: z.number().positive(),
   commonInjectionPixels24V: z.number().positive(),
@@ -288,7 +290,7 @@ export const runSchema = z.object({
     source: z.string().regex(/^(?:psu|distro|group):.+$/),
     output: z.number().int().positive().max(10000),
   })).optional(),
-  injectionModeOverride: injectionModeSchema.or(z.literal('manual')).optional(),
+  injectionModeOverride: injectionModeSchema.optional(),
   customInjectionIntervalPixels: z.number().positive().optional(),
   customInjectionIntervalMeters: z.number().positive().optional(),
   controllerInstanceId: z.string().optional(),

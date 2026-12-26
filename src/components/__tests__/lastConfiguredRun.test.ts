@@ -5,7 +5,7 @@ import { runConfiguration } from '../../engine/runConfiguration';
 import { createAppStore } from '../../store/useAppStore';
 import { projectSchema } from '../../types/schemas';
 import { addDiagramHardware } from '../diagram/addHardware';
-import type { DiagramProps, DropSources } from '../diagram/editorGraph';
+import { editorGraph, type DiagramProps, type DropSources } from '../diagram/editorGraph';
 
 function setup() {
   const store = createAppStore(memoryRepository());
@@ -27,6 +27,43 @@ function setup() {
 }
 
 describe('last configured run template', () => {
+  it('keeps inherited taps auto-connected and only applies the selected override to new strips', () => {
+    const { store, projectId, current, props, dropRun } = setup();
+    const template = current().runs[0];
+    store.getState().updateRun(projectId, template.id, {
+      pixelsPerMeterOverride: 10, lengthMeters: 12, injectionModeOverride: 'manual', customInjectionIntervalPixels: 10,
+    });
+    store.getState().updateProject(projectId, {
+      autoConnectDroppedRuns: true,
+      assumptions: { ...current().assumptions, injectionMode: 'common_rule', commonInjectionPixels12V: 40 },
+    });
+    const inherited = dropRun();
+    expect(inherited.injectionModeOverride).toBeUndefined();
+    expect(inherited.customInjectionIntervalPixels).toBeUndefined();
+    const taps = editorGraph(props()).nodes.find(n => n.id === `run:${inherited.id}`)?.data.injectionTaps;
+    expect(taps?.map(tap => [tap.key, tap.connected])).toEqual([[40, true], [80, true]]);
+
+    store.getState().updateProject(projectId, { assumptions: {
+      ...current().assumptions, autoInjectionEnabled: true, newStripInjectionMode: 'custom_interval', customInjectionIntervalMeters: 3,
+    } });
+    const fixed = dropRun();
+    expect(fixed.injectionModeOverride).toBe('custom_interval');
+    expect(fixed.customInjectionIntervalMeters).toBe(3);
+    expect(fixed.customInjectionIntervalPixels).toBeUndefined();
+    const saved = projectSchema.parse(JSON.parse(store.getState().exportProjectJson(projectId)!));
+    expect(saved.assumptions).toMatchObject({ autoInjectionEnabled: true, newStripInjectionMode: 'custom_interval' });
+
+    store.getState().updateProject(projectId, { assumptions: {
+      ...current().assumptions, injectionMode: 'manual', autoInjectionEnabled: false, customInjectionIntervalPixels: 60,
+    } });
+    const next = dropRun();
+    const results = props().plan.powerPlan.runPowerPlans;
+    expect(results.find(p => p.runId === fixed.id)?.injection).toMatchObject({ modeUsed: 'custom_interval', intervalMeters: 3 });
+    for (const run of [inherited, next]) {
+      expect(results.find(p => p.runId === run.id)?.injection).toMatchObject({ modeUsed: 'manual', injectionCount: 0 });
+    }
+  });
+
   it('keeps strip copper through bulk edits, save and repeated drops without applying it to nodes', () => {
     const { store, projectId, current, dropRun } = setup();
     const [nodes, , strip] = current().runs;

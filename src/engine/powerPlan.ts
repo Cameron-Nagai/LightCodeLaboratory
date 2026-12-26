@@ -1,5 +1,5 @@
 import { barProduct, isBusBar, negativeBar } from './busBar';
-import type { CalculationAssumptions, DcGroundNodeId, DcGroundTopology, DistroProduct, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, RunInjectionMode, Voltage, AutoSupplyBinding } from '../types/models';
+import type { CalculationAssumptions, DcGroundNodeId, DcGroundTopology, DistroProduct, InjectionMode, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, Voltage, AutoSupplyBinding } from '../types/models';
 import { planDcGroundBonds, type DcGroundBond } from './dcGround';
 import { applyFeedSources } from './autoOutputPins';
 import { decoderLoads, pwmLoad } from './lighting';
@@ -43,7 +43,7 @@ export interface FuseRecommendation {
 export type InjectionPointKey = number | `manual:${number}`;
 
 export interface InjectionPlan {
-  modeUsed: RunInjectionMode;
+  modeUsed: InjectionMode;
   injectionCount: number;
   intervalMeters: number;
   intervalPixels: number;
@@ -350,8 +350,11 @@ export function calculateInjectionPoints(
         : assumptions.commonInjectionPixels24V;
     intervalMeters = intervalPixels / load.pixelsPerMeter;
   } else if (modeUsed === 'custom_interval') {
-    const pixelsInterval = run.customInjectionIntervalPixels ?? assumptions.customInjectionIntervalPixels;
-    const metersInterval = run.customInjectionIntervalMeters ?? assumptions.customInjectionIntervalMeters;
+    // Resolve both units together so a project pixel rule cannot mask a strip's length override.
+    const hasInterval = run.customInjectionIntervalPixels !== undefined || run.customInjectionIntervalMeters !== undefined;
+    const interval = run.injectionModeOverride === 'custom_interval' && hasInterval ? run : assumptions;
+    const pixelsInterval = interval.customInjectionIntervalPixels;
+    const metersInterval = interval.customInjectionIntervalMeters;
     if (pixelsInterval !== undefined) {
       intervalPixels = pixelsInterval;
       intervalMeters = intervalPixels / load.pixelsPerMeter;

@@ -17,6 +17,32 @@ function fixture() {
 }
 
 describe('buildNewRunInput', () => {
+  it('starts new strips on the project default without copying intervals or removed feeds', () => {
+    const { project, libraries } = fixture();
+    const template = project.runs[0];
+    template.injectionModeOverride = 'custom_interval';
+    template.customInjectionIntervalPixels = 30;
+    template.omittedInjectionPixels = [60];
+    template.manualInjectionPositionsMeters = [1];
+    project.assumptions.newStripInjectionMode = 'manual';
+    const input = buildNewRunInput(project, libraries, template.id);
+    expect(input.injectionModeOverride).toBeUndefined();
+    expect(input.customInjectionIntervalPixels).toBeUndefined();
+    expect(input.omittedInjectionPixels).toBeUndefined();
+    expect(input.manualInjectionPositionsMeters).toBeUndefined();
+  });
+
+  it('uses the selected mode even on the first strip and when a template has a different mode', () => {
+    const { project, libraries } = fixture();
+    project.assumptions.autoInjectionEnabled = true;
+    project.runs[0].injectionModeOverride = 'common_rule';
+    for (const mode of [undefined, 'auto_voltage_drop', 'manual', 'common_rule', 'custom_interval'] as const) {
+      project.assumptions.newStripInjectionMode = mode;
+      expect(buildNewRunInput({ ...project, runs: [] }, libraries).injectionModeOverride).toBe(mode);
+      expect(buildNewRunInput(project, libraries, project.runs[0].id).injectionModeOverride).toBe(mode);
+    }
+  });
+
   it('returns default parameters when project.runs is empty', () => {
     const { project, libraries } = fixture();
     const emptyProject = { ...project, runs: [] };

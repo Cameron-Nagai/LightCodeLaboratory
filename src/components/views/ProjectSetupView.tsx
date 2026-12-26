@@ -17,6 +17,7 @@ import { useAppStore } from '../../store/useAppStore';
 import type { ArtNetIndexing, Libraries, Project, ProtocolType, UnitSystem } from '../../types/models';
 import { BulkEditModal } from '../runs/BulkEditModal';
 import { buildNewRunInput } from '../runs/runDefaults';
+import { InjectionSettings } from '../runs/InjectionSettings';
 import { selectRun, type RunSelection } from '../runs/runSelection';
 import { RunCard } from '../runs/RunCard';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
@@ -255,6 +256,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                   <input id="project-data-line-max" type="number" min="0" step="0.1" className={`${inputClass} mt-1`} value={dataLineInput(project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768)} onChange={(event) => updateAssumptions({ dataLineMaxLengthMeters: dataLineFromInput(event.target.value) })} />
                 </label>
               </div>
+              <InjectionSettings settings={project.assumptions} unitSystem={unitSystem} change={updateAssumptions} />
               <label htmlFor="site-notes" className="text-xs font-medium text-slate-500">Site notes
                 <textarea id="site-notes" className={`${inputClass} mt-1 min-h-24`} value={project.siteNotes} onChange={(event) => updateProject(project.id, { siteNotes: event.target.value })} />
               </label>

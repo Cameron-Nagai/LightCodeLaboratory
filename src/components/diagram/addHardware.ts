@@ -2,7 +2,7 @@ import { resolveEffectiveLedProduct } from '../../engine/load';
 import { newLightingModule } from '../../engine/lighting';
 import { isNetworkDevice, type LightingModule } from '../../types/lighting';
 import { appendAcMain, setMainSource } from '../../engine/mains';
-import { runConfiguration } from '../../engine/runConfiguration';
+import { newStripInjection, runConfiguration } from '../../engine/runConfiguration';
 import type { AppState } from '../../store/useAppStore';
 import type { Run } from '../../types/models';
 import { droppedRunSettings, type DiagramProps, type DropSources } from './editorGraph';
@@ -47,6 +47,7 @@ export function addDiagramHardware(store: AppState, { project, libraries, plan }
     return store.addRun(id, {
       name: `Strip ${project.runs.length + 1}`,
       ...template.settings,
+      ...newStripInjection(project.assumptions),
       ...(!automatic || sources ? droppedRunSettings(project, libraries, sources, template.voltage) : {}),
     });
   }

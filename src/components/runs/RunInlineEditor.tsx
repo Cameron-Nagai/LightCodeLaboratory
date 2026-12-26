@@ -17,7 +17,8 @@ import { RunPreferredPsuControl } from '../power/AutoPsuPreferences';
 import { ReceiverPowerPicker, receiverPowerOptions } from '../power/ReceiverPowerPicker';
 import { ControllerPowerPicker, controllerPowerOptions } from '../power/ControllerPowerPicker';
 import { ManualInjectionPoints } from './ManualInjectionPoints';
-import type { FeedPosition, RunInjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
+import { InjectionModeOptions } from './InjectionModeOptions';
+import type { FeedPosition, InjectionMode, LedType, Libraries, Project, Run, UnitSystem, Voltage, WattageMode } from '../../types/models';
 
 export type SectionId = 'general' | 'spec' | 'wiring' | 'assignment';
 
@@ -371,12 +372,8 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
             </select>
           </Field>
           <Field label="Injection mode" htmlFor={`injection-mode-${run.id}`}>
-            <select id={`injection-mode-${run.id}`} className={inputClass} value={run.injectionModeOverride ?? 'inherit'} onChange={(event) => update({ injectionModeOverride: event.target.value === 'inherit' ? undefined : event.target.value as RunInjectionMode })}>
-              <option value="inherit">Inherit project default</option>
-              <option value="auto_voltage_drop">Auto voltage drop</option>
-              <option value="common_rule">Common pixel rule</option>
-              <option value="custom_interval">Custom interval</option>
-              <option value="manual">Manual points only</option>
+            <select id={`injection-mode-${run.id}`} className={inputClass} value={run.injectionModeOverride ?? 'inherit'} onChange={(event) => update({ injectionModeOverride: event.target.value === 'inherit' ? undefined : event.target.value as InjectionMode })}>
+              <InjectionModeOptions allowInherit />
             </select>
           </Field>
           {run.injectionModeOverride === 'custom_interval' && (

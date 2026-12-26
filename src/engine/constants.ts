@@ -127,6 +127,7 @@ export const DEFAULT_ASSUMPTIONS: CalculationAssumptions = {
   dataLineWarningLengthMeters: 3.6576,
   dataLineMaxLengthMeters: 4.8768,
   injectionMode: 'auto_voltage_drop',
+  autoInjectionEnabled: false,
   commonInjectionPixels5V: 50,
   commonInjectionPixels12V: 100,
   commonInjectionPixels24V: 200,
