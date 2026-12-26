@@ -403,7 +403,7 @@ describe('ProjectPowerSupplies section', () => {
     );
     expect(markup).toContain('Project-wide scope: inherits');
     expect(markup).toContain('your saved override is kept');
-    expect(markup).not.toContain('<select id="preferred-psu-');
+    expect(markup).not.toMatch(/id="preferred-psu-[^"]+"[^>]*aria-haspopup="listbox"/);
   });
 
   it('shows a voltage-filtered select in per-run scope and disables excluded runs', () => {
@@ -412,7 +412,7 @@ describe('ProjectPowerSupplies section', () => {
     const editable = renderToStaticMarkup(
       <RunInlineEditor project={perRunProject} run={{ ...project.runs[0], distroInstanceId: undefined }} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
     );
-    expect(editable).toContain('<select id="preferred-psu-');
+    expect(editable).toMatch(/id="preferred-psu-[^"]+"[^>]*aria-haspopup="listbox"/);
     expect(editable).not.toContain('(wrong voltage)');
     const chained = renderToStaticMarkup(
       <RunInlineEditor project={perRunProject} run={{ ...project.runs[0], distroInstanceId: undefined, powerFromRunId: 'some-root' }} libraries={libraries} unitSystem="imperial" defaultOpenSections={['assignment']} />,
@@ -484,7 +484,7 @@ describe('ProjectPowerSupplies section', () => {
     );
     expect(editor).toContain('By-series scope: automatic');
     expect(editor).toContain('HLG');
-    expect(editor).not.toContain('<select id="preferred-psu-');
+    expect(editor).not.toMatch(/id="preferred-psu-[^"]+"[^>]*aria-haspopup="listbox"/);
   });
 
   it('persists autoPsuSeries through schema round-trips', async () => {

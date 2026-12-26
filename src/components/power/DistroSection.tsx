@@ -1,11 +1,11 @@
-import { LibraryModelSelect } from '../LibraryModelSelect';
+import { DistroSupplyPicker } from './DistroSupplyPicker';
 import { useId } from 'react';
 import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
 import type { DistroPlan, PowerPlan } from '../../engine';
 import { AutoDistroSettings } from './AutoDistroSettings';
 import { DistroModelSelect } from './DistroModelSelect';
 import { formatLength } from '../../engine/units';
-import { autoPsuGroupLabel, autoPsuModuleLabel } from '../../engine/autoPsu';
+import { autoPsuModuleLabel } from '../../engine/autoPsu';
 import { useAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, UnitSystem } from '../../types/models';
 import { LoadBar } from './LoadBar';
@@ -13,7 +13,6 @@ import { LoadBar } from './LoadBar';
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
 function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { project: Project; distroPlan: DistroPlan; libraries: Libraries; compact: boolean; unitSystem: UnitSystem }) {
-  const autoOff = project.assumptions.autoPsuEnabled === false;
   const updateProjectDistro = useAppStore((state) => state.updateProjectDistro);
   const deleteProjectDistro = useAppStore((state) => state.deleteProjectDistro);
   const updateRun = useAppStore((state) => state.updateRun);
@@ -44,28 +43,7 @@ function DistroCard({ project, distroPlan, libraries, compact, unitSystem }: { p
 
       {!derived && <div className={`mt-3 grid gap-2 ${compact ? '' : 'sm:grid-cols-2'}`}>
         <label className="min-w-0 text-xs font-medium text-slate-500">Feeding power supply
-          <LibraryModelSelect kind="psu" productPrefix="prod:" className={`${inputClass} mt-1 block`} value={distro.psuInstanceId ? `inst:${distro.psuInstanceId}` : distro.psuProductId ? `prod:${distro.psuProductId}` : distro.autoSupply ? `auto:${distro.autoSupply.groupId}` : ''} onPick={picked => {
-            const value = picked;
-            if (value.startsWith('inst:')) updateProjectDistro(project.id, distro.id, { psuInstanceId: value.slice(5), psuProductId: undefined, autoSupply: undefined });
-            else if (value.startsWith('prod:')) updateProjectDistro(project.id, distro.id, { psuProductId: value.slice(5), psuInstanceId: undefined, autoSupply: undefined });
-            else if (!value) updateProjectDistro(project.id, distro.id, { psuInstanceId: undefined, psuProductId: undefined, autoSupply: undefined });
-          }}>
-            <option value="">No PSU assigned</option>
-            {distro.autoSupply && <option value={`auto:${distro.autoSupply.groupId}`} disabled={autoOff}>{autoOff ? 'Unassigned (automatic PSUs off)' : `Auto supply — ${autoPsuGroupLabel(distro.autoSupply.groupId, libraries)} (${distro.autoSupply.voltage}V)`}</option>}
-            {distro.psuInstanceId && !project.psus.some((instance) => instance.id === distro.psuInstanceId) && <option value={`inst:${distro.psuInstanceId}`}>Missing supply instance</option>}
-            {!distro.psuInstanceId && distro.psuProductId && !libraries.powerSupplies.some((candidate) => candidate.id === distro.psuProductId) && <option value={`prod:${distro.psuProductId}`}>Missing product</option>}
-            {project.psus.length > 0 && (
-              <optgroup label="Power supplies in this project">
-                {project.psus.map((instance) => {
-                  const instanceProduct = libraries.powerSupplies.find((candidate) => candidate.id === instance.psuProductId);
-                  return <option key={instance.id} value={`inst:${instance.id}`}>{instance.label}{instanceProduct ? ` — ${instanceProduct.modelNumber} ${instanceProduct.voltage}V` : ''}</option>;
-                })}
-              </optgroup>
-            )}
-            <optgroup label="Library products">
-              {libraries.powerSupplies.map((psu) => <option key={psu.id} value={`prod:${psu.id}`}>{psu.name} — {psu.voltage}V {psu.wattage}W</option>)}
-            </optgroup>
-          </LibraryModelSelect>
+          <DistroSupplyPicker project={project} libraries={libraries} distro={distro} />
         </label>
         <label className="min-w-0 text-xs font-medium text-slate-500">Associated controller
           <select className={`${inputClass} mt-1 block`} value={distro.controllerInstanceId ?? ''} onChange={(event) => updateProjectDistro(project.id, distro.id, { controllerInstanceId: event.target.value || undefined })}>

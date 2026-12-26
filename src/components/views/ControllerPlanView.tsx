@@ -1,5 +1,5 @@
 import { PlanTable } from '../layout/PlanTable';
-import { LibraryModelSelect } from '../LibraryModelSelect';
+import { ControllerModelSelect } from '../LibraryModelSelect';
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
@@ -11,7 +11,6 @@ import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import type { ArtNetIndexing, Libraries, Project, ProtocolType } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
-import { ControllerOptions } from '../controllers/ControllerOptions';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
 import { confirmAndConvertControllerToReceiver, conversionHosts, defaultSenderForReceiver, isReceiverPick, longRangeSenders, receiverPickId, senderBoardCapacityFull, senderSupportsReceiver } from '../controllers/receiverPick';
 
@@ -62,10 +61,9 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
       <section className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <label className="text-xs font-medium text-slate-500">Library controller or receiver
-          <LibraryModelSelect kind="controller" aria-label="Library controller or receiver" className={`${inputClass} mt-1 block w-72`} value={selectedLibraryId} onPick={picked => setSelectedLibraryId(picked)}>
-            <ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} showPrice />
-          </LibraryModelSelect>
+        <label className="w-96 max-w-full text-xs font-medium text-slate-500">Library controller or receiver
+          <ControllerModelSelect aria-label="Library controller or receiver" className="mt-1" value={selectedLibraryId}
+            controllers={libraries.controllers} receivers={libraries.receivers} showPrice onPick={setSelectedLibraryId} />
         </label>
         {receiverPicked && senders.length === 0 && (
           <p className="max-w-xs pb-2 text-xs font-medium text-amber-700 dark:text-amber-300">Receiver boards require a long-range sender — add a PixLite T8-S, T16X-S, or Mk2 controller first.</p>
@@ -222,15 +220,18 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
               {expanded && (
               <>
               <div className="mt-3 flex items-start justify-between gap-3">
-                <div className="grid flex-1 gap-3 sm:grid-cols-2">
+                <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1 w-full`} value={instance.label} onChange={(event) => updateProjectController(project.id, instance.id, { label: event.target.value })} /></label>
-                  <label className="text-xs font-medium text-slate-500">Library model<LibraryModelSelect kind="controller" className={`${inputClass} mt-1 w-full`} value={instance.controllerLibraryId} onPick={picked => {
+                  <label className="text-xs font-medium text-slate-500">Library model
+                  <ControllerModelSelect aria-label={`Model for ${instance.label}`} className="mt-1" controllers={libraries.controllers}
+                    receivers={libraries.receivers} receiversDisabled={!conversionHosts(project, libraries, instance.id).length}
+                    value={instance.controllerLibraryId} onPick={picked => {
                     if (isReceiverPick(picked)) {
                       confirmAndConvertControllerToReceiver({ project, libraries, controller: instance, receiverProductId: receiverPickId(picked), convertControllerToReceiver });
                       return;
                     }
                     updateProjectController(project.id, instance.id, { controllerLibraryId: picked });
-                  }}><ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} receiversUnavailableNote={conversionHosts(project, libraries, instance.id).length === 0 ? 'needs a free long-range sender' : undefined} /></LibraryModelSelect></label>
+                  }} /></label>
                   <label className="text-xs font-medium text-slate-500">Protocol<select className={`${inputClass} mt-1 w-full`} value={instance.protocol} onChange={(event) => updateProjectController(project.id, instance.id, { protocol: event.target.value as ProtocolType })}>{(product?.protocolsSupported ?? []).map((protocol) => <option key={protocol}>{protocol}</option>)}</select></label>
                   <label className="text-xs font-medium text-slate-500">IP address<input className={`${inputClass} mt-1 w-full font-mono`} value={instance.ipAddress} onChange={(event) => updateProjectController(project.id, instance.id, { ipAddress: event.target.value })} /></label>
                   <label className="text-xs font-medium text-slate-500">Start universe<input type="number" min="0" className={`${inputClass} mt-1 w-full`} value={instance.startUniverse} onChange={(event) => updateProjectController(project.id, instance.id, { startUniverse: Math.max(0, Math.round(Number(event.target.value))) })} /></label>

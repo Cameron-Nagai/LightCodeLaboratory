@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
-import { ControllerOptions } from '../controllers/ControllerOptions';
+import { controllerPickerGroups, psuPickerGroups } from '../hardwarePickerGroups';
 import {
   confirmAndConvertControllerToReceiver, conversionHostFor, conversionHosts,
   defaultSenderForReceiver, isReceiverPick, longRangeSenders, receiverPickId, receiverPickValue,
@@ -100,62 +98,48 @@ describe('senderBoardCapacityFull', () => {
   });
 });
 
-describe('ControllerOptions receiver optgroup', () => {
-  it('renders receiver boards with prefixed values when receivers are provided', () => {
-    const html = renderToStaticMarkup(createElement('select', {},
-      createElement(ControllerOptions, { controllers: libraries.controllers, receivers: libraries.receivers }),
-    ));
-    expect(html).toContain('Advatek Receiver boards');
-    expect(html).toContain(`value="receiver:${R4D}"`);
-    expect(html).toContain('R4D-S');
-    expect(html).toContain('Mk2 Long Range Receiver');
-    // Controller ids remain unprefixed.
-    expect(html).toContain(`value="${T8}"`);
+describe('Hardware model submenus', () => {
+  const groups = controllerPickerGroups(libraries);
+  it('keeps controller ids and prefixes only receivers, including with price display', () => {
+    const priced = controllerPickerGroups({ ...libraries, showPrice: true }).flatMap(g => g.products);
+    expect(priced.find(p => p.id === `receiver:${R4D}`)).toMatchObject({ name: expect.stringContaining('R4D-S'), price: expect.any(Number) });
+    expect(priced.find(p => p.id === T8)).toMatchObject({ name: expect.stringContaining('T8-S'), price: expect.any(Number) });
+    expect(priced.some(p => p.name.includes('Mk2 Long Range Receiver'))).toBe(true);
   });
 
-  it('renders the receiver group directly after its brand controller group', () => {
-    const html = renderToStaticMarkup(createElement('select', {},
-      createElement(ControllerOptions, { controllers: libraries.controllers, receivers: libraries.receivers }),
-    ));
-    const advatekControllers = html.indexOf('label="Advatek"');
-    const advatekReceivers = html.indexOf('label="Advatek Receiver boards"');
-    const nextBrand = html.indexOf('label="', advatekReceivers + 1);
-    expect(advatekControllers).toBeGreaterThan(-1);
-    expect(advatekReceivers).toBeGreaterThan(advatekControllers);
-    // exactly one optgroup boundary between them: Advatek controllers close and the receiver group opens
-    const between = html.slice(advatekControllers, advatekReceivers);
-    expect(between.split('</optgroup>').length - 1).toBe(1);
-    // the only label in between is the Advatek controller group's own opening label
-    expect(between.split('label="').length - 1).toBe(1);
-    expect(nextBrand).toBeGreaterThan(advatekReceivers);
+  it('renders each receiver group directly after its brand controller group', () => {
+    const labels = groups.map(group => group.label);
+    for (const brand of ['Advatek', 'Experience Lights', 'Falcon']) {
+      expect(labels).toContain(brand);
+      expect(labels[labels.indexOf(brand) + 1]).toBe(`${brand} receivers`);
+    }
   });
 
-  it('keeps multi-word brands together and groups orphan receiver brands at the end', () => {
-    const html = renderToStaticMarkup(createElement('select', {},
-      createElement(ControllerOptions, { controllers: libraries.controllers, receivers: libraries.receivers }),
-    ));
-    // "Experience Lights" is two words — the receiver must land in the full brand group, not "Experience"
-    expect(html).toContain('Experience Lights Receiver boards');
-    expect(html).not.toContain('label="Experience Receiver boards"');
-    expect(html).toContain('Genius 16-Port Receiver');
+  it('disables only receiver conversions when no sender is available', () => {
+    const products = controllerPickerGroups({ ...libraries, receiversDisabled: true }).flatMap(g => g.products);
+    expect(products.filter(p => p.disabled).map(p => p.id).sort()).toEqual(libraries.receivers.map(r => receiverPickValue(r.id)).sort());
+    expect(groups.flatMap(g => g.products).some(p => p.disabled)).toBe(false);
   });
 
   it('groups receivers by brand even when no matching controller group exists', () => {
     const loneReceiver = [{ id: 'rcvr-test', name: 'TestBrand Solo Receiver', outputs: 2, maxPixelsPerOutput: 100, price: 10, supplierLink: '', verified: false, isCustom: true }];
     const advatekOnly = libraries.controllers.filter((controller) => controller.manufacturer === 'Advatek');
-    const html = renderToStaticMarkup(createElement('select', {},
-      createElement(ControllerOptions, { controllers: advatekOnly, receivers: loneReceiver }),
-    ));
-    expect(html).toContain('TestBrand Receiver boards');
-    expect(html.indexOf('TestBrand Receiver boards')).toBeGreaterThan(html.indexOf('label="Advatek"'));
+    expect(controllerPickerGroups({ controllers: advatekOnly, receivers: loneReceiver }).map(g => g.label))
+      .toEqual(['Advatek', 'TestBrand receivers']);
   });
 
-  it('omits the receiver optgroup when receivers are not passed (preferred-controller pickers)', () => {
-    const html = renderToStaticMarkup(createElement('select', {},
-      createElement(ControllerOptions, { controllers: libraries.controllers }),
-    ));
-    expect(html).not.toContain('Receiver boards');
-    expect(html).not.toContain('receiver:rcvr');
+  it('offers only controller ids for preferred-controller pickers', () => {
+    const preferred = controllerPickerGroups({ controllers: libraries.controllers });
+    expect(preferred.flatMap(g => g.products.map(p => p.id)).sort()).toEqual(libraries.controllers.map(p => p.id).sort());
+  });
+
+  it('groups PSU models by voltage and distinguishes dedicated supplies from instances', () => {
+    const supplies = [...libraries.powerSupplies].reverse();
+    const voltages = [...new Set(supplies.map(p => p.voltage))].sort((a, b) => a - b);
+    const dedicated = psuPickerGroups(supplies, 'prod:');
+    expect(dedicated.map(g => g.label)).toEqual(voltages.map(v => `${v}V`));
+    expect(dedicated.find(g => g.label === '12V')?.products.map(p => p.id))
+      .toEqual(supplies.filter(p => p.voltage === 12).map(p => `prod:${p.id}`));
   });
 });
 

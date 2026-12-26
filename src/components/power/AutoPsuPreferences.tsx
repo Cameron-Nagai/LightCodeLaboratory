@@ -1,7 +1,7 @@
-import { LibraryModelSelect } from '../LibraryModelSelect';
+import { PsuModelSelect } from '../LibraryModelSelect';
 import { autoPsuScope, selectedPsuSeries } from '../../engine/autoPsu';
 import { useWorkspaceStore } from '../../store/useAppStore';
-import type { Libraries, PowerSupplyProduct, Project, MeanWellSeries } from '../../types/models';
+import type { Libraries, Project, MeanWellSeries } from '../../types/models';
 
 const inputClass = 'mt-1 block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -70,11 +70,9 @@ export function AutoPsuPreferences({ project, libraries }: { project: Project; l
       {scope === 'global' && (
         <div className="mt-2">
           <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred PSU
-            <LibraryModelSelect kind="psu" aria-label="Preferred PSU" className={inputClass} value={project.assumptions.preferredPsuId ?? ''} onPick={picked => update({ autoPsuScope: 'global', preferredPsuId: picked || undefined })}>
-              <option value="">Automatic (best fit)</option>
-              {missingGlobal && <option value={project.assumptions.preferredPsuId}>Missing product — choose replacement</option>}
-              {libraries.powerSupplies.map((psu) => <option key={psu.id} value={psu.id}>{psu.modelNumber} · {psu.voltage}V · {psu.wattage}W</option>)}
-            </LibraryModelSelect>
+            <PsuModelSelect aria-label="Preferred PSU" className="mt-1" products={libraries.powerSupplies}
+              emptyLabel="Automatic (best fit)" missingLabel="Missing product — choose replacement"
+              value={project.assumptions.preferredPsuId ?? ''} onPick={picked => update({ autoPsuScope: 'global', preferredPsuId: picked || undefined })} />
           </label>
           {missingGlobal && <p className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">The preferred PSU is missing from the library — automatic sizing is used until you pick a replacement.</p>}
           <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Changes apply to existing and new automatic supplies at the same voltage. Other voltages use automatic best-fit sizing. Manual supplies stay unchanged.</p>
@@ -108,14 +106,10 @@ interface PreferredPsuSelectProps {
 export function PreferredPsuSelect({ id, value, voltage, libraries, disabled, onChange, ariaLabel }: PreferredPsuSelectProps) {
   const compatible = libraries.powerSupplies.filter((psu) => voltage === undefined || psu.voltage === voltage);
   const current = value ? libraries.powerSupplies.find((psu) => psu.id === value) : undefined;
-  const incompatible = current && voltage !== undefined && current.voltage !== voltage;
   return (
-    <LibraryModelSelect kind="psu" id={id} aria-label={ariaLabel} className={inputClass} value={value ?? ''} disabled={disabled} onPick={picked => onChange(picked || undefined)}>
-      <option value="">No override</option>
-      {value && !current && <option value={value}>Missing product</option>}
-      {incompatible && <option value={value}>{current.modelNumber} · {current.voltage}V (wrong voltage)</option>}
-      {compatible.map((psu: PowerSupplyProduct) => <option key={psu.id} value={psu.id}>{psu.modelNumber} · {psu.voltage} V · {psu.wattage} W</option>)}
-    </LibraryModelSelect>
+    <PsuModelSelect id={id} aria-label={ariaLabel ?? 'Preferred PSU override'} className="mt-1" products={compatible}
+      emptyLabel="No override" missingLabel={current ? `${current.modelNumber} · ${current.voltage}V (wrong voltage)` : 'Missing product'}
+      value={value ?? ''} disabled={disabled} onPick={picked => onChange(picked || undefined)} />
   );
 }
 

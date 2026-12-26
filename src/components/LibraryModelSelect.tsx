@@ -1,29 +1,35 @@
-import { useState, type SelectHTMLAttributes } from 'react';
-import { createPortal } from 'react-dom';
-import { LibraryEditorModal } from './LibraryEditorModal';
+import { useMemo } from 'react';
+import type { PowerSupplyProduct } from '../types/models';
+import { controllerPickerGroups, psuPickerGroups, type ControllerChoices } from './hardwarePickerGroups';
+import { ProductPicker, type PickerProduct } from './runs/LedProductPicker';
 
-type Props = Omit<SelectHTMLAttributes<HTMLSelectElement>, 'onChange'> & {
-  kind: 'psu' | 'controller';
+interface Props {
+  id?: string;
+  'aria-label': string;
+  className?: string;
+  value: string;
+  disabled?: boolean;
+  emptyLabel?: string;
+  missingLabel?: string;
+  projectLabel?: string;
+  onPick: (value: string, label?: string) => void;
+}
+
+export function ControllerModelSelect({ controllers, receivers, receiversDisabled, showPrice, 'aria-label': ariaLabel, onPick, ...props }: Props & ControllerChoices) {
+  const groups = useMemo(() => controllerPickerGroups({ controllers, receivers, receiversDisabled, showPrice }),
+    [controllers, receivers, receiversDisabled, showPrice]);
+  return <ProductPicker missingLabel="Missing product" {...props} kind="controller" ariaLabel={ariaLabel} groups={groups} onChange={onPick} />;
+}
+
+interface SupplyProps extends Props {
+  products: PowerSupplyProduct[];
   productPrefix?: string;
-  onPick: (value: string) => void;
-};
+  extraGroup?: { label: string; products: PickerProduct[] };
+  allowCustom?: boolean;
+}
 
-export function LibraryModelSelect({ kind, productPrefix = '', onPick, children, ...props }: Props) {
-  const [creating, setCreating] = useState(false);
-  const action = `action:add-custom-${kind}`;
-  return <>
-    <select {...props} onChange={event => {
-      if (event.target.value === action) setCreating(true);
-      else onPick(event.target.value);
-    }}>
-      <option className="font-medium text-sky-700 dark:text-sky-300" value={action}>+ Add custom {kind === 'psu' ? 'power supply' : 'controller'}...</option>
-      {children}
-    </select>
-    {creating && createPortal(
-      <LibraryEditorModal open onClose={() => setCreating(false)} createModel={{
-        kind, onApply: model => onPick(productPrefix + model.id),
-      }} />,
-      document.body,
-    )}
-  </>;
+export function PsuModelSelect({ products, productPrefix = '', extraGroup, 'aria-label': ariaLabel, onPick, ...props }: SupplyProps) {
+  const groups = useMemo(() => psuPickerGroups(products, productPrefix), [products, productPrefix]);
+  return <ProductPicker missingLabel="Missing product" {...props} kind="psu" ariaLabel={ariaLabel} onChange={onPick} productPrefix={productPrefix}
+    groups={extraGroup?.products.length ? [{ id: 'assignment', ...extraGroup }, ...groups] : groups} />;
 }

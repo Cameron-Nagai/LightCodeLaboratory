@@ -1,11 +1,10 @@
-import { LibraryModelSelect } from '../LibraryModelSelect';
+import { ControllerModelSelect } from '../LibraryModelSelect';
 import type { ProjectPlan } from '../../engine';
 import { autoControllerEnabled, autoControllerScope } from '../../engine/autoController';
 import { compatibleReceivers, isChainSender, localOutputCount } from '../../engine/receivers';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Libraries, Project, Run } from '../../types/models';
 import { validUpstreamId } from '../../engine/runChains';
-import { ControllerOptions } from './ControllerOptions';
 import { AutoControllerPortModeSelect } from './AutoControllerPortModeSelect';
 
 const inputClass = 'mt-1 block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
@@ -89,11 +88,9 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Separate-output mode leaves strips unassigned if no unused compatible output fits. Manual ports and explicit data chains are kept.</p>
         <div className="mt-2 max-w-md">
           <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Preferred controller
-            <LibraryModelSelect kind="controller" aria-label="Preferred controller" className={inputClass} value={globalId ?? ''} onPick={picked => update({ preferredControllerId: picked || undefined })}>
-              <option value="">Any compatible controller</option>
-              {missingGlobal && <option value={globalId}>Missing product — choose replacement</option>}
-              <ControllerOptions controllers={libraries.controllers} />
-            </LibraryModelSelect>
+            <ControllerModelSelect aria-label="Preferred controller" className="mt-1" controllers={libraries.controllers}
+              emptyLabel="Any compatible controller" missingLabel="Missing product — choose replacement"
+              value={globalId ?? ''} onPick={picked => update({ preferredControllerId: picked || undefined })} />
           </label>
           {missingGlobal && <p className="mt-1 rounded bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 dark:bg-red-950/40 dark:text-red-300">The preferred controller is missing from the library. Choose another model to assign these strips.</p>}
           {globalProduct && (
@@ -152,11 +149,9 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
               return (
                 <div key={run.id} className="flex flex-wrap items-center gap-2">
                   <span title={run.name} className="w-36 truncate text-xs font-medium text-slate-600 dark:text-slate-300">{run.name}</span>
-                  <LibraryModelSelect kind="controller" aria-label={`Preferred controller for ${run.name}`} className={`${inputClass} mt-0 w-64 max-w-full min-w-0`} value={run.preferredControllerId ?? ''} onPick={picked => store.getState().updateRun(project.id, run.id, { preferredControllerId: picked || undefined })}>
-                    <option value="">Any compatible controller</option>
-                    {run.preferredControllerId && !libraries.controllers.some((controller) => controller.id === run.preferredControllerId) && <option value={run.preferredControllerId}>Missing product</option>}
-                    <ControllerOptions controllers={libraries.controllers} />
-                  </LibraryModelSelect>
+                  <ControllerModelSelect aria-label={`Preferred controller for ${run.name}`} className="w-64" controllers={libraries.controllers}
+                    emptyLabel="Any compatible controller" value={run.preferredControllerId ?? ''}
+                    onPick={picked => store.getState().updateRun(project.id, run.id, { preferredControllerId: picked || undefined })} />
                   {patch && <span className="text-[11px] text-slate-500 dark:text-slate-400">→ {patch.controllerLabel} P{patch.port}{patch.receiverLabel ? ` · ${patch.receiverLabel} D${patch.receiverOutput}` : ''}</span>}
                 </div>
               );
@@ -252,10 +247,7 @@ export function RunControllerPreference({ id, project, libraries, run, chained, 
     );
   }
   return (
-    <LibraryModelSelect kind="controller" id={id} aria-label={`Preferred controller for ${run.name}`} className={inputClass} value={run.preferredControllerId ?? ''} onPick={picked => onChange?.(picked || undefined)}>
-      <option value="">Any compatible controller</option>
-      {run.preferredControllerId && !productFor(run.preferredControllerId) && <option value={run.preferredControllerId}>Missing product</option>}
-      <ControllerOptions controllers={libraries.controllers} />
-    </LibraryModelSelect>
+    <ControllerModelSelect id={id} aria-label={`Preferred controller for ${run.name}`} className="mt-1" controllers={libraries.controllers}
+      emptyLabel="Any compatible controller" value={run.preferredControllerId ?? ''} onPick={picked => onChange?.(picked || undefined)} />
   );
 }

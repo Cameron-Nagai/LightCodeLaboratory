@@ -69,6 +69,7 @@ export interface PickerProduct {
   name: string;
   detail: string;
   badges: string[];
+  price?: number;
   keywords?: string;
   disabled?: boolean;
 }
@@ -77,10 +78,15 @@ interface PickerProps extends Omit<LedProductPickerProps, 'leds' | 'onChange'> {
   kind: 'led' | 'psu' | 'controller' | 'distro';
   groups: { id: string; label: string; products: PickerProduct[] }[];
   projectLabel?: string;
+  emptyLabel?: string;
+  missingLabel?: string;
+  productPrefix?: string;
+  allowCustom?: boolean;
   onChange: (id: string, label?: string) => void;
 }
 
-export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED product', value, onChange, disabled, className = '', compact = false }: PickerProps) {
+export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED product', value, onChange, disabled,
+  className = '', compact = false, emptyLabel, missingLabel, productPrefix = '', allowCustom = true }: PickerProps) {
   const floating = kind !== 'led';
   const phoneMenu = usePhoneLayout() && floating;
   const noun = { led: 'LED product', psu: 'power supply', controller: 'controller', distro: 'distribution board' }[kind];
@@ -92,8 +98,10 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const selected = groups.flatMap(group => group.products).find((product) => product.id === value);
-  const selectedGroupId = groups.find((group) => group.products.some((product) => product.id === value))?.id ?? groups[0]?.id ?? '';
+  const selectedGroup = groups.find(group => group.products.some(product => product.id === value));
+  const selected = selectedGroup?.products.find(product => product.id === value);
+  const selectedGroupId = selectedGroup?.id ?? groups[0]?.id ?? '';
+  const displayName = selected?.name ?? (value ? missingLabel : emptyLabel) ?? `Select ${noun}`;
   const [activeGroupId, setActiveGroupId] = useState(selectedGroupId);
 
   useEffect(() => {
@@ -138,13 +146,17 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
       if (!rootRef.current?.contains(event.target as Node) && !menuRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus({ preventScroll: true });
     };
     document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open]);
 
@@ -159,6 +171,13 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
   const activeGroup = groups.find((group) => group.id === activeGroupId) ?? groups[0];
   const visibleGroups = normalizedQuery ? filteredGroups : activeGroup ? [activeGroup] : [];
 
+  function choose(next: string) {
+    setOpen(false);
+    setQuery('');
+    onChange(next);
+    triggerRef.current?.focus({ preventScroll: true });
+  }
+
   const renderProduct = (product: PickerProduct) => (
     <button
       key={product.id}
@@ -172,22 +191,20 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
       className={`flex w-full disabled:opacity-50 disabled:cursor-not-allowed items-center gap-2 px-3 py-2 text-left text-sm hover:bg-sky-50 dark:hover:bg-sky-950/40 ${product.id === value ? 'bg-sky-50 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200' : 'text-slate-700 dark:text-slate-200'}`}
       onClick={(event) => {
         event.stopPropagation();
-        setOpen(false);
-        setQuery('');
-        onChange(product.id);
-        triggerRef.current?.focus({ preventScroll: true });
+        choose(product.id);
       }}
     >
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{product.name}</span>
+        <span className={`block font-medium ${floating ? 'break-words' : 'truncate'}`}>{product.name}</span>
         <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">{product.detail}</span>
       </span>
+      {product.price !== undefined && <span className="shrink-0 text-xs tabular-nums">${product.price}</span>}
       {product.id === value && <Check size={15} className="shrink-0 text-sky-600" />}
     </button>
   );
 
   return (
-    <div ref={rootRef} className={`${compact ? 'static' : 'relative'} ${className}`}>
+    <div ref={rootRef} className={`${compact ? 'static' : 'relative'} min-w-0 max-w-full ${className}`}>
       <button
         ref={triggerRef}
         type="button"
@@ -196,39 +213,42 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
         aria-haspopup="listbox"
         aria-expanded={open}
         disabled={disabled}
-        title={compact ? selected?.name : undefined}
+        title={compact || floating ? displayName : undefined}
         className={compact
           ? 'flex h-8 w-full min-w-0 items-center gap-1 rounded-md border border-slate-300 bg-white px-2 text-left text-sm font-semibold text-slate-900 outline-none hover:border-sky-400 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
           : 'flex w-full items-center gap-2 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-left text-sm text-slate-900 outline-none hover:border-sky-400 focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => { setQuery(''); setOpen(current => !current); }}
       >
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{selected?.name ?? `Select ${noun}`}</span>
+          <span className="block truncate font-medium">{displayName}</span>
           {selected && !compact && (
             <span className="mt-1 flex flex-wrap gap-1">
               {selected.badges.map((badge, index) => <span key={index} className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{badge}</span>)}
             </span>
           )}
         </span>
+        {selected?.price !== undefined && <span className="shrink-0 text-xs tabular-nums">${selected.price}</span>}
         <ChevronDown size={16} className={`shrink-0 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {creating && createPortal(
         <LibraryEditorModal open onClose={() => setCreating(false)} createModel={{
-          kind, label: projectLabel, onApply: (model, label) => onChange(model.id, label),
+          kind, label: projectLabel, onApply: (model, label) => onChange(productPrefix + model.id, label),
         }} />,
         document.body,
       )}
       {open && (
-        <PickerLayer compact={compact || floating}>
+        <PickerLayer compact={compact || floating} dialog={triggerRef.current?.closest('dialog')}>
         <div ref={menuRef} className={`left-0 top-0 z-50 flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white opacity-0 shadow-xl [container-type:inline-size] dark:border-slate-700 dark:bg-slate-900 ${floating ? 'fixed w-[min(42rem,calc(100vw-2rem))] text-slate-900 dark:text-slate-100' : compact ? 'fixed max-w-[min(42rem,calc(100vw-1rem))]' : 'absolute w-[min(42rem,calc(100vw-2rem))] [.diagram-run-editor_&]:w-full'}`}>
           <div className="shrink-0 border-b border-slate-200 p-2 dark:border-slate-800">
-            <button type="button" className="mb-2 block w-full rounded-md px-2 py-1.5 text-left text-sm font-medium text-sky-700 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-slate-800" onClick={event => {
+            {emptyLabel && <button type="button" className="mb-1 flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+              onClick={() => choose('')}>{emptyLabel}{!value && <Check size={15} className="text-sky-500" />}</button>}
+            {allowCustom && <button type="button" className="mb-2 block w-full rounded-md px-2 py-1.5 text-left text-sm font-medium text-sky-700 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-slate-800" onClick={event => {
               event.stopPropagation();
               setOpen(false);
               setQuery('');
               setCreating(true);
-            }}>+ Add custom {noun}...</button>
+            }}>+ Add custom {noun}...</button>}
             <label className="relative block">
               <span className="sr-only">Search {plural}</span>
               <Search size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -236,7 +256,7 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
                 ref={searchRef}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder={kind === 'led' ? 'Search by chip, name, voltage, or SPI...' : `Search ${plural} by name or specs...`}
+                placeholder={kind === 'led' ? 'Search by chip, name, voltage, or SPI...' : phoneMenu ? 'Search by name or specs...' : `Search ${plural} by name or specs...`}
                 className={`w-full rounded-md border border-slate-300 bg-white py-2 pl-8 pr-2 ${phoneMenu ? 'text-base' : 'text-sm'} text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100`}
               />
             </label>
@@ -281,7 +301,7 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
                       onClick={() => setActiveGroupId(group.id)}
                       onMouseEnter={() => setActiveGroupId(group.id)}
                     >
-                      <span className="min-w-0 flex-1 truncate">{group.label}</span>
+                      <span className="min-w-0 flex-1 break-words">{group.label}</span>
                       <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">{group.products.length}</span>
                       <ChevronRight size={13} className={group.id === activeGroup?.id ? 'text-sky-600' : 'text-transparent'} />
                     </button>
@@ -301,6 +321,6 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
   );
 }
 
-function PickerLayer({ compact, children }: { compact: boolean; children: React.ReactNode }) {
-  return compact ? createPortal(children, document.body) : children;
+function PickerLayer({ compact, dialog, children }: { compact: boolean; dialog?: HTMLDialogElement | null; children: React.ReactNode }) {
+  return compact ? createPortal(children, dialog ?? document.body) : children;
 }

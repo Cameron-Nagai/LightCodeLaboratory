@@ -1,4 +1,4 @@
-import { LibraryModelSelect } from '../LibraryModelSelect';
+import { ControllerModelSelect } from '../LibraryModelSelect';
 import { decoderLoads, newLightingModule } from '../../engine/lighting';
 import { ModuleDialog } from '../diagram/BulkModuleEdit';
 import { editorGraph } from '../diagram/editorGraph';
@@ -19,7 +19,6 @@ import { BulkEditModal } from '../runs/BulkEditModal';
 import { buildNewRunInput } from '../runs/runDefaults';
 import { selectRun, type RunSelection } from '../runs/runSelection';
 import { RunCard } from '../runs/RunCard';
-import { ControllerOptions } from '../controllers/ControllerOptions';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
 import { confirmAndConvertControllerToReceiver, conversionHosts, defaultSenderForReceiver, isReceiverPick, longRangeSenders, receiverPickId, senderBoardCapacityFull, senderSupportsReceiver } from '../controllers/receiverPick';
 import { MainsSettings } from '../MainsSettings';
@@ -318,10 +317,9 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
             </header>
             <div className="space-y-3 p-4">
               <AutoControllerPreferences project={project} libraries={libraries} plan={plan} />
-              <div className="flex flex-wrap gap-2">
-                <LibraryModelSelect kind="controller" id="quick-controller-library" aria-label="Controller or receiver library" className={`${inputClass} min-w-0 flex-1`} value={quickControllerId} onPick={picked => setQuickControllerId(picked)}>
-                  <ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} />
-                </LibraryModelSelect>
+              <div className="flex flex-wrap items-center gap-2">
+                <ControllerModelSelect id="quick-controller-library" aria-label="Controller or receiver library" className="flex-[1_1_12rem]"
+                  controllers={libraries.controllers} receivers={libraries.receivers} value={quickControllerId} onPick={setQuickControllerId} />
                 {quickReceiverPicked && quickSenders.length > 1 && (
                   <select aria-label="Sender for new receiver" className={`${inputClass} w-36`} value={quickChosenSender?.instance.id ?? ''} onChange={(event) => setQuickReceiverSenderId(event.target.value)}>
                     {quickSenders.map((sender) => (
@@ -375,7 +373,9 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                             )}
                             <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1`} value={controller.label} onChange={(event) => updateProjectController(project.id, controller.id, { label: event.target.value })} /></label>
                             <label className="text-xs font-medium text-slate-500">Library model
-                              <LibraryModelSelect kind="controller" className={`${inputClass} mt-1`} value={controller.controllerLibraryId} onPick={picked => {
+                              <ControllerModelSelect aria-label={`Model for ${controller.label}`} className="mt-1" controllers={libraries.controllers}
+                                receivers={libraries.receivers} receiversDisabled={!conversionHosts(project, libraries, controller.id).length}
+                                value={controller.controllerLibraryId} onPick={picked => {
                                 if (isReceiverPick(picked)) {
                                   confirmAndConvertControllerToReceiver({ project, libraries, controller, receiverProductId: receiverPickId(picked), convertControllerToReceiver });
                                   return;
@@ -385,7 +385,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                                   controllerLibraryId: picked,
                                   expandedMode: next?.supportsExpandedMode ? controller.expandedMode : undefined,
                                 });
-                              }}><ControllerOptions controllers={libraries.controllers} receivers={libraries.receivers} receiversUnavailableNote={conversionHosts(project, libraries, controller.id).length === 0 ? 'needs a free long-range sender' : undefined} /></LibraryModelSelect>
+                              }} />
                             </label>
                             <div className="grid grid-cols-2 gap-2">
                               <label className="text-xs font-medium text-slate-500">Protocol

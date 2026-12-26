@@ -3,8 +3,7 @@ import { wireTable } from '../../engine/constants';
 import { canLink, linkPatch } from '../../engine/runChains';
 import { feetToMeters, formatWireGauge, metersToFeet } from '../../engine/units';
 import type { Libraries, Project, Run, UnitSystem } from '../../types/models';
-import { LibraryModelSelect } from '../LibraryModelSelect';
-import { ControllerOptions } from '../controllers/ControllerOptions';
+import { ControllerModelSelect, PsuModelSelect } from '../LibraryModelSelect';
 import { controllerPowerOptions } from '../power/ControllerPowerPicker';
 import { receiverPowerOptions } from '../power/ReceiverPowerPicker';
 import { RunCopperField } from './RunCopperField';
@@ -115,12 +114,10 @@ export function BulkRunFields({ project, libraries, unitSystem, updates, setUpda
       </label>
       {choices('dataFromRunId', 'Data chain', [['', 'Unlink upstream strip'], ...project.runs.filter(r => target && canLink(project.runs, r.id, target.id, 'dataFromRunId')).map(r => [r.id, r.name] as [string, string])])}
       <p className="text-xs text-slate-500">Select one strip to connect a data or power chain. Power source replaces any existing power chain.</p>
-      {field('preferredControllerId', 'Preferred controller', <LibraryModelSelect kind="controller" aria-label="Preferred controller" className={input} value={updates.preferredControllerId ?? ''} onPick={v => change('preferredControllerId', v || undefined)}>
-        <option value="">No override</option><ControllerOptions controllers={libraries.controllers} />
-      </LibraryModelSelect>)}
-      {field('preferredPsuId', 'Preferred PSU', <LibraryModelSelect kind="psu" aria-label="Preferred PSU" className={input} value={updates.preferredPsuId ?? ''} onPick={v => change('preferredPsuId', v || undefined)}>
-        <option value="">No override</option>{libraries.powerSupplies.map(p => <option key={p.id} value={p.id}>{p.modelNumber} · {p.voltage} V</option>)}
-      </LibraryModelSelect>)}
+      {field('preferredControllerId', 'Preferred controller', <ControllerModelSelect aria-label="Preferred controller" controllers={libraries.controllers}
+        emptyLabel="No override" value={updates.preferredControllerId ?? ''} onPick={v => change('preferredControllerId', v || undefined)} />)}
+      {field('preferredPsuId', 'Preferred PSU', <PsuModelSelect aria-label="Preferred PSU" products={libraries.powerSupplies}
+        emptyLabel="No override" value={updates.preferredPsuId ?? ''} onPick={v => change('preferredPsuId', v || undefined)} />)}
       {field('psuGroupId', 'Manual PSU group ID', <input className={input} aria-label="Manual PSU group ID" placeholder="Blank clears group" value={updates.psuGroupId ?? ''} onChange={e => change('psuGroupId', e.target.value || undefined)} />)}
     </section>
   </>;

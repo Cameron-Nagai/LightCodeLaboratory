@@ -137,11 +137,10 @@ describe('AutoControllerPreferences panel', () => {
     expect(digquad).not.toContain('Auto-add in expanded mode');
   });
 
-  it('project-wide scope renders the preferred controller dropdown grouped by brand', () => {
+  it('project-wide scope shows the selected controller in the library picker', () => {
     const html = renderPanel(fixtureProject({ autoControllerScope: 'global', preferredControllerId: PIXLITE4 }));
     expect(html).toContain('Preferred controller');
-    expect(html).toContain('Any compatible controller');
-    expect(html).toContain('optgroup'); // brand grouping via ControllerOptions
+    expect(html).toMatch(/aria-label="Preferred controller" aria-haspopup="listbox"[^>]*title="Advatek PixLite 4 Rugged/);
     expect(html).toContain('no silent fallback');
   });
 
@@ -177,12 +176,12 @@ describe('RunControllerPreference in run editors', () => {
   const baseProject = fixtureProject();
   const run = baseProject.runs[0];
 
-  it('per-run scope renders an editable select for eligible roots', () => {
+  it('per-run scope renders an editable picker for eligible roots', () => {
     const p = fixtureProject({ autoControllerScope: 'perRun' });
     const html = renderToStaticMarkup(createElement(RunControllerPreference, {
       project: p, libraries, run: p.runs[0], onChange: () => {},
     }));
-    expect(html).toContain('<select');
+    expect(html).toContain('aria-haspopup="listbox"');
     expect(html).toContain('Any compatible controller');
   });
 
@@ -191,7 +190,7 @@ describe('RunControllerPreference in run editors', () => {
     const html = renderToStaticMarkup(createElement(RunControllerPreference, {
       project: p, libraries, run: p.runs[0],
     }));
-    expect(html).not.toContain('<select');
+    expect(html).not.toContain('aria-haspopup="listbox"');
     expect(html).toContain('Project-wide scope');
     expect(html).toContain('Advatek PixLite 4 Rugged');
   });

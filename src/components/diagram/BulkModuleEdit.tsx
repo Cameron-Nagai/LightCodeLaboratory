@@ -4,6 +4,7 @@ import { Pencil, X } from 'lucide-react';
 import { receiverPowerSpec } from '../../engine/receiverPower';
 import { maxLightingPorts } from '../../types/lighting';
 import { useAppStore } from '../../store/useAppStore';
+import { PsuModelSelect } from '../LibraryModelSelect';
 import { BulkEditModal } from '../runs/BulkEditModal';
 import { bulkModulePatch, sharedKind } from './bulkModules';
 import { titles, type DiagramProps, type HardwareNode } from './editorGraph';
@@ -23,6 +24,7 @@ function Numeric({ label, name, min = 0, max, integer }: { label: string; name: 
 }
 
 function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props) {
+  const [supplyModel, setSupplyModel] = useState('');
   const kind = selection[0].data.kind;
   const manual = selection.every(node => node.data.generatedLabel === undefined);
   const generated = selection.every(node => node.data.generatedLabel !== undefined);
@@ -45,10 +47,12 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
       <Choice label="Voltage" name="voltage"><option value="120">120 V</option><option value="240">240 V</option></Choice>
       <Choice label="Breaker rating" name="breaker"><option value="15">15 A</option><option value="20">20 A</option></Choice>
     </>}
-    {(autoSupply || (manual && kind === 'psu' && models.length > 0)) && <Choice label="Supply model" name="model">
-      {autoSupply && <option value="auto">Automatic</option>}
-      {models.map(p => <option key={p.id} value={p.id}>{p.modelNumber} · {p.voltage} V · {p.wattage} W</option>)}
-    </Choice>}
+    {(autoSupply || (manual && kind === 'psu' && models.length > 0)) && <label>Supply model
+      <input type="hidden" name="model" value={supplyModel} />
+      <PsuModelSelect aria-label="Supply model" className="mt-1" products={models} allowCustom={false}
+        emptyLabel="Keep individual values" value={supplyModel} onPick={setSupplyModel}
+        extraGroup={autoSupply ? { label: 'Sizing', products: [{ id: 'auto', name: 'Automatic', detail: 'Use project PSU settings', badges: [] }] } : undefined} />
+    </label>}
     {manual && kind === 'psu' && <Numeric label="DC outputs" name="outputs" min={outputs} max={10000} integer />}
     {manual && kind === 'distro' && <>
       <Choice label="Board model" name="model">

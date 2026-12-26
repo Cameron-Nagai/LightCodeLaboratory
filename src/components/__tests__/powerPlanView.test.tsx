@@ -209,7 +209,7 @@ describe('PowerPlanView distro section', () => {
     expect(markup).toContain('Feeds distros');
     expect(markup).toContain('Continuous load');
     // The distro feed selector offers the project instance.
-    expect(markup).toContain('Power supplies in this project');
+    expect(markup).toMatch(/aria-label="Feeding power supply" aria-haspopup="listbox"[^>]*title="Garage LRS-350-12"/);
   });
 
   it('renders the power supply empty state when no instances exist', () => {
