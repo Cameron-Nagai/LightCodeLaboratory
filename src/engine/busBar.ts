@@ -1,5 +1,6 @@
 import type { DistroProduct, Project, ProjectDistro, Voltage } from '../types/models';
 import type { PowerPlan } from './index';
+import { decoderLoads } from './lighting';
 
 export const positiveBar = 'bus-bar-positive';
 export const negativeBar = 'bus-bar-negative';
@@ -56,13 +57,16 @@ export function returnPatch(project: Project, key: string, source?: string | nul
 }
 
 export function barFeeds(power: PowerPlan) {
-  const feeds = new Map<string, { label: string; voltage?: Voltage; runs?: string[] }>();
+  const feeds = new Map<string, { label: string; voltage?: Voltage; runs?: string[]; controllers?: string[]; receivers?: string[] }>();
   for (const p of power.psuInstancePlans) {
-    feeds.set(`psu:${p.psu.id}`, { label: p.psu.label, voltage: p.product?.voltage, runs: p.directRunIds });
+    feeds.set(`psu:${p.psu.id}`, {
+      label: p.psu.label, voltage: p.product?.voltage, runs: p.directRunIds,
+      controllers: p.poweredControllerIds, receivers: p.fedReceiverIds,
+    });
   }
   for (const group of power.psuGroups) {
     if (group.powerSupply) feeds.set(`group:${group.groupId}`, {
-      label: group.powerSupply.modelNumber, voltage: group.powerSupply.voltage, runs: group.runIds,
+      label: group.powerSupply.modelNumber, voltage: group.powerSupply.voltage, runs: group.runIds, controllers: group.poweredControllerIds,
     });
   }
   for (const board of power.distroPlans) {
@@ -85,9 +89,30 @@ export function barBranches(project: Project, power: PowerPlan, bar: ProjectDist
   function add(target: string, label: string, amps: number, key?: string | number, unverified?: boolean) {
     const input = JSON.stringify([target, key ?? null]);
     const override = project.dcReturns?.[input];
-    if (override == null || override === `distro:${bar.id}`) branches.set(input, {
+    if (override == null || override === source || override === `distro:${bar.id}`) branches.set(input, {
       target, label: key === undefined ? label : `${label} · injection ${key}`, amps: Math.abs(amps), unverified,
     });
+  }
+  // Match the resolved positive leads, including controllers with no modeled pixel load.
+  for (const id of feed.controllers ?? []) {
+    const controller = project.controllers.find(c => c.id === id);
+    const load = power.controllerPlans.find(p => p.controller.id === id);
+    if (controller) add(`controller:${id}`, controller.label, load?.totalAmps ?? 0, undefined, load?.mixedVoltage);
+  }
+  for (const id of feed.receivers ?? []) {
+    const load = power.receiverPlans.find(p => p.receiver.id === id);
+    if (load) add(`receiver:${id}`, load.receiver.label, load.totalAmps, undefined, load.mixedVoltage);
+  }
+  if (source.startsWith('psu:')) {
+    const psuId = source.slice(4);
+    for (const { decoder, amps } of decoderLoads(project.lightingModules)) {
+      if (decoder.psuInstanceId === psuId) add(`decoder:${decoder.id}`, decoder.label, amps, undefined, decoder.voltage !== feed.voltage);
+    }
+    for (const stage of power.stepDownPlans) {
+      if (stage.stepDown.psuInstanceId === psuId) {
+        add(`stepDown:${stage.stepDown.id}`, stage.stepDown.label, stage.inputAmps ?? 0, undefined, stage.inputAmps === undefined);
+      }
+    }
   }
   for (const board of power.distroPlans) {
     const d = board.distro;

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { memoryRepository } from '../../data/repository';
+import { createSeedLibraries } from '../../data/seedLibraries';
 import { calculateProjectPlan } from '../../engine';
 import { testLibraries, testProject, testRun } from '../../engine/__tests__/helpers';
 import { barDefaults, negativeBar, positiveBar } from '../../engine/busBar';
@@ -8,11 +9,11 @@ import { createAppStore } from '../../store/useAppStore';
 import { projectSchema } from '../../types/schemas';
 import { cableChoices } from '../diagram/cableChoices';
 import { connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
+import { reconnectCable } from '../diagram/reconnectCable';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 import { buildCableSchedule } from '../power/buildCableSchedule';
 
-function setup() {
-  const libraries = testLibraries();
+function setup(libraries = testLibraries()) {
   const project = testProject({
     controllers: [],
     psus: [{ id: 's', label: 'Supply', psuProductId: libraries.powerSupplies[0].id }],
@@ -35,6 +36,94 @@ function setup() {
 }
 
 describe('single-polarity bus bars', () => {
+  it('routes a direct controller input through its own PSU bar, not a different PSU or a pixel GND pin', () => {
+    const libraries = testLibraries();
+    libraries.controllers[0].pixelPower = { outputs: 4 };
+    const { wire, current, store, props, graph } = setup(libraries);
+    const controller = { ...testProject().controllers[0], id: 'c', powerPsuInstanceId: 's' };
+    store.getState().updateProject(current().id, {
+      controllers: [controller],
+      psus: [...current().psus, { ...current().psus[0], id: 'other' }],
+      runs: [testRun({ lengthMeters: 1, powerControllerId: 'c', controllerPowerOutput: 1 })],
+    });
+    expect(wire('psu:other', 'gnd', 'distro:n', 'gnd')).toBe(true);
+    expect(wire('distro:n', 'gnd:1', 'controller:c', 'gnd')).toBe(false);
+    expect(wire('psu:s', 'gnd', 'distro:n', 'gnd')).toBe(true);
+    expect(wire('distro:n', 'gnd:1', 'controller:c', 'gnd:1')).toBe(false);
+    expect(wire('distro:n', 'gnd:1', 'controller:c', 'gnd')).toBe(true);
+    expect(wire('distro:n', 'gnd:2', 'controller:c', 'gnd')).toBe(false);
+    expect(graph().edges.filter(e => e.target === 'controller:c' && e.data.kind === 'negative')).toMatchObject([
+      { source: 'distro:n', sourceHandle: 'gnd:1', targetHandle: 'gnd' },
+    ]);
+    expect(props().plan.powerPlan.psuInstancePlans[0].totalWatts).toBeCloseTo(18);
+    expect(props().plan.powerPlan.distroPlans[1].totalAmps).toBeCloseTo(3.6);
+    expect(projectSchema.parse(JSON.parse(JSON.stringify(current()))).distros[1].busBar?.returns)
+      .toEqual({ 1: JSON.stringify(['controller:c', null]) });
+  });
+
+  it('supports a directly powered receiver and decoder, including the return on the schematic', () => {
+    const libraries = createSeedLibraries();
+    const { wire, current, store, props, graph } = setup(libraries);
+    const supply = libraries.powerSupplies.find(p => p.voltage === 12)!;
+    store.getState().updateProject(current().id, {
+      psus: [{ id: 's', label: 'PSU', psuProductId: supply.id }],
+      controllers: [{ ...testProject().controllers[0], controllerLibraryId: 'ctrl-advatek-pixlite-t8-s-mk3',
+        receivers: [{ id: 'rx', label: 'Receiver', receiverProductId: 'rcvr-advatek-pixlite-r4d-s', senderPort: 1, powerPsuInstanceId: 's' }] }],
+      runs: [],
+      lightingModules: [
+        { id: 'd', kind: 'decoder', label: 'Decoder', voltage: 12, psuInstanceId: 's', artnetIn: 0, artnetOut: 0, dmxIn: 1, dmxOut: 1, pwmOut: 4, inputs: [] },
+        { id: 'l', kind: 'pwmLed', label: 'PWM', sizing: 'count', ledCount: 60, lengthMeters: 1, ledsPerMeter: 60, wattsPerLed: 0.2, brightness: 100,
+          inputs: [{ signal: 'pwm', source: 'd', output: 1, input: 1 }] },
+      ],
+    });
+    expect(wire('psu:s', 'gnd', 'distro:n', 'gnd')).toBe(true);
+    expect(wire('receiver:rx', 'gnd', 'distro:n', 'gnd:1')).toBe(true);
+    expect(wire('distro:n', 'gnd:2', 'decoder:d', 'gnd')).toBe(true);
+    expect(graph().edges.filter(e => e.source === 'distro:n').map(e => e.targetHandle)).toEqual(['gnd', 'gnd']);
+    expect(buildCableSchedule(props()).find(row => row.from === 'Minus' && row.to === 'Decoder')?.amps).toBeCloseTo(1);
+    expect(props().plan.powerPlan.psuInstancePlans[0].totalWatts).toBeCloseTo(12);
+    const svg = renderToStaticMarkup(<WiringDiagramSvg {...props()} />);
+    expect(svg).toContain('DC return → Minus');
+    expect(svg).toContain('data-alt-return="true"');
+  });
+
+  it('routes only the input side of a step-down and restores the original pair on disconnect', () => {
+    const libraries = testLibraries();
+    libraries.powerSupplies[0].voltage = 24;
+    const { wire, current, store, props, graph } = setup(libraries);
+    store.getState().updateProject(current().id, {
+      stepDowns: [{ id: 'sd', label: 'Converter', psuInstanceId: 's', ratedOutputWatts: 120, efficiencyPercent: 90 }],
+      runs: [testRun({ lengthMeters: 1, powerStepDownId: 'sd', voltageOverride: 12 })],
+    });
+    expect(wire('psu:s', 'gnd', 'distro:n', 'gnd')).toBe(true);
+    expect(wire('distro:n', 'gnd:1', 'stepDown:sd', 'gnd')).toBe(false);
+    expect(wire('distro:n', 'gnd:1', 'stepDown:sd', 'dc-in-negative')).toBe(true);
+    expect(wire('distro:n', 'gnd:2', 'run:run-1', 'gnd-in')).toBe(false);
+    expect(props().plan.powerPlan.distroPlans[1].totalAmps).toBeCloseTo(18 / 0.9 / 24);
+    const edge = graph().edges.find(e => e.source === 'distro:n')!;
+    expect(edge.targetHandle).toBe('dc-in-negative');
+    disconnectCable(store.getState(), current(), graph().nodes.find(n => n.id === edge.target)!.data, edge.data);
+    expect(graph().edges.find(e => e.target === edge.target && e.data.kind === 'negative')).toMatchObject({
+      source: 'psu:s', targetHandle: 'dc-in-negative', data: { pairedStepDown: true },
+    });
+  });
+
+  it('accepts the strip negative socket when the primary feed is at the far end', () => {
+    const { wire, current, store, graph } = setup();
+    store.getState().updateProject(current().id, { runs: [{ ...current().runs[0], feedPosition: 'end', powerInputAtInjection: true }] });
+    expect(wire('psu:s', 'gnd', 'distro:n', 'gnd')).toBe(true);
+    expect(wire('distro:n', 'gnd:1', 'run:r', 'gnd-in')).toBe(true);
+    expect(graph().edges.find(e => e.source === 'distro:n')).toMatchObject({ targetHandle: 'gnd-in', data: { primaryInjection: true } });
+    const { nodes, edges } = graph();
+    const edge = edges.find(e => e.source === 'distro:n')!;
+    const moved = reconnectCable({
+      project: current(), libraries: store.getState().libraries, unitSystem: 'metric', nodes, edges, edgeId: edge.id,
+      connection: { source: 'distro:n', sourceHandle: 'gnd:2', target: 'run:r', targetHandle: 'gnd-in' },
+    });
+    expect(moved?.patch.distros?.[1].busBar?.returns).toEqual({ 2: JSON.stringify(['run:r', null]) });
+    expect(moved?.patch.runs).toBeUndefined();
+  });
+
   it('routes a board return to the selected negative terminal in either drag direction', () => {
     const { wire, store, current, graph, props } = setup();
     const project = current();

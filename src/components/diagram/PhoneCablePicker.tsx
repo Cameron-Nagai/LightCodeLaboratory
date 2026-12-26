@@ -104,7 +104,9 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
         </select>
       </label>
       {choice.replaces && <p role="status" className="text-amber-700 dark:text-amber-300">Replaces: {choice.replaces}</p>}
-    </> : <p role="status">No new cable available between these modules. Check for an existing cable, matching voltage and a free port, or choose another module.</p>}
+    </> : <p role="status">{[first, second].some(n => n.data.barPolarity === 'negative')
+      ? 'Connect IN - to the source negative and the load positive to the same source. Use a free numbered terminal for each return.'
+      : 'No new cable available between these modules. Check for an existing cable, matching voltage and a free port, or choose another module.'}</p>}
     <footer className="flex gap-2">
       <button type="button" onClick={back}><ChevronLeft size={16} />Back</button>
       {choice && <button type="button" className="mode flex-1" onClick={() => connect(choice)}>

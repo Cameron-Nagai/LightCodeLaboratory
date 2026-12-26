@@ -69,7 +69,7 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
           {[...feeds].map(([id, feed]) => <option key={id} value={id}>{feed.label}</option>)}
         </select>
       </label>
-      <p>Connect the top terminal to the source negative. Use numbered terminals for loads fed by that source.</p>
+      <p>Connect IN - to the source negative. Connect the load positive to the same source, directly or through a positive bus bar. Then drag a numbered terminal to the load's negative input.</p>
       {source && Array.from({ length: bar.terminals - 1 }, (_, i) => {
         const pin = i + 1;
         const value = bar.returns?.[pin] ?? '';

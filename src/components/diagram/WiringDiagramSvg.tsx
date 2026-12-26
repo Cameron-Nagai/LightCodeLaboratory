@@ -1107,6 +1107,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       const psu = project.psus.find(p => p.id === module.psuInstanceId);
       const load = pwm.find(p => p.decoder.id === module.id);
       feeds.unshift(psu ? `${truncate(psu.label, 28)} ${module.psuOutput ?? ''} → DC` : 'No DC feed');
+      const negative = barSources.get(returnKey(`decoder:${module.id}`));
+      if (negative) feeds.push(`DC return → ${distroPlanById.get(negative.slice(7))?.distro.label ?? negative}`);
       spec = `${module.voltage} V in · ${module.pwmOut} PWM @ ${module.outputVoltage ?? module.voltage} V · ${load?.amps.toFixed(2)} A in`;
     } else {
       const feed = mains.feeds.find(candidate => candidate.key === `${module.kind}:${module.id}`);
@@ -1284,7 +1286,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       points.push([channel, y], [end, y], [end, bottom]);
       return pathFrom(points);
     };
-    const paired = !('controllerId' in route) || dcReturnOverride(`controller:${route.controllerId}`) === undefined;
+    const paired = dcReturnOverride('controllerId' in route ? `controller:${route.controllerId}` : `receiver:${route.receiverId}`) === undefined;
     return <>
       <path d={wire(true)} fill="none" stroke={colors.dcPositive} strokeWidth="2.6" strokeLinejoin="round" />
       {paired && <path d={wire(false)} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round" />}
@@ -1327,7 +1329,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   };
   const psuOutputWire = (route: PsuOutputRoute, positive: boolean, sourceY = psuBottom, paired = false) => {
     if (route.targetKind === 'distro' && distroPlanById.get(route.targetId)?.distro.distroLibraryId === (positive ? negativeBar : positiveBar)) return null;
-    if (!positive && !paired && route.targetKind !== 'stepDown' && dcReturnOverride(route.targetKind === 'run' ? `run:${route.targetId}` : `distro:${route.targetId}`) !== undefined) return null;
+    if (!positive && !paired && dcReturnOverride(`${route.targetKind}:${route.targetId}`) !== undefined) return null;
     const sourceX = positive ? route.sourcePosX : route.sourceNegX;
     const targetX = positive ? route.posX : route.negX;
     const inputEdgeX = route.targetX - RUN_W / 2;
@@ -2278,9 +2280,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
 
       {/* DC negative return overrides annotated at the target terminals */}
       <g>
-        {psuOutputRoutes.filter((route) => route.targetKind !== 'stepDown').map((route) => {
+        {psuOutputRoutes.map((route) => {
           if (route.targetKind === 'distro' && boardReturns.has(route.targetId)) return null;
-          const target = route.targetKind === 'run' ? `run:${route.targetId}` : `distro:${route.targetId}`;
+          const target = `${route.targetKind}:${route.targetId}`;
           const x = route.targetKind === 'run' ? route.targetX - RUN_W / 2 : route.negX;
           const y = route.targetKind === 'run' ? RUN_Y + 72 : DISTRO_Y;
           return dcOverlay(target, undefined, x, y, `psu-${route.targetKind}-${route.targetId}-dc-ret`);
@@ -2294,6 +2296,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         })}
         {controllerPowerRoutes.map((route) =>
           dcOverlay(`controller:${route.controllerId}`, undefined, route.ctrlX + (route.sourceX + route.ctrlX < 2 * centerX ? -24 : 24), CTRL_Y + CTRL_H, `${route.controllerId}-dc-ret`))}
+        {receiverInputRoutes.map((route) =>
+          dcOverlay(`receiver:${route.receiverId}`, undefined, route.recX + (route.sourceX + route.recX < 2 * centerX ? -24 : 24), REC_Y + REC_H, `receiver-${route.receiverId}-dc-ret`))}
         {laidOutRuns.map((run) => {
           const pos = runPositions.get(run.id);
           const power = plan.powerPlan.runPowerPlans.find((candidate) => candidate.runId === run.id);

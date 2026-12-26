@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import {
   Background, ConnectionMode, Controls, EdgeLabelRenderer, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, ViewportPortal,
-  type Connection, type Dimensions, type NodeProps, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
+  type Connection, type Dimensions, type NodeProps, type OnConnectEnd, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
 } from '@xyflow/react';
 import {
   AlertTriangle, ArrowDownToLine, ArrowRight, Cable, ChevronDown, CircuitBoard, Cpu, Expand, GripVertical,
@@ -202,15 +202,17 @@ function LightingSockets({ data }: { data: HardwareNode['data'] }) {
     const sockets = lightingPorts(module, side);
     const input = side === 'In';
     const power = input && module.kind !== 'pwmLed';
-    const count = sockets.length + Number(power);
+    const powerPins = power && module.kind === 'decoder' ? 2 : Number(power);
+    const count = sockets.length + powerPins;
     const left = (index: number) => `${(index + 0.5) * 100 / count}%`;
     return <div key={side}>
       {power && module.kind === 'decoder' && <Socket id="power" side={Position.Top} type="target" label={`${module.voltage}V DC`} left={left(0)} />}
+      {power && module.kind === 'decoder' && <Socket id="gnd" side={Position.Top} type="target" label="IN −" left={left(1)} title="DC input return to a negative bus bar" />}
       {power && data.mainsKey && <Socket id="ac" side={Position.Top} type="target" label="AC IN" left={left(0)} />}
       {sockets.map(({ signal, port }, index) => {
         const handle = input ? `${signal}:in:${port}` : `${signal}:${port}`;
         const name = signal === 'dmx' ? `DMX ${side.toUpperCase()}` : signal === 'artnet' ? 'Eth' : signalNames[signal];
-        return <Socket key={handle} id={handle} left={left(index + Number(power))}
+        return <Socket key={handle} id={handle} left={left(index + powerPins)}
           side={input ? Position.Top : Position.Bottom} type={input ? 'target' : 'source'}
           label={`${name} ${port}`} title={`${signal === 'artnet' && (module.kind === 'showPc' || module.kind === 'networkSwitch') ? 'Ethernet' : signalNames[signal]} ${side} ${port}`} />;
       })}
@@ -259,6 +261,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       const socketRole = data.chainSender && (data.localOutputCount ?? 0) > 0 && i < (data.localOutputCount ?? 0) ? 'data' : role;
       return <Socket key={i} id={`${socketRole}:${i + 1}`} type="source" side={horizontal ? Position.Right : Position.Bottom}
         label={data.barPolarity ? `${role === 'gnd' ? '-' : '+'}${i + 1}` : undefined}
+        title={role === 'gnd' ? `Negative ${i + 1} - connect to the minus input of a load powered by the same source` : undefined}
         index={horizontal || !data.showPorts || data.barPolarity ? undefined : i + 1} unused={!used}
         left={horizontal ? undefined : `${(i + 0.5) * 92 / outputs + 4}%`}
         fixed={kind === 'dedicated'} />;
@@ -335,7 +338,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     })()}
     {kind === 'stepDown' && <>
       <Socket id="power" side={Position.Top} type="target" label="IN +" left="70%" title={`${data.stepDownInput ?? '24 or 48'} V DC input (+)`} />
-      <Socket id="dc-in-negative" side={Position.Top} type="target" label="IN −" left="30%" title="Paired DC input return (−)" fixed />
+      <Socket id="dc-in-negative" side={Position.Top} type="target" label="IN −" left="30%" title="DC input return to the feeding PSU or its negative bus bar" />
       <Socket id="power:1" side={Position.Bottom} type="source" label={`${data.voltage} V +`} left="30%" title={`Drag to each ${data.voltage} V strip to add a parallel feed`} unused={!data.usedOutputs?.length} />
       <Socket id="gnd" side={Position.Bottom} type="source" label="OUT −" left="70%" title={`${data.voltage} V output return (−) / signal reference`} />
     </>}
@@ -480,7 +483,7 @@ function Editor(props: DiagramProps) {
   const [frontId, setFrontId] = useState<string>();
   const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number; estimated: XYPosition }>());
   const dropSources = useRef<DropSources>({});
-  const [dropNotice, setDropNotice] = useState<'placed' | 'copied' | 'copy-failed' | 'move-failed' | 'connected' | 'connect-failed'>();
+  const [dropNotice, setDropNotice] = useState<'placed' | 'copied' | 'copy-failed' | 'move-failed' | 'connected' | 'connect-failed' | 'bar-source-failed' | 'bar-load-failed' | 'bar-return-failed'>();
   const dropNoticeTimer = useRef<number>();
   const clipboard = useRef<{ original: DiagramProps; sources: HardwareNode[]; start: XYPosition }>();
   const pastePoint = useRef<XYPosition>();
@@ -886,11 +889,21 @@ function Editor(props: DiagramProps) {
     return connectionForCableSocketGrab(graph.edges, grab, connection);
   }
 
-  function finishSocketCableGrab() {
+  const finishSocketCableGrab: OnConnectEnd = (_, state) => {
+    if (state.isValid === false && state.fromHandle && state.toHandle) {
+      const fromBar = state.fromNode.data.barPolarity === 'negative' && state.fromHandle.id?.startsWith('gnd:');
+      const toBar = state.toNode?.data.barPolarity === 'negative' && state.toHandle.id?.startsWith('gnd:');
+      if (fromBar || toBar) {
+        const [bar, other] = fromBar ? [state.fromNode, state.toNode] : [state.toNode, state.fromNode];
+        if (!bar?.data.barInputs) showDropNotice('bar-source-failed');
+        else if (!other?.data.returnKeys) showDropNotice('bar-load-failed');
+        else showDropNotice('bar-return-failed');
+      }
+    }
     socketCableGrab.current = undefined;
     reconnectEdgeId.current = undefined;
     reconnectCancelled.current = false;
-  }
+  };
 
   function applyCableReconnect(edgeId: string, connection: Connection) {
     const result = reconnectCable({
@@ -1109,6 +1122,9 @@ function Editor(props: DiagramProps) {
           }}>
           {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice.endsWith('failed') ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
             {dropNotice === 'connected' ? 'Cable connected'
+              : dropNotice === 'bar-source-failed' ? 'Connect IN − to the PSU or distribution board negative first.'
+              : dropNotice === 'bar-load-failed' ? 'Connect the module’s DC positive input first, then connect its negative input.'
+              : dropNotice === 'bar-return-failed' ? 'Use a free negative terminal and a load on the same supply with no other bar return.'
               : dropNotice === 'connect-failed' ? 'Connection unavailable. Check the ports.'
               : dropNotice === 'move-failed' ? 'Cable not moved. Check the connection type, voltage and output.'
               : dropNotice === 'copied' ? 'Copied. Click the canvas and press Cmd/Ctrl+V to paste.'

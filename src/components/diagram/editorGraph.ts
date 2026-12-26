@@ -984,10 +984,13 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   }
   for (const edge of positive) {
     const key = returnKey(edge.target, edge.data.injectionKey);
-    const pairedStepDown = edge.source.startsWith('stepDown:') || edge.target.startsWith('stepDown:');
+    const converterInput = edge.target.startsWith('stepDown:');
+    const pairedStepDown = edge.source.startsWith('stepDown:') || converterInput;
     const load = byId.get(edge.target);
     if (load?.data.barPolarity) continue;
     if (load && edge.targetHandle && !pairedStepDown) (load.data.returnKeys ??= {})[edge.targetHandle] = key;
+    // Only the input side of a converter can return to its feeding PSU's bar.
+    if (load && converterInput) load.data.returnKeys = { 'dc-in-negative': key };
     const override = pairedStepDown ? undefined : project.dcReturns?.[key];
     const barReturn = barReturns.get(key);
     const upstream = byId.get(edge.source)?.data.barPolarity === 'positive'
@@ -1003,15 +1006,18 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     }
     edge.data.returnKey = pairedStepDown ? undefined : key;
     edge.data.pairedSource = edge.source;
+    let targetHandle = edge.targetHandle;
+    if (converterInput) targetHandle = 'dc-in-negative';
+    else if ((barReturn || pairedStepDown) && edge.data.injectionKey === undefined) {
+      if (load?.data.kind === 'run') targetHandle = RUN_GROUND_INPUT;
+      else if (barReturn || load?.data.kind === 'receiver') targetHandle = 'gnd';
+    }
     negatives.push({
       id: JSON.stringify([source, edge.target, 'negative', edge.data.injectionKey ?? null]),
       source, target: edge.target, type: 'cable',
       sourceHandle: barReturn ? `gnd:${barReturn.pin}` : pairedStepDown || source !== edge.source ? 'gnd' : override === undefined ? edge.sourceHandle : 'gnd',
-      targetHandle: barReturn && (load?.data.kind === 'distro' || load?.data.kind === 'receiver' || load?.data.kind === 'controller') ? 'gnd'
-        : barReturn && edge.data.injectionKey === undefined && load?.data.kind === 'run' ? RUN_GROUND_INPUT : pairedStepDown
-        ? edge.target.startsWith('stepDown:') ? 'dc-in-negative' : edge.target.startsWith('receiver:') ? 'gnd' : edge.data.injectionKey === undefined && edge.target.startsWith('run:') ? RUN_GROUND_INPUT : edge.targetHandle
-        : edge.targetHandle,
-      data: { kind: 'negative', barReturn, output: barReturn?.pin ?? edge.data.output, injectionPixel: edge.data.injectionPixel, injectionKey: edge.data.injectionKey, injectionPositionMeters: edge.data.injectionPositionMeters, primaryInjection: edge.data.primaryInjection, returnKey: pairedStepDown ? undefined : key, pairedSource: edge.source, pairedStepDown, runFeed: edge.data.runFeed },
+      targetHandle,
+      data: { kind: 'negative', barReturn, output: barReturn?.pin ?? edge.data.output, injectionPixel: edge.data.injectionPixel, injectionKey: edge.data.injectionKey, injectionPositionMeters: edge.data.injectionPositionMeters, primaryInjection: edge.data.primaryInjection, returnKey: pairedStepDown ? undefined : key, pairedSource: edge.source, pairedStepDown: pairedStepDown && !barReturn, runFeed: edge.data.runFeed },
       style: { stroke: wireColors.negative, strokeWidth: 1.75 },
       interactionWidth: 8,
     });
@@ -1068,6 +1074,13 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   return { nodes, edges };
 }
 
+export function barReturnKey(load: HardwareNode['data'], handle: string) {
+  if (handle === 'gnd' || (load.kind === 'run' && handle === RUN_GROUND_INPUT)) {
+    return load.returnKeys?.power ?? load.returnKeys?.['injection:primary'];
+  }
+  return load.returnKeys?.[handle];
+}
+
 export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection, mainsFeeds?: readonly MainsFeed[]): ((store: AppState) => void) | undefined {
   const fromData = nodes.find(n => n.id === connection.source)?.data;
   const toData = nodes.find(n => n.id === connection.target)?.data;
@@ -1075,10 +1088,9 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   const sourceHandle = connection.sourceHandle ?? '';
   let targetHandle = connection.targetHandle ?? '';
   if (toData.barPolarity === 'negative' || fromData.barPolarity === 'negative') {
-    // React Flow's loose GND sockets can both be sources. Normalize a drag
-    // from a board's negative terminal to a numbered bar branch.
+    // Loose GND sockets can both be sources. Normalize reverse drags.
     if (toData.barPolarity === 'negative' && targetHandle.startsWith('gnd:') && sourceHandle === 'gnd'
-      && fromData.kind === 'distro' && !fromData.barPolarity) {
+      && !fromData.barPolarity) {
       return connectionAction(project, nodes, {
         source: connection.target, target: connection.source, sourceHandle: targetHandle, targetHandle: sourceHandle,
       }, mainsFeeds);
@@ -1095,7 +1107,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
       });
     }
     const pin = Number(/^gnd:(\d+)$/.exec(sourceHandle)?.[1]);
-    const key = toData.returnKeys?.[targetHandle === RUN_GROUND_INPUT || targetHandle === 'gnd' ? 'power' : targetHandle];
+    const key = barReturnKey(toData, targetHandle);
     if (!pin || pin >= bar.terminals || bar.returns?.[pin] || !key || !fromData.barInputs?.includes(key)
       || project.distros.some(d => Object.values(d.busBar?.returns ?? {}).includes(key))) return;
     return (store: AppState) => store.updateProject(project.id, returnPatch(project, key, undefined, { id: board.id, pin }));

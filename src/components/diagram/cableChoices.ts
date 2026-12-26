@@ -2,7 +2,7 @@ import type { Connection } from '@xyflow/react';
 import type { MainsFeed } from '../../engine/mains';
 import type { Project } from '../../types/models';
 import { RUN_GROUND_INPUT } from './dcReturns';
-import { connectionAction, type CableEdge, type HardwareNode } from './editorGraph';
+import { barReturnKey, connectionAction, type CableEdge, type HardwareNode } from './editorGraph';
 
 export interface ModuleSockets {
   node: HardwareNode;
@@ -38,6 +38,7 @@ function socketName(node: HardwareNode, handle: string, output: boolean) {
     if (socket) return socket.label;
   }
   if (kind === 'gnd' && node.data.barPolarity === 'negative') return pin ? `Negative ${pin}` : 'IN -';
+  if (handle === 'dc-in-negative') return 'IN -';
   if (kind === 'gnd' || handle === RUN_GROUND_INPUT) return pin ? `GND ${pin}` : 'GND';
   if (kind === 'ac') return output ? 'AC out' : 'AC in';
   const index = handle.split(':').pop();
@@ -69,7 +70,8 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
         const barFeed = to.node.data.barPolarity === 'negative';
         const barBranch = from.node.data.barPolarity === 'negative';
         // Present the physical negative socket, not a second alias on DC IN.
-        if (barBranch && targetHandle === 'power' && (inputs.has('gnd') || inputs.has(RUN_GROUND_INPUT))) continue;
+        if (barBranch && (targetHandle === 'power' || targetHandle === 'injection:primary')
+          && (inputs.has('gnd') || inputs.has(RUN_GROUND_INPUT))) continue;
         if (kind !== 'gnd' && !(kind === 'power' && injection) && kind !== targetHandle.split(':')[0]) continue;
         if (targetHandle === 'injection:add' && (!to.node.data.newInjection || to.node.data.newInjection.spareOutput === false)) continue;
         if (kind === 'power') {
@@ -91,7 +93,7 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
           }
           if (edge.target !== target) return false;
           if (barBranch) return edge.data.kind === 'negative' && edge.data.returnKey
-            && edge.data.pairedSource !== edge.source && edge.data.returnKey === to.node.data.returnKeys?.[ground ? 'power' : targetHandle];
+            && edge.data.pairedSource !== edge.source && edge.data.returnKey === barReturnKey(to.node.data, targetHandle);
           if (kind === 'gnd') return ground ? edge.data.pixelSignalGround : edge.data.returnKey && edge.data.kind === 'negative' && edge.targetHandle === targetHandle;
           return edge.data.kind === kind && (edge.targetHandle === targetHandle || (targetHandle === 'power' && edge.data.primaryInjection));
         });

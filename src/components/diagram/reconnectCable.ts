@@ -72,7 +72,9 @@ export function prepareCableReconnect(edges: CableEdge[], edgeId: string, connec
   const targetHandle = handle(applyConnection.targetHandle);
 
   if (edge.data.kind === 'negative') {
-    if (edge.data.pixelSignalGround) {
+    if (edge.data.barReturn?.pin) {
+      if (!/^gnd:\d+$/.test(sourceHandle) || !applyConnection.source.startsWith('distro:')) return;
+    } else if (edge.data.pixelSignalGround) {
       // Pixel signal grounds move only between real numbered controller GND pins and run GND sockets.
       if (!/^gnd:\d+$/.test(sourceHandle) || targetHandle !== RUN_GROUND_INPUT) return undefined;
     } else if (independentGround(edge)) {
@@ -210,7 +212,7 @@ function pairedInjectionPositive(edges: CableEdge[], negative: CableEdge) {
 
 function pairedInjectionProxy(input: Omit<CableReconnectInput, 'unitSystem'>): { edgeId: string; connection: Connection } | undefined {
   const negative = input.edges.find(candidate => candidate.id === input.edgeId);
-  if (!negative || negative.data.kind !== 'negative' || independentGround(negative) || !injectionCable(negative)) return undefined;
+  if (!negative || negative.data.kind !== 'negative' || negative.data.barReturn || independentGround(negative) || !injectionCable(negative)) return undefined;
   if (!canReconnectCable(negative, input.nodes)) return undefined;
   const sourceChanged = !sameEndpoint(negative.source, negative.sourceHandle, input.connection.source, input.connection.sourceHandle);
   const targetChanged = !sameEndpoint(negative.target, negative.targetHandle, input.connection.target, input.connection.targetHandle);
@@ -312,7 +314,7 @@ export function validateCableReconnect(input: Omit<CableReconnectInput, 'unitSys
   }
   const nodes = reconnectValidationNodes(input.nodes, input.edges, prepared.edge, input.connection);
   let project = input.project;
-  if (prepared.targetChanged || independentGround(prepared.edge)) {
+  if (prepared.targetChanged || independentGround(prepared.edge) || prepared.edge.data.barReturn?.pin) {
     // Moving an input can free chain slots/capacity or break cycles before the new
     // connection is judged. Replay that removal in a disposable workspace only.
     const scratch = createReconnectScratch(input.project, input.libraries);
@@ -535,9 +537,8 @@ export function reconnectCable(input: CableReconnectInput): CableReconnectResult
 
   const oldTarget = input.nodes.find(node => node.id === edge.target)?.data;
   if (!oldTarget) return undefined;
-  // Ground-bond identity is its source/pair, so even a source-only move must remove the
-  // old record before the ordinary connection action can create the replacement.
-  if (prepared.targetChanged || independentGround(edge)) {
+  // Ground bonds and numbered returns must release their old assignment even on a source-only move.
+  if (prepared.targetChanged || independentGround(edge) || edge.data.barReturn?.pin) {
     const project = current();
     if (!project) return undefined;
     disconnectCable(scratch.getState(), project, oldTarget, edge.data, input.mainsFeeds);
@@ -552,7 +553,7 @@ export function reconnectCable(input: CableReconnectInput): CableReconnectResult
   const plan = calculateProjectPlan(wired, input.libraries);
   const graph = editorGraph({ project: wired, plan, libraries: input.libraries, unitSystem: input.unitSystem });
   const unorderedGround = independentGround(edge);
-  const expectedSourceHandle = edge.data.kind === 'negative' && edge.data.returnKey ? 'gnd' : handle(prepared.applyConnection.sourceHandle);
+  const expectedSourceHandle = edge.data.kind === 'negative' && edge.data.returnKey && !edge.data.barReturn ? 'gnd' : handle(prepared.applyConnection.sourceHandle);
   const expectedTargetHandle = prepared.targetChanged
     ? canonicalTargetHandle(input.nodes, input.connection, input.connection.targetHandle)
     : handle(edge.targetHandle);
