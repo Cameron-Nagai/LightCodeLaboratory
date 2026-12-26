@@ -4,6 +4,7 @@ import { autoUpdate, computePosition, flip, hide, offset, shift, size } from '@f
 import { Check, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import type { LedProduct } from '../../types/models';
 import { LibraryEditorModal } from '../LibraryEditorModal';
+import { usePhoneLayout } from '../layout/usePhoneLayout';
 
 export interface LedProductGroup {
   id: string;
@@ -81,6 +82,7 @@ interface PickerProps extends Omit<LedProductPickerProps, 'leds' | 'onChange'> {
 
 export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED product', value, onChange, disabled, className = '', compact = false }: PickerProps) {
   const floating = kind !== 'led';
+  const phoneMenu = usePhoneLayout() && floating;
   const noun = { led: 'LED product', psu: 'power supply', controller: 'controller', distro: 'distribution board' }[kind];
   const plural = kind === 'psu' ? 'power supplies' : `${noun}s`;
   const [open, setOpen] = useState(false);
@@ -102,7 +104,7 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
     const trigger = triggerRef.current;
     const menu = menuRef.current;
     if (!open || !trigger || !menu) return;
-    searchRef.current?.focus({ preventScroll: true });
+    if (!phoneMenu) searchRef.current?.focus({ preventScroll: true });
     // The compact Runs pane can be shorter than the menu, so its portal uses the grid's width.
     return autoUpdate(trigger, menu, () => {
       if (compact) menu.style.width = `${trigger.offsetParent?.clientWidth ?? trigger.clientWidth}px`;
@@ -112,8 +114,9 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
         middleware: [
           offset(4),
           flip({ padding: 8, crossAxis: false }),
-          shift({ padding: 8 }),
-          hide(),
+          shift({ padding: 8, crossAxis: phoneMenu }),
+          // The keyboard can cover the trigger without scrolling it out of the inspector.
+          hide({ rootBoundary: phoneMenu ? 'layoutViewport' : 'viewport' }),
           size({
             padding: 8,
             apply({ availableHeight }) {
@@ -127,7 +130,7 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
         Object.assign(menu.style, { left: `${x}px`, top: `${y}px`, opacity: '1' });
       });
     });
-  }, [open, compact, floating]);
+  }, [open, compact, floating, phoneMenu]);
 
   useEffect(() => {
     if (!open) return;
@@ -164,6 +167,8 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
       type="button"
       role="option"
       aria-selected={product.id === value}
+      // Keep Search focused until the tap completes so keyboard dismissal cannot move the option.
+      onMouseDown={event => { if (phoneMenu) event.preventDefault(); }}
       className={`flex w-full disabled:opacity-50 disabled:cursor-not-allowed items-center gap-2 px-3 py-2 text-left text-sm hover:bg-sky-50 dark:hover:bg-sky-950/40 ${product.id === value ? 'bg-sky-50 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200' : 'text-slate-700 dark:text-slate-200'}`}
       onClick={(event) => {
         event.stopPropagation();
@@ -232,7 +237,7 @@ export function ProductPicker({ groups, kind, projectLabel, id, ariaLabel = 'LED
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={kind === 'led' ? 'Search by chip, name, voltage, or SPI...' : `Search ${plural} by name or specs...`}
-                className="w-full rounded-md border border-slate-300 bg-white py-2 pl-8 pr-2 text-sm text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className={`w-full rounded-md border border-slate-300 bg-white py-2 pl-8 pr-2 ${phoneMenu ? 'text-base' : 'text-sm'} text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100`}
               />
             </label>
           </div>

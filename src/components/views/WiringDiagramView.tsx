@@ -952,7 +952,7 @@ function Editor(props: DiagramProps) {
     if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
     const origin = event.nativeEvent.composedPath()[0] ?? event.target;
     if (origin instanceof HTMLElement && origin.isContentEditable) return;
-    if (!(origin instanceof Element) || origin.closest('input,textarea,select,[role="textbox"]')) return;
+    if (!(origin instanceof Element) || origin.closest('input,textarea,select,[role="textbox"],[aria-haspopup="listbox"][aria-expanded="true"]')) return;
     if (!origin.closest('.wiring-canvas,[aria-label="Component properties"]')) return;
     if (drawingBox.current || (event.shiftKey && event.key === 'Backspace')) return;
     if (shortcut) return clipboardShortcut(event);
