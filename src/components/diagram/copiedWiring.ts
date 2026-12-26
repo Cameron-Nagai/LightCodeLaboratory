@@ -1,3 +1,4 @@
+import { barSourceFields } from '../../engine/busBar';
 import { dcGroundPair } from '../../engine/dcGround';
 import { setMainSource } from '../../engine/mains';
 import { controllerOutputs } from '../../engine/receivers';
@@ -99,7 +100,7 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
         const pin = edge.data.barReturn.pin;
         const copy = distros.get(pin ? source.key : target.key);
         const bar = copy?.busBar && (copy.busBar = { ...copy.busBar });
-        if (bar && !pin) bar.returnPsuId = source.key;
+        if (bar && !pin) Object.assign(bar, barSourceFields(source.id));
         if (bar && pin) bar.returns = { ...bar.returns, [pin]: returnKey(target.id, injectionKey) };
       } else if (edge.data.groundControllerId) {
         const owner = controllers.get(source.key);

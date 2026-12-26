@@ -1,5 +1,5 @@
 import type { DistroProduct, Project, ProjectDistro, Voltage } from '../types/models';
-import type { DistroPlan, RunPowerPlan } from './powerPlan';
+import type { PowerPlan } from './index';
 
 export const positiveBar = 'bus-bar-positive';
 export const negativeBar = 'bus-bar-negative';
@@ -25,25 +25,88 @@ export function barSettings(d: ProjectDistro) {
   return d.busBar ?? barDefaults;
 }
 
-export function barBranches(project: Project, boards: DistroPlan[], runs: RunPowerPlan[], psuId: string) {
-  const branches = new Map<string, { label: string; amps: number; unverified?: boolean }>();
-  if (!psuId || !project.psus.some(p => p.id === psuId)) return branches;
-  function add(target: string, label: string, amps: number, key?: string | number, unverified?: boolean) {
-    const input = JSON.stringify([target, key ?? null]);
-    if (project.dcReturns?.[input] === undefined) branches.set(input, {
-      label: key === undefined ? label : `${label} · injection ${key}`, amps: Math.abs(amps), unverified,
+export function barSource(d: ProjectDistro) {
+  const bar = barSettings(d);
+  return bar.returnPsuId ? `psu:${bar.returnPsuId}` : bar.returnSource;
+}
+
+// Keep the original project PSU field so existing diagrams round-trip unchanged.
+export function barSourceFields(source?: string) {
+  return source?.startsWith('psu:')
+    ? { returnPsuId: source.slice(4), returnSource: undefined }
+    : { returnPsuId: undefined, returnSource: source };
+}
+
+// A load has one return: a numbered bar terminal or a diagram override, not both.
+export function returnPatch(project: Project, key: string, source?: string | null, terminal?: { id: string; pin: number }) {
+  const dcReturns = { ...project.dcReturns };
+  if (source === undefined) delete dcReturns[key];
+  else dcReturns[key] = source;
+  const distros = project.distros.map(d => {
+    if (d.distroLibraryId !== negativeBar) return d;
+    const bar = barSettings(d);
+    const pin = Object.keys(bar.returns ?? {}).find(p => bar.returns?.[p] === key);
+    if (!pin && terminal?.id !== d.id) return d;
+    const returns = { ...bar.returns };
+    if (pin) delete returns[pin];
+    if (terminal?.id === d.id) returns[terminal.pin] = key;
+    return { ...d, busBar: { ...bar, returns } };
+  });
+  return { distros, dcReturns };
+}
+
+export function barFeeds(power: PowerPlan) {
+  const feeds = new Map<string, { label: string; voltage?: Voltage; runs?: string[] }>();
+  for (const p of power.psuInstancePlans) {
+    feeds.set(`psu:${p.psu.id}`, { label: p.psu.label, voltage: p.product?.voltage, runs: p.directRunIds });
+  }
+  for (const group of power.psuGroups) {
+    if (group.powerSupply) feeds.set(`group:${group.groupId}`, {
+      label: group.powerSupply.modelNumber, voltage: group.powerSupply.voltage, runs: group.runIds,
     });
   }
-  for (const board of boards) {
-    if (board.distro.distroLibraryId !== positiveBar || board.distro.psuInstanceId !== psuId) continue;
+  for (const board of power.distroPlans) {
+    const d = board.distro;
+    if (d.psuProductId && !d.psuInstanceId && board.powerSupply) {
+      feeds.set(`dedicated:${d.id}`, { label: `${d.label} PSU`, voltage: board.powerSupply.voltage });
+    }
+    if (board.product && !isBusBar(d.distroLibraryId)) {
+      feeds.set(`distro:${d.id}`, { label: d.label, voltage: (board.powerSupply ?? board.autoPsu?.powerSupply)?.voltage });
+    }
+  }
+  return feeds;
+}
+
+export function barBranches(project: Project, power: PowerPlan, bar: ProjectDistro) {
+  const branches = new Map<string, { target: string; label: string; amps: number; unverified?: boolean }>();
+  const source = barSource(bar);
+  const feed = source && barFeeds(power).get(source);
+  if (!feed) return branches;
+  function add(target: string, label: string, amps: number, key?: string | number, unverified?: boolean) {
+    const input = JSON.stringify([target, key ?? null]);
+    const override = project.dcReturns?.[input];
+    if (override == null || override === `distro:${bar.id}`) branches.set(input, {
+      target, label: key === undefined ? label : `${label} · injection ${key}`, amps: Math.abs(amps), unverified,
+    });
+  }
+  for (const board of power.distroPlans) {
+    const d = board.distro;
+    if (d.distroLibraryId === negativeBar) continue;
+    const upstream = d.psuInstanceId ? `psu:${d.psuInstanceId}` : board.autoPsu ? `group:${board.autoPsu.groupId}` : `dedicated:${d.id}`;
+    // A fused board can return its whole input to a PSU bar, or feed a bar
+    // for its own outputs. Never count both paths on the same bar.
+    if (upstream === source && board.product && d.distroLibraryId !== positiveBar) {
+      add(`distro:${d.id}`, d.label, board.totalAmps, undefined, board.mixedVoltage || board.psuVoltageMismatch);
+    }
+    if (source !== `distro:${d.id}` && !(d.distroLibraryId === positiveBar && upstream === source)) continue;
     for (const out of board.outputAssignments) {
       const target = out.runId ? `run:${out.runId}` : out.controllerId ? `controller:${out.controllerId}` : `receiver:${out.receiverId}`;
       add(target, `${board.distro.label} +${out.output}`, out.amps, out.injectionKey, out.unverified);
     }
   }
   for (const run of project.runs) {
-    if (run.psuInstanceId !== psuId || run.powerDisconnected || run.distroInstanceId) continue;
-    const plan = runs.find(p => p.runId === run.id);
+    if (!feed.runs?.includes(run.id) || run.powerDisconnected || run.distroInstanceId) continue;
+    const plan = power.runPowerPlans.find(p => p.runId === run.id);
     if (!plan) continue;
     if (!run.powerFromRunId) add(`run:${run.id}`, run.name, plan.circuit?.input.amps ?? plan.amps, undefined, !plan.circuit);
     for (const key of plan.injection.pointKeys) {
@@ -55,23 +118,24 @@ export function barBranches(project: Project, boards: DistroPlan[], runs: RunPow
 }
 
 // Return currents are counted at the bar, never added to the PSU load a second time.
-export function rateBusBars(project: Project, boards: DistroPlan[], runs: RunPowerPlan[]) {
-  for (const plan of boards) {
+export function rateBusBars(project: Project, power: PowerPlan) {
+  for (const plan of power.distroPlans) {
     const d = plan.distro;
     if (!isBusBar(d.distroLibraryId)) continue;
     const bar = barSettings(d);
-    const v = plan.powerSupply?.voltage ?? plan.autoPsu?.powerSupply?.voltage ?? plan.voltage;
     if (!suppliesPower(d)) {
-      const branches = barBranches(project, boards, runs, bar.returnPsuId ?? '');
+      plan.voltage = barFeeds(power).get(barSource(d) ?? '')?.voltage;
+      const branches = barBranches(project, power, d);
       const pins = Object.entries(bar.returns ?? {});
       const amps = pins.map(([, key]) => branches.get(key)?.amps ?? 0);
       plan.totalAmps = amps.reduce((a, b) => a + b, 0);
-      plan.totalWatts = plan.totalAmps * (v ?? 0);
+      plan.totalWatts = plan.totalAmps * (plan.voltage ?? 0);
       plan.maxEstimatedOutputAmps = Math.max(0, ...amps);
       plan.outputCountRequired = pins.length;
       plan.outputCountExceeded = pins.some(([pin]) => +pin >= bar.terminals);
       plan.outputOverloaded = plan.maxEstimatedOutputAmps > bar.terminalAmps;
     }
+    const v = plan.powerSupply?.voltage ?? plan.autoPsu?.powerSupply?.voltage ?? plan.voltage;
     plan.inputLimitAmps = Math.min(bar.continuousAmps, v && bar.ratedWatts ? bar.ratedWatts / v : Infinity);
     plan.inputLoadPercent = 100 * plan.totalAmps / plan.inputLimitAmps;
     plan.inputOverloaded = plan.totalAmps > plan.inputLimitAmps + 1e-8;

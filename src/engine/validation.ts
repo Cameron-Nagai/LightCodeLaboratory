@@ -626,9 +626,9 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('warning', 'unfused-bus', `${label} is an unfused positive bus bar.`, 'Provide external overcurrent protection for the feeder and each branch.', { distroId: distro.id }));
     }
     if (distro.distroLibraryId === negativeBar) {
-      const branches = barBranches(project, plan.powerPlan.distroPlans, plan.powerPlan.runPowerPlans, bar.returnPsuId ?? '');
+      const branches = barBranches(project, plan.powerPlan, distro);
       if (!distroPlan.voltage || distroPlan.outputAssignments.length || distro.psuInstanceId || distro.autoSupply || distro.psuProductId) {
-        issues.push(issue('error', 'negative-bus-source', `${label} requires a PSU negative connection only.`, 'Choose a return PSU and remove any positive feeds.', { distroId: distro.id }));
+        issues.push(issue('error', 'negative-bus-source', `${label} needs a valid negative connection.`, 'Connect the negative terminal of a PSU or powered distribution board and remove any positive feeds.', { distroId: distro.id }));
       }
       for (const [pin, key] of Object.entries(bar.returns ?? {})) {
         if (!branches.has(key) || claimedReturns.has(key) || branches.get(key)?.unverified) {

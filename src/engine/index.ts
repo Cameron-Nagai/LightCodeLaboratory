@@ -391,7 +391,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     board.outputOverloaded = !!board.product && board.maxEstimatedOutputAmps > board.product.outputMaxAmps + POWER_CAPACITY_EPSILON;
   }
   const powerPlan = { runPowerPlans: finalizedRuns, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks, skippedStepDownControllerIds: automatic.skipped };
-  rateBusBars(project, distroPlans, finalizedRuns);
+  rateBusBars(project, powerPlan);
   const commonGround = calculateCommonGroundPlan(allocatedPowerProject, powerPlan, dataPlan, libraries);
   const preValidationPlan = {
     runLoads,

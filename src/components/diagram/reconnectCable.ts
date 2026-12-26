@@ -167,6 +167,8 @@ export function cableGrabAtSocket(edges: CableEdge[], nodeId: string | null, han
   const matches = edges.filter(edge => handleType === 'source'
     ? edge.source === nodeId && handle(edge.sourceHandle) === handle(handleId)
     : edge.target === nodeId && handle(edge.targetHandle) === handle(handleId));
+  // A supply or board can feed several bars from one shared negative socket.
+  if (handleType === 'source' && handleId === 'gnd' && matches.some(edge => edge.data.barReturn)) return;
   const edge = [...matches].sort((a, b) => (
     Number(b.data.pixelSignalGround === true) - Number(a.data.pixelSignalGround === true)
     || Number(a.data.kind === 'negative') - Number(b.data.kind === 'negative')

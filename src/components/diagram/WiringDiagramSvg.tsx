@@ -1,4 +1,4 @@
-import { barBranches, barSettings, isBusBar, negativeBar, positiveBar } from '../../engine/busBar';
+import { barBranches, barSettings, barSource, isBusBar, negativeBar, positiveBar } from '../../engine/busBar';
 import type { Ref } from 'react';
 import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
@@ -292,6 +292,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   const distroGroundSpacing = groundTopology === 'bridge_distro' ? 96 : groundTopology === 'busbar_distro' ? 220 : 32;
   const distroPlanById = new Map(distroPlans.map((distro) => [distro.distro.id, distro]));
   const instanceFedDistroIds = new Set(plan.powerPlan.psuInstancePlans.flatMap((instance) => instance.fedDistroIds));
+  const negativeBars = project.distros.filter(d => d.distroLibraryId === negativeBar);
+  const returnBoards = (source: string) => negativeBars.filter(d => barSource(d) === source).map(d => d.id);
 
   const instanceGroups: PsuCardGroup[] = plan.powerPlan.psuInstancePlans.map((instance) => {
     const distroRunIds = instance.fedDistroIds.flatMap((distroId) => distroPlanById.get(distroId)?.runIds ?? []);
@@ -300,7 +302,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       voltage: instance.voltage ?? instance.product?.voltage,
       runIds: [...new Set([...instance.directRunIds, ...distroRunIds, ...instance.stepDownRunIds])],
       directRunIds: instance.directRunIds,
-      fedDistroIds: [...instance.fedDistroIds, ...project.distros.filter(d => d.distroLibraryId === negativeBar && d.busBar?.returnPsuId === instance.psu.id).map(d => d.id)],
+      fedDistroIds: [...instance.fedDistroIds, ...returnBoards(`psu:${instance.psu.id}`)],
       fedStepDownIds: instance.fedStepDownIds,
       groupWatts: instance.totalWatts,
       mixedVoltage: instance.mixedVoltage,
@@ -315,7 +317,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     ...group,
     runIds: [...new Set([...group.runIds, ...group.fedDistroIds.flatMap((id) => distroPlanById.get(id)?.runIds ?? [])])],
     directRunIds: group.powerSupply ? group.runIds : [],
-    fedDistroIds: group.powerSupply ? group.fedDistroIds : [],
+    fedDistroIds: group.powerSupply ? [...group.fedDistroIds, ...returnBoards(`group:${group.groupId}`)] : [],
     fedStepDownIds: [],
   }));
   const standaloneDistroGroups: PsuCardGroup[] = distroPlans
@@ -325,7 +327,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       voltage: distro.voltage ?? distro.powerSupply?.voltage,
       runIds: distro.runIds,
       directRunIds: [],
-      fedDistroIds: [distro.distro.id],
+      fedDistroIds: [distro.distro.id, ...returnBoards(`dedicated:${distro.distro.id}`)],
       fedStepDownIds: [],
       groupWatts: distro.totalWatts,
       mixedVoltage: distro.mixedVoltage,
@@ -747,8 +749,9 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
 
   const distroFeedGroupId = new Map<string, string>();
   for (const distroPlan of distroPlans) {
-    if (distroPlan.distro.distroLibraryId === negativeBar && distroPlan.distro.busBar?.returnPsuId) {
-      distroFeedGroupId.set(distroPlan.distro.id, `instance:${distroPlan.distro.busBar.returnPsuId}`);
+    if (distroPlan.distro.distroLibraryId === negativeBar) {
+      const feed = groups.find(group => group.fedDistroIds.includes(distroPlan.distro.id));
+      if (feed) distroFeedGroupId.set(distroPlan.distro.id, feed.groupId);
       continue;
     }
     if (distroPlan.distro.psuInstanceId) {
@@ -940,7 +943,20 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     ...psuOutputRoutes.filter(route => route.targetKind === 'run').flatMap(route => [route.negX, route.posX]),
     ...Array.from(injectionRoutes.values(), route => route.targetX),
   ], LEFT_MARGIN, width - rightMargin);
-  const psuOutputChannelH = maxPsuOutputLanes === 0 ? 46 : Math.max(60, maxPsuOutputLanes * 30 + 34);
+  const boardReturns = new Map<string, string>();
+  const barSources = new Map<string, string | null>();
+  for (const d of negativeBars) {
+    const source = barSource(d);
+    if (source?.startsWith('distro:')) boardReturns.set(d.id, source.slice(7));
+    const branches = barBranches(project, plan.powerPlan, d);
+    for (const key of Object.values(d.busBar?.returns ?? {})) {
+      const target = branches.get(key)?.target;
+      if (!target) continue;
+      if (target.startsWith('distro:')) boardReturns.set(target.slice(7), d.id);
+      barSources.set(key, `distro:${d.id}`);
+    }
+  }
+  const psuOutputChannelH = (maxPsuOutputLanes === 0 ? 46 : Math.max(60, maxPsuOutputLanes * 30 + 34)) + boardReturns.size * 12;
   const distroOutputChannelH = hasPowerModules
     ? Math.max(54, maxDistroOutputLanes * 26 + 34, stepDownPlans.length > 0 ? 34 + maxDistroOutputLanes * 30 : 0)
     : 0;
@@ -1373,20 +1389,15 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
   // The default paired -V wire is suppressed wherever a custom override exists; alternates are
   // annotated with a dashed stub toward their source label and disconnected returns are flagged.
   const dcReturnColor = '#3d7be0';
-  const barSources = new Map<string, string | null>();
   for (const board of distroPlans) {
     const d = board.distro;
     if (d.distroLibraryId !== positiveBar) continue;
     const source = d.psuInstanceId ? `psu:${d.psuInstanceId}` : board.autoPsu ? `group:${board.autoPsu.groupId}` : d.psuProductId ? `dedicated:${d.id}` : null;
     for (const output of board.outputAssignments) {
       const target = output.runId ? `run:${output.runId}` : output.controllerId ? `controller:${output.controllerId}` : `receiver:${output.receiverId}`;
-      barSources.set(returnKey(target, output.injectionKey), source);
+      const key = returnKey(target, output.injectionKey);
+      if (!barSources.has(key)) barSources.set(key, source);
     }
-  }
-  for (const d of project.distros) {
-    if (d.distroLibraryId !== negativeBar || !d.busBar?.returnPsuId) continue;
-    const loads = barBranches(project, distroPlans, plan.powerPlan.runPowerPlans, d.busBar.returnPsuId);
-    for (const key of Object.values(d.busBar.returns ?? {})) if (loads.has(key)) barSources.set(key, `distro:${d.id}`);
   }
   const hasCustomReturns = barSources.size > 0 || Boolean(project.dcReturns && Object.keys(project.dcReturns).length > 0) || project.controllers.some((controller) => controller.signalGround !== undefined);
   const dcReturnOverride = (target: string, injectionKey?: InjectionPointKey): string | null | undefined =>
@@ -1493,6 +1504,12 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
 
       {/* Routing channel B: planar PSU output pairs and distro output clusters */}
       <g>
+        {[...boardReturns].map(([to, from], i) => {
+          const a = distroX.get(from), b = distroX.get(to);
+          if (a === undefined || b === undefined) return null;
+          return <path key={to} data-board-return={to} fill="none" stroke={colors.dcGround} strokeWidth="2.6" strokeLinejoin="round"
+            d={orthogonalDrop(a - 18, DISTRO_Y, b - 18, DISTRO_Y, DISTRO_Y - 16 - i * 12)} />;
+        })}
         {psuOutputRoutes.map((route) => (
           <g key={`${route.targetKind}-${route.targetId}-psu-output`} data-psu-dc-from={route.groupId} data-psu-dc-to={route.targetKind === 'distro' ? route.targetId : undefined} data-step-down-input={route.targetKind === 'stepDown' ? route.targetId : undefined}>
             {psuOutputWire(route, true)}
@@ -1636,7 +1653,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         const product = distroPlan.product;
         const bar = isBusBar(distroPlan.distro.distroLibraryId) ? barSettings(distroPlan.distro) : undefined;
         const negative = distroPlan.distro.distroLibraryId === negativeBar;
-        const feed = negative ? plan.powerPlan.psuInstancePlans.find(p => p.psu.id === bar?.returnPsuId)?.product : distroPlan.powerSupply ?? distroPlan.autoPsu?.powerSupply;
+        const feed = negative ? distroPlan.voltage && { voltage: distroPlan.voltage } : distroPlan.powerSupply ?? distroPlan.autoPsu?.powerSupply;
         const danger = distroPlan.inputOverloaded || distroPlan.outputOverloaded || distroPlan.outputCountExceeded || distroPlan.mixedVoltage || distroPlan.unsupportedVoltage || distroPlan.psuVoltageMismatch || distroPlan.psuOverloaded || plan.validationIssues.some((issue) => issue.distroId === distroPlan.distro.id && issue.code === 'multiple-distro-power-sources') || !feed;
         const accent = danger ? colors.danger : '#4f46e5';
         const headerFill = danger ? '#fef2f2' : '#eef2ff';
@@ -2262,6 +2279,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       {/* DC negative return overrides annotated at the target terminals */}
       <g>
         {psuOutputRoutes.filter((route) => route.targetKind !== 'stepDown').map((route) => {
+          if (route.targetKind === 'distro' && boardReturns.has(route.targetId)) return null;
           const target = route.targetKind === 'run' ? `run:${route.targetId}` : `distro:${route.targetId}`;
           const x = route.targetKind === 'run' ? route.targetX - RUN_W / 2 : route.negX;
           const y = route.targetKind === 'run' ? RUN_Y + 72 : DISTRO_Y;

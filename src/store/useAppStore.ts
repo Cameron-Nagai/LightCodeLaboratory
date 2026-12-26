@@ -1691,7 +1691,17 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           ...withoutDcGroundBonds(project, `distro:${distroId}`, `dedicated:${distroId}`),
           ...(project.autoAssignDistroId === distroId ? { autoAssignDistroId: undefined } : {}),
           ...withoutAutoSupplyPins(project, [`distro:${distroId}`]),
-          distros: project.distros.filter((distro) => distro.id !== distroId),
+          distros: project.distros.filter((distro) => distro.id !== distroId).map(distro => {
+            const bar = distro.busBar;
+            if (!bar) return distro;
+            if (bar.returnSource === `distro:${distroId}` || bar.returnSource === `dedicated:${distroId}`) {
+              return { ...distro, busBar: { ...bar, returnSource: undefined, returns: undefined } };
+            }
+            const key = JSON.stringify([`distro:${distroId}`, null]);
+            if (!bar.returns || !Object.values(bar.returns).includes(key)) return distro;
+            const returns = Object.fromEntries(Object.entries(bar.returns).filter(([, value]) => value !== key));
+            return { ...distro, busBar: { ...bar, returns } };
+          }),
           runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined, powerInputAtInjection: undefined } : run),
           controllers: project.controllers.map((controller) => ({
             ...(controller.powerDistroInstanceId === distroId ? { ...controller, powerDistroInstanceId: undefined, distroOutput: undefined } : controller),

@@ -37,6 +37,7 @@ function socketName(node: HardwareNode, handle: string, output: boolean) {
     const socket = node.data.controllerChainSockets?.find(s => s.pin === Number(pin));
     if (socket) return socket.label;
   }
+  if (kind === 'gnd' && node.data.barPolarity === 'negative') return pin ? `Negative ${pin}` : 'IN -';
   if (kind === 'gnd' || handle === RUN_GROUND_INPUT) return pin ? `GND ${pin}` : 'GND';
   if (kind === 'ac') return output ? 'AC out' : 'AC in';
   const index = handle.split(':').pop();
@@ -65,6 +66,10 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
       for (const targetHandle of inputs) {
         const injection = targetHandle.startsWith('injection:');
         const ground = targetHandle === 'gnd' || targetHandle === RUN_GROUND_INPUT;
+        const barFeed = to.node.data.barPolarity === 'negative';
+        const barBranch = from.node.data.barPolarity === 'negative';
+        // Present the physical negative socket, not a second alias on DC IN.
+        if (barBranch && targetHandle === 'power' && (inputs.has('gnd') || inputs.has(RUN_GROUND_INPUT))) continue;
         if (kind !== 'gnd' && !(kind === 'power' && injection) && kind !== targetHandle.split(':')[0]) continue;
         if (targetHandle === 'injection:add' && (!to.node.data.newInjection || to.node.data.newInjection.spareOutput === false)) continue;
         if (kind === 'power') {
@@ -77,20 +82,23 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
         const connection = { source, target, sourceHandle, targetHandle };
         if (!connectionAction(project, nodes, connection, feeds)) continue;
 
-        const bond = ground && sourceHandle === 'gnd';
+        const bond = !barFeed && ground && sourceHandle === 'gnd';
         const current = edges.find(edge => {
+          if (barFeed) return edge.target === target && edge.data.barReturn?.pin === 0;
           if (bond) {
             if (edge.data.groundControllerId) return edge.data.groundControllerId === from.node.data.key || edge.data.groundControllerId === to.node.data.key;
             return edge.data.dcGroundBond && [source, target].includes(edge.source) && [source, target].includes(edge.target);
           }
           if (edge.target !== target) return false;
+          if (barBranch) return edge.data.kind === 'negative' && edge.data.returnKey
+            && edge.data.pairedSource !== edge.source && edge.data.returnKey === to.node.data.returnKeys?.[ground ? 'power' : targetHandle];
           if (kind === 'gnd') return ground ? edge.data.pixelSignalGround : edge.data.returnKey && edge.data.kind === 'negative' && edge.targetHandle === targetHandle;
           return edge.data.kind === kind && (edge.targetHandle === targetHandle || (targetHandle === 'power' && edge.data.primaryInjection));
         });
         if (bond && current && [source, target].includes(current.source) && [source, target].includes(current.target)) continue;
         if (current?.source === source && (kind === 'ac' || current.sourceHandle === sourceHandle
           || (kind === 'gnd' && current.data.returnKey))) continue;
-        const type = kind === 'gnd' ? (ground ? 'Ground' : 'DC return') : injection ? 'Power injection' : signals[kind];
+        const type = barFeed || barBranch ? 'DC return' : kind === 'gnd' ? (ground ? 'Ground' : 'DC return') : injection ? 'Power injection' : signals[kind];
         if (bond && choices.some(choice => choice.sourceHandle === 'gnd' && choice.type === type)) continue;
         if (kind === 'ac' && choices.some(choice => choice.type === type)) continue;
         const inUse = edges.some(edge => edge.source === source && edge.sourceHandle === sourceHandle);

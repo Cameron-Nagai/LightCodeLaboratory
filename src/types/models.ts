@@ -355,6 +355,8 @@ export interface ProjectDistro {
     terminalAmps: number;
     ratedWatts?: number;
     returnPsuId?: string;
+    /** Diagram node ID when the upstream negative is not a project PSU. */
+    returnSource?: string;
     /** Negative branch terminal number to the serialized load input key. */
     returns?: Record<string, string>;
   };

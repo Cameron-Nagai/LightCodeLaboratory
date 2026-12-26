@@ -242,6 +242,7 @@ export const projectDistroSchema = z.object({
     terminalAmps: z.number().finite().positive(),
     ratedWatts: z.number().finite().positive().optional(),
     returnPsuId: z.string().min(1).optional(),
+    returnSource: z.string().regex(/^(?:group|dedicated|distro):.+$/).optional(),
     returns: z.record(z.string().regex(/^[1-9]\d*$/), z.string().min(1)).optional(),
   }).optional(),
   id: z.string().min(1),

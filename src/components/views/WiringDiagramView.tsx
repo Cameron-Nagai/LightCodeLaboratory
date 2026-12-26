@@ -222,7 +222,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const { kind, label, caption, stats, error } = data;
   const refresh = useUpdateNodeInternals();
   useEffect(() => { if (data.lighting) refresh(id); }, [refresh, id, data.lighting]);
-  useEffect(() => refresh(id), [refresh, id, data.ethernetEnabled, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.receiverStepDown, data.controllerPowerCount, data.pixelGroundPortCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
+  useEffect(() => refresh(id), [refresh, id, data.barPolarity, data.ethernetEnabled, data.verticalAc, data.outputCount, data.injectionTaps, data.newInjection, data.primaryInjection, data.isSender, data.signalGroundEnabled, data.receiverPowerCount, data.receiverStepDown, data.controllerPowerCount, data.pixelGroundPortCount, data.controllerLocalPorts, data.controllerChainSockets, data.dcGroundNode]);
   const Icon = icons[kind];
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = data.barPolarity === 'negative' ? 'gnd' : data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
@@ -341,7 +341,8 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     </>}
     {data.ethernetEnabled && <Socket id="artnet:in:1" side={Position.Top} type="target" left="27%" label="Eth" title="Ethernet input from Show PC or network switch" />}
     {(supply || (kind === 'controller' && data.mainsKey)) && <Socket id="ac" side={data.verticalAc ? Position.Top : Position.Left} left={data.ethernetEnabled && data.verticalAc ? '70%' : undefined} type="target" label={kind === 'controller' ? 'AC IN' : undefined} />}
-    {data.barPolarity && <Socket id={data.barPolarity === 'negative' ? 'gnd' : 'power'} side={Position.Top} type="target" label={data.barPolarity === 'negative' ? 'PSU -' : 'PSU +'} />}
+    {data.barPolarity && <Socket id={data.barPolarity === 'negative' ? 'gnd' : 'power'} side={Position.Top} type="target" label={data.barPolarity === 'negative' ? 'IN -' : 'PSU +'}
+      title={data.barPolarity === 'negative' ? 'Return to PSU or distribution board negative' : undefined} />}
     {((kind === 'distro' && !data.barPolarity) || (kind === 'controller' && !data.mainsKey)) && <Socket id="power" side={Position.Top} type="target" left={data.ethernetEnabled ? '70%' : undefined} label={data.ethernetEnabled ? 'DC IN' : undefined} />}
     {kind === 'receiver' && <>
       {(data.receiverPowerCount ?? 0) > 0 && <Socket id="power" side={Position.Top} type="target" label={data.receiverStepDown ? 'IN +' : 'PWR IN'} left={data.receiverStepDown ? '18%' : '30%'} />}

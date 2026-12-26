@@ -2,6 +2,7 @@ import { createContext, useContext, useId, useLayoutEffect, useMemo, useState } 
 import { createPortal } from 'react-dom';
 import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react';
 import { Trash2, X } from 'lucide-react';
+import { returnPatch } from '../../engine/busBar';
 import { CableGauge, CableLength, PwmLeadReading } from './CableFields';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
@@ -171,16 +172,29 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     : cable.primaryInjection ? `Power input via end injection · Output ${cable.output}`
     : cable.signalInput ? edge.label
     : cable.kind === 'rj45' ? `RJ45 ${cable.output} · Cat cable` : cable.kind === 'data' ? `Data · Port ${cable.output}` : cable.kind === 'ac' ? 'AC mains' : `Power · Output ${cable.output}`;
-  const retKey = cable.pairedStepDown ? undefined : cable.returnKey ?? (!negative && cable.kind === 'power' ? returnKey(edge.target, cable.injectionKey) : undefined);
+  const retKey = cable.pairedStepDown || target.barPolarity ? undefined : cable.returnKey ?? (!negative && cable.kind === 'power' ? returnKey(edge.target, cable.injectionKey) : undefined);
   const retOverride = retKey ? project.dcReturns?.[retKey] : undefined;
-  const retValue = !retKey ? '' : retOverride === undefined ? 'follow' : retOverride === null ? 'off' : retOverride;
-  const returnSources = (nodes ?? []).filter(n => returnSourceKinds.includes(n.data.kind) && !(n.data.kind === target.kind && n.data.key === target.key));
+  const activeBar = retKey && edges?.find(e => e.data.barReturn && e.data.returnKey === retKey);
+  const retValue = !retKey ? '' : activeBar ? activeBar.source : retOverride === undefined ? 'follow' : retOverride === null ? 'off' : retOverride;
+  const returnSources = (nodes ?? []).flatMap(({ id, data }) => {
+    if (!retKey || !returnSourceKinds.includes(data.kind) || id === edge.target) return [];
+    let pin: number | undefined;
+    if (data.barPolarity) {
+      if (!data.barInputs?.includes(retKey)) return [];
+      pin = activeBar && activeBar.source === id ? activeBar.data.barReturn?.pin : undefined;
+      if (!pin) {
+        pin = 1;
+        while (data.usedOutputs?.includes(pin)) pin++;
+      }
+      if (pin > (data.injectionOutputLimit ?? 0)) return [];
+    }
+    return [{ id, label: data.label || id, terminal: pin ? { id: data.key, pin } : undefined }];
+  });
   function setReturn(value: string) {
     if (!retKey) return;
-    const dcReturns = { ...project.dcReturns };
-    if (value === 'follow') delete dcReturns[retKey];
-    else dcReturns[retKey] = value === 'off' ? null : value;
-    store.updateProject(project.id, { dcReturns });
+    const terminal = returnSources.find(n => n.id === value)?.terminal;
+    const override = value === 'follow' || terminal ? undefined : value === 'off' ? null : value;
+    store.updateProject(project.id, returnPatch(project, retKey, override, terminal));
   }
   return <div aria-label="Cable properties" role="region" className="absolute inset-x-2 top-2 z-10 mx-auto flex w-fit max-w-[96%] flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-xl dark:border-slate-600 dark:bg-slate-900">
     <div className="min-w-0">
@@ -208,13 +222,13 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
       <select aria-label="Negative return" className="w-44 rounded-md border border-slate-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-800"
         value={retValue} onChange={event => setReturn(event.target.value)}>
         <option value="follow">Follow +</option>
-        {returnSources.map(n => <option key={n.id} value={n.id}>{n.data.label || n.id}</option>)}
+        {returnSources.map(n => <option key={n.id} value={n.id}>{n.label}{n.terminal && ` · -${n.terminal.pin}`}</option>)}
         {typeof retOverride === 'string' && !returnSources.some(n => n.id === retOverride) &&
           <option value={retOverride}>Missing device</option>}
         <option value="off">Disconnected</option>
       </select>
     </label>}
-    {retKey && retValue !== 'follow' && <div className="max-w-52 text-[10px] text-slate-500">Custom returns are diagram-only — verify a common DC reference in the actual install.</div>}
+    {retKey && !activeBar && retValue !== 'follow' && <div className="max-w-52 text-[10px] text-slate-500">Custom returns are diagram-only — verify a common DC reference in the actual install.</div>}
     {editable && <label className="flex flex-col gap-1 font-medium">
       {cable.kind === 'pwm' ? 'PWM lead length' : 'Cable length'} ({unitSystem === 'imperial' ? 'ft' : 'm'})
       <CableLength edge={edge} project={project} run={run} unitSystem={unitSystem}

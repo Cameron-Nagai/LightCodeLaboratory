@@ -71,7 +71,7 @@ function addCopy(store: AppState, { project, plan }: DiagramProps, original: Dia
     if (!distroLibraryId) return undefined;
     const created = store.addProjectDistro(project.id, {
       distroLibraryId,
-      busBar: source?.busBar && { ...source.busBar, returnPsuId: undefined, returns: undefined },
+      busBar: source?.busBar && { ...source.busBar, returnPsuId: undefined, returnSource: undefined, returns: undefined },
       label,
       notes: source?.notes,
     });

@@ -1,4 +1,4 @@
-import { barBranches, barModels, barSettings, isBusBar, negativeBar, suppliesPower } from '../../engine/busBar';
+import { barBranches, barFeeds, barModels, barSettings, barSource, barSourceFields, isBusBar, negativeBar, returnPatch, suppliesPower } from '../../engine/busBar';
 import type { DistroPlan, PowerPlan } from '../../engine';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, ProjectDistro } from '../../types/models';
@@ -19,7 +19,7 @@ export function changeBoard(plan: DistroPlan, id: string, label?: string): Parti
   return {
     distroLibraryId: id, label: label ?? (defaultLabel ? `${name} ${defaultLabel[1]}` : d.label),
     ...(id !== d.distroLibraryId && { busBar: isBusBar(id) ? { ...barSettings(d), returns: undefined,
-      returnPsuId: id === negativeBar ? d.psuInstanceId : undefined } : undefined }),
+      returnPsuId: id === negativeBar ? d.psuInstanceId : undefined, returnSource: undefined } : undefined }),
     ...(id === negativeBar && { psuInstanceId: undefined, psuProductId: undefined, autoSupply: undefined, psuOutput: undefined }),
   };
 }
@@ -30,7 +30,9 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
   const bar = barSettings(d);
   const negative = !suppliesPower(d);
   const update = (patch: Partial<Settings>) => store.getState().updateProjectDistro(project.id, d.id, { busBar: { ...bar, ...patch } });
-  const branches = barBranches(project, power.distroPlans, power.runPowerPlans, bar.returnPsuId ?? '');
+  const source = barSource(d);
+  const feeds = barFeeds(power);
+  const branches = barBranches(project, power, d);
   const used = new Set(project.distros.flatMap(b => Object.values(b.busBar?.returns ?? {})));
   const voltage = plan.powerSupply?.voltage ?? plan.autoPsu?.powerSupply?.voltage ?? plan.voltage;
   const minimum = Math.max(2, ...Object.keys(bar.returns ?? {}).map(pin => +pin + 1), ...plan.outputAssignments.map(out => out.output + 1));
@@ -57,25 +59,28 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
     {plan.inputOverloaded || plan.outputOverloaded || plan.outputCountExceeded || plan.unsupportedVoltage
       ? <p className="text-red-500">Rating exceeded. Check voltage, branch and total load.</p> : null}
     {!negative ? <p>Use external fuses. Negative leads return to the supply unless routed through a negative bar.</p> : <>
-      <label className="block">Return PSU (-)
-        <select className={field} value={bar.returnPsuId ?? ''} onChange={e => {
-          if (Object.keys(bar.returns ?? {}).length && !window.confirm('Changing the PSU resets branch returns to their original supply. Continue?')) return;
-          update({ returnPsuId: e.target.value || undefined, returns: undefined });
+      <label className="block">Return PSU or distribution board (-)
+        <select className={field} value={source ?? ''} onChange={e => {
+          if (Object.keys(bar.returns ?? {}).length && !window.confirm('Changing the source resets branch returns to their original supply. Continue?')) return;
+          update({ ...barSourceFields(e.target.value || undefined), returns: undefined });
         }}>
           <option value="">Not connected</option>
-          {project.psus.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+          {source && !feeds.has(source) && <option value={source}>Missing return source</option>}
+          {[...feeds].map(([id, feed]) => <option key={id} value={id}>{feed.label}</option>)}
         </select>
       </label>
-      <p>Choose a direct strip or positive bus branch on the same PSU. Unassigned loads keep their normal return.</p>
-      {bar.returnPsuId && Array.from({ length: bar.terminals - 1 }, (_, i) => {
+      <p>Connect the top terminal to the source negative. Use numbered terminals for loads fed by that source.</p>
+      {source && Array.from({ length: bar.terminals - 1 }, (_, i) => {
         const pin = i + 1;
         const value = bar.returns?.[pin] ?? '';
         return <label key={pin} className="block">Negative {pin}
           <select className={field} value={value} onChange={e => {
-            const returns = { ...bar.returns };
-            if (e.target.value) returns[pin] = e.target.value;
-            else delete returns[pin];
-            update({ returns });
+            if (e.target.value) store.getState().updateProject(project.id, returnPatch(project, e.target.value, undefined, { id: d.id, pin }));
+            else {
+              const returns = { ...bar.returns };
+              delete returns[pin];
+              update({ returns });
+            }
           }}>
             <option value="">Free</option>
             {value && !branches.has(value) && <option value={value}>Check disconnected load</option>}

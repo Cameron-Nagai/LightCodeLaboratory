@@ -1,4 +1,4 @@
-import { barBranches, barSettings, negativeBar, positiveBar } from '../../engine/busBar';
+import { barBranches, barSettings, barSource, barSourceFields, negativeBar, positiveBar, returnPatch } from '../../engine/busBar';
 import { defaultAutoDistro } from '../../engine/autoDistro';
 import { calculateDecoderDmxPlan, decoderLoads, lightingPorts, lightingTitles, networkPowerLabel, pwmLoad, signalNames, wireLighting } from '../../engine/lighting';
 import { isNetworkDevice, type LightingModule, type LightingSignal } from '../../types/lighting';
@@ -585,7 +585,6 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const id = add(1, {
       kind: 'distro', key: d.distro.id, label: d.distro.label, model: { model: d.product?.name ?? 'Missing board' },
       barPolarity,
-      barInputs: barPolarity === 'negative' ? [...barBranches(project, power.distroPlans, power.runPowerPlans, d.distro.busBar?.returnPsuId ?? '').keys()] : undefined,
       outputCount: Math.max(d.product?.outputCount ?? 0, d.outputCountRequired),
       injectionOutputLimit: d.product?.outputCount,
       injectionSupplyVoltage,
@@ -966,10 +965,11 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const d = board.distro;
     if (d.distroLibraryId !== negativeBar) continue;
     const bar = barSettings(d);
-    const source = `psu:${bar.returnPsuId}`;
+    const source = barSource(d);
     const target = `distro:${d.id}`;
-    if (!bar.returnPsuId || !nodeIds.has(source)) continue;
-    const branches = barBranches(project, power.distroPlans, power.runPowerPlans, bar.returnPsuId);
+    if (!source || !byId.get(source)?.data.dcGroundNode) continue;
+    const branches = barBranches(project, power, d);
+    byId.get(target)!.data.barInputs = [...branches.keys()];
     negatives.push({
       id: JSON.stringify([source, target, 'negative', 'bus']), source, target, type: 'cable',
       sourceHandle: 'gnd', targetHandle: 'gnd',
@@ -978,7 +978,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     });
     for (const [pin, key] of Object.entries(bar.returns ?? {})) {
       const branch = branches.get(key);
-      if (branch && !barReturns.has(key)) barReturns.set(key, { id: d.id, pin: +pin, amps: branch.amps });
+      if (branch && +pin < bar.terminals && !barReturns.has(key)) barReturns.set(key, { id: d.id, pin: +pin, amps: branch.amps });
     }
     byId.get(target)!.data.usedOutputs = Object.keys(bar.returns ?? {}).map(Number);
   }
@@ -1007,7 +1007,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       id: JSON.stringify([source, edge.target, 'negative', edge.data.injectionKey ?? null]),
       source, target: edge.target, type: 'cable',
       sourceHandle: barReturn ? `gnd:${barReturn.pin}` : pairedStepDown || source !== edge.source ? 'gnd' : override === undefined ? edge.sourceHandle : 'gnd',
-      targetHandle: barReturn && edge.data.injectionKey === undefined && load?.data.kind === 'run' ? RUN_GROUND_INPUT : pairedStepDown
+      targetHandle: barReturn && (load?.data.kind === 'distro' || load?.data.kind === 'receiver' || load?.data.kind === 'controller') ? 'gnd'
+        : barReturn && edge.data.injectionKey === undefined && load?.data.kind === 'run' ? RUN_GROUND_INPUT : pairedStepDown
         ? edge.target.startsWith('stepDown:') ? 'dc-in-negative' : edge.target.startsWith('receiver:') ? 'gnd' : edge.data.injectionKey === undefined && edge.target.startsWith('run:') ? RUN_GROUND_INPUT : edge.targetHandle
         : edge.targetHandle,
       data: { kind: 'negative', barReturn, output: barReturn?.pin ?? edge.data.output, injectionPixel: edge.data.injectionPixel, injectionKey: edge.data.injectionKey, injectionPositionMeters: edge.data.injectionPositionMeters, primaryInjection: edge.data.primaryInjection, returnKey: pairedStepDown ? undefined : key, pairedSource: edge.source, pairedStepDown, runFeed: edge.data.runFeed },
@@ -1067,27 +1068,37 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   return { nodes, edges };
 }
 
-export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection, mainsFeeds?: readonly MainsFeed[]) {
+export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection, mainsFeeds?: readonly MainsFeed[]): ((store: AppState) => void) | undefined {
   const fromData = nodes.find(n => n.id === connection.source)?.data;
   const toData = nodes.find(n => n.id === connection.target)?.data;
   if (!fromData || !toData || connection.source === connection.target) return;
   const sourceHandle = connection.sourceHandle ?? '';
   let targetHandle = connection.targetHandle ?? '';
   if (toData.barPolarity === 'negative' || fromData.barPolarity === 'negative') {
+    // React Flow's loose GND sockets can both be sources. Normalize a drag
+    // from a board's negative terminal to a numbered bar branch.
+    if (toData.barPolarity === 'negative' && targetHandle.startsWith('gnd:') && sourceHandle === 'gnd'
+      && fromData.kind === 'distro' && !fromData.barPolarity) {
+      return connectionAction(project, nodes, {
+        source: connection.target, target: connection.source, sourceHandle: targetHandle, targetHandle: sourceHandle,
+      }, mainsFeeds);
+    }
     const board = project.distros.find(d => d.id === (toData.barPolarity === 'negative' ? toData.key : fromData.key));
     if (!board) return;
     const bar = barSettings(board);
     if (toData.barPolarity === 'negative') {
-      if (fromData.kind !== 'psu' || sourceHandle !== 'gnd' || targetHandle !== 'gnd' || Object.keys(bar.returns ?? {}).length) return;
-      return (store: AppState) => store.updateProjectDistro(project.id, board.id, { busBar: { ...bar, returnPsuId: fromData.key } });
+      if (!fromData.dcGroundNode || fromData.kind === 'stepDown' || sourceHandle !== 'gnd' || targetHandle !== 'gnd'
+        || toData.barInputs?.includes(returnKey(connection.source))
+        || barSource(board) === connection.source || Object.keys(bar.returns ?? {}).length) return;
+      return (store: AppState) => store.updateProjectDistro(project.id, board.id, {
+        busBar: { ...bar, ...barSourceFields(connection.source) },
+      });
     }
     const pin = Number(/^gnd:(\d+)$/.exec(sourceHandle)?.[1]);
     const key = toData.returnKeys?.[targetHandle === RUN_GROUND_INPUT || targetHandle === 'gnd' ? 'power' : targetHandle];
     if (!pin || pin >= bar.terminals || bar.returns?.[pin] || !key || !fromData.barInputs?.includes(key)
       || project.distros.some(d => Object.values(d.busBar?.returns ?? {}).includes(key))) return;
-    return (store: AppState) => store.updateProjectDistro(project.id, board.id, {
-      busBar: { ...bar, returns: { ...bar.returns, [pin]: key } },
-    });
+    return (store: AppState) => store.updateProject(project.id, returnPatch(project, key, undefined, { id: board.id, pin }));
   }
   if ((fromData.barPolarity && !sourceHandle.startsWith('power:')) || (toData.barPolarity && (targetHandle !== 'power' || !sourceHandle.startsWith('power:')))) return;
   if (fromData.barPolarity && Number(sourceHandle.split(':')[1]) > (fromData.injectionOutputLimit ?? 0)) return;
@@ -1168,7 +1179,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     if (targetHandle === 'gnd') return;
     const key = to.returnKeys?.[targetHandle];
     if (!key) return;
-    return (store: AppState) => store.updateProject(id, { dcReturns: { ...project.dcReturns, [key]: sourceNode } });
+    return (store: AppState) => store.updateProject(id, returnPatch(project, key, sourceNode));
   }
   if (kind === 'power' && targetHandle.startsWith('injection:')) {
     if (to.kind !== 'run') return;
@@ -1416,7 +1427,7 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
     const returns = { ...bar.returns };
     delete returns[cable.barReturn.pin];
     store.updateProjectDistro(id, barId, { busBar: cable.barReturn.pin ? { ...bar, returns }
-      : { ...bar, returnPsuId: undefined, returns: undefined } });
+      : { ...bar, ...barSourceFields(), returns: undefined } });
     return;
   }
   if (target.kind === 'controller' && cable.kind === 'artnet') {
