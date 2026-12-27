@@ -2,11 +2,11 @@ import { createContext, useCallback, useContext, useLayoutEffect, useRef, useSta
 import { flushSync } from 'react-dom';
 import type { Rect } from '@xyflow/react';
 import { ChevronDown, FileDown, FileText, ImageDown, PenTool, Share2 } from 'lucide-react';
-import { diagramSnapshot, downloadDiagram, type DiagramFormat, type ExportQuality } from '../../export/diagramExport';
-import { downloadTextFile } from '../../export/csvExport';
+import { diagramFile, diagramSnapshot, type DiagramFormat } from '../../export/diagramExport';
+import { designDraft, exportNotice } from '../../export/notice';
 import { ShareDialog, type SharePreview } from '../../sharing/ShareDialog';
 import { useAppStore } from '../../store/useAppStore';
-import { ExportQualityDialog } from '../ExportQualityDialog';
+import { ExportPreview, type ExportRequest } from '../ExportPreview';
 import { hint } from '../common/ToolbarHint';
 import { HeaderMenu } from '../layout/HeaderMenu';
 import { WiringDiagramSvg } from './WiringDiagramSvg';
@@ -43,111 +43,83 @@ interface Props {
 export function DiagramDownloads({ diagram, canvas, schematic, preview, expanded, onExporting, getPages }: Props) {
   const register = useContext(DiagramExportContext);
   const recordUsage = useAppStore(state => state.recordUsage);
-  const projectName = diagram.project.name;
+  const { project, plan } = diagram;
   const svg = useRef<SVGSVGElement>(null);
   const [renderSvg, setRenderSvg] = useState<'export' | 'share'>();
   const [share, setShare] = useState<SharePreview>();
-  const [busy, setBusy] = useState<DiagramFormat | 'snapshot'>();
-  const [pendingFormat, setPendingFormat] = useState<DiagramFormat>();
-  const [error, setError] = useState('');
+  const [sharing, setSharing] = useState(false);
+  const [pending, setPending] = useState<ExportRequest>();
+  const busy = sharing || !!pending;
 
   const request = useCallback((format: DiagramFormat | 'SVG') => {
-    setError('');
-    if (format !== 'SVG') {
-      setPendingFormat(format);
-      return;
-    }
-    try {
-      // Generate the vector drawing on demand without unmounting the editor.
-      if (!preview) flushSync(() => setRenderSvg('export'));
-      const source = preview ? schematic.current : svg.current;
-      if (!source) throw new Error('Schematic unavailable.');
-      downloadTextFile(`${projectName.replace(/[^a-z0-9]+/gi, '-') || 'wiring'}-diagram.svg`,
-        new XMLSerializer().serializeToString(source), 'image/svg+xml');
-      recordUsage('diagram_exported');
-    } catch (cause) {
-      console.error(cause);
-      setError('Could not export SVG. Please retry once the diagram has loaded.');
-    } finally {
-      setRenderSvg(undefined);
-    }
-  }, [preview, projectName, schematic, recordUsage]);
+    const vectorView = preview || format === 'SVG';
+    const paged = format === 'PDF' && !!getPages;
+    // Keep full routing (or a hidden schematic) mounted for every preview refresh.
+    if (!vectorView) onExporting(true);
+    if (format === 'SVG' && !preview) setRenderSvg('export');
+    setPending({
+      title: vectorView ? 'Wiring schematic' : 'Wiring layout',
+      format,
+      description: paged ? 'Uses occupied page guides. Select Original to keep the exact drawing scale.'
+        : vectorView ? 'Includes the project name and controller addresses. Use Share for a redacted image.'
+          : 'Full-detail editor layout, including cables and module labels.',
+      quality: !vectorView || format === 'PNG',
+      draft: designDraft(plan),
+      artwork: paged ? 'original' : 'framed',
+      generate: (options, signal) => {
+        const source = preview ? schematic.current : format === 'SVG' ? svg.current
+          : canvas.current?.querySelector<HTMLElement>('.react-flow__viewport');
+        if (!source) throw new Error('Diagram unavailable. Wait for the diagram to load and try again.');
+        return diagramFile(source, project, plan, format, options, signal, paged ? getPages() : undefined);
+      },
+      downloaded: () => recordUsage('diagram_exported', project.id),
+    });
+  }, [preview, project, plan, schematic, canvas, getPages, onExporting, recordUsage]);
 
   useLayoutEffect(() => {
-    register?.({ preview, busy: !!busy, request });
+    register?.({ preview, busy, request });
     return () => register?.(undefined);
   }, [register, preview, busy, request]);
 
   async function prepareShare() {
     const view = preview ? 'schematic' : 'editor';
-    setBusy('snapshot');
-    setShare({ view });
+    setSharing(true);
+    setShare({ view, projectId: project.id, draft: designDraft(plan) });
     recordUsage('share_opened');
     try {
       // Never capture the live schematic: it includes the project name and controller IPs.
       flushSync(() => preview ? setRenderSvg('share') : onExporting(true));
       const source = preview ? svg.current : canvas.current?.querySelector<HTMLElement>('.react-flow__viewport');
       if (!source) throw new Error('Diagram unavailable.');
-      const file = await diagramSnapshot(source);
-      setShare(current => current && { view, file });
+      const file = await diagramSnapshot(source, exportNotice(plan));
+      setShare(current => current && { ...current, file });
     } catch {
-      setShare(current => current && { view, failed: true });
+      setShare(current => current && { ...current, failed: true });
     } finally {
       setRenderSvg(undefined);
       onExporting(false);
-      setBusy(undefined);
-    }
-  }
-
-  async function download(format: DiagramFormat, selectedQuality: ExportQuality) {
-    setPendingFormat(undefined);
-    setBusy(format);
-    setError('');
-    try {
-      // Commit full routing and its layout effects before measuring the live viewport.
-      if (!preview) flushSync(() => onExporting(true));
-      const source = preview ? schematic.current : canvas.current?.querySelector<HTMLElement>('.react-flow__viewport');
-      if (!source) throw new Error('Diagram unavailable.');
-      const pages = format === 'PDF' ? getPages?.() : undefined;
-      if (pages && !pages.length) {
-        setError('Add a module before exporting pages.');
-        return;
-      }
-      await downloadDiagram(source, projectName, format, selectedQuality, pages);
-      recordUsage('diagram_exported');
-    } catch (cause) {
-      console.error(cause);
-      setError(`Could not export ${format}. Please retry once the diagram has loaded.`);
-    } finally {
-      onExporting(false);
-      setBusy(undefined);
+      setSharing(false);
     }
   }
 
   return <>
-    <button type="button" className="diagram-share" aria-label="Share wiring diagram" aria-haspopup="dialog" disabled={!!busy || !!share}
-      {...hint('Share wiring diagram', 'Preview the current view as a read-only image or share a link.')}
+    <button type="button" className="diagram-share" aria-label="Share wiring diagram" aria-haspopup="dialog" disabled={busy || !!share}
+      {...hint('Share wiring diagram', 'Preview and share a PNG, PDF or read-only link.')}
       onClick={() => void prepareShare()}>
       <Share2 size={15} /><span>Share</span>
     </button>
-    {share && <ShareDialog preview={share} projectId={diagram.project.id} close={() => setShare(undefined)} />}
+    {share && <ShareDialog preview={share} close={() => setShare(undefined)} />}
     {expanded && <div className="diagram-export">
-      <HeaderMenu label="Export" className="header-export" disabled={!!busy}
+      <HeaderMenu label="Export" className="header-export" disabled={busy}
         trigger={<><FileDown size={15} /><span>{busy ? 'Exporting…' : 'Export'}</span><ChevronDown size={13} /></>}>
-        <DiagramExportItems actions={{ preview, busy: !!busy, request }} />
+        <DiagramExportItems actions={{ preview, busy, request }} />
       </HeaderMenu>
     </div>}
     {renderSvg && <div hidden><WiringDiagramSvg {...diagram} svgRef={svg} forSharing={renderSvg === 'share'} /></div>}
-    {error && <span role="alert" className="text-xs text-red-500">{error}</span>}
-    {pendingFormat && (
-      <ExportQualityDialog
-        format={pendingFormat}
-        note={pendingFormat !== 'PDF' ? undefined
-          : preview ? 'Schematic PDFs are exported as vector graphics and stay sharp at any zoom.'
-          : getPages ? 'Uses your page guides. Only sheets containing modules are included.' : undefined}
-        onCancel={() => setPendingFormat(undefined)}
-        onConfirm={selectedQuality => void download(pendingFormat, selectedQuality)}
-      />
-    )}
+    {pending && <ExportPreview request={pending} close={() => {
+      setPending(undefined);
+      setRenderSvg(undefined);
+      onExporting(false);
+    }} />}
   </>;
 }

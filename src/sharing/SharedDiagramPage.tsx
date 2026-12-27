@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight, Download, Eye } from 'lucide-react';
 import { UsageToggle } from '../analytics/UsageToggle';
 import { publicUsage } from '../analytics/usage';
-import { privacyUrl } from '../components/common/LegalLinks';
-import { DiagramImage, useImageUrl } from './DiagramImage';
+import { privacyUrl, termsUrl } from '../components/common/LegalLinks';
+import { DiagramImage, useFileUrl } from './DiagramImage';
 import { loadSharedImage } from './links';
 
 function Snapshot({ id }: { id: string }) {
   const [image, setImage] = useState<Blob>();
   const [error, setError] = useState('');
-  const url = useImageUrl(image);
+  const url = useFileUrl(image);
   useEffect(() => {
     const controller = new AbortController();
     void loadSharedImage(id, controller.signal).then(blob => {
@@ -63,7 +63,8 @@ export default function SharedDiagramPage() {
     </header>
     <Snapshot key={id} id={id} />
     <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3 text-xs text-slate-300">
-      <span className="mr-auto">Planning estimates only. Verify wiring, equipment ratings and local codes before installation.</span>
+      <span className="mr-auto">Planning estimates only. Have a qualified electrical professional verify the plan before installation.</span>
+      <a href={`${termsUrl}#electrical-safety`} target="_blank" rel="noreferrer" className="underline">Electrical safety</a>
       <a href={privacyUrl} className="underline">Privacy</a><UsageToggle />
     </footer>
   </main>;

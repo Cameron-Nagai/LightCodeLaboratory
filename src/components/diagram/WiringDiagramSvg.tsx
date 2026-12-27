@@ -13,6 +13,7 @@ import { pwmLeadEstimates, type InjectionPointKey, type PsuGroupPlan } from '../
 import { runFeedWarning } from '../../engine/powerNetwork';
 import { formatLength, formatWireGauge, metersToFeet } from '../../engine/units';
 import type { DcGroundNodeId, Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
+import { disclaimer, draftNotice } from '../../export/notice';
 import { commonGroundColor, returnKey } from './dcReturns';
 import { resolvePixelSignalGround } from './pixelSignalGround';
 
@@ -1130,6 +1131,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       feed: `${truncate(source.label, 28)} Eth ${controller.ethernetInput.output} → Eth`,
     });
   }
+  const draft = draftNotice(plan);
   const FOOTER_Y = bottomOfContent + 32 + (lightingRows.length ? 52 + lightingRows.length * 22 : 0);
   const height = FOOTER_Y + 94;
   const mainsBottom = MAINS_Y + MAINS_H;
@@ -2377,7 +2379,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
           <text x="540" y="15">{feed}</text>
         </g>)}
       </g>}
-      <text x={centerX} y={FOOTER_Y + 76} fill={colors.muted} fontFamily="sans-serif" fontSize="11" textAnchor="middle">Estimates for planning only. Verify against manufacturer datasheets and local electrical code before installation.</text>
+      {draft && <text x={centerX} y={FOOTER_Y + 72} fill="#dc2626" fontFamily="sans-serif" fontSize="12" fontWeight="700" textAnchor="middle">{draft}</text>}
+      <text x={centerX} y={FOOTER_Y + (draft ? 87 : 76)} fill={colors.muted} fontFamily="sans-serif" fontSize="11" textAnchor="middle">{disclaimer}</text>
     </svg>
   );
 }

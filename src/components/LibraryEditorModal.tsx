@@ -144,6 +144,7 @@ function Choices<T extends string | number>({ label, values, options, change }: 
 
 export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditorModalProps) {
   const libraries = useAppStore((state) => state.libraries);
+  const recordUsage = useAppStore(state => state.recordUsage);
   const upsertLed = useAppStore((state) => state.upsertLed);
   const deleteLed = useAppStore((state) => state.deleteLed);
   const upsertController = useAppStore((state) => state.upsertController);
@@ -201,6 +202,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
 
   const saveDraft = () => {
     if (!draft) return;
+    const price = (item: Draft) => 'price' in item ? item.price : item.pricePerReelOrUnit;
     if (createModel) {
       const name = draft.name.trim();
       if (!name) return setError('Enter a model name.');
@@ -227,6 +229,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
         else upsertController(model);
         createModel.onApply(model, label.trim() || name);
       });
+      if (price(draft)) recordUsage('catalog_price_changed');
       onClose();
       return;
     }
@@ -236,6 +239,8 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
     else if ('maxPixelsPerOutput' in draft) upsertReceiver(draft);
     else if ('wattage' in draft) upsertPowerSupply(draft);
     else upsertAccessory(draft);
+    const previous = items.find(item => item.id === draft.id);
+    if (previous && price(draft) !== price(previous)) recordUsage('catalog_price_changed');
   };
 
   const addItem = () => {

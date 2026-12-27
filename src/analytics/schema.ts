@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { dayEvents, roles } from './milestones';
 
 // Only these counters may leave the browser. Never accept arbitrary event properties.
 export const usageSchema = z.object({
@@ -13,6 +14,14 @@ export const usageSchema = z.object({
     'installer_pdf_exported', 'patch_exported', 'backup_exported',
     'cloud_saved', 'first_cloud_save', 'share_opened', 'image_shared',
     'link_created', 'link_revoked', 'shared_diagram_viewed', 'shared_planner_selected',
+    'design_started', 'first_strip', 'first_controller', 'first_psu', 'first_cable',
+    'first_design', 'first_clean_design', 'first_deliverable', 'design_reopened',
+    'design_under_15m', 'design_under_hour', 'design_later',
+    'export_under_15m', 'export_under_hour', 'export_later',
+    'labor_hours_changed', 'labor_rate_changed', 'markup_changed', 'tax_changed',
+    'deposit_changed', 'bom_price_changed', 'supplier_link_changed', 'catalog_price_changed',
+    'multi_project_save', 'customer_design', 'first_customer_design', 'template_job', 'customer_proposal',
+    ...roles.map(([event]) => event), ...dayEvents.keys(),
   ]),
   mode: z.enum(['public', 'guest', 'account']),
   screen: z.enum(['compact', 'wide']),

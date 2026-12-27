@@ -1,20 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Maximize, Minus, Plus } from 'lucide-react';
 
-export function useImageUrl(image?: Blob) {
+export function useFileUrl(file?: Blob) {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
-    if (!image) return;
-    const next = URL.createObjectURL(image);
+    if (!file) return;
+    const next = URL.createObjectURL(file);
     setUrl(next);
     return () => URL.revokeObjectURL(next);
-  }, [image]);
+  }, [file]);
   return url;
 }
 
 const control = 'flex h-8 min-w-8 items-center justify-center gap-1 rounded px-2 text-xs font-semibold hover:bg-slate-700 disabled:opacity-40';
 
-export function DiagramImage({ url, onLoad, onError }: { url: string; onLoad?: () => void; onError?: () => void }) {
+export function DiagramImage({ url, onLoad, onError, label = 'Wiring diagram' }: { url: string; onLoad?: (image: HTMLImageElement) => void; onError?: () => void; label?: string }) {
   const viewport = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const [fit, setFit] = useState(1);
@@ -43,7 +43,7 @@ export function DiagramImage({ url, onLoad, onError }: { url: string; onLoad?: (
   }
 
   return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#0c1928] text-slate-100">
-    <div ref={viewport} role="region" aria-label="Wiring diagram preview" tabIndex={0}
+    <div ref={viewport} role="region" aria-label={`${label} preview`} tabIndex={0}
       className="min-h-0 flex-1 cursor-grab overflow-auto overscroll-contain active:cursor-grabbing"
       style={{ backgroundImage: 'radial-gradient(#304459 0.9px, transparent 1px)', backgroundSize: '16px 16px' }}
       onPointerDown={event => {
@@ -56,9 +56,9 @@ export function DiagramImage({ url, onLoad, onError }: { url: string; onLoad?: (
       }}
       onLostPointerCapture={() => { drag.current = undefined; }}>
       <div className="flex min-h-full w-max min-w-full items-center justify-center p-3">
-        <img ref={image} src={url} alt="LED installation wiring diagram" draggable={false} className="max-w-none select-none"
+        <img ref={image} src={url} alt={label === 'Wiring diagram' ? 'LED installation wiring diagram' : label} draggable={false} className="max-w-none select-none"
           style={{ width: image.current?.naturalWidth ? image.current.naturalWidth * scale : undefined }}
-          onLoad={() => { measure(); onLoad?.(); }} onError={onError} />
+          onLoad={event => { measure(); onLoad?.(event.currentTarget); }} onError={onError} />
       </div>
     </div>
     <div className="flex items-center justify-center gap-1 border-t border-slate-700 bg-slate-900 p-1">

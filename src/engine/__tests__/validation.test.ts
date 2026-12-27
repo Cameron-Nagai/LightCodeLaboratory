@@ -62,7 +62,7 @@ describe('validateProjectPlan', () => {
     const project = { ...testProject(), controllers: [], runs: [run] };
     const libraries = testLibraries();
     const issueList = calculateProjectPlan(project, libraries).validationIssues;
-    expect(issueList.some((issue) => issue.code === 'breaker-overload')).toBe(true);
+    expect(issueList.some((issue) => issue.code === 'breaker-overload' && issue.severity === 'error')).toBe(true);
   });
 
   it('reports unsupported controller protocols', () => {
@@ -297,7 +297,7 @@ describe('controller power and common DC ground validation', () => {
       psus: [{ id: 'psu-a', psuProductId: 'psu-12', label: '12V PSU' }],
       controllers: [{ ...base.controllers[0], powerPsuInstanceId: 'psu-a' }],
     });
-    expect(codes(project, libraries)).toContain('controller-power-voltage-mismatch');
+    expect(calculateProjectPlan(project, libraries).validationIssues).toContainEqual(expect.objectContaining({ code: 'controller-power-voltage-mismatch', severity: 'error' }));
   });
 
   it('uses the automatic group voltage for a controller powered through an empty auto-fed distro', () => {
@@ -310,7 +310,7 @@ describe('controller power and common DC ground validation', () => {
       distros: [{ id: 'distro-a', distroLibraryId: 'distro-1', label: 'Distro A', autoSupply: { groupId: 'voltage:5', voltage: 5 } }],
       controllers: [{ ...base.controllers[0], powerDistroInstanceId: 'distro-a' }],
     });
-    expect(codes(project, libraries)).toContain('controller-power-voltage-mismatch');
+    expect(calculateProjectPlan(project, libraries).validationIssues).toContainEqual(expect.objectContaining({ code: 'controller-power-voltage-mismatch', severity: 'error' }));
   });
 
   it('warns for a multi-supply controller with no common ground and clears when bonded', () => {

@@ -179,7 +179,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
 
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
-      <PlanExports title="Power Plan" projectName={project.name} />
+      <PlanExports title="Power Plan" project={project} plan={plan} />
       <section className="grid gap-3 lg:grid-cols-3">
         <Card label="Total DC Load">
           <div className="space-y-1 text-sm tabular-nums">
@@ -408,7 +408,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
               <article key={group.groupId} className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
                 <div className="flex flex-wrap justify-between gap-2">
                   <div><h3 className="font-semibold">{autoPsuModuleLabel(group, libraries)}</h3><p className={`text-xs ${group.mixedVoltage ? 'font-semibold text-red-500' : 'text-slate-500'}`}>{group.mixedVoltage ? 'Mixed voltages' : `${group.voltage}V DC`}</p></div>
-                  {group.powerSupply && <div className="text-right text-sm"><strong>{group.powerSupply.modelNumber}</strong><div className="text-xs text-slate-500">{group.powerSupply.wattage}W · {group.powerSupply.ipRating} · eff {pct(group.powerSupply.efficiency)} · ${group.powerSupply.price}</div></div>}
+                  {group.powerSupply && <div className="text-right text-sm"><strong>{group.powerSupply.modelNumber}</strong><div className="text-xs text-slate-500">{group.powerSupply.wattage}W · {group.powerSupply.ipRating} · eff {pct(group.powerSupply.efficiency)}<span data-plan-private> · ${group.powerSupply.price}</span></div></div>}
                 </div>
                 <div className="mt-3 grid grid-cols-3 gap-2 text-sm tabular-nums">
                   <div><span className="text-xs text-slate-500">Strips</span><div>{plan.powerPlan.mains.feeds.find(({ key }) => key === group.groupId)?.runIds.length ?? group.runIds.length}</div></div>

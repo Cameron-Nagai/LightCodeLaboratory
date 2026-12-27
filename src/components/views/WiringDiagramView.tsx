@@ -22,6 +22,8 @@ import { DiagramDownloads } from '../diagram/DiagramDownloads';
 import { DiagramDetails } from '../diagram/DiagramDetails';
 import { occupiedPages, pageAt, PageGuides, PageGuideSettings, usePageGuides } from '../diagram/PageGuides';
 import { prepareDiagramPrint } from '../../export/diagramPages';
+import { designDraft, exportNotice } from '../../export/notice';
+import { DraftWarning } from '../DraftWarning';
 import { flushSync } from 'react-dom';
 import { SchematicPreview } from '../diagram/SchematicPreview';
 import { placeDrop, revealDrop } from '../diagram/dropPlacement';
@@ -444,6 +446,9 @@ function Editor(props: DiagramProps) {
   }
   const [exporting, setExporting] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [confirmPrint, setConfirmPrint] = useState(false);
+  const draft = useMemo(() => designDraft(props.plan), [props.plan]);
+  const notice = exportNotice(props.plan);
   const simplified = fastEdit && !exporting && !printing;
   const workspaceStore = useWorkspaceStore();
   const store = workspaceStore.getState();
@@ -687,6 +692,8 @@ function Editor(props: DiagramProps) {
     setPicked(undefined);
     if (!action) return showDropNotice('connect-failed');
     action(store);
+    const updated = workspaceStore.getState().projects.find(item => item.id === project.id);
+    if (updated && updated !== project) store.insights?.connected(updated);
     inspect();
     showDropNotice('connected');
   }
@@ -934,7 +941,7 @@ function Editor(props: DiagramProps) {
       if (!viewport || removeSheets) return;
       // Browser menu, keyboard shortcut and Print pages all use the same snapshot.
       if (fastEdit) flushSync(() => setPrinting(true));
-      removeSheets = prepareDiagramPrint(viewport, getPages());
+      removeSheets = prepareDiagramPrint(viewport, getPages(), notice);
     }
     function afterPrint() {
       removeSheets?.();
@@ -948,7 +955,7 @@ function Editor(props: DiagramProps) {
       window.removeEventListener('afterprint', afterPrint);
       afterPrint();
     };
-  }, [preview, guides.guide.paper, graph.nodes.length, getPages, fastEdit]);
+  }, [preview, guides.guide.paper, graph.nodes.length, getPages, fastEdit, notice]);
 
   function onEditorKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (preview || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || event.altKey) return;
@@ -1062,7 +1069,9 @@ function Editor(props: DiagramProps) {
             onClick={() => changeDetail(fast)}>{fast ? 'Fast Edit' : 'Full Detail'}</button>)}
         </div>
         <DiagramDetails project={project} />
-        <PageGuideSettings {...guides} fit={fitPage} print={graph.nodes.length ? () => window.print() : undefined} disabled={exporting} />
+        {confirmPrint && draft && <DraftWarning draft={draft} action="Print" cancel={() => setConfirmPrint(false)}
+          proceed={() => { flushSync(() => setConfirmPrint(false)); window.print(); }} />}
+        <PageGuideSettings {...guides} fit={fitPage} print={graph.nodes.length ? () => draft ? setConfirmPrint(true) : window.print() : undefined} disabled={exporting} />
         <label className="diagram-picker">
           <span className="routing-caption">Routing</span>
           {fastEdit ? <button type="button" aria-haspopup="dialog" aria-label="Simple curves: change wire routing"

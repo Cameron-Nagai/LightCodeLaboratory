@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateBom, type BomPlanInput } from '../bom';
+import { calculateBom, estimateProfit, type BomPlanInput } from '../bom';
 import { calculateRunLoad, type RunLoad } from '../load';
 import { calculateDistroPlans, type PsuGroupPlan, type RunPowerPlan } from '../powerPlan';
 import { controllerProduct, distroProduct, ledProduct, psuProduct, receiverProduct, testLibraries, testProject, testRun } from './helpers';
@@ -128,6 +128,28 @@ describe('calculateBom', () => {
     expect(bom.summary.depositAmount).toBeCloseTo(331.776);
   });
 
+  it('keeps the quote independent of direct labor and bases margin on pre-tax sales', () => {
+    const { project, libraries, plan } = fixture();
+    const { summary } = calculateBom(project, libraries, plan);
+    expect(estimateProfit(project, summary).grossProfit).toBeCloseTo(summary.markupAmount);
+
+    const costed = { ...project, laborCostRate: 40 };
+    expect(calculateBom(costed, libraries, plan).summary).toEqual(summary);
+    const profit = estimateProfit(costed, summary);
+    expect(profit.laborExpense).toBe(80);
+    expect(profit.directCost).toBeCloseTo(summary.partsSubtotal + 80);
+    expect(profit.grossProfit).toBeCloseTo(summary.markupAmount + 70);
+    expect(profit.margin).toBeCloseTo((summary.markupAmount + 70) / summary.taxableSubtotal * 100);
+    expect(estimateProfit({ ...project, laborCostRate: 0 }, summary).laborExpense).toBe(0);
+  });
+
+  it('reports losses without inventing a margin on a zero-revenue job', () => {
+    const { libraries, plan } = fixture();
+    const project = testProject({ controllers: [], runs: [], laborRate: 0, laborCostRate: 35 });
+    const { summary } = calculateBom(project, libraries, { ...plan, psuGroups: [] });
+    expect(estimateProfit(project, summary)).toMatchObject({ grossProfit: -70, margin: undefined });
+  });
+
   it('includes long-range receiver lines from the controller plan', () => {
     const { project, libraries, plan } = fixture();
     const receiver = receiverProduct({ id: 'r2', outputs: 2, maxPixelsPerOutput: 1020, price: 149 });
@@ -221,6 +243,25 @@ describe('calculateBom', () => {
     };
     const bom = calculateBom(withCustom, libraries, plan);
     expect(bom.lines.find((line) => line.id === 'custom:misc')).toMatchObject({ category: 'custom', quantity: 3, unitPrice: 4, extendedPrice: 12 });
+  });
+
+  it('orders generated and custom lines by ID without changing overrides, totals or the design', () => {
+    const { project, libraries, plan } = fixture();
+    const job = {
+      ...withOptionalCategories(project, ['wire', 'fuse', 'connector']),
+      customBomLines: [{ id: 'kit', item: 'Mount kit', spec: '', quantity: 1, unitPrice: 7.25 }],
+      bomOverrides: { 'led:run-1': { hidden: true }, 'wire:18': { quantity: 19, notes: 'Stock' } },
+    };
+    const defaults = calculateBom(job, libraries, plan);
+    const bomLineOrder = ['wire:18', 'psu:removed', 'custom:kit', 'led:run-1', 'controller:controller-1'];
+    const ordered = calculateBom({ ...job, bomLineOrder }, libraries, plan);
+    expect(ordered.lines.map(item => item.id)).toEqual([
+      'wire:18', 'custom:kit', 'led:run-1', 'controller:controller-1', 'psu:psu-100-5', 'fuse:5', 'accessory:connector',
+    ]);
+    expect(ordered.lines[0]).toMatchObject({ quantity: 19, notes: 'Stock' });
+    expect(ordered.lines[2].hidden).toBe(true);
+    expect(ordered.summary).toEqual(defaults.summary);
+    expect(calculateBom({ ...job, bomLineOrder: undefined }, libraries, plan)).toEqual(defaults);
   });
 
   it('prices reeled LEDs per actual foot when the pricing mode is unspecified', () => {

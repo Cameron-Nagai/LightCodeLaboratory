@@ -95,8 +95,8 @@ WHERE day >= date('now', '-6 days') ORDER BY day DESC, event, mode, screen;
   `guest`, `account`) and screen group (`compact` under 1024 CSS pixels, otherwise
   `wide`). D1 increments a daily counter, not a stream of identifiable visits.
   See `src/analytics/schema.ts` for the event list.
-- Each milestone counts at most once per browser tab, mode and UTC day, not
-  once per person or action. `signin_selected` and `signup_selected` are clicks,
+- Traffic, commercial setting changes, exports and reopens count at most once per
+  browser tab, mode and UTC day, not once per person or action. `signin_selected` and `signup_selected` are clicks,
   not completed registrations. `workspace_opened` in account mode requires a
   successful private load. `first_cloud_save` is a confirmed revision 1.
   `second_project_created` counts creating or duplicating with one existing
@@ -106,10 +106,81 @@ WHERE day >= date('now', '-6 days') ORDER BY day DESC, event, mode, screen;
 - To exclude testing from the first event, start at
   `https://lightcodelabs.studio/lew?analytics=off` on each browser profile. Use
   **Anonymous usage stats** on a normal URL to toggle it again. Clearing site
-  data clears the preference **and guest projects**. DNT, Global Privacy Control,
+  data clears the preference **and guest projects**. Switching counts off instead
+  clears the local answers and progress markers but keeps projects. DNT, Global Privacy Control,
   WebDriver and blocked storage also suppress tracking. This does not filter
   separate Cloudflare Web Analytics or HTTP traffic. Counts are best effort:
   opt-outs, multiple tabs, network failures and fabricated events affect totals.
+
+### Anonymous design and installer metrics
+
+- Project Setup asks a skippable role question once per browser outside the
+  example. The installer group is **professional installer** or **installation
+  business owner**, not everyone who exports a quote. Only that group gets the
+  optional per-project question about a new customer installation. Skipping
+  does not send a role. Percentages describe respondents, not all visitors.
+- The first non-example project open starts the activation clock. A meaningful
+  design requires a nonempty addressable or PWM strip and design work: configuring
+  a strip or hardware, connecting a cable, adding another strip, or exporting
+  after adding a strip. Opening, renaming, importing or copying alone is not
+  enough. A design without validation errors may still have warnings. Timing
+  buckets measure elapsed time, not time actively editing.
+- Each project explicitly marked **New job** counts once when it qualifies.
+  A copy can qualify with new work and a new answer. Revisions, multiple exports
+  for the same job and reloads never add another job. A customer proposal is
+  counted on the first successful proposal export for a qualified job; general
+  export counters still include examples. Customized job pricing counts an
+  installer once for editing labor, markup, tax, deposit or BOM prices on a
+  qualifying job. Commercial events never include values, links or client details.
+- `lew:usage:designs` holds browser-local flags keyed by the existing project
+  IDs, answers, first-open minute and activity days. These are not part of
+  workspace saves, exports or analytics requests. Same-browser guest and
+  account use share progress. Different devices, clearing storage and shared
+  browsers mean these are **browser estimates**, not people or companies.
+- `src/analytics/milestones.ts` defines the finite `_dN` counter names. For
+  active designers and installers `N` is the gap since the prior active UTC
+  day, capped at 30 (also used for first activity). Count a browser only on
+  its first day in a window, when the previous day of activity falls outside.
+  Installer activity requires work on a qualifying job. Do not sum daily
+  active counts to estimate the number of browsers active in a month.
+- For outcomes, the counter day minus `N` is the start day. The denominator
+  includes **all** starts on the most recent 30 UTC dates old enough for that
+  outcome, even if the browser never returned. First design and first output
+  use `design_started`; installer outcomes use `first_customer_design`. Day 0
+  counts for distinct same-day jobs, but a return requires another day. Days
+  31-60 are a subset of the 60-day sample. The 30-day rate uses a more recent
+  sample. No eligible starts displays "Collecting data", not a zero rate.
+
+### Daily traffic email
+
+`worker/trafficReport.ts` is a separate scheduled Worker with no HTTP route,
+not part of the planner deployment. It reads only the last 120 completed UTC
+days of `usage_daily` (90 days plus 30 eligible start dates). It compares daily
+traffic and shows 1-, 7- and 30-day activity versus the preceding periods.
+Cloudflare triggers it at
+01:00 and 02:00 UTC; only the run at 18:00 America/Los_Angeles sends mail.
+Missing days show dashes. See the counter limitations above: this is planner
+usage, not site-wide requests or unique visitors.
+
+There is no new D1 migration or tracking service. Review the privacy effective
+date and notice before release. Deploy the planner and its allowlist together;
+then update the separate reporting Worker. The existing schedule, mail bindings
+and DNS do not need to change. No historical projects are mined or backfilled.
+
+1. Copy `wrangler.traffic.example.jsonc` to the ignored
+   `wrangler.traffic.local.jsonc`. Use the production D1 ID and put the same
+   verified recipient in `REPORT_TO` and `destination_address`. The binding
+   restricts delivery to that one address. Check the build without sending:
+   `npx wrangler deploy --dry-run --config wrangler.traffic.local.jsonc`.
+2. With owner approval, onboard only `reports.lightcodelabs.studio` in
+   Cloudflare Email Sending. Verify its DNS status and the recipient under
+   Destination Addresses. Do not enable inbound Email Routing on the apex
+   or replace the existing Zoho MX records.
+3. With approval to start daily mail, run
+   `npx wrangler deploy --config wrangler.traffic.local.jsonc` and verify
+   the cron in Cloudflare. Check scheduled invocation failures in Workers
+   and delivery in Email Sending. To pause, remove the cron trigger from
+   `lightcode-traffic-report` in Cloudflare. Redeploying this config re-enables it.
 
 ### Snapshot lifecycle
 
@@ -143,10 +214,17 @@ Never redeploy the public-only config over the live workspace.
 Honor the published policy: process deletion requests within 30 days, keep
 active and inactive projects until deletion is requested, and track independent
 exports for removal within 90 days, including copies outside this checkout.
-Before publishing revisions, review existing commitments and required notices,
-archive the previous text, and update `legalEffectiveDate` in `src/cloud/legalVersion.ts`.
-Change `termsVersion` for revised terms to prompt for acceptance again. Browser
-storage is not a server-side record. Send any required advance notices separately.
+Before publishing revisions, review existing commitments, archive the previous
+text and confirm the release dates (`legalEffectiveDate` for terms and
+`privacyEffectiveDate` for privacy in `src/cloud/legalVersion.ts`). Send any
+required advance notices separately. Change `termsVersion` for revised terms
+and release the Worker and app together so the agreement screen links to the
+matching text. Browser storage is not a server-side record.
+
+Terms `2026-12-24.1` and the corresponding agreement screen are archived at
+`a30fc1cae76d20d066a430aa4238a60410a43852` (`worker/publicPages.ts`,
+`src/cloud/legalVersion.ts` and `src/components/common/TermsGate.tsx`).
+Update `termsChanges` with each new version; returning users see it as **What changed**.
 
 ## Before changing DNS
 

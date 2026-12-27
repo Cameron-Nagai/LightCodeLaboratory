@@ -51,7 +51,7 @@ export function ValidationPanel({ issues, onClose }: { issues: ValidationIssue[]
         <div>
           <h2 className="text-sm font-semibold">Validation</h2>
           <p className="mt-1 flex items-center gap-2 text-xs tabular-nums text-slate-500">
-            {issues.length === 0 ? <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-300"><CheckCircle2 size={13} />All clear</span> : <><span className="text-red-500">{errors} {errors === 1 ? 'error' : 'errors'}</span><span className="text-amber-500">{warnings} {warnings === 1 ? 'warning' : 'warnings'}</span></>}
+            {issues.length === 0 ? <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-300"><CheckCircle2 size={13} />No issues detected</span> : <><span className="text-red-500">{errors} {errors === 1 ? 'error' : 'errors'}</span><span className="text-amber-500">{warnings} {warnings === 1 ? 'warning' : 'warnings'}</span></>}
           </p>
         </div>
         <span className="lg:hidden">{onClose ? <X size={20} /> : collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}</span>
@@ -65,7 +65,7 @@ export function ValidationPanel({ issues, onClose }: { issues: ValidationIssue[]
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             {filtered.length === 0 ? (
-              <div className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"><CheckCircle2 size={16} />No issues in this filter.</div>
+              <div className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"><CheckCircle2 size={16} className="shrink-0" />{issues.length ? 'No issues in this filter.' : 'No issues detected by these checks. The design still needs independent electrical review.'}</div>
             ) : filtered.map((issue, index) => (
               <article key={`${issue.code}-${index}`} className="mb-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
                 <div className="flex flex-wrap items-center gap-2">

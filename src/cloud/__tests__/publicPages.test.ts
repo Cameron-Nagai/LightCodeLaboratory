@@ -5,7 +5,7 @@ import { publicPage } from '../../../worker/publicPages';
 import { DisclaimerBanner } from '../../components/common/DisclaimerBanner';
 import { privacyUrl, termsUrl } from '../../components/common/LegalLinks';
 import { TermsGate } from '../../components/common/TermsGate';
-import { termsVersion } from '../legalVersion';
+import { legalEffectiveDate, termsChanges, termsVersion } from '../legalVersion';
 
 const page = async (url: string) => {
   const response = publicPage(new Request(url));
@@ -21,14 +21,26 @@ describe('terms and privacy pages', () => {
     vi.stubGlobal('localStorage', { getItem: (key: string) => records.get(key) });
     const render = (userId?: string) => renderToStaticMarkup(createElement(TermsGate, { userId, children: 'private planner' }));
     expect(render()).not.toContain('private planner');
+    expect(render()).not.toContain('What changed');
     const acceptedAt = new Date().toISOString();
     records.set('lew:terms:account:one', JSON.stringify({ version: termsVersion, acceptedAt }));
     expect(render('one')).toBe('private planner');
     expect(render('two')).not.toContain('private planner');
     expect(render()).not.toContain('private planner');
-    records.set('lew:terms:guest', JSON.stringify({ version: 'older', acceptedAt }));
-    expect(render()).not.toContain('private planner');
-    expect(await page(termsUrl)).toContain(`Terms version ${termsVersion}`);
+
+    const previous = JSON.stringify({ version: '2026-12-24.1', acceptedAt });
+    records.set('lew:terms:guest', previous);
+    records.set('lew:terms:account:two', previous);
+    for (const prompt of [render(), render('two')]) {
+      expect(prompt).not.toContain('private planner');
+      expect(prompt).toContain('Review the updated terms');
+      expect(prompt).toContain(`href="${termsUrl}"`);
+      expect(prompt).toContain(legalEffectiveDate);
+      for (const change of termsChanges) expect(prompt).toContain(change);
+    }
+    const terms = await page(termsUrl);
+    expect(terms).toContain(`Terms version ${termsVersion}`);
+    expect(terms).toContain(`Effective ${legalEffectiveDate}`);
   });
 
   it('links the workspace banner to pages the Worker serves', async () => {
@@ -41,7 +53,7 @@ describe('terms and privacy pages', () => {
 
   it('keeps the liability, governing law and change-notice sections', async () => {
     const terms = await page(termsUrl);
-    for (const heading of ['Planning estimates', 'No warranty', 'Limit of liability', 'Governing law', 'Changes to these terms']) {
+    for (const heading of ['Planning estimates', 'No warranty', 'Limit of liability', 'Governing law', 'General terms', 'Changes to these terms']) {
       expect(terms).toContain(`<h2>${heading}</h2>`);
     }
     expect(await page(privacyUrl)).toContain('<h2>Changes to this policy</h2>');

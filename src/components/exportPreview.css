@@ -1,0 +1,213 @@
+.export-preview {
+  --paper: #fff;
+  --edge: #d5e0ea;
+  --ink: #10263a;
+  --muted: #52677b;
+  --accent: #036a98;
+  --wash: #e5f5fc;
+  --bench: #e8eff4;
+  --dot: #becdd8;
+  margin: auto;
+  padding: 0;
+  width: min(95vw, 1180px);
+  height: min(93dvh, 1000px);
+  max-width: none;
+  max-height: none;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 24px 100px #02061766;
+  font: 14px/1.45 "Avenir Next", "Segoe UI", sans-serif;
+}
+.dark .export-preview {
+  --paper: #0f1d2e;
+  --edge: #304258;
+  --ink: #f2f7fb;
+  --muted: #acbfd1;
+  --accent: #72d5ff;
+  --wash: #14374c;
+  --bench: #081422;
+  --dot: #233549;
+  color-scheme: dark;
+}
+.export-preview::backdrop { background: #020a19b3; }
+.preview-shell, .pdf-preview { display: flex; flex-direction: column; height: 100%; }
+.preview-shell > header, .preview-shell > footer, .pdf-tools {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 10px;
+  padding: 10px 20px;
+}
+.preview-shell > header { border-bottom: 1px solid var(--edge); }
+.preview-shell h2 { font-size: 18px; font-weight: 700; letter-spacing: -.025em; }
+.preview-format {
+  padding: 2px 7px;
+  background: var(--wash);
+  color: var(--accent);
+  border-radius: 5px;
+  font: 700 11px/1.5 "SFMono-Regular", Consolas, monospace;
+}
+.preview-shell > header button, .pdf-tools button, .preview-notice button {
+  display: inline-flex;
+  min-width: 34px;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 6px;
+  padding-inline: 6px;
+}
+.preview-shell > header button:hover, .pdf-tools button:enabled:hover, .preview-notice button { color: var(--accent); background: var(--wash); }
+.preview-shell button:disabled { opacity: 0.45; }
+.preview-body { display: flex; flex: 1; min-height: 0; }
+.preview-settings {
+  width: 304px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-right: 1px solid var(--edge);
+  padding: 20px;
+}
+.preview-settings h3 { font-size: 17px; font-weight: 700; }
+.preview-settings p, .preview-settings label > span { color: var(--muted); font-size: 12px; font-weight: 500; line-height: 1.5; }
+.preview-settings p { margin-top: 8px; }
+.preview-settings label, .preview-settings h4, .preview-settings summary {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.preview-settings input:not([type=checkbox]), .preview-settings select, .preview-settings textarea, .pdf-tools select {
+  appearance: auto;
+  min-width: 0;
+  width: 100%;
+  border-radius: 7px;
+  border: 1px solid var(--edge);
+  background-color: var(--paper);
+  padding: 8px 9px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.preview-settings textarea { resize: vertical; min-height: 72px; }
+.preview-settings :is(input, textarea)::placeholder { color: var(--muted); }
+.preview-settings details, .preview-terms { border-top: 1px solid var(--edge); padding-top: 16px; }
+.preview-settings summary { display: list-item; cursor: pointer; }
+.preview-settings details label { margin-top: 14px; }
+.preview-settings .preview-check { display: flex; gap: 8px; margin-top: 12px; align-items: center; font-weight: 500; cursor: pointer; }
+.preview-check input { width: 16px; height: 16px; flex: none; accent-color: var(--accent); }
+.template-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.template-choices button {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--bench);
+  padding: 12px 0 7px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.template-choices button:hover { border-color: var(--accent); }
+.template-choices button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); background: var(--wash); }
+.template-choices svg { position: absolute; right: 3px; top: 3px; stroke-width: 3; }
+.template-mini {
+  display: block;
+  width: 43px;
+  height: 56px;
+  padding: 4px;
+  box-shadow: 0 2px 6px #0f172a30;
+  background: #fff;
+}
+.template-mini i { display: block; height: 2px; width: 78%; margin: 3px 0; background: #bac5cf; }
+.template-mini i:first-child { width: 100%; height: 11px; margin-top: 0; border-bottom: 1px solid; }
+.template-mini i:last-child { width: 100%; height: 4px; box-shadow: 0 6px #ebeff3, 0 12px #ebeff3, 0 18px #ebeff3; }
+.template-mini.studio i:first-child { background: #102b3c; border-color: #30d5c2; }
+.template-mini.studio i:last-child { background: #007d77; }
+.template-mini.folio i:first-child { background: #faf3e9; border-color: #99502b; }
+.template-mini.folio i:nth-child(2) { margin-inline: auto; width: 54%; background: #99502b; }
+.template-mini.folio i:last-child { background: #f2e6da; }
+.template-mini.mono i:first-child { color: #181a1d; border-left: 2px solid; }
+.template-mini.mono i:last-child { height: 1px; background: #181a1d; }
+.preview-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  background: radial-gradient(var(--dot) .8px, transparent 1px) 0 0/16px 16px, var(--bench);
+}
+.preview-stage pre {
+  width: 100%;
+  height: 100%;
+  padding: 20px;
+  background: var(--bench);
+  font-size: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.preview-notice {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: 9px;
+  background: var(--paper);
+  width: max-content;
+  max-width: 90%;
+}
+.pdf-viewport { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.pdf-paper { display: grid; place-items: center; width: max-content; min-width: 100%; min-height: 100%; padding: 16px; }
+.pdf-paper canvas { background: white; box-shadow: 0 4px 18px #0b1e3230; }
+.pdf-tools { padding: 4px; gap: 4px; justify-content: center; font-size: 13px; font-weight: 600; background: var(--paper); border-top: 1px solid var(--edge); }
+.pdf-tools select { width: auto; padding: 4px; font-size: 13px; }
+.pdf-tools select:disabled { opacity: 1; }
+.preview-divider { height: 22px; width: 1px; margin-inline: 8px; background: var(--edge); }
+.preview-shell > footer { border-top: 1px solid var(--edge); font-size: 13px; font-weight: 600; }
+.preview-draft { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 20px; background: #b91c1c; color: #fff; font-size: 13px; font-weight: 600; }
+.preview-draft svg { flex: none; }
+.preview-shell small { font-size: 11px; color: var(--muted); }
+.preview-download {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 18px;
+  border-radius: 8px;
+  background: #036c9e;
+  color: #fff;
+  font-weight: 700;
+}
+.preview-download:hover { background: #055a85; }
+@media (max-width: 740px), (max-height: 520px) {
+  .export-preview { width: 100%; height: 100dvh; border: none; border-radius: 0; }
+  .preview-shell > :is(header,footer) { padding: 6px 12px; gap: 7px; }
+  .preview-shell > footer { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .preview-settings { width: 260px; gap: 12px; padding: 12px; }
+  .preview-settings p { margin-top: 4px; }
+  .preview-settings details, .preview-terms { padding-top: 10px; }
+  .preview-settings summary { padding-bottom: 6px; }
+  .preview-settings input:not([type=checkbox]), .preview-settings textarea, .preview-settings select { font-size: 16px; }
+  .preview-shell > header button, .pdf-tools button { min-width: 40px; min-height: 40px; }
+  .preview-download { padding: 12px; }
+  .template-mini { display: none; }
+  .template-choices button { min-height: 42px; padding: 10px; }
+}
+@media (max-width: 740px) and (min-height: 521px), (max-width: 570px) {
+  .preview-body { flex-direction: column; }
+  .preview-settings { width: auto; max-height: 34dvh; border: none; border-bottom: 1px solid var(--edge); }
+  .preview-settings:has(.preview-terms) { max-height: min(42dvh, 22rem); scroll-padding-block: 12px; }
+  .preview-settings > * { flex: none; }
+  .template-choices { margin-top: 4px; }
+  .template-choices button { display: flex; align-items: center; justify-content: center; padding: 7px; }
+  .template-mini { display: block; width: 18px; height: 23px; padding: 2px; overflow: hidden; }
+  .template-mini i:first-child { height: 6px; }
+}

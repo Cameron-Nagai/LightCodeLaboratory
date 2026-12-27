@@ -1,5 +1,6 @@
 import type { ProjectPlan } from '../engine';
 import type { Project } from '../types/models';
+import { exportNotice } from './notice';
 
 function csvCell(value: unknown): string {
   if (value === undefined || value === null) return '';
@@ -11,14 +12,8 @@ export function toCsv(rows: unknown[][]): string {
   return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
 }
 
-export function downloadTextFile(filename: string, content: string, mimeType = 'text/plain'): void {
-  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
+export function textFile(filename: string, content: string, mimeType = 'text/plain'): File {
+  return new File([content], filename, { type: `${mimeType};charset=utf-8` });
 }
 
 /** Generates an RFC 4180-style BOM CSV. Hidden audit lines are intentionally omitted. */
@@ -47,6 +42,8 @@ export function generateBomCsv(project: Project, plan: ProjectPlan): string {
     ['Summary', `Tax (${project.taxPercent}%)`, '', '', '', '', plan.bom.summary.taxAmount.toFixed(2), '', ''],
     ['Summary', 'Grand Total', '', '', '', '', plan.bom.summary.grandTotal.toFixed(2), '', ''],
     ['Summary', `Deposit (${project.depositPercent ?? 0}%)`, '', '', '', '', plan.bom.summary.depositAmount.toFixed(2), '', ''],
+    [],
+    ['Notice', exportNotice(plan)],
   );
   return toCsv(rows);
 }
@@ -80,5 +77,6 @@ export function generatePatchTableCsv(_project: Project, plan: ProjectPlan): str
       patch.artNet.universe,
     ]);
   }
+  rows.push([], ['Notice', exportNotice(plan)]);
   return toCsv(rows);
 }

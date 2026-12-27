@@ -31,7 +31,7 @@ export function createExampleProject(): Project {
     laborHours: 14,
     laborRate: 85,
     taxPercent: 8.25,
-    depositPercent: 50,
+    depositPercent: 0,
     assumptions: { ...DEFAULT_ASSUMPTIONS },
     controllers: [
       {

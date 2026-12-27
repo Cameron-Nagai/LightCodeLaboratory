@@ -1,12 +1,18 @@
 import { PlanTable } from '../layout/PlanTable';
 import { useState } from 'react';
-import { ExternalLink, Eye, EyeOff, FileDown, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ExternalLink, Eye, EyeOff, FileDown, GripVertical, ListOrdered, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
+import { estimateProfit } from '../../engine/bom';
 import { formatCurrency } from '../../engine/units';
 import type { BomLineOverride, BomOptionalCategory, CustomBomLine, Project } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
+import { BomOrderDialog, useBomOrder } from '../BomOrder';
+import { ProjectExportPreview } from '../ProjectExports';
+import { QuoteField } from '../QuoteField';
 
 const inputClass = 'rounded border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
+const actionClass = 'inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium max-sm:flex-auto max-sm:gap-1.5 max-sm:px-2 max-sm:text-xs';
+const secondaryAction = `${actionClass} border border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800`;
 
 const optionalCategories: Array<{ key: BomOptionalCategory; label: string }> = [
   { key: 'wire', label: 'Wire' },
@@ -41,16 +47,17 @@ function money(value: number, project: Project): string {
 }
 
 export function BomView({ project, plan }: BomViewProps) {
-  const recordUsage = useAppStore(state => state.recordUsage);
   const updateProject = useAppStore((state) => state.updateProject);
   const setBomOverride = useAppStore((state) => state.setBomOverride);
   const clearBomOverride = useAppStore((state) => state.clearBomOverride);
   const addCustomBomLine = useAppStore((state) => state.addCustomBomLine);
   const updateCustomBomLine = useAppStore((state) => state.updateCustomBomLine);
   const deleteCustomBomLine = useAppStore((state) => state.deleteCustomBomLine);
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState<string>();
+  const [preview, setPreview] = useState(false);
+  const [orderFrom, setOrderFrom] = useState<number>();
+  const order = useBomOrder(project, plan.bom.lines);
   const summary = plan.bom.summary;
+  const profit = estimateProfit(project, summary);
   const includedCategories = new Set<BomOptionalCategory>(project.bomIncludedCategories ?? []);
   const persistIncludedCategories = (next: Set<BomOptionalCategory>) => {
     updateProject(project.id, { bomIncludedCategories: optionalCategories.map(({ key }) => key).filter((key) => next.has(key)) });
@@ -74,30 +81,21 @@ export function BomView({ project, plan }: BomViewProps) {
 
   const customSource = (customId: string | undefined): CustomBomLine | undefined => project.customBomLines.find((line) => line.id === customId);
 
-  async function downloadPdf() {
-    setExporting(true);
-    setExportError(undefined);
-    try {
-      (await import('../../export/pdfExport')).exportBomPdf(project, plan);
-      recordUsage('bom_exported');
-    } catch (error) {
-      setExportError(error instanceof Error ? error.message : 'Could not export the BOM PDF.');
-    } finally {
-      setExporting(false);
-    }
-  }
-
   return (
     <div className="grid min-h-full gap-4 p-4 text-slate-900 dark:text-slate-100">
+      {preview && <ProjectExportPreview initial="estimate" project={project} plan={plan} close={() => setPreview(false)} />}
+      {orderFrom !== undefined && <BomOrderDialog project={project} lines={plan.bom.lines} initial={orderFrom} close={() => setOrderFrom(undefined)} />}
+      <p className="sr-only" role="status">{order.notice}</p>
       <div className="grid h-fit gap-4">
         <section className="rounded-lg border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-end gap-x-4 gap-y-3 text-sm">
             <h2 className="mr-2 self-center font-semibold">Commercial Settings</h2>
-            <label className="grid gap-1 text-xs font-medium text-slate-500">Labor hours<input aria-label="Labor hours" type="number" min="0" step="0.25" className={`${inputClass} w-24`} value={project.laborHours} onChange={(event) => updateProject(project.id, { laborHours: Number(event.target.value) })} /></label>
-            <label className="grid gap-1 text-xs font-medium text-slate-500">Rate ({project.currency}/hr)<input aria-label="Labor rate" type="number" min="0" step="0.01" className={`${inputClass} w-24`} value={project.laborRate} onChange={(event) => updateProject(project.id, { laborRate: Number(event.target.value) })} /></label>
-            <label className="grid gap-1 text-xs font-medium text-slate-500">Markup %<input aria-label="Markup percent" type="number" min="0" step="0.1" className={`${inputClass} w-20`} value={project.markupPercent} onChange={(event) => updateProject(project.id, { markupPercent: Number(event.target.value) })} /></label>
-            <label className="grid gap-1 text-xs font-medium text-slate-500">Tax %<input aria-label="Tax percent" type="number" min="0" step="0.01" className={`${inputClass} w-20`} value={project.taxPercent} onChange={(event) => updateProject(project.id, { taxPercent: Number(event.target.value) })} /></label>
-            <label className="grid gap-1 text-xs font-medium text-slate-500">Deposit %<input aria-label="Deposit percent" type="number" min="0" max="100" step="1" className={`${inputClass} w-20`} value={project.depositPercent ?? 0} onChange={(event) => updateProject(project.id, { depositPercent: Math.min(100, Math.max(0, Number(event.target.value))) })} /></label>
+            <QuoteField project={project} field="laborHours" inputClass={`${inputClass} w-24`} />
+            <QuoteField project={project} field="laborRate" inputClass={`${inputClass} w-24`} />
+            <QuoteField project={project} field="laborCostRate" inputClass={`${inputClass} w-24`} />
+            <QuoteField project={project} field="markupPercent" inputClass={`${inputClass} w-20`} />
+            <QuoteField project={project} field="taxPercent" inputClass={`${inputClass} w-20`} />
+            <QuoteField project={project} field="depositPercent" inputClass={`${inputClass} w-20`} />
           </div>
         </section>
 
@@ -110,6 +108,11 @@ export function BomView({ project, plan }: BomViewProps) {
             <div><dt className="text-xs text-slate-500">Labor ({project.laborHours} hrs × {money(project.laborRate, project)})</dt><dd className="font-semibold">{money(summary.laborCost, project)}</dd></div>
             <div><dt className="text-xs text-slate-500">Taxable Subtotal</dt><dd className="font-semibold">{money(summary.taxableSubtotal, project)}</dd></div>
             <div><dt className="text-xs text-slate-500">Tax ({project.taxPercent}%)</dt><dd className="font-semibold">{money(summary.taxAmount, project)}</dd></div>
+            <div title="Pre-tax revenue less materials and direct labor, before overhead.">
+              <dt className="text-xs text-slate-500">Est. gross profit{profit.margin === undefined ? '' : ` (${profit.margin.toFixed(1)}%)`}</dt>
+              <dd className={`font-semibold ${profit.grossProfit < 0 ? 'text-red-500' : ''}`}>{money(profit.grossProfit, project)}</dd>
+              {project.laborHours > 0 && project.laborCostRate === undefined && <dd className="text-xs text-slate-500">Cost assumes bill rate</dd>}
+            </div>
             <div className="border-l border-slate-200 pl-6 dark:border-slate-700"><dt className="text-xs text-slate-500">Grand Total</dt><dd className="text-lg font-bold">{money(summary.grandTotal, project)}</dd></div>
             {(project.depositPercent ?? 0) > 0 && <div className="rounded bg-sky-50 px-2.5 py-1 text-sky-800 dark:bg-sky-950 dark:text-sky-200"><dt className="text-xs">Deposit Due ({project.depositPercent}%)</dt><dd className="font-bold">{money(summary.depositAmount, project)}</dd></div>}
             </dl>
@@ -120,10 +123,12 @@ export function BomView({ project, plan }: BomViewProps) {
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div><h2 className="font-semibold">Bill of Materials</h2><p className="text-xs text-slate-500">{plan.bom.lines.length} lines · hidden lines remain visible but excluded from totals</p></div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" disabled={exporting} className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={downloadPdf}><FileDown size={15} />{exporting ? 'Preparing PDF...' : 'Export PDF'}</button>
-            <button type="button" className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500" onClick={() => addCustomBomLine(project.id)}><Plus size={15} />Add Custom Line</button>
-            {exportError && <p role="alert" className="text-sm text-red-500">{exportError}</p>}
+          <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
+            {plan.bom.lines.length > 1 && <button type="button" aria-haspopup="dialog" onClick={() => setOrderFrom(0)} className={secondaryAction}>
+              <ListOrdered size={15} />Reorder items
+            </button>}
+            <button type="button" aria-haspopup="dialog" className={secondaryAction} onClick={() => setPreview(true)}><FileDown size={15} />Preview &amp; export PDF</button>
+            <button type="button" className={`${actionClass} bg-sky-600 text-white hover:bg-sky-500`} onClick={() => addCustomBomLine(project.id)}><Plus size={15} />Add Custom Line</button>
           </div>
         </header>
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
@@ -156,7 +161,7 @@ export function BomView({ project, plan }: BomViewProps) {
           <PlanTable className="w-full min-w-[1450px] text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-950"><tr><th className="px-3 py-2">Category</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Spec</th><th className="px-3 py-2">Quantity</th><th className="px-3 py-2">Unit Price</th><th className="px-3 py-2">Line Total</th><th className="px-3 py-2">Supplier Link</th><th className="px-3 py-2">Notes</th><th className="px-3 py-2">Actions</th></tr></thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {plan.bom.lines.map((line) => {
+              {plan.bom.lines.map((line, index) => {
                 const byFoot = line.category === 'led' && line.unit === 'ft';
                 const overrideInfo = overrideFor(line.id, line.sourceId);
                 const isCustom = line.category === 'custom';
@@ -167,8 +172,22 @@ export function BomView({ project, plan }: BomViewProps) {
                   else setOverridePart(line.id, overrideInfo?.override, updates);
                 };
                 return (
-                  <tr key={line.id} className={`align-top ${dimmed ? 'opacity-45' : ''}`}>
-                    <td className="px-3 py-2"><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${categoryClass(line.category)}`}>{line.category.replace('_', ' ')}</span>{overrideInfo && <span className="ml-1 rounded-full bg-violet-100 px-2 py-1 text-[10px] text-violet-700 dark:bg-violet-950 dark:text-violet-200">Overridden</span>}</td>
+                  <tr key={line.id} {...order.row(index)} className={`align-top ${dimmed ? 'opacity-45' : ''}`}>
+                    <td className="px-2 py-2">
+                      <div className="flex items-start gap-1.5">
+                        {plan.bom.lines.length > 1 && <button type="button" {...order.handle(index)} aria-haspopup="dialog"
+                          aria-label={`Reorder ${line.item || 'Custom item'}, line ${index + 1}`} title="Drag to reorder, click for move controls, or use the arrow keys"
+                          aria-keyshortcuts="ArrowUp ArrowDown Home End" onKeyDown={event => order.onKeyDown(event, index)}
+                          onClick={() => setOrderFrom(index)}
+                          className="grid size-7 shrink-0 cursor-grab place-items-center rounded text-slate-500 hover:bg-sky-100 hover:text-sky-700 active:cursor-grabbing dark:text-slate-400 dark:hover:bg-sky-950 dark:hover:text-sky-300 max-sm:size-10">
+                          <GripVertical size={16} />
+                        </button>}
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          <span className={`whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-semibold leading-3 ${categoryClass(line.category)}`}>{line.category.replace('_', ' ')}</span>
+                          {overrideInfo && <span className="rounded-full bg-violet-100 px-2 py-1 text-[10px] text-violet-700 dark:bg-violet-950 dark:text-violet-200">Overridden</span>}
+                        </div>
+                      </div>
+                    </td>
                     <td className="px-3 py-2 font-medium">{isCustom && custom ? <input aria-label="Custom item" className={`${inputClass} w-40`} value={custom.item} onChange={(event) => updateCustomBomLine(project.id, custom.id, { item: event.target.value })} /> : <span className={dimmed ? 'line-through' : ''}>{line.item}</span>}</td>
                     <td className="px-3 py-2 text-xs text-slate-600 dark:text-slate-400">{isCustom && custom ? <input aria-label="Custom spec" className={`${inputClass} w-44`} value={custom.spec} onChange={(event) => updateCustomBomLine(project.id, custom.id, { spec: event.target.value })} /> : line.spec}</td>
                     <td className="px-3 py-2 tabular-nums"><input aria-label={`Quantity for ${line.item}`} type="number" min="0" step="any" className={`${inputClass} w-20`} value={byFoot ? Number(line.quantity.toFixed(3)) : line.quantity} onChange={(event) => updateLine({ [byFoot ? 'quantityFeet' : 'quantity']: Number(event.target.value) })} /> <span className="text-xs text-slate-500">{line.unit}</span></td>

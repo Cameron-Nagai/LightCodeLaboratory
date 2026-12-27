@@ -32,10 +32,19 @@ export default function App({ accountControls }: { accountControls?: ReactNode }
 
   const activeProject = useMemo(() => projects.find((project) => project.id === activeProjectId), [projects, activeProjectId]);
   const plan = useMemo(() => activeProject ? calculateProjectPlan(activeProject, libraries) : undefined, [activeProject, libraries]);
+  useEffect(() => {
+    const state = store.getState();
+    state.insights?.opened(state.projects.find(project => project.id === activeProjectId));
+  }, [store, activeProjectId]);
+  useEffect(() => {
+    if (activeProject && plan && !plan.validationIssues.some(issue => issue.severity === 'error')) {
+      store.getState().insights?.validated(activeProject);
+    }
+  }, [store, activeProject, plan]);
 
   return (
     <div className={`flex min-h-screen flex-col bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100${activeProject && plan ? ' lg:h-screen lg:overflow-hidden' : ''}${phone ? ' phone-workspace' : ''}`}>
-      <HeaderBar onOpenLibrary={() => setLibraryOpen(true)} accountControls={accountControls} diagramActions={diagramActions}
+      <HeaderBar onOpenLibrary={() => setLibraryOpen(true)} accountControls={accountControls} diagramActions={diagramActions} plan={plan}
         validation={phone && plan ? <PhoneValidation issues={plan.validationIssues} /> : null} />
       {!activeProject || !plan ? (
         <EmptyState />

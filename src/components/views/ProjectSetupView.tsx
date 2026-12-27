@@ -1,4 +1,5 @@
 import { ControllerModelSelect } from '../LibraryModelSelect';
+import { UsageQuestion } from '../../analytics/UsageQuestion';
 import { decoderLoads, newLightingModule } from '../../engine/lighting';
 import { ModuleDialog } from '../diagram/BulkModuleEdit';
 import { editorGraph } from '../diagram/editorGraph';
@@ -215,6 +216,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
         <SummaryCard label="Total amps" value={`${totals.amps.toFixed(2)} A`} />
       </section>
 
+      <UsageQuestion key={project.id} project={project} />
       {phone && <nav ref={navigation} aria-label="Project setup sections" className="phone-setup-nav">
         <button type="button" aria-pressed={section === 'strips'} onClick={() => switchSection('strips')}>Strips</button>
         <button type="button" aria-pressed={section === 'settings'} onClick={() => switchSection('settings')}>Settings</button>

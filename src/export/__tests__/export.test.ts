@@ -6,6 +6,7 @@ import { createSeedLibraries } from '../../data/seedLibraries';
 import { generateBomCsv, generatePatchTableCsv } from '../csvExport';
 import { generatePlainTextPatchList, generateWledJsonConfig } from '../configExport';
 import { EXPORT_QUALITY_OPTIONS, pixelRatio } from '../diagramExport';
+import { disclaimer, draftNotice } from '../notice';
 import { ledFeedRows, ledVoltageSummary } from '../ledFeedRows';
 
 function fixture() {
@@ -14,7 +15,7 @@ function fixture() {
   return { project, libraries, plan: calculateProjectPlan(project, libraries) };
 }
 
-describe('client and installer LED power tables', () => {
+describe('installation package LED power tables', () => {
   it('exports metric cable sizes even with imperial lengths and keeps AWG prices separate', () => {
     const { project, libraries } = fixture();
     project.assumptions.wireStandard = 'metric';
@@ -72,6 +73,33 @@ describe('CSV exports', () => {
   });
 });
 
+describe('export notices', () => {
+  it('puts the disclaimer in every text file and a draft mark only when the design has errors', () => {
+    const { project, libraries, plan } = fixture();
+    const error = { severity: 'error' as const, code: 'fuse-exceeds-wire-ampacity', message: 'Private strip name' };
+    const clean = { ...plan, validationIssues: [] };
+    const unsafe = { ...plan, validationIssues: [error] };
+    const files = (p: typeof plan) => [generateBomCsv(project, p), generatePatchTableCsv(project, p), generatePlainTextPatchList(project, p)];
+    for (const text of files(clean)) {
+      expect(text).toContain(disclaimer);
+      expect(text).not.toContain('DRAFT');
+    }
+    for (const text of files(unsafe)) expect(text).toContain(`DRAFT - NOT FOR INSTALLATION. 1 unresolved design error. ${disclaimer}`);
+    expect(JSON.parse(generateWledJsonConfig(project, unsafe, libraries))._meta.draft).toBe(draftNotice(unsafe));
+    expect(draftNotice(unsafe)).not.toContain(error.message);
+  });
+
+  it('marks a design as a draft when an overloaded breaker is its only error', () => {
+    const libraries = testLibraries({ powerSupplies: [psuProduct({ wattage: 1000 })] });
+    const project = testProject();
+    const errors = () => calculateProjectPlan(project, libraries).validationIssues.filter(issue => issue.severity === 'error').map(issue => issue.code);
+    expect(errors()).toEqual([]);
+    project.assumptions.breakerMaxLoadFactor = 0.001;
+    expect(errors()).toEqual(['breaker-overload']);
+    expect(draftNotice(calculateProjectPlan(project, libraries))).toContain('1 unresolved design error.');
+  });
+});
+
 describe('controller exports', () => {
   it('generates valid WLED JSON with output instances and segments matching runs', () => {
     const { project, libraries, plan } = fixture();
@@ -87,11 +115,26 @@ describe('controller exports', () => {
   it('generates a plain-text patch list with controller IP, ports, and disclaimer', () => {
     const { project, plan } = fixture();
     const text = generatePlainTextPatchList(project, plan);
+    expect(text.startsWith('LED INSTALL PLANNER — PATCH LIST')).toBe(true);
     const controller = project.controllers[0];
     expect(text).toContain(controller.ipAddress || 'not set');
     expect(text).toContain('PORT 1');
     expect(text).toContain('Art-Net');
     expect(text).toContain('Estimates for planning only.');
+  });
+
+  it('keeps complete run names and channel ranges in all formatted patch lists', () => {
+    const { project, libraries } = fixture();
+    project.runs[0].name = 'Main elevation, northeast eave above garage';
+    project.controllers[0].startUniverse = 1234;
+    const plan = calculateProjectPlan(project, libraries);
+    const layouts = (['studio', 'folio', 'mono'] as const).map(style => generatePlainTextPatchList(project, plan, style));
+    expect(new Set(layouts).size).toBe(3);
+    for (const text of layouts) {
+      expect(text).toContain(project.runs[0].name);
+      expect(text).toContain('U1234 Ch1 → U1234 Ch360');
+      expect(text).not.toContain(project.siteNotes);
+    }
   });
 });
 

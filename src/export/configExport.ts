@@ -3,8 +3,8 @@ import { controllerPortCount } from '../engine/dataPlan';
 import { controllerOutputs } from '../engine/receivers';
 import { falconF16v4Layout } from '../engine/falconF16v4';
 import type { Libraries, Project } from '../types/models';
-
-const DISCLAIMER = 'Estimates for planning only. Verify against manufacturer datasheets and local electrical code before installation.';
+import { draftNotice, exportNotice } from './notice';
+import type { Template } from './templates';
 
 interface WledSegment {
   id: number;
@@ -73,6 +73,7 @@ export function generateWledJsonConfig(project: Project, plan: ProjectPlan, libr
       generator: 'LED Install Planner',
       project: project.name,
       planningStub: true,
+      draft: draftNotice(plan),
       note: 'Planning stub only. Verify GPIO pins, color order, power injection, and controller-specific WLED settings before installation.',
       generatedAt: new Date().toISOString(),
     },
@@ -86,10 +87,13 @@ function pad(value: unknown, width: number): string {
 }
 
 /** Generates a monospace, field-readable controller/run patch report. */
-export function generatePlainTextPatchList(project: Project, plan: ProjectPlan): string {
+export function generatePlainTextPatchList(project: Project, plan: ProjectPlan, template?: Template): string {
   const lines: string[] = [];
-  lines.push('LED INSTALL PLANNER — PATCH LIST');
-  lines.push('='.repeat(78));
+  const brand = project.preparedBy?.trim();
+  if (template === 'studio') lines.push('='.repeat(78), brand ? `${brand}  /  PATCH LIST` : 'PATCH LIST', '='.repeat(78));
+  else if (template === 'folio') lines.push(...(brand ? [brand] : []), 'Controller patch list', '-'.repeat(42));
+  else if (template === 'mono') lines.push(brand ? `PATCH LIST  |  ${brand}` : 'PATCH LIST', '-'.repeat(78));
+  else lines.push('LED INSTALL PLANNER — PATCH LIST', '='.repeat(78));
   lines.push(`Project: ${project.name}`);
   lines.push(`Client:  ${project.client}`);
   lines.push(`Date:    ${new Date().toLocaleDateString()}`);
@@ -106,10 +110,18 @@ export function generatePlainTextPatchList(project: Project, plan: ProjectPlan):
       for (const port of ports) {
         const usage = plan.dataPlan.portUsage.find((candidate) => candidate.controllerId === controller.id && candidate.port === port);
         lines.push(`  PORT ${usage?.hardwareAddress ? `${usage.hardwareAddress.pixelPort} (${usage.hardwareAddress.senderJack})` : port}${usage ? ` — ${usage.pixelCount}/${usage.maxPixelsPerPort}px · ${usage.maxFps.toFixed(1)} FPS` : ''}`);
-        lines.push(`    ${pad('Strip', 28)} ${pad('Universe/Ch', 18)} ${pad('Pixels', 12)} ${pad('Art-Net', 14)} Channels`);
-        lines.push(`    ${'-'.repeat(72)}`);
+        if (!template) {
+          lines.push(`    ${pad('Strip', 28)} ${pad('Universe/Ch', 18)} ${pad('Pixels', 12)} ${pad('Art-Net', 14)} Channels`);
+          lines.push(`    ${'-'.repeat(72)}`);
+        } else if (template === 'mono') lines.push('    Strip  |  Universe/Ch  |  Pixels  |  Art-Net  |  Channels');
         for (const patch of patches.filter((candidate) => candidate.port === port)) {
-          lines.push(`    ${pad(patch.runName, 28)} ${pad(`U${patch.startUniverse} Ch${patch.startChannel} → U${patch.endUniverse} Ch${patch.endChannel}`, 18)} ${pad(`${patch.pixelStart}–${patch.pixelEnd}`, 12)} ${pad(`${patch.artNet.net}/${patch.artNet.subnet}/${patch.artNet.universe}`, 14)} ${patch.channels}`);
+          const address = `U${patch.startUniverse} Ch${patch.startChannel} → U${patch.endUniverse} Ch${patch.endChannel}`;
+          const pixels = `${patch.pixelStart}–${patch.pixelEnd}`;
+          const artNet = `${patch.artNet.net}/${patch.artNet.subnet}/${patch.artNet.universe}`;
+          if (template === 'studio') lines.push(`    ${patch.runName}  /  ${address}`, `    Pixels ${pixels}   Art-Net ${artNet}   ${patch.channels} channels`, '');
+          else if (template === 'folio') lines.push('', `    ${patch.runName}`, `      Patch     ${address}`, `      Pixels    ${pixels}`, `      Art-Net   ${artNet}`, `      Channels  ${patch.channels}`, '');
+          else if (template === 'mono') lines.push(`    ${[patch.runName, address, pixels, artNet, patch.channels].join('  |  ')}`);
+          else lines.push(`    ${pad(patch.runName, 28)} ${pad(address, 18)} ${pad(pixels, 12)} ${pad(artNet, 14)} ${patch.channels}`);
         }
       }
     }
@@ -123,6 +135,6 @@ export function generatePlainTextPatchList(project: Project, plan: ProjectPlan):
     }
     lines.push('');
   }
-  lines.push(DISCLAIMER);
+  lines.push(exportNotice(plan));
   return lines.join('\n');
 }

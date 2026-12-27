@@ -23,6 +23,12 @@ describe('ValidationPanel fuse and ampacity explanation', () => {
     expect(html).toContain('<strong>Fix:</strong>');
   });
 
+  it('does not describe a design without issues as safe', () => {
+    const html = renderToStaticMarkup(createElement(ValidationPanel, { issues: [] }));
+    expect(html).toContain('still needs independent electrical review');
+    expect(html).not.toContain('All clear');
+  });
+
   it('keeps other validation issues compact', () => {
     const issue: ValidationIssue = {
       severity: 'warning',

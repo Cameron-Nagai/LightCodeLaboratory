@@ -494,12 +494,18 @@ export interface Project {
   name: string;
   client: string;
   siteNotes: string;
+  preparedBy?: string;
+  proposalScope?: string;
+  includeCustomerSignature?: boolean;
+  crewInstructions?: string;
   mainsVoltage: 120 | 240;
   breakerRatingAmps: 15 | 20;
   currency: CurrencyCode;
   markupPercent: number;
   laborHours: number;
   laborRate: number;
+  /** Direct expense per hour, separate from the customer's bill rate. */
+  laborCostRate?: number;
   taxPercent: number;
   depositPercent?: number;
   assumptions: CalculationAssumptions;
@@ -550,6 +556,8 @@ export interface Project {
   runs: Run[];
   /** Last run whose configuration was edited; template for newly dropped runs. */
   lastConfiguredRunId?: string;
+  /** BOM line IDs in display and export order, independent of the wiring order. */
+  bomLineOrder?: string[];
   bomOverrides: Record<string, BomLineOverride>;
   customBomLines: CustomBomLine[];
   createdAt: string;

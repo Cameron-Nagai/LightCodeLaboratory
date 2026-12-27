@@ -38,6 +38,17 @@ export interface BomResult {
   summary: BomCostSummary;
 }
 
+// The existing labor line is billed to the customer. Until a separate cost
+// rate is entered, assume break-even labor rather than treating it as free.
+export function estimateProfit(project: Project, summary: BomCostSummary) {
+  const costRate = project.laborCostRate ?? project.laborRate;
+  const laborExpense = project.laborHours * costRate;
+  const directCost = summary.partsSubtotal + laborExpense;
+  const grossProfit = summary.taxableSubtotal - directCost;
+  const margin = summary.taxableSubtotal > 0 ? grossProfit / summary.taxableSubtotal * 100 : undefined;
+  return { costRate, laborExpense, directCost, grossProfit, margin };
+}
+
 export interface BomPlanInput {
   stepDownPlans?: StepDownPlan[];
   runLoads: RunLoad[];
@@ -275,6 +286,14 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
   const taxAmount = taxableSubtotal * (project.taxPercent / 100);
   const grandTotal = taxableSubtotal + taxAmount;
   const depositAmount = grandTotal * ((project.depositPercent ?? 0) / 100);
+
+  // Sort only after totaling. Missing IDs are harmless; new materials keep
+  // their generated order at the end until the user moves them.
+  const order = project.bomLineOrder;
+  if (order?.length) {
+    const position = new Map(order.map((id, index) => [id, index]));
+    lines.sort((a, b) => (position.get(a.id) ?? order.length) - (position.get(b.id) ?? order.length));
+  }
 
   return {
     lines,

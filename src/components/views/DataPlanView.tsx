@@ -55,7 +55,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
 
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
-      <PlanExports title="Data Plan" projectName={project.name} />
+      <PlanExports title="Data Plan" project={project} plan={plan} />
       <DataPlanSettings project={project} unitSystem={unitSystem} showPortActions />
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <h2 className="font-semibold">Protocol Settings</h2>

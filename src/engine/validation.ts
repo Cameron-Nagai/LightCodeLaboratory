@@ -329,7 +329,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('warning', 'controller-power-voltages-unknown', `Controller "${instance.label}" does not specify supported input voltages, so it cannot be automatically assigned to a supply group.`, 'Update the controller product with supported input voltages or assign its power source manually.', { controllerId: instance.id }));
     }
     if (!acPowered && supplyVoltage !== undefined && product.outputVoltages.length > 0 && !product.outputVoltages.includes(supplyVoltage)) {
-      issues.push(issue('warning', 'controller-power-voltage-mismatch', `Controller "${instance.label}" is powered from a ${supplyVoltage}V source but only supports ${product.outputVoltages.join('/')}V input.`, 'Choose a power source whose voltage is supported by the controller.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
+      issues.push(issue('error', 'controller-power-voltage-mismatch', `Controller "${instance.label}" is powered from a ${supplyVoltage}V source but only supports ${product.outputVoltages.join('/')}V input.`, 'Choose a power source whose voltage is supported by the controller.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
     }
     if (acPowered && (instance.powerPsuInstanceId || instance.powerDistroInstanceId || instance.autoSupply || instance.powerDisconnected)) {
       issues.push(issue('warning', 'controller-power-ac-dc-assignment', `Controller "${instance.label}" is AC mains powered, but obsolete DC power/disconnect settings are still saved on it.`, 'Use the AC mains source control; clear the obsolete DC power assignment.', { controllerId: instance.id, psuId: instance.powerPsuInstanceId, distroId: instance.powerDistroInstanceId }));
@@ -746,7 +746,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   }
 
   for (const main of plan.powerPlan.mains.circuits.filter((circuit) => circuit.overloaded)) {
-    issues.push(issue('warning', 'breaker-overload', `${main.name} load is ${main.mainsAmps.toFixed(1)}A, above the ${main.breakerLimitAmps.toFixed(1)}A continuous limit of its ${main.breakerRatingAmps}A breaker.`, 'Rebalance supplies across AC mains or reduce load.'));
+    issues.push(issue('error', 'breaker-overload', `${main.name} load is ${main.mainsAmps.toFixed(1)}A, above the ${main.breakerLimitAmps.toFixed(1)}A continuous limit of its ${main.breakerRatingAmps}A breaker.`, 'Rebalance supplies across AC mains or reduce load.'));
   }
 
   const { unbondedGroups, insufficientDistros, insufficientPsus } = plan.commonGround;

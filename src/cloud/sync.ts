@@ -1,3 +1,5 @@
+import { stripCount } from '../analytics/designEdits';
+import { isExampleProject } from '../data/exampleProject';
 import type { AppState, AppStore } from '../store/useAppStore';
 import { workspaceHistoryListSchema, workspaceSchema, type Workspace, type WorkspaceHistoryVersion, type WorkspaceReadResponse } from './schema';
 
@@ -189,6 +191,9 @@ export function createWorkspaceSync({
       revision = body.revision;
       store.getState().recordUsage('cloud_saved');
       if (revision === 1) store.getState().recordUsage('first_cloud_save');
+      if (savedSnapshot.projects.filter(project => !isExampleProject(project) && stripCount(project)).length > 1) {
+        store.getState().recordUsage('multi_project_save');
+      }
       if (sameSnapshot(workspaceSnapshot(store.getState()), savedSnapshot)) {
         dirty = false;
         setPhase('saved');

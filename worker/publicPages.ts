@@ -1,4 +1,4 @@
-import { legalEffectiveDate, termsVersion } from '../src/cloud/legalVersion';
+import { legalEffectiveDate, privacyEffectiveDate, termsVersion } from '../src/cloud/legalVersion';
 import { overview } from '../src/cloud/overview';
 
 const contact = '<a href="mailto:hello@lightcodelabs.studio">hello@lightcodelabs.studio</a>';
@@ -14,15 +14,16 @@ const pages = {
   },
   privacy: {
     title: 'Privacy policy',
-    body: `${effective}
+    body: `<p class="date">Effective ${privacyEffectiveDate}</p>
       <p>This policy covers the LED Engineering Workspace, operated by ${operator}.</p>
       <h2>Guest projects</h2>
       <p>We store guest projects, hardware libraries and preferences in your browser on this site. Signing in does not automatically upload them. You can copy a project and its library into your account. Export anything you want to keep before clearing site data.</p>
       <p>We use browser storage to remember the version of the terms you accepted and when. This record is separate for guests and each signed-in account on this browser. It includes your account identifier if signed in. Clearing site data removes these records and local projects.</p>
-      <h2>Product usage counts</h2>
-      <p>To understand which features people use, we count actions such as opening the workspace, choosing sign-in, creating a project, adding a strip, viewing or exporting a plan, saving to the cloud and sharing or viewing a diagram. We keep daily totals by action, public/guest/account mode and compact/wide screen size. These counts contain no project contents, names, prices, URLs, share tokens, IP addresses, user IDs or individual event histories. We keep the totals for trend analysis without a fixed expiry.</p>
-      <p>We use tab storage to avoid counting the same action repeatedly in one day and remember the date you last opened a workspace in this browser to count returns on a later day. We do not send that date or create an analytics identifier.</p>
-      <p>Turn off <strong>Anonymous usage stats</strong> on the welcome screen, in the workspace footer or in the diagram viewer. You can also <a href="/lew?analytics=off">open the workspace with usage stats off</a>. This stops future product counts from this browser and removes the last-open date. We remember the choice until you turn stats back on or clear site data. We also honor Do Not Track and Global Privacy Control for these counts. This setting does not control Cloudflare&rsquo;s separate website traffic, performance or security measurements.</p>
+      <h2 id="usage">Product usage counts</h2>
+      <p>We count actions such as opening the workspace, choosing sign-in, designing, changing quote settings, exporting, saving to the cloud and sharing diagrams. You can optionally tell us your role. Installers and installation business owners can also indicate whether a design is a new customer job. Skipping either question does not limit any features.</p>
+      <p>We keep daily totals by milestone, public/guest/account mode and compact/wide screen size. A milestone can indicate a role, a time range to first design or export, or elapsed days (up to 90) between actions such as working on different customer jobs. These counts contain no project contents, names, prices, URLs, share tokens, IP addresses, user or project IDs, or individual event histories. We keep the totals for trend analysis without a fixed expiry.</p>
+      <p>To avoid double counting, this browser remembers tab activity, your answers or skips, local project ID markers, milestones, the first planning time and activity days. These markers are shared across tabs and sign-ins in this browser, not added to projects or synced to your account. We do not send the IDs, dates or timestamps with usage counts or create an analytics identifier.</p>
+      <p>Turn off <strong>Anonymous usage stats</strong> on the welcome screen, in the workspace footer, in the phone validation panel or in the diagram viewer. You can also <a href="/lew?analytics=off">open the workspace with usage stats off</a>. This stops future product counts and clears the saved answers and progress markers on this browser, not your projects or existing aggregate totals. We remember the choice until you turn stats back on or clear site data. We also honor Do Not Track and Global Privacy Control for these counts. This setting does not control Cloudflare&rsquo;s separate website traffic, performance or security measurements.</p>
       <h2>Sign-in and Google data</h2>
       <p>Clerk manages sign-in and sessions, and sets the cookies needed to keep you signed in. If you choose Google, we request your Google account identifier, email address and basic profile information to identify you and sign you in. We use your verified account identity to control access to your workspace. We do not request access to Gmail messages or Google Drive files.</p>
       <h2>Feedback</h2>
@@ -52,12 +53,22 @@ const pages = {
     title: 'Terms of service',
     body: `${effective}
       <p class="date">Terms version ${termsVersion}</p>
-      <p>These terms apply to the LED Engineering Workspace, operated by ${operator} (&ldquo;we&rdquo; or &ldquo;us&rdquo;). They apply to guest and account use. If you accept for an organization, you confirm you have authority to bind it. If you do not agree, do not use the workspace.</p>
+      <p>These terms are an agreement between you and ${operator} (&ldquo;we&rdquo; or &ldquo;us&rdquo;). They cover the LED Engineering Workspace whether you work as a guest or sign in.</p>
+      <p>You accept these terms by checking the agreement box and selecting <strong>Agree and open workspace</strong>. You must be at least 18 years old and able to enter into a contract. If you accept on behalf of an organization, you confirm you have authority to bind it. If you do not agree, do not use the workspace.</p>
       <h2>Planning estimates</h2>
-      <p>LightCode Labs LED Engineering Workspace provides planning estimates, not certified electrical designs or approval to install equipment. Verify component ratings, wiring, protection and calculations against manufacturer documentation and applicable electrical codes. Have a qualified professional review the design before installation.</p>
-      <p><strong>Electrical work can cause fire, shock, serious injury, death or property damage. Never rely solely on a calculation, diagram, automated assignment or the absence of a warning to build or energize a system.</strong></p>
-      <p>Have a qualified professional independently verify the inputs, wire and fuse sizes, power injection, voltage drop, supply and circuit loads, grounding and actual site conditions. The workspace does not inspect equipment or check every failure mode. Pass these limitations on to anyone using your plans.</p>
-      <p>Product specifications, prices and supplier links may be incomplete or out of date. Check them before you order parts or send a quote. You are responsible for the designs, quotes, purchases, permits and installations you base on the workspace.</p>
+      <p>The workspace helps you plan an installation. We do not act as your engineer, electrician or inspector. Calculations, automatic assignments, wiring diagrams, controller settings and installation packages are not certified designs, code compliance checks or approvals to install equipment.</p>
+      <p id="electrical-safety"><strong>Electrical mistakes can cause fire, shock, serious injury, death or property damage. A plan without warnings can still be unsafe. Never install or energize equipment based solely on a workspace result.</strong></p>
+      <h2>Before you install or apply power</h2>
+      <ol>
+        <li><strong>Check the inputs.</strong> Verify measurements, component models, voltage and current ratings, library defaults, imported data and manual overrides. A brightness cap in a plan does not enforce a current limit on the hardware.</li>
+        <li><strong>Get an independent review.</strong> Have a qualified electrical professional, licensed where required, check the design against manufacturer instructions, actual site conditions and applicable codes. Include maximum loads, wire sizes, fuses, breakers, grounding, power injection and voltage drop.</li>
+        <li><strong>Resolve safety issues.</strong> Review all errors and warnings in the workspace. An export may not list them all. Do not install from a file marked as a draft. A file without that mark is not approved or verified. If a result conflicts with equipment ratings or site measurements, stop and have the discrepancy resolved. Repeat the review after changes to the equipment, wiring or site conditions.</li>
+      </ol>
+      <p>You are responsible for your design decisions and installation work. Use qualified installers, obtain required permits and arrange for inspection and testing of the actual installation. Use licensed professionals where required by law.</p>
+      <p>If you suspect a calculation error, stop relying on the affected plan and notify anyone using it. You can report the issue to ${contact} without sending private client details.</p>
+      <h2>Purchases and customer proposals</h2>
+      <p>Product data, prices and supplier links may be incomplete or out of date. Verify compatibility, quantities, costs, taxes and scope before ordering or quoting. You are responsible for your purchases and commitments to customers. We are not a party to your proposals or installation contracts.</p>
+      <p>Identify your own business on proposals, not LightCode Labs. A proposal created here is not a complete home improvement contract. You are responsible for contractor licensing, required contract terms and notices, and legal limits on deposits and payments.</p>
       <h2>Account and project access</h2>
       <p>Use only accounts and project data you are authorized to use. Protect your sign-in credentials. Do not attempt to access another user&rsquo;s workspace or interfere with the service.</p>
       <h2>Software and permitted use</h2>
@@ -65,9 +76,10 @@ const pages = {
       <p>Do not copy, redistribute, sublicense, resell or reverse engineer the software or bypass access or usage limits, except as allowed by applicable law or the licenses covering third-party components.</p>
       <h2>Your projects</h2>
       <p>You retain your rights in the material you create or upload. You must have permission to use and submit client information and other third-party content. You authorize us and our service providers to store, copy and process that material only to operate, secure, back up and support the workspace.</p>
-      <h2>Sharing wiring diagrams</h2>
+      <h2>Sharing plans and wiring diagrams</h2>
+      <p>Give anyone using your plans the current version, including the assumptions, warnings and limitations they need to review it. Identify unresolved issues. Do not present an export as certified or approved by LightCode Labs.</p>
       <p>Only share diagrams you have permission to distribute. Check the preview before creating a link. You authorize us to display the snapshot to anyone with the link, without sign-in, until it is revoked or removed. Do not use diagram links to host unrelated or unlawful material.</p>
-      <p>Shared images are planning estimates, not approvals or live plans. Changes to a project do not update or revoke its links. Revoke outdated links in <strong>Account &gt; Shared diagrams</strong> and tell recipients when a plan changes. Recipients may keep copies even after revocation.</p>
+      <p><strong>Exports and shared diagrams are snapshots.</strong> Editing or deleting a project does not update shared files or revoke links. Revoke outdated links in <strong>Account &gt; Shared diagrams</strong> and tell recipients which version to use. Revoking a link does not recall copies already saved.</p>
       <h2>Feedback</h2>
       <p>If you voluntarily suggest improvements, you give us a nonexclusive, worldwide, perpetual, royalty-free license to use, adapt and incorporate those suggestions without payment or attribution. This does not give us rights to publish your projects or personal information.</p>
       <h2>Keep independent copies</h2>
@@ -80,15 +92,20 @@ const pages = {
       <h2>No warranty</h2>
       <p><strong>To the fullest extent the law allows, the workspace is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo;, without warranties of any kind, express or implied. This includes any implied warranty of merchantability, fitness for a particular purpose or non-infringement, and any warranty that calculations, product data or exports are accurate or complete.</strong></p>
       <h2>Limit of liability</h2>
-      <p><strong>To the fullest extent permitted by law, we are not liable for any loss or damage arising from your use of the workspace, your inability to use it or your reliance on its calculations, diagrams or exports. This exclusion includes direct and indirect damages, property damage, rework costs, lost profits and lost data, including losses caused by our ordinary negligence.</strong></p>
-      <p>This exclusion does not apply to fraud, willful misconduct, gross negligence or any liability that applicable law does not allow us to exclude. You retain all rights and remedies that cannot legally be waived.</p>
+      <p><strong>To the fullest extent permitted by law, we are not liable to you for losses arising from using the workspace, being unable to use it or relying on its calculations, recommendations, diagrams or exports. This includes losses caused by our ordinary negligence.</strong></p>
+      <p>This exclusion covers direct and indirect losses, including damage to equipment or other property, replacement parts, removal and reinstallation costs, delays, lost profits and lost data. You are responsible for losses to the extent caused by your own actions, such as entering the wrong voltage, ignoring a safety warning or installing different parts without checking their ratings.</p>
+      <p><strong>Rights you keep.</strong> Nothing in these terms limits our liability for fraud, gross negligence, willful misconduct or any other liability that the law does not allow us to limit. You keep all rights and remedies that cannot legally be waived, including applicable consumer protections.</p>
       <h2>Third-party claims against us</h2>
-      <p>If you use the workspace for business, to the extent permitted by law you agree to reimburse us for damages and reasonable legal costs from third-party claims only to the extent caused by your unlawful use, infringement of others&rsquo; rights or negligent installation work. This does not cover our own fault. We will promptly notify you of a claim and give you a reasonable opportunity to participate in its defense.</p>
+      <p><strong>This section applies only to business use.</strong> If your customer or another third party brings a claim against us, you agree, to the extent permitted by law, to reimburse us for damages and reasonable legal costs only to the extent caused by your negligent planning or installation work, unlawful use of the workspace or infringement of others&rsquo; rights.</p>
+      <p>This obligation does not cover our own share of fault or claims you bring yourself. We will promptly notify you of a third-party claim and give you a reasonable opportunity to participate in its defense. A delay in notifying you reduces your obligation only to the extent the delay harms you.</p>
       <h2>Governing law</h2>
       <p>California law governs these terms, without regard to its conflict-of-law rules. Disputes must be brought in the state or federal courts in California, unless the law gives you the right to bring them elsewhere.</p>
-      <p>If a provision is unenforceable, the remaining provisions continue to apply to the extent permitted by law.</p>
+      <h2>General terms</h2>
+      <p><strong>Transfer.</strong> We may transfer this agreement to a company we form or to a business that takes over the workspace. We will notify account holders. Your data remains subject to the privacy policy. You may transfer this agreement only with our consent or to a business that takes over yours.</p>
+      <p><strong>After you stop using the workspace.</strong> Terms that by their nature should continue still apply, including those on ownership, feedback, warranties, liability, third-party claims and governing law.</p>
+      <p><strong>Entire agreement.</strong> These terms are the whole agreement between you and us about using the workspace, unless we both sign a separate written agreement. If a provision is unenforceable, the remaining provisions continue to apply to the extent permitted by law.</p>
       <h2>Changes to these terms</h2>
-      <p>We post revisions here with a new effective date. We will present material changes for acceptance before you continue using the workspace under the revised terms and provide any additional notice required by law.</p>
+      <p>We post revisions here with a new version and effective date. We will ask you to accept material changes before continuing under the revised terms and provide any additional notice required by law. Revisions do not apply to your earlier use of the workspace.</p>
       <p>For support or account questions, contact ${contact}.</p>`,
   },
 };
@@ -129,6 +146,8 @@ h1,h2{color:#f6fbff;letter-spacing:-.035em;line-height:1.1}
 h1{font-size:clamp(2.25rem,7vw,4.35rem);margin:.35em 0}
 h2{margin:2em 0 .5em;font-size:1.4rem}
 p{margin:.5em 0 1em}.intro{font-size:1.3rem}
+ol{padding-left:1.4em}li+li{margin-top:.8em}li::marker,#electrical-safety{color:white}
+#electrical-safety{scroll-margin-top:1.5rem}
 .launch{background:#78deff;color:#051728;border-radius:8px;padding:12px 20px;margin:10px 0}
 .launch:hover{background:#aff1ff}footer{border-top:1px solid #334357;border-bottom:none;font-size:.92rem}
 </style></head>

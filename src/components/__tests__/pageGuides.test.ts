@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { noticeCorner } from '../../export/diagramPages';
 import { occupiedPages } from '../diagram/PageGuides';
 
 const guide = { paper: 'letter', orientation: 'portrait', origin: { x: -40, y: -20 } } as const;
@@ -25,5 +26,15 @@ describe('wiring print sheets', () => {
     expect(occupiedPages(large, [card])).toEqual([{ ...guide.origin, width: 3456, height: 2304 }]);
     expect(occupiedPages(large, [])).toEqual([]);
     expect(occupiedPages({ ...guide, paper: 'none' }, [card])).toEqual([]);
+  });
+
+  it('prints the notice in the corner that covers the fewest cards and labels', () => {
+    const page = { x: 776, y: 1036, width: 816, height: 1056 };
+    const at = (x: number, y: number) => ({ x: page.x + x, y: page.y + y, width: 40, height: 20 });
+    const [bottomRight, bottomLeft, topRight] = [at(700, 990), at(60, 990), at(700, 50)];
+    expect(noticeCorner(page, [])).toMatchObject({ x: 537, y: 965 });
+    expect(noticeCorner(page, [bottomRight])).toMatchObject({ x: 29, y: 965, covered: 0 });
+    expect(noticeCorner(page, [bottomRight, bottomLeft])).toMatchObject({ x: 537, y: 29, covered: 0 });
+    expect(noticeCorner(page, [bottomRight, bottomLeft, topRight])).toMatchObject({ x: 29, y: 29, covered: 0 });
   });
 });

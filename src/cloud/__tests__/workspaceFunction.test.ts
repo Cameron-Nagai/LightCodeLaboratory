@@ -188,6 +188,9 @@ describe('anonymous product counts', () => {
     expect((await post(payload, ORIGIN, { WORKSPACE_READ_ONLY: 'true' })).status).toBe(503);
     expect((await post({ ...payload, event: 'custom' })).status).toBe(400);
     expect((await post({ ...payload, project: 'not allowed' })).status).toBe(400);
+    expect((await post({ ...payload, event: 'second_job_d61' })).status).toBe(400);
+    expect((await post({ ...payload, event: 'role_installer', client: 'private' })).status).toBe(400);
+    expect((await post({ ...payload, event: 'design_active_d0' })).status).toBe(400);
     expect((await post('x'.repeat(257))).status).toBe(413);
     for (const header of ['DNT', 'Sec-GPC']) {
       const response = await lew.fetch(new Request(`${ORIGIN}/lew/api/usage`, {
@@ -203,6 +206,8 @@ describe('anonymous product counts', () => {
     expect(db.sqlite.prepare('SELECT * FROM usage_last_7_days').all()).toEqual([
       { event: 'diagram_viewed', total: 3, public: 0, guest: 2, account: 1, wide: 2, compact: 1 },
     ]);
+    expect((await post({ ...payload, event: 'second_job_d60' })).status).toBe(204);
+    expect(scalar(db, "SELECT total FROM usage_daily WHERE event='second_job_d60'")).toEqual({ total: 1 });
     expect(scalar(db, 'SELECT count(*) AS n FROM accounts')).toEqual({ n: 0 });
   });
 });

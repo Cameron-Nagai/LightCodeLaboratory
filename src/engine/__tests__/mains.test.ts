@@ -172,9 +172,9 @@ describe('AC mains planning', () => {
     expect(independent.overloaded).toBe(false);
     expect(independent.acWatts).toBe(0);
     expect(plan.acWatts).toBeCloseTo(overloaded.acWatts);
-    const breakerWarnings = fullPlan.validationIssues.filter((issue) => issue.code === 'breaker-overload');
-    expect(breakerWarnings).toHaveLength(1);
-    expect(breakerWarnings[0].message).toContain('Garage 120');
+    const breakerErrors = fullPlan.validationIssues.filter((issue) => issue.code === 'breaker-overload');
+    expect(breakerErrors).toHaveLength(1);
+    expect(breakerErrors[0].message).toContain('Garage 120');
     expect(fullPlan.validationIssues.some((issue) => issue.code === 'disconnected-mains' && issue.message.includes('PSU B'))).toBe(true);
   });
 

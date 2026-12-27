@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Cloud, CloudOff, CloudUpload, Copy, History, LogOut, RefreshCw, Save, Share2, UserRound, X } from 'lucide-react';
 import { SignInButton, SignUpButton, useAuth, useClerk, useUser } from '@clerk/react';
 import App from '../App';
-import { accountUsage, guestUsage } from '../analytics/usage';
+import { guestUsage, usage } from '../analytics/usage';
 import { HeaderMenu } from '../components/layout/HeaderMenu';
 import { LegalLinks } from '../components/common/LegalLinks';
 import { TermsGate } from '../components/common/TermsGate';
@@ -256,7 +256,7 @@ function AccountWorkspace({ userId, sessionId }: { userId: string; sessionId: st
           activeProjectId: workspace?.activeProjectId,
         },
       });
-      const store = createAppStore(repository, accountUsage);
+      const store = createAppStore(repository, usage.workspace('account'));
       if (!cancelled) setLoad({ status: 'ready', store, revision: result.revision });
     }).catch((error) => {
       if (!cancelled) setLoad({ status: 'error', attempt, accessDenied: error instanceof WorkspaceSyncError && error.status === 403 });

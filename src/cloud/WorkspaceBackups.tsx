@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, FileUp, History, RotateCcw, X } from 'lucide-react';
-import { downloadTextFile } from '../export/csvExport';
+import { ExportPreview, type ExportRequest } from '../components/ExportPreview';
+import { textFile } from '../export/csvExport';
 import type { AppStore } from '../store/useAppStore';
 import type { Project } from '../types/models';
 import {
@@ -60,6 +61,7 @@ export function WorkspaceBackups({ store, sync, syncState, userId, sessionId, ge
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
   const [preview, setPreview] = useState<Preview>();
+  const [download, setDownload] = useState<ExportRequest>();
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -94,8 +96,13 @@ export function WorkspaceBackups({ store, sync, syncState, userId, sessionId, ge
     try {
       const createdAt = new Date().toISOString();
       const text = serializeWorkspaceBackup(workspaceSnapshot(store.getState()), createdAt);
-      downloadTextFile(`lightcode-workspace-${createdAt.replace(/[:.]/g, '-')}.json`, text, 'application/json');
-      setMessage(`Downloaded full workspace backup (${formatBytes(byteLength(text))}), including any unsynced local changes.`);
+      setDownload({
+        title: 'Full workspace backup', format: 'JSON',
+        description: 'Contains all projects and the shared hardware library, including private notes, prices and unsynced local changes.',
+        generate: () => textFile(`lightcode-workspace-${createdAt.replace(/[:.]/g, '-')}.json`, text, 'application/json'),
+        downloaded: () => setMessage(`Downloaded full workspace backup (${formatBytes(byteLength(text))}), including any unsynced local changes.`),
+      });
+      setMessage(undefined);
       setError(undefined);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Workspace backup could not be created');
@@ -227,7 +234,7 @@ export function WorkspaceBackups({ store, sync, syncState, userId, sessionId, ge
     <dialog
       ref={dialog}
       className="w-[min(52rem,calc(100vw-1.5rem))] max-h-[88vh] rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-      onClose={close}
+      onClose={event => { if (event.target === dialog.current) close(); }}
     >
       <div className="flex max-h-[88vh] flex-col">
         <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
@@ -250,7 +257,8 @@ export function WorkspaceBackups({ store, sync, syncState, userId, sessionId, ge
                 This workspace is over the 1.5 MB cloud save limit. You can download it, but reducing it is required before cloud restore/save can succeed.
               </p>
             )}
-            <button type="button" className={`${buttonClass} mt-3`} onClick={exportCurrent}><Download size={14} />Download full workspace JSON</button>
+            <button type="button" aria-haspopup="dialog" className={`${buttonClass} mt-3`} onClick={exportCurrent}><Download size={14} />Preview &amp; download full workspace JSON</button>
+            {download && <ExportPreview request={download} close={() => setDownload(undefined)} />}
 
             <h3 className="mt-5 font-medium">Restore from a backup file</h3>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">The file is validated locally first. Nothing is imported automatically.</p>

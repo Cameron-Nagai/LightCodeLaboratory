@@ -34,20 +34,23 @@ A desktop-first engineering planner for addressable LED installations. It combin
   - Print-compatible SVG using explicit dimensions and SVG attributes.
   - Mains, PSU, fuse, controller, data, run, and injection topology.
   - Pan/zoom interactive viewer, print preview, SVG download, and run selection.
-  - **Wiring Diagram > Share** previews a PNG of the editor layout or schematic. Share the file locally, or sign in to create a read-only link for a saved project. Manage or revoke links under **Account > Shared diagrams**.
+  - **Wiring Diagram > Share** previews the editor layout or schematic without project details or controller IP fields. Download or share the same snapshot as a PNG or a single-page PDF. Check visible labels first. Signed-in users can also create a read-only image link and revoke it under **Account > Shared diagrams**.
 
 - **BOM & Quote**
   - Generated LED, PSU, controller, wire, fuse, and accessory lines.
+  - Drag a row by its handle or select **Reorder items** for a compact list with move buttons and **Reset order**. With a handle focused, use Up/Down or Home/End. The project saves this order for the internal estimate, parts pull list and BOM CSV without changing wiring or pricing.
   - Quantity/price/link/note overrides, hidden audit lines, custom lines, and resettable overrides.
-  - Labor, markup, tax, deposit, affiliate-tag setting, and live quote totals.
+  - Separate labor billing and cost rates, markup, tax, deposit, live quote totals and estimated gross margin.
 
 - **Exports**
-  - Client-ready priced PDF proposal.
-  - Installer field PDF with no pricing.
-  - BOM CSV and patch-table CSV.
-  - WLED JSON planning stub.
-  - Plain-text field patch list.
-  - Project backup/import JSON.
+  - **Customer Proposal** PDF: customer scope, lighting areas, installed price, deposit, remaining balance and optional customer signature and date lines. Requires the preparer's business name. New projects start with no deposit. No purchasing details, private notes or labor breakdown.
+  - **Internal Estimate** PDF: materials, supplier links, markup, labor billing and costs, gross profit and margin. Also available from **BOM & Quote**.
+  - **Installation Package** PDF: crew instructions, checklist, design warnings, vector wiring schematic, patch and power tables, parts pull list, cable schedule and paired cut-out labels. No pricing or purchasing notes.
+  - Choose **Export** to preview a document, switch between **Studio**, **Folio** and **Mono**, and review each page before downloading. The browser remembers the last template. **Document details** saves the preparer's name, customer scope and separate crew instructions with the project. Site notes stay out of the PDFs.
+  - Edit tax, deposit, markup, labor hours and bill rate in the proposal, estimate or BOM CSV preview. Changes update **BOM & Quote** for the project. The proposal's **Payment terms** also lets you turn off the signature and date lines.
+  - Exports carry the planning disclaimer. If the design has unresolved errors, they are also marked **DRAFT - NOT FOR INSTALLATION**. A dialog lists the errors before exporting, sharing or using **Print pages**. Warnings do not add the mark. Backup JSON has neither. With page guides on, the browser's own print command adds the mark without asking.
+  - Plan and wiring exports and the plain-text patch list also offer templates or the original layout. Choose **Original** for exact-scale diagram page guides.
+  - BOM and patch CSV, WLED planning JSON and backup JSON preview the actual file contents without applying a visual template. BOM and backup files include private data.
 
 - **Always-visible Validation Panel**
   - Errors/warnings with suggested fixes.
@@ -145,7 +148,7 @@ If no controller instances are defined, `effectiveProject` contains cheapest sug
 1. the interactive pan/zoom wiring-diagram viewer, and
 2. PDF generation through `renderToStaticMarkup`, `DOMParser`, and `svg2pdf.js`.
 
-The PDF path calls `doc.svg(...)`; it does not rasterize the diagram through canvas.
+The schematic stays vector in PDFs. Editor layouts and plan views use canvas snapshots. PDF.js renders the generated file locally for preview, and the download uses the same file.
 
 ## Engineering Formulas & Assumptions
 
@@ -561,6 +564,8 @@ taxAmount       = taxableSubtotal × taxPercent / 100
 grandTotal      = taxableSubtotal + taxAmount
 depositAmount   = grandTotal × depositPercent / 100
 ```
+
+`laborCost` is the legacy name for **billed** labor. Direct labor expense uses `laborHours × laborCostRate` and defaults to the billed labor amount when the cost rate is blank. Estimated gross profit is pre-tax revenue minus material and direct labor expense, before overhead. Gross margin divides that profit by pre-tax revenue and is undefined when revenue is zero. Changing the cost rate does not change the customer price.
 
 Overrides may replace quantity, unit price, supplier link, notes, or hidden state. Custom lines use quantity and unit price supplied by the user.
 

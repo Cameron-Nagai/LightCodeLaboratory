@@ -1,7 +1,8 @@
 import { createContext, useContext } from 'react';
 import { create, useStore } from 'zustand';
-import type { RecordUsage } from '../analytics/schema';
-import { guestUsage } from '../analytics/usage';
+import type { WorkspaceUsage } from '../analytics/designs';
+import type { RecordUsage, Usage } from '../analytics/schema';
+import { usage } from '../analytics/usage';
 import { nextDuplicateName } from './nextDuplicateName';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
 import { DEFAULT_AUTO_STEP_DOWN } from '../engine/stepDown';
@@ -57,7 +58,8 @@ export interface ImportResult {
 }
 
 export interface AppState {
-  recordUsage: RecordUsage;
+  insights?: WorkspaceUsage;
+  recordUsage: (event: Usage['event'], exportedProjectId?: string) => void;
   projects: Project[];
   activeProjectId?: string;
   libraries: Libraries;
@@ -182,7 +184,7 @@ function createBlankProject(partial: Partial<Project> = {}): Project {
     laborHours: 0,
     laborRate: 85,
     taxPercent: 0,
-    depositPercent: 50,
+    depositPercent: 0,
     assumptions: {
       ...DEFAULT_ASSUMPTIONS,
       autoDistroEnabled: false,
@@ -792,7 +794,8 @@ function initialState(repository: StorageRepository) {
   };
 }
 
-export function createAppStore(repository: StorageRepository = localStorageRepository, recordUsage: RecordUsage = () => {}) {
+export function createAppStore(repository: StorageRepository = localStorageRepository, insights?: WorkspaceUsage) {
+  const recordUsage: RecordUsage = insights?.record ?? (() => {});
   return create<AppState>()((set, get) => {
     const past: WorkspaceEdit[] = [];
     const future: WorkspaceEdit[] = [];
@@ -854,6 +857,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       return true;
     };
     const mutateProject = (projectId: string, update: (project: Project) => Project) => {
+      const before = insights && get().projects.find(project => project.id === projectId);
       mutate((state) => ({
         projects: replaceProject(state.projects, projectId, (project) => {
           const updated = update(project);
@@ -862,12 +866,24 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           return acPowerRelevant(project, updated) ? withAutoMains(updated, state.libraries) : updated;
         }),
       }));
+      if (before) {
+        const after = get().projects.find(project => project.id === projectId);
+        if (after && after !== before) insights?.edited(before, after);
+      }
     };
 
     return {
       ...initialState(repository),
       ...availability(),
-      recordUsage,
+      insights,
+      recordUsage: (event, exportedProjectId) => {
+        recordUsage(event);
+        // Exports can finish after switching projects. Resolve the original
+        // project locally, independently of per-tab export counter deduplication.
+        if (!insights || !exportedProjectId || event === 'backup_exported' || !event.endsWith('_exported')) return;
+        const project = get().projects.find(item => item.id === exportedProjectId);
+        if (project) insights.exported(project, event);
+      },
       undo: () => moveHistory(past, future),
       redo: () => moveHistory(future, past),
       clearHistory: () => {
@@ -931,6 +947,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         // Keep project-local IDs so wiring, layout and BOM references still resolve.
         for (const run of copy.runs) run.projectId = copy.id;
         mutate(state => ({ projects: [...state.projects, copy], activeProjectId: copy.id, selectedRunId: undefined }));
+        insights?.copied(copy);
         recordUsage('project_duplicated');
         if (projects.length === 1) recordUsage('second_project_created');
         return copy.id;
@@ -1787,7 +1804,7 @@ export function openGuestProject(state: AppState, start: 'design' | 'example') {
   }
 }
 
-export const guestStore = createAppStore(localStorageRepository, guestUsage);
+export const guestStore = createAppStore(localStorageRepository, usage.workspace('guest'));
 export const AppStoreContext = createContext<AppStore>(guestStore);
 
 export function useWorkspaceStore(): AppStore {

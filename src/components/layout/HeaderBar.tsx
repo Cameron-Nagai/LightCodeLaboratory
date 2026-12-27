@@ -5,20 +5,16 @@ import { HeaderMenu } from './HeaderMenu';
 import { usePhoneLayout } from './usePhoneLayout';
 import { DiagramExportItems, type DiagramActions } from '../diagram/DiagramDownloads';
 import './header.css';
-import { calculateProjectPlan } from '../../engine';
+import type { ProjectPlan } from '../../engine';
 import version from '../../version.txt?raw';
-import { generateBomCsv, generatePatchTableCsv, downloadTextFile } from '../../export/csvExport';
-import { generatePlainTextPatchList, generateWledJsonConfig } from '../../export/configExport';
+import { ProjectExportItems, ProjectExportPreview, type ProjectExportKind } from '../ProjectExports';
 import { useAppStore } from '../../store/useAppStore';
 import { FeedbackButton } from '../common/FeedbackButton';
 import { importFile } from '../common/importProjectFile';
 
-function exportFileName(name: string, extension: string): string {
-  return `${name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'led-project'}.${extension}`;
-}
-
-export function HeaderBar({ onOpenLibrary, accountControls, diagramActions, validation }: {
+export function HeaderBar({ onOpenLibrary, accountControls, diagramActions, validation, plan }: {
   onOpenLibrary: () => void;
+  plan?: ProjectPlan;
   accountControls?: ReactNode;
   diagramActions?: DiagramActions;
   validation?: ReactNode;
@@ -27,16 +23,13 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions, vali
   const [menuOpen, setMenuOpen] = useState(false);
   const projects = useAppStore((state) => state.projects);
   const activeProjectId = useAppStore((state) => state.activeProjectId);
-  const libraries = useAppStore((state) => state.libraries);
   const theme = useAppStore((state) => state.theme);
   const unitSystem = useAppStore((state) => state.unitSystem);
   const setActiveProject = useAppStore((state) => state.setActiveProject);
   const createProject = useAppStore((state) => state.createProject);
   const duplicateProject = useAppStore((state) => state.duplicateProject);
   const deleteProject = useAppStore((state) => state.deleteProject);
-  const exportProjectJson = useAppStore((state) => state.exportProjectJson);
   const importProjectJson = useAppStore((state) => state.importProjectJson);
-  const recordUsage = useAppStore(state => state.recordUsage);
   const setTheme = useAppStore((state) => state.setTheme);
   const setUnitSystem = useAppStore((state) => state.setUnitSystem);
   const setWireStandard = useAppStore(state => state.setWireStandard);
@@ -62,50 +55,10 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions, vali
     measure();
     return () => observer.disconnect();
   }, [phone]);
-  const [exporting, setExporting] = useState<string>();
-  const [exportError, setExportError] = useState<string>();
+  const [exportKind, setExportKind] = useState<ProjectExportKind>();
 
   const activeProject = projects.find((project) => project.id === activeProjectId);
   const metricWire = activeProject?.assumptions.wireStandard === 'metric';
-
-  const backupJson = () => {
-    if (!activeProject) return;
-    const json = exportProjectJson(activeProject.id);
-    if (!json) return;
-    downloadTextFile(exportFileName(activeProject.name, 'json'), json, 'application/json');
-    recordUsage('backup_exported');
-  };
-
-  const runExport = async (kind: 'client-pdf' | 'installer-pdf' | 'bom-pdf' | 'bom-csv' | 'patch-csv' | 'wled-json' | 'patch-txt' | 'backup-json') => {
-    if (!activeProject || exporting) return;
-    setExportError(undefined);
-    setExporting(kind);
-    try {
-      if (kind === 'backup-json') {
-        backupJson();
-        return;
-      }
-      const plan = calculateProjectPlan(activeProject, libraries);
-      const base = exportFileName(activeProject.name, '').slice(0, -1);
-      if (kind === 'bom-pdf') (await import('../../export/pdfExport')).exportBomPdf(activeProject, plan);
-      else if (kind === 'client-pdf') await (await import('../../export/pdfExport')).exportClientPdf(activeProject, plan, libraries, unitSystem);
-      else if (kind === 'installer-pdf') await (await import('../../export/pdfExport')).exportInstallerPdf(activeProject, plan, libraries, unitSystem);
-      else if (kind === 'bom-csv') downloadTextFile(`${base}-bom.csv`, generateBomCsv(activeProject, plan), 'text/csv');
-      else if (kind === 'patch-csv') downloadTextFile(`${base}-patch-table.csv`, generatePatchTableCsv(activeProject, plan), 'text/csv');
-      else if (kind === 'wled-json') downloadTextFile(`${base}-wled-stub.json`, generateWledJsonConfig(activeProject, plan, libraries), 'application/json');
-      else downloadTextFile(`${base}-patch-list.txt`, generatePlainTextPatchList(activeProject, plan), 'text/plain');
-      if (kind === 'client-pdf') recordUsage('proposal_exported');
-      else if (kind === 'installer-pdf') recordUsage('installer_pdf_exported');
-      else if (kind === 'bom-pdf' || kind === 'bom-csv') recordUsage('bom_exported');
-      else recordUsage('patch_exported');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown export error';
-      setExportError(message);
-      console.error('Export failed', error);
-    } finally {
-      setExporting(undefined);
-    }
-  };
 
   const buttonClass = 'header-tool';
   const projectActions = (compact: boolean) => <>
@@ -119,17 +72,6 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions, vali
       if (activeProject && window.confirm(`Delete project "${activeProject.name}"?`)) deleteProject(activeProject.id);
     }}><Trash2 size={15} />{!compact && 'Delete project'}</button>
   </>;
-
-  const exportItems: { kind: Parameters<typeof runExport>[0]; label: string }[] = [
-    { kind: 'client-pdf', label: 'Client-Ready PDF (.pdf)' },
-    { kind: 'installer-pdf', label: 'Installer Field PDF — No Pricing (.pdf)' },
-    { kind: 'bom-pdf', label: 'BOM (.pdf)' },
-    { kind: 'bom-csv', label: 'BOM (.csv)' },
-    { kind: 'patch-csv', label: 'Patch Table (.csv)' },
-    { kind: 'wled-json', label: 'WLED Config Stub (.json)' },
-    { kind: 'patch-txt', label: 'Plain-Text Patch List (.txt)' },
-    { kind: 'backup-json', label: 'Project Backup — Includes Full Library (.json)' },
-  ];
 
   const editTools = <>
     <div role="group" aria-label="Edit history" className="flex shrink-0 items-center sm:border-l sm:border-slate-200 sm:pl-1 dark:sm:border-slate-700">
@@ -175,19 +117,17 @@ export function HeaderBar({ onOpenLibrary, accountControls, diagramActions, vali
       </div>
       </div>
       {phone ? validation : editTools}
-      <HeaderMenu label="Export" className="header-export" disabled={!activeProject || Boolean(exporting || diagramActions?.busy)} wide
-        trigger={phone ? <FileDown size={20} /> : <><FileDown size={15} />{exporting || diagramActions?.busy ? 'Exporting…' : 'Export'}<ChevronDown size={13} /></>}>
+      <HeaderMenu label="Export" className="header-export" disabled={!activeProject || !plan || diagramActions?.busy} wide
+        trigger={phone ? <FileDown size={20} /> : <><FileDown size={15} />Export<ChevronDown size={13} /></>}>
         {diagramActions && <>
           <DiagramExportItems actions={diagramActions} />
           <hr />
-          <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Project</div>
         </>}
-        {exportItems.map(item => (
-          <button key={item.kind} type="button" onClick={() => void runExport(item.kind)}>{item.label}</button>
-        ))}
+        <ProjectExportItems open={setExportKind} />
       </HeaderMenu>
       </div>
-      {exportError && <span role="alert" className="order-last basis-full text-xs text-red-600 dark:text-red-400">Export failed: {exportError}</span>}
+      {exportKind && activeProject && plan && <ProjectExportPreview initial={exportKind} project={activeProject} plan={plan}
+        close={() => setExportKind(undefined)} />}
       <input ref={fileInput} type="file" accept="application/json,.json" className="hidden" onChange={(event) => {
         void importFile(event.target.files?.[0], importProjectJson);
         event.currentTarget.value = '';
