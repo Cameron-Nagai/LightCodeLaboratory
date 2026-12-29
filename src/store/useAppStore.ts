@@ -9,7 +9,7 @@ import { groundOnlyReturns, trimControllerGrounds } from '../engine/busBar';
 import { pixelGroundPortCount } from '../engine/controllerPower';
 import { DEFAULT_AUTO_STEP_DOWN } from '../engine/stepDown';
 import { hasControllerEthernet, lostEthernetInputs } from '../engine/controllerEthernet';
-import { withoutDcGroundBonds } from '../engine/dcGround';
+import { pruneGroundLinks, withoutDcGroundBonds } from '../engine/dcGround';
 import { calculateRunLoad, resolveEffectiveLedProduct } from '../engine/load';
 import { receiverPowerSpec } from '../engine/receiverPower';
 import { boardFitsOnPort, chainPortCount, compatibleReceivers, controllerOutputs, firstChainPortWithCapacity, isChainSender, localOutputCount, senderHasCapacityFor, senderPortNumbers, senderWidth } from '../engine/receivers';
@@ -869,7 +869,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       const before = insights && get().projects.find(project => project.id === projectId);
       mutate((state) => ({
         projects: replaceProject(state.projects, projectId, (project) => {
-          const updated = update(project);
+          const updated = pruneGroundLinks(project, update(project), state.libraries);
           // Runs after the mutation's own materializers (auto controllers), so controller
           // AC feeds are already present when circuit needs are computed.
           return acPowerRelevant(project, updated) ? withAutoMains(updated, state.libraries) : updated;

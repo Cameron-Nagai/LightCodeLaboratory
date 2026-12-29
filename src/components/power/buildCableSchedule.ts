@@ -1,4 +1,5 @@
 import { wireSpec } from '../../engine/constants';
+import { groundLabel } from '../../engine/groundLinks';
 import { voltageDropLimitVolts } from '../../engine/powerPlan';
 import { editorGraph, nodeId, titles, type CableEdge, type DiagramProps } from '../diagram/editorGraph';
 
@@ -117,7 +118,8 @@ export function buildCableSchedule(props: DiagramProps) {
     if (voltage && gauge && !spec) warning ??= 'Gauge outside wire table';
     if (amps !== undefined && spec && Math.abs(amps) > spec.ampacityAmps) warning ??= 'Over wire rating';
     if (percent !== undefined && limit !== undefined && percent > limit + 1e-8) warning ??= 'Over drop limit';
-    const port = data.controllerGroundPort ? `${data.output ? `Negative ${data.output}` : 'Common GND'} to GND ${data.controllerGroundPort}`
+    const port = data.groundLink ? `${groundLabel(data.groundLink.sourceHandle)} to ${groundLabel(data.groundLink.targetHandle)}`
+      : data.controllerGroundPort ? `${data.output ? `Negative ${data.output}` : 'Common GND'} to GND ${data.controllerGroundPort}`
       : data.barReturn ? data.barReturn.pin ? `Negative ${data.barReturn.pin}` : 'PSU negative' : data.kind === 'negative'
       ? data.pairedSource ? 'Custom return' : data.dcGroundBond ? 'DC bond' : 'Signal ground'
       : data.kind === 'rj45' || data.signalInput ? String(edge.label) : `${data.kind === 'data' ? 'Port' : 'Out'} ${data.output}`;

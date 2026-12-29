@@ -15,6 +15,7 @@ const meanWellSeriesSchema = z.enum(['LRS', 'HLG', 'ELG', 'RSP', 'SE', 'Custom']
 const dcGroundTopologySchema = z.enum(['none', 'bridge_psu', 'bridge_distro', 'busbar_psu', 'busbar_distro']);
 const dcGroundNodeIdSchema = z.string().regex(/^(?:psu|group|dedicated|distro|stepDown):.+$/)
   .transform((id): DcGroundNodeId => id as DcGroundNodeId);
+const groundHandleSchema = z.string().regex(/^gnd(?:-in|:[1-9]\d*)?$/);
 const ipRatingSchema = z.enum(['IP20', 'IP65', 'IP66', 'IP67']);
 const autoSupplyBindingSchema = z.object({ groupId: z.string().min(1), voltage: voltageSchema });
 
@@ -411,6 +412,10 @@ export const projectSchema = z.object({
   assumptions: calculationAssumptionsSchema,
   dcGroundTopology: dcGroundTopologySchema.optional(),
   dcGroundBonds: z.array(z.tuple([dcGroundNodeIdSchema, dcGroundNodeIdSchema])).optional(),
+  groundLinks: z.array(z.object({
+    source: z.string().min(1), sourceHandle: groundHandleSchema,
+    target: z.string().min(1), targetHandle: groundHandleSchema,
+  })).optional(),
   bomIncludedCategories: z.array(accessoryProductSchema.shape.category).optional(),
   ledPricingMode: z.enum(['reel', 'foot']).optional(),
   controllers: z.array(projectControllerSchema),

@@ -72,7 +72,9 @@ export function prepareCableReconnect(edges: CableEdge[], edgeId: string, connec
   const targetHandle = handle(applyConnection.targetHandle);
 
   if (edge.data.kind === 'negative') {
-    if (edge.data.controllerGroundPort) {
+    if (edge.data.groundLink) {
+      if (![sourceHandle, targetHandle].every(h => /^gnd(?::\d+|-in)?$/.test(h))) return;
+    } else if (edge.data.controllerGroundPort) {
       if (!applyConnection.source.startsWith('distro:') || !/^gnd(?::\d+)?$/.test(sourceHandle)
         || !applyConnection.target.startsWith('controller:') || !/^gnd:\d+$/.test(targetHandle)) return;
     } else if (edge.data.barReturn?.pin) {
@@ -172,16 +174,16 @@ export function cableGrabAtSocket(edges: CableEdge[], nodeId: string | null, han
   // A converter output is a shared bus. Drag its socket to add a branch;
   // drag a specific cable endpoint to move an existing branch.
   if (handleType === 'source' && nodeId.startsWith('stepDown:') && handleId === 'power:1') return undefined;
-  // Both ends of a controller-to-bar lead are drawn as output sockets in loose mode.
-  if (handleType === 'source' && handleId?.startsWith('gnd:') && nodeId.startsWith('controller:')) {
-    const ground = edges.find(e => e.data.controllerGroundPort && e.target === nodeId && e.targetHandle === handleId);
+  // Both ends of a ground jumper may be drawn as output sockets in loose mode.
+  if (handleType === 'source' && handleId?.startsWith('gnd:')) {
+    const ground = edges.find(e => (e.data.groundLink || e.data.controllerGroundPort) && e.target === nodeId && e.targetHandle === handleId);
     if (ground) return { edgeId: ground.id, nodeId, handleId, handleType };
   }
   const matches = edges.filter(edge => handleType === 'source'
     ? edge.source === nodeId && handle(edge.sourceHandle) === handle(handleId)
     : edge.target === nodeId && handle(edge.targetHandle) === handle(handleId));
   // A supply or board can feed several bars from one shared negative socket.
-  if (handleType === 'source' && handleId === 'gnd' && matches.some(edge => edge.data.barReturn || edge.data.controllerGroundPort)) return;
+  if (handleType === 'source' && handleId === 'gnd' && matches.some(edge => edge.data.barReturn || edge.data.controllerGroundPort || edge.data.groundLink)) return;
   const edge = [...matches].sort((a, b) => (
     Number(b.data.pixelSignalGround === true) - Number(a.data.pixelSignalGround === true)
     || Number(a.data.kind === 'negative') - Number(b.data.kind === 'negative')
@@ -202,7 +204,7 @@ export function connectionForCableSocketGrab(edges: CableEdge[], grab: CableSock
     };
   }
   if (!sameEndpoint(connection.source, connection.sourceHandle, grab.nodeId, grab.handleId)) return undefined;
-  if (edge.data.controllerGroundPort && grab.nodeId === edge.target) {
+  if ((edge.data.controllerGroundPort || edge.data.groundLink) && grab.nodeId === edge.target) {
     return { source: edge.source, sourceHandle: edge.sourceHandle ?? null, target: connection.target, targetHandle: connection.targetHandle };
   }
   return {
@@ -260,7 +262,7 @@ function pairedInjectionProxy(input: Omit<CableReconnectInput, 'unitSystem'>): {
 }
 
 function destinationInputOccupied(edges: CableEdge[], edge: CableEdge, connection: Connection) {
-  if (independentGround(edge)) return false;
+  if (independentGround(edge) || edge.data.groundLink) return false;
   // The strip-end primary input is the same logical feed as the ordinary PWR IN socket;
   // secondary injection handles remain distinct inputs.
   const logicalHandle = (value: string | null | undefined) => {
@@ -328,7 +330,7 @@ export function validateCableReconnect(input: Omit<CableReconnectInput, 'unitSys
   }
   const nodes = reconnectValidationNodes(input.nodes, input.edges, prepared.edge, input.connection);
   let project = input.project;
-  if (prepared.targetChanged || independentGround(prepared.edge) || prepared.edge.data.barReturn?.pin || prepared.edge.data.controllerGroundPort) {
+  if (prepared.targetChanged || independentGround(prepared.edge) || prepared.edge.data.barReturn?.pin || prepared.edge.data.controllerGroundPort || prepared.edge.data.groundLink) {
     // Moving an input can free chain slots/capacity or break cycles before the new
     // connection is judged. Replay that removal in a disposable workspace only.
     const scratch = createReconnectScratch(input.project, input.libraries);
@@ -552,7 +554,7 @@ export function reconnectCable(input: CableReconnectInput): CableReconnectResult
   const oldTarget = input.nodes.find(node => node.id === edge.target)?.data;
   if (!oldTarget) return undefined;
   // Ground bonds and numbered returns must release their old assignment even on a source-only move.
-  if (prepared.targetChanged || independentGround(edge) || edge.data.barReturn?.pin || edge.data.controllerGroundPort) {
+  if (prepared.targetChanged || independentGround(edge) || edge.data.barReturn?.pin || edge.data.controllerGroundPort || edge.data.groundLink) {
     const project = current();
     if (!project) return undefined;
     disconnectCable(scratch.getState(), project, oldTarget, edge.data, input.mainsFeeds);
@@ -572,7 +574,8 @@ export function reconnectCable(input: CableReconnectInput): CableReconnectResult
     ? canonicalTargetHandle(input.nodes, input.connection, input.connection.targetHandle)
     : handle(edge.targetHandle);
   const moved = graph.edges.find(candidate => candidate.data.kind === edge.data.kind
-    && endpointsMatch(candidate, prepared.applyConnection.source, prepared.applyConnection.target, expectedSourceHandle, expectedTargetHandle, unorderedGround));
+    && (endpointsMatch(candidate, prepared.applyConnection.source, prepared.applyConnection.target, expectedSourceHandle, expectedTargetHandle, unorderedGround)
+      || (edge.data.groundLink && endpointsMatch(candidate, prepared.applyConnection.target, prepared.applyConnection.source, expectedTargetHandle, expectedSourceHandle, false))));
   if (!moved || !oldEndpointDetached(graph.edges, moved, edge, prepared.changedEnd)) return undefined;
 
   let pairedWired = wired;

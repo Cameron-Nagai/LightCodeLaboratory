@@ -1,5 +1,7 @@
-import { isBusBar } from './busBar';
-import type { DcGroundNodeId, DcGroundPair, DcGroundTopology, Project } from '../types/models';
+import { barSettings, barSource, isBusBar, negativeBar, positiveBar } from './busBar';
+import { pixelGroundPortCount } from './controllerPower';
+import { groundPin } from './groundLinks';
+import type { DcGroundNodeId, DcGroundPair, DcGroundTopology, Libraries, Project } from '../types/models';
 import type { CommonGroundGroup, DistroPlan, PsuGroupPlan, PsuInstancePlan } from './powerPlan';
 
 interface GroundDevices {
@@ -24,6 +26,38 @@ export function dcGroundPairId([a, b]: DcGroundPair): string {
 export function withoutDcGroundBonds(project: Project, ...removed: DcGroundNodeId[]): Pick<Project, 'dcGroundBonds'> {
   const bonds = project.dcGroundBonds?.filter(pair => !removed.some(node => pair.includes(node)));
   return bonds?.length === project.dcGroundBonds?.length ? {} : { dcGroundBonds: bonds?.length ? bonds : undefined };
+}
+
+/** Keep virtual supplies and boards, but release sockets when their hardware is removed. */
+export function pruneGroundLinks(before: Project, next: Project, libraries: Libraries): Project {
+  if (!next.groundLinks?.length) return next;
+  const survives = (node: string, handle: string) => {
+    const id = node.slice(node.indexOf(':') + 1);
+    const pin = groundPin(handle);
+    switch (node.split(':')[0]) {
+      case 'distro': {
+        const board = next.distros.find(d => d.id === id);
+        const old = before.distros.find(d => d.id === id);
+        if (!board) return !old;
+        if (board.distroLibraryId === positiveBar || (old && isBusBar(old.distroLibraryId) !== isBusBar(board.distroLibraryId))) return false;
+        if (board.distroLibraryId === negativeBar) return pin > 0 && pin < barSettings(board).terminals;
+        return pin <= (libraries.distros.find(d => d.id === board.distroLibraryId)?.outputCount ?? 0);
+      }
+      case 'controller': {
+        const controller = next.controllers.find(c => c.id === id);
+        return controller && pin <= pixelGroundPortCount(libraries.controllers.find(p => p.id === controller.controllerLibraryId));
+      }
+      case 'dedicated': return next.distros.some(d => d.id === id && d.psuProductId && !d.psuInstanceId);
+      case 'psu': return !before.psus.some(p => p.id === id) || next.psus.some(p => p.id === id);
+      case 'stepDown': return !before.stepDowns?.some(s => s.id === id) || next.stepDowns?.some(s => s.id === id);
+      case 'run': return next.runs.some(r => r.id === id);
+      case 'receiver': return next.controllers.some(c => c.receivers?.some(r => r.id === id));
+      case 'decoder': return next.lightingModules?.some(m => m.id === id && m.kind === 'decoder');
+      default: return true;
+    }
+  };
+  const links = next.groundLinks.filter(l => survives(l.source, l.sourceHandle) && survives(l.target, l.targetHandle));
+  return links.length === next.groundLinks.length ? next : { ...next, groundLinks: links.length ? links : undefined };
 }
 
 export function planDcGroundBonds(
@@ -97,6 +131,24 @@ export function planDcGroundBonds(
     if (returnNode && validNodes.has(returnNode)) join(terminal, returnNode);
   }
   for (const bond of bonds.values()) join(...bond.terminals);
+  // A bar is a common conductor even before its upstream return is fitted.
+  const terminals = new Map<string, DcGroundNodeId>(dcGroundNodes.map(node => [node, node]));
+  const outputs = new Map<string, number>();
+  for (const { distro, product } of power.distroPlans) {
+    const node = `distro:${distro.id}` as const;
+    if (distro.distroLibraryId === negativeBar) terminals.set(node, node);
+    if (product) outputs.set(node, product.outputCount);
+  }
+  for (const { distro } of power.distroPlans) {
+    if (distro.distroLibraryId !== negativeBar) continue;
+    const upstream = terminals.get(barSource(distro) ?? '');
+    if (upstream) join(`distro:${distro.id}`, upstream);
+  }
+  for (const link of project.groundLinks ?? []) {
+    const a = terminals.get(link.source), b = terminals.get(link.target);
+    if (a && b && groundPin(link.sourceHandle) <= (outputs.get(a) ?? 0)
+      && groundPin(link.targetHandle) <= (outputs.get(b) ?? 0)) join(a, b);
+  }
   const busbarTerminals = topology === 'busbar_psu' ? psuTerminals : topology === 'busbar_distro' ? distroTerminals : [];
   busbarTerminals.forEach((terminal, index) => {
     if (index > 0) join(busbarTerminals[0], terminal);

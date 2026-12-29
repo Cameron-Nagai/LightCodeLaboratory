@@ -227,6 +227,16 @@ describe('grounding validation follows actual continuity', () => {
     expect(warningFor({ ...broken, dcGroundBonds: undefined, dcGroundTopology: 'bridge_psu' })).toHaveLength(1);
   });
 
+  it('credits a physical jumper through a negative bar only when it reaches the other supply', () => {
+    const project = twoSupplyProject();
+    project.distros.push({ id: 'bar', distroLibraryId: 'bus-bar-negative', label: 'Minus',
+      busBar: { terminals: 5, continuousAmps: 30, maxVoltage: 48, terminalAmps: 8, returnPsuId: 'psu-a' } });
+    expect(warningFor(project)).toHaveLength(1);
+    const link = { source: 'distro:bar', sourceHandle: 'gnd:1', target: 'distro:distro-b', targetHandle: 'gnd:1' };
+    expect(warningFor({ ...project, groundLinks: [link] })).toHaveLength(0);
+    expect(warningFor({ ...project, groundLinks: [{ ...link, targetHandle: 'gnd:999' }] })).toHaveLength(1);
+  });
+
   it('mixed PSU↔distro bond connects both supply domains', () => {
     // run A direct on PSU A, run B on distro B fed by PSU B: psu-a↔distro-b joins both domains
     const project = testProject({

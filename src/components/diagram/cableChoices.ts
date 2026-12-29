@@ -1,7 +1,7 @@
 import type { Connection } from '@xyflow/react';
 import type { MainsFeed } from '../../engine/mains';
 import type { Project } from '../../types/models';
-import { RUN_GROUND_INPUT } from './dcReturns';
+import { groundJumper, RUN_GROUND_INPUT } from './dcReturns';
 import { barReturnKey, connectionAction, type CableEdge, type HardwareNode } from './editorGraph';
 
 export interface ModuleSockets {
@@ -63,9 +63,7 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
     const inputs = new Set(to.inputs);
     // A DC ground terminal can receive a bond even when drawn as a source.
     if (to.node.data.dcGroundNode && to.outputs.includes('gnd')) inputs.add('gnd');
-    if (from.node.data.kind === 'distro' && to.node.data.pixelGroundPortCount) {
-      for (const handle of to.outputs) if (handle.startsWith('gnd:')) inputs.add(handle);
-    }
+    for (const handle of to.outputs) if (handle.startsWith('gnd:')) inputs.add(handle);
     for (const sourceHandle of from.outputs) {
       const kind = sourceHandle.split(':')[0];
       if (from.node.data.kind === 'controller' && to.node.data.kind === 'distro' && sourceHandle.startsWith('gnd:')) continue;
@@ -74,6 +72,7 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
         const ground = targetHandle === 'gnd' || targetHandle === RUN_GROUND_INPUT;
         const barFeed = to.node.data.barPolarity === 'negative';
         const barBranch = from.node.data.barPolarity === 'negative';
+        if (barFeed && !barBranch && targetHandle.startsWith('gnd:')) continue;
         // Present the physical negative socket, not a second alias on DC IN.
         if (barBranch && (targetHandle === 'power' || targetHandle === 'injection:primary')
           && (inputs.has('gnd') || inputs.has(RUN_GROUND_INPUT))) continue;
@@ -87,10 +86,12 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
           if (load.kind === 'run' && load.voltage && from.node.data.supportedVoltages && !from.node.data.supportedVoltages.includes(load.voltage)) continue;
         }
         const connection = { source, target, sourceHandle, targetHandle };
+        const jumper = kind === 'gnd' && groundJumper(connection, from.node.data, to.node.data);
+        if (jumper && jumper.source !== source) continue;
         if (!connectionAction(project, nodes, connection, feeds)) continue;
 
-        const bond = !barFeed && ground && sourceHandle === 'gnd';
-        const current = edges.find(edge => {
+        const bond = !jumper && !barFeed && ground && sourceHandle === 'gnd';
+        const current = jumper ? undefined : edges.find(edge => {
           if (barFeed) return edge.target === target && edge.data.barReturn?.pin === 0;
           if (bond) {
             if (edge.data.groundControllerId) return edge.data.groundControllerId === from.node.data.key || edge.data.groundControllerId === to.node.data.key;
@@ -105,7 +106,7 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
         if (bond && current && [source, target].includes(current.source) && [source, target].includes(current.target)) continue;
         if (current?.source === source && (kind === 'ac' || current.sourceHandle === sourceHandle
           || (kind === 'gnd' && current.data.returnKey))) continue;
-        const type = from.node.data.kind === 'distro' && targetHandle.startsWith('gnd:') ? 'Ground only'
+        const type = jumper || (from.node.data.kind === 'distro' && targetHandle.startsWith('gnd:')) ? 'Ground only'
           : barFeed || barBranch ? 'DC return' : kind === 'gnd' ? (ground ? 'Ground' : 'DC return') : injection ? 'Power injection' : signals[kind];
         if (bond && choices.some(choice => choice.sourceHandle === 'gnd' && choice.type === type)) continue;
         if (kind === 'ac' && choices.some(choice => choice.type === type)) continue;

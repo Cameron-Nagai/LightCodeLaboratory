@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { BaseEdge, getBezierPath, Position, type EdgeProps } from '@xyflow/react';
 import { Trash2, X } from 'lucide-react';
 import { returnPatch } from '../../engine/busBar';
+import { groundLabel } from '../../engine/groundLinks';
 import { CableGauge, CableLength, PwmLeadReading } from './CableFields';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, UnitSystem } from '../../types/models';
@@ -65,7 +66,7 @@ export function CablePath(props: EdgeProps<CableEdge>) {
       <BaseEdge id={props.id} path={routed.path} style={{ ...style, strokeDasharray: '6 4' }} interactionWidth={props.interactionWidth} />
     </g>;
   }
-  if (data.dcGroundBond || data.controllerGroundPort) {
+  if (data.dcGroundBond || data.controllerGroundPort || data.groundLink) {
     if (routed) return <BaseEdge id={props.id} path={routed.path} style={style} interactionWidth={props.interactionWidth} />;
     // Nearby spans curve to different depths so overlapping bonds stay distinct;
     // cross-tier routes detour around the lower card on a trunk left of both ends.
@@ -165,7 +166,8 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   const tap = target.injectionTaps?.find((candidate) => candidate.key === cable.injectionKey);
   const injectionLocation = tap ? `${tap.distance} from strip start` : `pixel ${cable.injectionPixel}`;
   const description = negative
-    ? cable.controllerGroundPort ? `Ground only · ${cable.output ? `Negative ${cable.output}` : 'Common GND'} to GND ${cable.controllerGroundPort}`
+    ? cable.groundLink ? `Ground jumper · ${groundLabel(cable.groundLink.sourceHandle)} to ${groundLabel(cable.groundLink.targetHandle)}`
+    : cable.controllerGroundPort ? `Ground only · ${cable.output ? `Negative ${cable.output}` : 'Common GND'} to GND ${cable.controllerGroundPort}`
     : cable.pixelSignalGround ? 'Pixel signal ground'
     : cable.dcGroundBond ? (cable.dcGroundBond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond')
     : cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : cable.primaryInjection ? 'Negative return · primary end injection' : 'Negative return'

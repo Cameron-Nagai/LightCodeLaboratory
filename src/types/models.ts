@@ -483,6 +483,12 @@ export interface AcMain {
 /** Persisted DC-negative terminals; ids match the diagram hardware ids. */
 export type DcGroundNodeId = `${'psu' | 'group' | 'dedicated' | 'distro' | 'stepDown'}:${string}`;
 export type DcGroundPair = [DcGroundNodeId, DcGroundNodeId];
+export interface GroundLink {
+  source: string;
+  sourceHandle: string;
+  target: string;
+  targetHandle: string;
+}
 
 export interface Project {
   isExample?: boolean;
@@ -514,6 +520,8 @@ export interface Project {
   dcGroundTopology?: DcGroundTopology;
   /** Extra DC-negative bonds between two power devices, separate from their load returns. */
   dcGroundBonds?: DcGroundPair[];
+  /** Terminal-specific ground jumpers, independent of load returns and positive feeds. */
+  groundLinks?: GroundLink[];
   diagramPositions?: Record<string, { x: number; y: number }>;
   /** Custom names for virtual diagram nodes, keyed by the same IDs as positions. */
   diagramLabels?: Record<string, string>;

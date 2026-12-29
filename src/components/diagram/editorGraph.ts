@@ -18,14 +18,15 @@ import { manualInjectionPixel, pwmLeadEstimates, type InjectionPointKey, type Ru
 import { injectionGauge, runFeedEstimate, runFeedWarning, type RunFeedEstimate } from '../../engine/powerNetwork';
 import { usesAutomaticDistros } from '../../engine/autoPowerAllocation';
 import { dcGroundPair, dcGroundPairId, type DcGroundBond } from '../../engine/dcGround';
+import { groundLinkId, groundPin, withoutGroundLink } from '../../engine/groundLinks';
 import { isStepDownInputVoltage } from '../../engine/stepDown';
 import { formatWireGauge, metersToFeet } from '../../engine/units';
 import type { WireGauge } from '../../types/models';
 import type { AppState } from '../../store/useAppStore';
-import type { DcGroundNodeId, DiagramDetail, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
+import type { DcGroundNodeId, DiagramDetail, GroundLink, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
 import { acDropColumns } from './acRouting';
-import { bondTargetKinds, commonGroundColor, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
+import { bondTargetKinds, commonGroundColor, groundJumper, groundPinTaken, groundSocket, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
 import { distroGroundLinks, resolvePixelSignalGround } from './pixelSignalGround';
 
 export interface DiagramProps {
@@ -134,6 +135,7 @@ export type WireKind = keyof typeof wireColors;
 export type Cable = {
   barReturn?: { id: string; pin: number; amps: number };
   controllerGroundPort?: number;
+  groundLink?: GroundLink;
   signalInput?: number;
   kind: WireKind;
   output: number;
@@ -1080,6 +1082,22 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     });
   }
   edges.push(...negatives);
+  for (const link of project.groundLinks ?? []) {
+    const from = byId.get(link.source)?.data;
+    const to = byId.get(link.target)?.data;
+    if (!from || !to || !groundSocket(from, link.sourceHandle) || !groundSocket(to, link.targetHandle)) continue;
+    for (const [device, handle] of [[from, link.sourceHandle], [to, link.targetHandle]] as const) {
+      const pin = groundPin(handle);
+      if (!pin) continue;
+      if (device.barPolarity === 'negative') (device.usedOutputs ??= []).push(pin);
+      else (device.usedPixelGroundOutputs ??= []).push(pin);
+    }
+    edges.push({
+      ...link, id: groundLinkId(link), type: 'cable',
+      data: { kind: 'negative', output: groundPin(link.sourceHandle), groundLink: link },
+      style: { stroke: commonGroundColor, strokeWidth: 2.6 }, interactionWidth: 16,
+    });
+  }
   for (const bond of plan.commonGround.bonds) {
     const [first, second] = bond.terminals;
     if (!nodeIds.has(first) || !nodeIds.has(second)) continue;
@@ -1111,6 +1129,13 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if (!fromData || !toData || connection.source === connection.target) return;
   const sourceHandle = connection.sourceHandle ?? '';
   let targetHandle = connection.targetHandle ?? '';
+  if (groundPinTaken(project, connection.source, fromData, sourceHandle)
+    || groundPinTaken(project, connection.target, toData, targetHandle)) return;
+  const jumper = groundJumper(connection, fromData, toData);
+  if (jumper) {
+    if (project.groundLinks?.some(link => groundLinkId(link) === groundLinkId(jumper))) return;
+    return store => store.updateProject(project.id, { groundLinks: [...(project.groundLinks ?? []), jumper] });
+  }
   // Both terminals are drawn as outputs. Normalize either drag direction to distro -> controller.
   if (fromData.kind === 'controller' && sourceHandle.startsWith('gnd:') && toData.kind === 'distro') {
     return connectionAction(project, nodes, {
@@ -1121,8 +1146,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     const port = Number(/^gnd:([1-9]\d*)$/.exec(targetHandle)?.[1]);
     const controller = project.controllers.find(c => c.id === toData.key);
     const key = controllerGroundKey(toData.key, port);
-    if (!controller || !port || port > (toData.pixelGroundPortCount ?? 0) || controller.distroGrounds?.[port]
-      || project.distros.some(d => Object.values(d.busBar?.returns ?? {}).includes(key))) return;
+    if (!controller || !port || port > (toData.pixelGroundPortCount ?? 0)) return;
     const pin = sourceHandle === 'gnd' ? 0 : Number(/^gnd:([1-9]\d*)$/.exec(sourceHandle)?.[1]);
     if (!Number.isInteger(pin) || pin > (fromData.injectionOutputLimit ?? 0)) return;
     if (fromData.barPolarity === 'negative') {
@@ -1131,7 +1155,6 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
       return (store: AppState) => store.updateProject(project.id, returnPatch(project, key, undefined, { id: board.id, pin }));
     }
     if (fromData.barPolarity || !fromData.dcGroundNode) return;
-    if (pin && project.controllers.some(c => Object.values(c.distroGrounds ?? {}).some(g => g.distroId === fromData.key && g.output === pin))) return;
     return (store: AppState) => store.updateProjectController(project.id, controller.id, {
       distroGrounds: { ...controller.distroGrounds, [port]: { distroId: fromData.key, output: pin || undefined } },
     });
@@ -1480,6 +1503,10 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
   if (!canDisconnectCable(target, cable)) return;
   const { key } = target;
   const id = project.id;
+  if (cable.groundLink) {
+    store.updateProject(id, withoutGroundLink(project, cable.groundLink));
+    return;
+  }
   if (cable.barReturn) {
     const barId = cable.barReturn.id;
     const board = project.distros.find(d => d.id === barId);

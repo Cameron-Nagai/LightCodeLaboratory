@@ -911,7 +911,7 @@ function Editor(props: DiagramProps) {
       if (fromBar || toBar) {
         const [bar, other] = fromBar ? [state.fromNode, state.toNode] : [state.toNode, state.fromNode];
         const otherHandle = fromBar ? state.toHandle : state.fromHandle;
-        if (other?.data.pixelGroundPortCount && /^(gnd|power):/.test(otherHandle.id ?? '')) showDropNotice('bar-ground-failed');
+        if (other?.data.kind === 'distro' || (other?.data.pixelGroundPortCount && /^(gnd|power):/.test(otherHandle.id ?? ''))) showDropNotice('bar-ground-failed');
         else if (!bar?.data.barInputs) showDropNotice('bar-source-failed');
         else if (!other?.data.returnKeys) showDropNotice('bar-load-failed');
         else showDropNotice('bar-return-failed');
@@ -1141,7 +1141,7 @@ function Editor(props: DiagramProps) {
           }}>
           {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice.endsWith('failed') ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
             {dropNotice === 'connected' ? 'Cable connected'
-              : dropNotice === 'bar-ground-failed' ? 'Use a free controller GND socket, not PWR, and a free numbered negative terminal.'
+              : dropNotice === 'bar-ground-failed' ? 'Use a ground socket and a free negative terminal. Numbered terminals accept one ground jumper each.'
               : dropNotice === 'bar-source-failed' ? 'Connect IN − to the PSU or distribution board negative first.'
               : dropNotice === 'bar-load-failed' ? 'Connect the module’s DC positive input first, then connect its negative input.'
               : dropNotice === 'bar-return-failed' ? 'Use a free negative terminal and a load on the same supply with no other bar return.'

@@ -90,7 +90,7 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
             onClick={() => setSelection(direction.find(item => item.type === type))}>{type}</button>)}
         </div>
       </fieldset>
-      <label>{choice.type === 'Ground only' ? from.data.barPolarity ? 'Bus bar terminal' : 'Distro ground' : 'Output'}
+      <label>{choice.type !== 'Ground only' ? 'Output' : from.data.barPolarity ? 'Bus bar terminal' : from.data.kind === 'distro' ? 'Distro ground' : 'From ground'}
         <select disabled={outputs.length === 1} value={choice.sourceHandle} onChange={event => {
           const matches = ports.filter(item => item.sourceHandle === event.target.value);
           setSelection(matches.find(item => item.targetHandle === choice.targetHandle) ?? matches[0]);
@@ -98,7 +98,7 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
           {outputs.map(item => <option key={item.sourceHandle} value={item.sourceHandle}>{item.output}{item.inUse ? ' (in use)' : ''}</option>)}
         </select>
       </label>
-      <label>{choice.type === 'Ground only' ? 'Controller ground' : 'Input'}
+      <label>{choice.type !== 'Ground only' ? 'Input' : to.data.kind === 'controller' ? 'Controller ground' : 'To ground'}
         <select disabled={inputs.length === 1} value={choice.targetHandle} onChange={event => setSelection(inputs.find(item => item.targetHandle === event.target.value))}>
           {inputs.map(item => <option key={item.targetHandle} value={item.targetHandle}>{item.input}</option>)}
         </select>
@@ -107,7 +107,7 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
     </> : <p role="status">{[first, second].some(n => n.data.barPolarity === 'negative') && [first, second].some(n => n.data.pixelGroundPortCount)
       ? 'Use a free numbered negative terminal and a controller output GND that is not already on a bus bar.'
       : [first, second].some(n => n.data.barPolarity === 'negative')
-      ? 'Connect IN - to the source negative and the load positive to the same source. Use a free numbered terminal for each return.'
+      ? 'Use a free negative terminal for a ground jumper. For a load return, connect the load and bar to the same supply.'
       : 'No new cable available between these modules. Check for an existing cable, matching voltage and a free port, or choose another module.'}</p>}
     <footer className="flex gap-2">
       <button type="button" onClick={back}><ChevronLeft size={16} />Back</button>

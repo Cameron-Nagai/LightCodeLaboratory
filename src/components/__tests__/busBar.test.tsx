@@ -36,6 +36,54 @@ function setup(libraries = testLibraries()) {
 }
 
 describe('single-polarity bus bars', () => {
+  it('connects unpowered Distro 4 to spare bar terminals without disturbing the controller on -8', () => {
+    const libraries = testLibraries();
+    libraries.controllers[0].pixelPower = { outputs: 4 };
+    const { wire, store, current, props, graph } = setup(libraries);
+    store.getState().updateProject(current().id, {
+      controllers: [{ ...testProject().controllers[0], id: 'c', powerDisconnected: true }],
+      distros: [current().distros[0], { ...current().distros[1], busBar: { ...barDefaults, returnPsuId: 's' } },
+        { id: 'd', label: 'Distro 4', distroLibraryId: 'distro-1' }],
+    });
+    expect(wire('controller:c', 'gnd:1', 'distro:n', 'gnd:8')).toBe(true);
+    const before = current();
+    const { nodes, edges } = graph();
+    const board = nodes.find(n => n.id === 'distro:d')!;
+    const bar = nodes.find(n => n.id === 'distro:n')!;
+    const choices = cableChoices(current(), nodes, edges, props().plan.powerPlan.mains.feeds,
+      { node: board, outputs: ['power:1', 'gnd:1', 'gnd'], inputs: ['power'] },
+      { node: bar, outputs: ['gnd:7', 'gnd:8'], inputs: ['gnd'] });
+    expect(choices.filter(c => c.type === 'Ground only').map(c => [c.sourceHandle, c.targetHandle]))
+      .toEqual([['gnd:7', 'gnd'], ['gnd:7', 'gnd:1']]);
+    expect(wire(board.id, 'gnd:1', bar.id, 'gnd:8')).toBe(false);
+    expect(wire(board.id, 'gnd:1', bar.id, 'gnd:7')).toBe(true);
+    expect(wire(bar.id, 'gnd:6', board.id, 'gnd')).toBe(true);
+    expect(wire(bar.id, 'gnd:7', board.id, 'gnd:1')).toBe(false);
+    expect(wire(bar.id, 'gnd:5', board.id, 'gnd:1')).toBe(false);
+    expect(wire(bar.id, 'gnd:5', board.id, 'gnd:999')).toBe(false);
+    expect(wire(bar.id, 'gnd:5', 'distro:p', 'gnd:1')).toBe(false);
+    expect(current().distros).toEqual(before.distros);
+    expect(current().dcReturns).toEqual(before.dcReturns);
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    const plan = calculateProjectPlan(saved, libraries);
+    const savedProps = { ...props(), plan, project: saved };
+    expect(plan.powerPlan.distroPlans[1]).toMatchObject({ totalAmps: 0, outputCountRequired: 3 });
+    expect(plan.validationIssues.some(i => i.code === 'invalid-bus-return')).toBe(false);
+    expect(buildCableSchedule(savedProps).filter(row => row.edge.data.groundLink).map(row => row.detail))
+      .toEqual(['GND 7 to GND 1', 'GND 6 to GND']);
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...savedProps} />)).toContain('Minus GND 7 - Distro 4 GND 1');
+    const wired = editorGraph(savedProps);
+    const edge = wired.edges.find(e => e.data.groundLink && e.sourceHandle === 'gnd:7')!;
+    const moved = reconnectCable({ ...savedProps, ...wired, edgeId: edge.id,
+      connection: { source: bar.id, sourceHandle: 'gnd:4', target: board.id, targetHandle: 'gnd:1' } });
+    expect(moved?.patch.groundLinks).toContainEqual(expect.objectContaining({ sourceHandle: 'gnd:4', targetHandle: 'gnd:1' }));
+    disconnectCable(store.getState(), current(), board.data, edge.data);
+    expect(wire(bar.id, 'gnd:7', board.id, 'gnd:1')).toBe(true);
+    store.getState().deleteProjectDistro(current().id, 'd');
+    expect(current().groundLinks).toBeUndefined();
+    expect(graph().edges.some(e => e.data.controllerGroundPort === 1)).toBe(true);
+  });
+
   it('connects only the physical PixLite output ground, independently of power and data', () => {
     const libraries = createSeedLibraries();
     const { wire, current, store, props, graph } = setup(libraries);
@@ -234,15 +282,20 @@ describe('single-polarity bus bars', () => {
     expect(current().distros[0].busBar?.returns).toBeUndefined();
   });
 
-  it('accepts a dedicated power supply and only offers boards using that supply', () => {
+  it('bonds a separately powered board without redirecting its return, and rates a matching return', () => {
     const { wire, current, store, graph, props } = setup();
     store.getState().updateProjectDistro(current().id, 'p', {
       distroLibraryId: 'distro-1', busBar: undefined, psuProductId: props().libraries.powerSupplies[0].id,
     });
     expect(wire('psu:s', 'gnd', 'distro:n', 'gnd')).toBe(true);
-    expect(wire('distro:n', 'gnd:1', 'distro:p', 'gnd')).toBe(false);
+    expect(wire('distro:n', 'gnd:1', 'distro:p', 'gnd')).toBe(true);
+    const { nodes, edges } = graph();
+    expect(edges.some(e => e.source === 'dedicated:p' && e.target === 'distro:p' && e.data.kind === 'negative')).toBe(true);
+    expect(props().plan.powerPlan.distroPlans[1].totalAmps).toBe(0);
+    disconnectCable(store.getState(), current(), nodes.find(n => n.id === 'distro:p')!.data, edges.find(e => e.data.groundLink)!.data);
     expect(wire('dedicated:p', 'gnd', 'distro:n', 'gnd')).toBe(true);
     expect(wire('distro:n', 'gnd:1', 'distro:p', 'gnd')).toBe(true);
+    expect(props().plan.powerPlan.distroPlans[1].totalAmps).toBeCloseTo(3.6);
     expect(graph().edges.find(e => e.target === 'distro:n')?.source).toBe('dedicated:p');
   });
 

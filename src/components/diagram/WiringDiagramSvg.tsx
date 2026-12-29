@@ -2,6 +2,7 @@ import { barBranches, barSettings, barSource, isBusBar, negativeBar, positiveBar
 import type { Ref } from 'react';
 import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
+import { groundLabel } from '../../engine/groundLinks';
 import { decoderLoads, networkPowerLabel, pwmLoad, signalNames } from '../../engine/lighting';
 import { ethernetSource, hasControllerEthernet } from '../../engine/controllerEthernet';
 import { validUpstreamId } from '../../engine/runChains';
@@ -1144,7 +1145,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     });
   }
   const draft = draftNotice(plan);
-  const FOOTER_Y = bottomOfContent + 32 + (lightingRows.length ? 52 + lightingRows.length * 22 : 0);
+  const groundRowsY = bottomOfContent + 32 + (lightingRows.length ? 52 + lightingRows.length * 22 : 0);
+  const FOOTER_Y = groundRowsY + (project.groundLinks?.length ?? 0) * 20;
   const height = FOOTER_Y + 94;
   const mainsBottom = MAINS_Y + MAINS_H;
   const psuBottom = PSU_Y + PSU_H;
@@ -1424,6 +1426,8 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     const key = node.slice(sep + 1);
     if (kind === 'run') return truncate(runById.get(key)?.name ?? 'run', 14);
     if (kind === 'controller') return truncate(projectControllerById.get(key)?.label ?? 'controller', 14);
+    if (kind === 'receiver') return truncate(plan.powerPlan.receiverPlans.find(p => p.receiver.id === key)?.receiver.label ?? 'receiver', 20);
+    if (kind === 'decoder') return truncate(modules.find(m => m.id === key)?.label ?? 'decoder', 20);
     if (kind === 'distro') return truncate(distroPlanById.get(key)?.distro.label ?? 'distro', 14);
     if (kind === 'stepDown') return truncate(stepDownPlans.find((stage) => stage.stepDown.id === key)?.stepDown.label ?? 'step down', 14);
     if (kind === 'psu') return truncate(project.psus.find(p => p.id === key)?.label ?? 'PSU', 14);
@@ -2346,6 +2350,12 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
         );
       })}
 
+      {project.groundLinks?.map((link, index) => (
+        <text key={index} data-ground-jumper={index} x={centerX} y={groundRowsY + index * 20 + 11}
+          textAnchor="middle" fill={dcReturnColor} fontFamily="monospace" fontSize="10">
+          {`Ground jumper: ${dcSourceLabel(link.source)} ${groundLabel(link.sourceHandle)} - ${dcSourceLabel(link.target)} ${groundLabel(link.targetHandle)}`}
+        </text>
+      ))}
       {/* Footer legend and disclaimer */}
       <g>
         {(() => {

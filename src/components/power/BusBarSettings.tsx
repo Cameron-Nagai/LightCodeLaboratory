@@ -1,5 +1,6 @@
 import { barBranches, barFeeds, barModels, barSettings, barSource, barSourceFields, groundOnlyReturns, isBusBar, isControllerGround, negativeBar, returnPatch, suppliesPower } from '../../engine/busBar';
 import type { DistroPlan, PowerPlan } from '../../engine';
+import { groundLabel, linkedGroundPins, withoutGroundLink } from '../../engine/groundLinks';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, ProjectDistro } from '../../types/models';
 
@@ -33,9 +34,10 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
   const source = barSource(d);
   const feeds = barFeeds(power);
   const branches = barBranches(project, power, d);
+  const jumpers = linkedGroundPins(project, `distro:${d.id}`);
   const used = new Set(project.distros.flatMap(b => Object.values(b.busBar?.returns ?? {})));
   const voltage = plan.powerSupply?.voltage ?? plan.autoPsu?.powerSupply?.voltage ?? plan.voltage;
-  const minimum = Math.max(2, ...Object.keys(bar.returns ?? {}).map(pin => +pin + 1), ...plan.outputAssignments.map(out => out.output + 1));
+  const minimum = Math.max(2, ...Object.keys(bar.returns ?? {}).map(pin => +pin + 1), ...[...jumpers.keys()].map(pin => pin + 1), ...plan.outputAssignments.map(out => out.output + 1));
   const fields = [
     ['terminals', 'Total terminals'], ['maxVoltage', 'Max DC voltage (V)'], ['continuousAmps', 'Bar / feed (A)'],
     ['terminalAmps', 'Per branch (A)'], ['ratedWatts', 'Max power (W)'],
@@ -69,10 +71,21 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
           {[...feeds].map(([id, feed]) => <option key={id} value={id}>{feed.label}</option>)}
         </select>
       </label>
-      <p>Connect IN - to the source negative. Connect the load positive to the same source, directly or through a positive bus bar. Then drag a numbered terminal to the load's negative input.</p>
-      {Object.values(power.controllerGroundPorts).some(Boolean) && <p>For ground only, connect a controller output GND to a numbered terminal. This does not replace the controller's DC return.</p>}
-      {(source || branches.size > 0 || bar.returns) && Array.from({ length: bar.terminals - 1 }, (_, i) => {
+      <p>For ground only, drag a free numbered terminal to a GND socket. No positive connection is required.</p>
+      <p>For a load return, connect IN - and the load positive to the same supply first.</p>
+      {(source || branches.size > 0 || bar.returns || jumpers.size > 0) && Array.from({ length: bar.terminals - 1 }, (_, i) => {
         const pin = i + 1;
+        const link = jumpers.get(pin);
+        if (link) {
+          const from = link.source === `distro:${d.id}`;
+          const node = from ? link.target : link.source;
+          const name = power.distroPlans.find(board => `distro:${board.distro.id}` === node)?.distro.label
+            ?? power.psuInstancePlans.find(s => `psu:${s.psu.id}` === node)?.psu.label ?? node;
+          return <div key={pin} className="flex items-center justify-between gap-2">
+            <span>Negative {pin} · {name} {groundLabel(from ? link.targetHandle : link.sourceHandle)}</span>
+            <button type="button" onClick={() => store.getState().updateProject(project.id, withoutGroundLink(project, link))}>Disconnect</button>
+          </div>;
+        }
         const value = bar.returns?.[pin] ?? '';
         return <label key={pin} className="block">Negative {pin}
           <select className={field} value={value} onChange={e => {

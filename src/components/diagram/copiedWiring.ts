@@ -1,5 +1,6 @@
 import { barSourceFields, controllerGroundKey } from '../../engine/busBar';
 import { dcGroundPair } from '../../engine/dcGround';
+import { groundLinkId } from '../../engine/groundLinks';
 import { setMainSource } from '../../engine/mains';
 import { controllerOutputs } from '../../engine/receivers';
 import type { DcGroundNodeId, Project } from '../../types/models';
@@ -74,7 +75,8 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
     const controller = controllers.get(target.key);
     const receiver = boards.get(target.key);
     const groundPort = edge.data.controllerGroundPort;
-    const cableId = JSON.stringify([source.id, target.id, kind, groundPort ? `gnd:${groundPort}` : signalInput ?? injectionKey ?? null]);
+    const jumper = edge.data.groundLink && { ...edge.data.groundLink, source: source.id, target: target.id };
+    const cableId = jumper ? groundLinkId(jumper) : JSON.stringify([source.id, target.id, kind, groundPort ? `gnd:${groundPort}` : signalInput ?? injectionKey ?? null]);
     const length = saved.cableLengthsMeters?.[edge.id];
     const gauge = saved.cableGauges?.[edge.id];
     if (length !== undefined) (patch.cableLengthsMeters ??= { ...project.cableLengthsMeters })[cableId] = length;
@@ -97,7 +99,9 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
       }
       run.dataDisconnected = undefined;
     } else if (kind === 'negative') {
-      if (edge.data.barReturn) {
+      if (jumper) {
+        (patch.groundLinks ??= [...(project.groundLinks ?? [])]).push(jumper);
+      } else if (edge.data.barReturn) {
         const pin = edge.data.barReturn.pin;
         const copy = distros.get(pin ? source.key : target.key);
         const bar = copy?.busBar && (copy.busBar = { ...copy.busBar });

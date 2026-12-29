@@ -1,6 +1,7 @@
 import type { DistroProduct, Project, ProjectDistro, Voltage } from '../types/models';
 import type { PowerPlan } from './index';
 import { decoderLoads } from './lighting';
+import { linkedGroundPins } from './groundLinks';
 
 export const positiveBar = 'bus-bar-positive';
 export const negativeBar = 'bus-bar-negative';
@@ -104,8 +105,9 @@ export function barFeeds(power: PowerPlan) {
 export function barBranches(project: Project, power: PowerPlan, bar: ProjectDistro) {
   const branches = new Map<string, { target: string; label: string; amps: number; unverified?: boolean; groundPort?: number }>();
   for (const controller of project.controllers) {
+    const linked = linkedGroundPins(project, `controller:${controller.id}`);
     for (let port = 1; port <= power.controllerGroundPorts[controller.id]; port++) {
-      if (controller.distroGrounds?.[port]) continue;
+      if (controller.distroGrounds?.[port] || linked.has(port)) continue;
       branches.set(controllerGroundKey(controller.id, port), {
         target: `controller:${controller.id}`, label: `${controller.label} GND ${port}`, groundPort: port, amps: 0,
       });
@@ -184,8 +186,9 @@ export function rateBusBars(project: Project, power: PowerPlan) {
       plan.totalAmps = amps.reduce((a, b) => a + b, 0);
       plan.totalWatts = plan.totalAmps * (plan.voltage ?? 0);
       plan.maxEstimatedOutputAmps = Math.max(0, ...amps);
-      plan.outputCountRequired = pins.length;
-      plan.outputCountExceeded = pins.some(([pin]) => +pin >= bar.terminals);
+      const linked = linkedGroundPins(project, `distro:${d.id}`);
+      plan.outputCountRequired = pins.length + linked.size;
+      plan.outputCountExceeded = pins.some(([pin]) => +pin >= bar.terminals) || [...linked.keys()].some(pin => pin >= bar.terminals);
       plan.outputOverloaded = plan.maxEstimatedOutputAmps > bar.terminalAmps;
     }
     const v = plan.powerSupply?.voltage ?? plan.autoPsu?.powerSupply?.voltage ?? plan.voltage;
