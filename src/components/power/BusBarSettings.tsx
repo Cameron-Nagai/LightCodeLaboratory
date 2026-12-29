@@ -1,4 +1,4 @@
-import { barBranches, barFeeds, barModels, barSettings, barSource, barSourceFields, isBusBar, negativeBar, returnPatch, suppliesPower } from '../../engine/busBar';
+import { barBranches, barFeeds, barModels, barSettings, barSource, barSourceFields, groundOnlyReturns, isBusBar, isControllerGround, negativeBar, returnPatch, suppliesPower } from '../../engine/busBar';
 import type { DistroPlan, PowerPlan } from '../../engine';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, ProjectDistro } from '../../types/models';
@@ -61,8 +61,8 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
     {!negative ? <p>Use external fuses. Negative leads return to the supply unless routed through a negative bar.</p> : <>
       <label className="block">Return PSU or distribution board (-)
         <select className={field} value={source ?? ''} onChange={e => {
-          if (Object.keys(bar.returns ?? {}).length && !window.confirm('Changing the source resets branch returns to their original supply. Continue?')) return;
-          update({ ...barSourceFields(e.target.value || undefined), returns: undefined });
+          if (Object.values(bar.returns ?? {}).some(key => !isControllerGround(key)) && !window.confirm('Changing the source resets branch returns to their original supply. Continue?')) return;
+          update({ ...barSourceFields(e.target.value || undefined), returns: groundOnlyReturns(bar) });
         }}>
           <option value="">Not connected</option>
           {source && !feeds.has(source) && <option value={source}>Missing return source</option>}
@@ -70,7 +70,8 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
         </select>
       </label>
       <p>Connect IN - to the source negative. Connect the load positive to the same source, directly or through a positive bus bar. Then drag a numbered terminal to the load's negative input.</p>
-      {source && Array.from({ length: bar.terminals - 1 }, (_, i) => {
+      {Object.values(power.controllerGroundPorts).some(Boolean) && <p>For ground only, connect a controller output GND to a numbered terminal. This does not replace the controller's DC return.</p>}
+      {(source || branches.size > 0 || bar.returns) && Array.from({ length: bar.terminals - 1 }, (_, i) => {
         const pin = i + 1;
         const value = bar.returns?.[pin] ?? '';
         return <label key={pin} className="block">Negative {pin}
@@ -84,7 +85,7 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
           }}>
             <option value="">Free</option>
             {value && !branches.has(value) && <option value={value}>Check disconnected load</option>}
-            {[...branches].map(([key, load]) => <option key={key} value={key} disabled={key !== value && used.has(key)}>{load.label} · {load.amps.toFixed(2)} A</option>)}
+            {[...branches].map(([key, load]) => <option key={key} value={key} disabled={key !== value && used.has(key)}>{load.label} · {load.groundPort ? 'Ground only' : `${load.amps.toFixed(2)} A`}</option>)}
           </select>
         </label>;
       })}

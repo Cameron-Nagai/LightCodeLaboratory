@@ -7,7 +7,7 @@ import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './lo
 import { calculateMainsPlan, type MainsPlan } from './mains';
 import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, distroInputSource, hasPairedReturn, planAutomaticPower, sizeDistroInputWire, type CommonGroundPlan, type DistroPlan, type InjectionPointKey, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
 import { POWER_CAPACITY_EPSILON, type AutoDistroFallback } from './autoPowerAllocation';
-import { calculateControllerPowerPlans, type ControllerPowerPlan } from './controllerPower';
+import { calculateControllerPowerPlans, pixelGroundPortCount, type ControllerPowerPlan } from './controllerPower';
 import { calculateReceiverPowerPlans, withReceiverFeeds, type ReceiverPowerPlan } from './receiverPower';
 import { validUpstreamId } from './runChains';
 import { automaticStepDowns, calculateStepDownPlans, sizeStepDownWire, type StepDownPlan } from './stepDown';
@@ -18,6 +18,7 @@ export interface PowerPlan {
   runPowerPlans: RunPowerPlan[];
   receiverPlans: ReceiverPowerPlan[];
   controllerPlans: ControllerPowerPlan[];
+  controllerGroundPorts: Record<string, number>;
   psuGroups: PsuGroupPlan[];
   distroPlans: DistroPlan[];
   psuInstancePlans: PsuInstancePlan[];
@@ -390,7 +391,10 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
     board.maxEstimatedOutputAmps = board.outputAssignments.reduce((max, output) => Math.max(max, output.amps), 0);
     board.outputOverloaded = !!board.product && board.maxEstimatedOutputAmps > board.product.outputMaxAmps + POWER_CAPACITY_EPSILON;
   }
-  const powerPlan = { runPowerPlans: finalizedRuns, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks, skippedStepDownControllerIds: automatic.skipped };
+  const controllerGroundPorts = Object.fromEntries(project.controllers.map(c => [
+    c.id, pixelGroundPortCount(libraries.controllers.find(p => p.id === c.controllerLibraryId)),
+  ]));
+  const powerPlan = { runPowerPlans: finalizedRuns, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, controllerGroundPorts, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks, skippedStepDownControllerIds: automatic.skipped };
   rateBusBars(project, powerPlan);
   const commonGround = calculateCommonGroundPlan(allocatedPowerProject, powerPlan, dataPlan, libraries);
   const preValidationPlan = {

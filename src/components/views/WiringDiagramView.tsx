@@ -231,6 +231,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const supply = kind === 'psu' || kind === 'dedicated' || kind === 'group';
   const role = data.barPolarity === 'negative' ? 'gnd' : data.isSender ? 'rj45' : kind === 'receiver' ? 'data' : kind === 'mains' ? 'ac' : kind === 'controller' ? 'data' : 'power';
   const outputs = data.outputCount ?? 0;
+  const distroPins = kind === 'distro' && !data.barPolarity ? data.injectionOutputLimit ?? 0 : 0;
   const horizontal = kind === 'mains' && !data.verticalAc;
   const bottomSockets = outputs + (kind === 'receiver' ? (data.receiverPowerCount ?? 0) + (data.chainOut ? 1 : 0) : 0) + (kind === 'controller' ? (data.controllerPowerCount ?? 0) + (data.pixelGroundPortCount ?? 0) : 0);
   const addInjectionDragBlocked = !data.newInjection || data.newInjection.spareOutput === false;
@@ -263,11 +264,17 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       const socketRole = data.chainSender && (data.localOutputCount ?? 0) > 0 && i < (data.localOutputCount ?? 0) ? 'data' : role;
       return <Socket key={i} id={`${socketRole}:${i + 1}`} type="source" side={horizontal ? Position.Right : Position.Bottom}
         label={data.barPolarity ? `${role === 'gnd' ? '-' : '+'}${i + 1}` : undefined}
-        title={role === 'gnd' ? `Negative ${i + 1} - connect to the minus input of a load powered by the same source` : undefined}
+        title={role === 'gnd' ? `Negative ${i + 1} - connect a controller output GND or a load return from the same source` : undefined}
         index={horizontal || !data.showPorts || data.barPolarity ? undefined : i + 1} unused={!used}
-        left={horizontal ? undefined : `${(i + 0.5) * 92 / outputs + 4}%`}
+        left={horizontal ? undefined : distroPins ? `${(i + 0.28) * 90 / outputs + 7}%` : `${(i + 0.5) * 92 / outputs + 4}%`}
         fixed={kind === 'dedicated'} />;
     })}
+    {Array.from({ length: distroPins }, (_, i) => (
+      <Socket key={`gnd:${i + 1}`} id={`gnd:${i + 1}`} type="source" side={Position.Bottom}
+        title={`Output ${i + 1} negative - connect a controller GND without routing power`}
+        label={data.showPorts ? `-${i + 1}` : undefined} left={`${(i + 0.72) * 90 / outputs + 7}%`}
+        unused={!data.usedPixelGroundOutputs?.includes(i + 1)} />
+    ))}
     {kind === 'controller' && ((data.controllerPowerCount ?? 0) > 0 || (data.pixelGroundPortCount ?? 0) > 0 || data.controllerLocalPorts !== undefined) && (() => {
       // Powered controllers interleave physical fused PWR connectors with the DATA
       // outputs they feed. Expanded DATA mode increases only DATA slots; RJ45 chain
@@ -279,15 +286,15 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
       const groundCount = data.pixelGroundPortCount ?? 0;
       const f16 = data.controllerLocalPorts !== undefined;
       const localDataCount = f16 ? 0 : data.chainSender ? (data.localOutputCount ?? 0) : outputs - (data.isSender ? (data.outputCount ?? 0) - (data.localOutputCount ?? 0) : 0);
-      const slots = f16
-        ? [...receiverSocketSlots(16, powerCount),
-          ...(data.controllerLocalPorts ?? []).filter(port => port > 16).map(port => ({ role: 'data' as const, n: port }))]
-        : receiverSocketSlots(localDataCount, groundCount || powerCount).flatMap((slot) => slot.role === 'power'
+      const slots = receiverSocketSlots(f16 ? 16 : localDataCount, groundCount || powerCount).flatMap((slot) => slot.role === 'power'
           ? [
             ...(powerCount > 0 ? [{ role: 'power' as const, n: slot.n }] : []),
             ...(groundCount > 0 ? [{ role: 'gnd' as const, n: slot.n }] : []),
           ]
           : [slot]);
+      for (const port of data.controllerLocalPorts ?? []) {
+        if (port > 16) slots.push({ role: 'data', n: port });
+      }
       const chainSockets = data.controllerChainSockets
         ?? Array.from({ length: data.chainSender ? (data.outputCount ?? 0) - (data.localOutputCount ?? 0) : 0 }, (_, index) => ({
           pin: (data.localOutputCount ?? 0) + index + 1,
@@ -302,6 +309,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
           const label = slot.role === 'data' ? 'DATA' : slot.role === 'gnd' ? 'GND' : 'PWR';
           return <Socket key={`${slot.role}${slot.n}`} id={`${slot.role}:${slot.n}`} type="source" side={Position.Bottom}
             label={`${label} ${slot.n}`} unused={!used}
+            title={slot.role === 'gnd' ? `GND ${slot.n} - connect to a distro negative, negative bus bar terminal or strip GND` : undefined}
             left={`${(index + 0.5) * 92 / total + 4}%`} />;
         })}
         {chainSockets.map((socket, index) => {
@@ -488,7 +496,7 @@ function Editor(props: DiagramProps) {
   const [frontId, setFrontId] = useState<string>();
   const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number; estimated: XYPosition }>());
   const dropSources = useRef<DropSources>({});
-  const [dropNotice, setDropNotice] = useState<'placed' | 'copied' | 'copy-failed' | 'move-failed' | 'connected' | 'connect-failed' | 'bar-source-failed' | 'bar-load-failed' | 'bar-return-failed'>();
+  const [dropNotice, setDropNotice] = useState<'placed' | 'copied' | 'copy-failed' | 'move-failed' | 'connected' | 'connect-failed' | 'bar-source-failed' | 'bar-load-failed' | 'bar-return-failed' | 'bar-ground-failed'>();
   const dropNoticeTimer = useRef<number>();
   const clipboard = useRef<{ original: DiagramProps; sources: HardwareNode[]; start: XYPosition }>();
   const pastePoint = useRef<XYPosition>();
@@ -902,7 +910,9 @@ function Editor(props: DiagramProps) {
       const toBar = state.toNode?.data.barPolarity === 'negative' && state.toHandle.id?.startsWith('gnd:');
       if (fromBar || toBar) {
         const [bar, other] = fromBar ? [state.fromNode, state.toNode] : [state.toNode, state.fromNode];
-        if (!bar?.data.barInputs) showDropNotice('bar-source-failed');
+        const otherHandle = fromBar ? state.toHandle : state.fromHandle;
+        if (other?.data.pixelGroundPortCount && /^(gnd|power):/.test(otherHandle.id ?? '')) showDropNotice('bar-ground-failed');
+        else if (!bar?.data.barInputs) showDropNotice('bar-source-failed');
         else if (!other?.data.returnKeys) showDropNotice('bar-load-failed');
         else showDropNotice('bar-return-failed');
       }
@@ -1131,6 +1141,7 @@ function Editor(props: DiagramProps) {
           }}>
           {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice.endsWith('failed') ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
             {dropNotice === 'connected' ? 'Cable connected'
+              : dropNotice === 'bar-ground-failed' ? 'Use a free controller GND socket, not PWR, and a free numbered negative terminal.'
               : dropNotice === 'bar-source-failed' ? 'Connect IN − to the PSU or distribution board negative first.'
               : dropNotice === 'bar-load-failed' ? 'Connect the module’s DC positive input first, then connect its negative input.'
               : dropNotice === 'bar-return-failed' ? 'Use a free negative terminal and a load on the same supply with no other bar return.'

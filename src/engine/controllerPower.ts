@@ -1,5 +1,16 @@
-import type { ControllerPixelPowerSpec, Libraries, Project, ProjectController, Voltage } from '../types/models';
+import type { ControllerPixelPowerSpec, ControllerProduct, Libraries, Project, ProjectController, Voltage } from '../types/models';
 import type { RunPowerPlan } from './powerPlan';
+
+const pixelSignalGroundModels = new Set([
+  'ctrl-advatek-pixlite-a4-s-mk3',
+  'ctrl-advatek-pixlite-e4-s-mk3',
+  'ctrl-advatek-pixlite-e16-s-mk3',
+]);
+
+/** Physical GND pins include signal-only boards and never double in expanded DATA mode. */
+export function pixelGroundPortCount(product: ControllerProduct | undefined): number {
+  return product?.pixelPower?.outputs || (product && pixelSignalGroundModels.has(product.id) ? product.ports : 0);
+}
 
 export interface ControllerPowerOutputPlan {
   output: number;

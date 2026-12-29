@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { calculateProjectPlan } from '../../engine';
+import { barDefaults, negativeBar } from '../../engine/busBar';
 import { createAppStore } from '../../store/useAppStore';
 import type { CableEdge } from '../diagram/editorGraph';
 import { cardWidth, connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
@@ -9,6 +10,8 @@ import { cableGrabAtSocket, reconnectCable } from '../diagram/reconnectCable';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 import { pixelGroundPortCount, resolvePixelSignalGround } from '../diagram/pixelSignalGround';
 import { RUN_GROUND_INPUT } from '../diagram/dcReturns';
+import { cableChoices } from '../diagram/cableChoices';
+import { buildCableSchedule } from '../power/buildCableSchedule';
 import { testProject, testRun } from '../../engine/__tests__/helpers';
 import { projectSchema, runSchema } from '../../types/schemas';
 import type { Project } from '../../types/models';
@@ -92,6 +95,61 @@ function reconnectInput(current: Project, edge: CableEdge, connection: { source:
 }
 
 describe('pixel signal ground', () => {
+  it.each([A4, E4, E16])('wires %s to common and numbered distro negatives independently of loads', productId => {
+    const store = createAppStore();
+    const original = project(productId, {
+      distros: [
+        { id: 'd', label: 'Distribution', distroLibraryId: libraries.distros[0].id, psuInstanceId: 'psu-1' },
+        { id: 'n', label: 'Negative', distroLibraryId: negativeBar, busBar: { ...barDefaults, returnPsuId: 'psu-1' } },
+      ],
+    });
+    original.controllers[0].powerDisconnected = true;
+    original.runs[0] = { ...original.runs[0], psuInstanceId: undefined, psuOutput: undefined, distroInstanceId: 'd', distroOutput: 2 };
+    store.getState().createProject(original);
+    const current = () => store.getState().projects.find(p => p.id === original.id)!;
+    const { nodes, edges } = graph(current());
+    const board = nodes.find(n => n.id === 'distro:d')!;
+    const controller = nodes.find(n => n.id === 'controller:ctrl-1')!;
+    const before = calculateProjectPlan(current(), libraries).powerPlan;
+    const choices = cableChoices(current(), nodes, edges, before.mains.feeds,
+      { node: controller, outputs: ['gnd:1', 'gnd:2'], inputs: ['gnd'] },
+      { node: board, outputs: ['gnd', 'gnd:2'], inputs: ['power'] });
+    expect(choices.filter(c => c.type === 'Ground only')).toHaveLength(4);
+    const wire = (source: string, sourceHandle: string, target: string, targetHandle: string) => {
+      const action = connectionAction(current(), graph(current()).nodes, { source, target, sourceHandle, targetHandle });
+      action?.(store.getState());
+      return Boolean(action);
+    };
+    expect(wire(controller.id, 'gnd:1', board.id, 'power:2')).toBe(false);
+    expect(wire(controller.id, 'gnd:1', board.id, 'gnd:999')).toBe(false);
+    expect(wire(controller.id, 'gnd:1', board.id, 'gnd:2')).toBe(true);
+    expect(wire(board.id, 'gnd:2', controller.id, 'gnd:2')).toBe(false);
+    expect(wire(board.id, 'gnd', controller.id, 'gnd:2')).toBe(true);
+    expect(wire(controller.id, 'gnd:1', 'distro:n', 'gnd:1')).toBe(false);
+    expect(wire(controller.id, 'gnd:3', 'distro:n', 'gnd:1')).toBe(true);
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    const plan = calculateProjectPlan(saved, libraries);
+    expect(plan.powerPlan.distroPlans[0].outputAssignments).toEqual(before.distroPlans[0].outputAssignments);
+    expect(plan.powerPlan.psuInstancePlans[0].totalWatts).toBe(before.psuInstancePlans[0].totalWatts);
+    expect(plan.validationIssues.some(issue => issue.code === 'invalid-bus-return')).toBe(false);
+    expect(saved.controllers[0].powerDisconnected).toBe(true);
+    expect(saved.controllers[0].signalGround).toBeUndefined();
+    const props = { project: saved, plan, libraries, unitSystem: 'metric' as const };
+    expect(buildCableSchedule(props).filter(row => row.edge.data.controllerGroundPort).map(row => row.detail)).toEqual(
+      expect.arrayContaining(['Common GND to GND 2', 'Negative 2 to GND 1', 'Negative 1 to GND 3']));
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props} />)).toContain('Negative 2 to PixLite GND 1');
+    const edge = graph(saved).edges.find(e => e.data.controllerGroundPort === 1)!;
+    const moved = reconnectCable(reconnectInput(saved, edge, {
+      source: board.id, sourceHandle: 'gnd:3', target: controller.id, targetHandle: 'gnd:1',
+    }));
+    expect(moved?.patch.controllers?.[0].distroGrounds?.[1].output).toBe(3);
+    disconnectCable(store.getState(), current(), controller.data, edge.data);
+    expect(current().controllers[0].distroGrounds).toEqual({ 2: { distroId: 'd' } });
+    store.getState().deleteProjectDistro(original.id, 'd');
+    expect(current().controllers[0].distroGrounds).toBeUndefined();
+    expect(graph(current()).edges.some(e => e.data.controllerGroundPort === 3)).toBe(true);
+  });
+
   it('exposes physical PixLite local GND counts, including expanded E16, but not long-range transmitters', () => {
     expect(pixelGroundPortCount(product(A4))).toBe(4);
     expect(pixelGroundPortCount(product(E4))).toBe(4);

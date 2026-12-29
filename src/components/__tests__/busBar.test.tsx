@@ -9,7 +9,7 @@ import { createAppStore } from '../../store/useAppStore';
 import { projectSchema } from '../../types/schemas';
 import { cableChoices } from '../diagram/cableChoices';
 import { connectionAction, disconnectCable, editorGraph } from '../diagram/editorGraph';
-import { reconnectCable } from '../diagram/reconnectCable';
+import { cableGrabAtSocket, connectionForCableSocketGrab, reconnectCable } from '../diagram/reconnectCable';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 import { buildCableSchedule } from '../power/buildCableSchedule';
 
@@ -36,7 +36,73 @@ function setup(libraries = testLibraries()) {
 }
 
 describe('single-polarity bus bars', () => {
-  it('routes a direct controller input through its own PSU bar, not a different PSU or a pixel GND pin', () => {
+  it('connects only the physical PixLite output ground, independently of power and data', () => {
+    const libraries = createSeedLibraries();
+    const { wire, current, store, props, graph } = setup(libraries);
+    const controller = { ...testProject().controllers[0], id: 'c', label: 'PixLite', expandedMode: true,
+      controllerLibraryId: 'ctrl-advatek-pixlite-16-mkii', powerPsuInstanceId: 's' };
+    store.getState().updateProject(current().id, { controllers: [controller], runs: [] });
+    const before = props().plan.powerPlan.psuInstancePlans[0].totalWatts;
+    const { nodes, edges } = graph();
+    const device = nodes.find(n => n.id === 'controller:c')!;
+    const bar = nodes.find(n => n.id === 'distro:n')!;
+    expect(device.data).toMatchObject({ outputCount: 32, pixelGroundPortCount: 16 });
+    const choices = cableChoices(current(), nodes, edges, props().plan.powerPlan.mains.feeds,
+      { node: device, outputs: ['power:16', 'gnd:16', 'data:16'], inputs: ['gnd', 'power'] },
+      { node: bar, outputs: ['gnd:1', 'gnd:2'], inputs: ['gnd'] });
+    expect(choices.map(c => [c.type, c.input, c.output])).toEqual([
+      ['Ground only', 'GND 16', 'Negative 1'], ['Ground only', 'GND 16', 'Negative 2'],
+    ]);
+    expect(wire(device.id, 'power:16', bar.id, 'gnd:1')).toBe(false);
+    expect(wire(device.id, 'gnd:17', bar.id, 'gnd:1')).toBe(false);
+    expect(wire(device.id, 'gnd:16', bar.id, 'gnd:1')).toBe(true);
+    expect(wire(device.id, 'gnd:16', bar.id, 'gnd:2')).toBe(false);
+    expect(wire(bar.id, 'gnd:1', device.id, 'gnd:2')).toBe(false);
+    expect(wire('psu:s', 'gnd', bar.id, 'gnd')).toBe(true);
+    expect(wire(bar.id, 'gnd:2', device.id, 'gnd:2')).toBe(true);
+    const grounds = graph().edges.filter(e => e.data.controllerGroundPort);
+    expect(grounds.map(e => [e.sourceHandle, e.targetHandle])).toEqual([['gnd:1', 'gnd:16'], ['gnd:2', 'gnd:2']]);
+    expect(new Set(grounds.map(e => e.id)).size).toBe(2);
+    expect(graph().edges.some(e => e.source === 'psu:s' && e.target === device.id && e.data.kind === 'negative')).toBe(true);
+    expect(current().controllers[0]).toEqual(controller);
+    expect(props().plan.powerPlan.psuInstancePlans[0].totalWatts).toBe(before);
+    expect(props().plan.powerPlan.distroPlans[1]).toMatchObject({ totalAmps: 0, outputCountRequired: 2 });
+    expect(props().plan.validationIssues.some(i => i.code === 'invalid-bus-return')).toBe(false);
+    expect(projectSchema.parse(JSON.parse(JSON.stringify(current()))).distros).toEqual(current().distros);
+    expect(buildCableSchedule(props()).some(row => row.type === 'Ground' && row.detail === 'Negative 1 to GND 16')).toBe(true);
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('Negative 1 to PixLite GND 16');
+
+    store.getState().updateProjectController(current().id, 'c', { controllerLibraryId: 'ctrl-advatek-pixlite-4-rugged' });
+    expect(graph().edges.filter(e => e.data.controllerGroundPort).map(e => e.targetHandle)).toEqual(['gnd:2']);
+    expect(wire(bar.id, 'gnd:1', device.id, 'gnd:3')).toBe(true);
+    store.getState().deleteProjectController(current().id, 'c');
+    expect(current().distros[1].busBar?.returns).toEqual({});
+  });
+
+  it('moves and removes an output ground without disconnecting the bar or its other returns', () => {
+    const libraries = testLibraries();
+    libraries.controllers[0].pixelPower = { outputs: 4 };
+    const { wire, current, store, graph } = setup(libraries);
+    store.getState().updateProject(current().id, { controllers: [{ ...testProject().controllers[0], id: 'c' }] });
+    expect(wire('psu:s', 'gnd', 'distro:n', 'gnd')).toBe(true);
+    expect(wire('distro:n', 'gnd:1', 'run:r', 'gnd-in')).toBe(true);
+    expect(wire('controller:c', 'gnd:1', 'distro:n', 'gnd:2')).toBe(true);
+    const { nodes, edges } = graph();
+    const grab = cableGrabAtSocket(edges, 'controller:c', 'gnd:1', 'source')!;
+    const connection = connectionForCableSocketGrab(edges, grab, {
+      source: 'controller:c', sourceHandle: 'gnd:1', target: 'controller:c', targetHandle: 'gnd:4',
+    })!;
+    const moved = reconnectCable({ project: current(), libraries, unitSystem: 'metric', nodes, edges, edgeId: grab.edgeId, connection });
+    expect(moved).toBeDefined();
+    store.getState().updateProject(current().id, moved!.patch);
+    const edge = graph().edges.find(e => e.id === moved!.edgeId)!;
+    expect(edge.targetHandle).toBe('gnd:4');
+    disconnectCable(store.getState(), current(), nodes.find(n => n.id === edge.target)!.data, edge.data);
+    expect(current().distros[1].busBar).toMatchObject({ returnPsuId: 's', returns: { 1: JSON.stringify(['run:r', null]) } });
+    expect(graph().edges.some(e => e.data.controllerGroundPort)).toBe(false);
+  });
+
+  it('routes a direct controller input through its own PSU bar, not a different PSU or invalid pin', () => {
     const libraries = testLibraries();
     libraries.controllers[0].pixelPower = { outputs: 4 };
     const { wire, current, store, props, graph } = setup(libraries);
@@ -49,7 +115,7 @@ describe('single-polarity bus bars', () => {
     expect(wire('psu:other', 'gnd', 'distro:n', 'gnd')).toBe(true);
     expect(wire('distro:n', 'gnd:1', 'controller:c', 'gnd')).toBe(false);
     expect(wire('psu:s', 'gnd', 'distro:n', 'gnd')).toBe(true);
-    expect(wire('distro:n', 'gnd:1', 'controller:c', 'gnd:1')).toBe(false);
+    expect(wire('distro:n', 'gnd:1', 'controller:c', 'gnd:5')).toBe(false);
     expect(wire('distro:n', 'gnd:1', 'controller:c', 'gnd')).toBe(true);
     expect(wire('distro:n', 'gnd:2', 'controller:c', 'gnd')).toBe(false);
     expect(graph().edges.filter(e => e.target === 'controller:c' && e.data.kind === 'negative')).toMatchObject([

@@ -1,19 +1,24 @@
-import type { ControllerProduct, ProjectController, Run } from '../../types/models';
+import { pixelGroundPortCount } from '../../engine/controllerPower';
+import { isBusBar } from '../../engine/busBar';
+import type { PowerPlan } from '../../engine';
+import type { ControllerProduct, Project, ProjectController, Run } from '../../types/models';
 
-const PIXEL_SIGNAL_GROUND_PRODUCT_IDS = new Set([
-  'ctrl-advatek-pixlite-a4-s-mk3',
-  'ctrl-advatek-pixlite-e4-s-mk3',
-  'ctrl-advatek-pixlite-e16-s-mk3',
-]);
+export { pixelGroundPortCount };
+
+export function distroGroundLinks(project: Project, power: PowerPlan) {
+  const boards = new Map(power.distroPlans.filter(p => p.product && !isBusBar(p.distro.distroLibraryId))
+    .map(p => [p.distro.id, p.product!.outputCount]));
+  return project.controllers.flatMap(controller =>
+    Object.entries(controller.distroGrounds ?? {}).flatMap(([port, { distroId, output }]) => {
+      const count = boards.get(distroId);
+      if (count === undefined || (output && output > count) || +port > power.controllerGroundPorts[controller.id]) return [];
+      return [{ controller, port: +port, distroId, output }];
+    }));
+}
 
 export interface PixelSignalGroundBinding {
   controllerId: string;
   port: number;
-}
-
-/** Number of physical local pixel-port GND terminals exposed by supported PixLite Mk3 boards. */
-export function pixelGroundPortCount(product: ControllerProduct | undefined): number {
-  return product && PIXEL_SIGNAL_GROUND_PRODUCT_IDS.has(product.id) ? product.ports : 0;
 }
 
 /** Valid persisted pixel-signal ground binding; dangling IDs and out-of-range ports are ignored. */

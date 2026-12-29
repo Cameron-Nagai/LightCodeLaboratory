@@ -5,6 +5,8 @@ import type { RecordUsage, Usage } from '../analytics/schema';
 import { usage } from '../analytics/usage';
 import { nextDuplicateName } from './nextDuplicateName';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
+import { groundOnlyReturns, trimControllerGrounds } from '../engine/busBar';
+import { pixelGroundPortCount } from '../engine/controllerPower';
 import { DEFAULT_AUTO_STEP_DOWN } from '../engine/stepDown';
 import { hasControllerEthernet, lostEthernetInputs } from '../engine/controllerEthernet';
 import { withoutDcGroundBonds } from '../engine/dcGround';
@@ -429,6 +431,13 @@ function distroPowerChanged(before: ProjectDistro, after: ProjectDistro): boolea
   return before.psuInstanceId !== after.psuInstanceId
     || before.psuProductId !== after.psuProductId
     || before.autoSupply?.groupId !== after.autoSupply?.groupId;
+}
+
+function trimDistroGrounds(controller: ProjectController, distroId: string, outputs?: number): ProjectController {
+  if (!controller.distroGrounds) return controller;
+  const kept = Object.entries(controller.distroGrounds).filter(([, ground]) =>
+    ground.distroId !== distroId || (outputs !== undefined && (ground.output ?? 0) <= outputs));
+  return { ...controller, distroGrounds: kept.length ? Object.fromEntries(kept) : undefined };
 }
 
 function sanitizeProjectRuns(runs: Run[], libraries: Libraries): Run[] {
@@ -1295,8 +1304,14 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           const before = project.controllers.find((controller) => controller.id === controllerId);
           const patchedById = new Map(project.controllers.map((controller) => [controller.id, patchOne(controller)]));
           const after = before ? patchedById.get(before.id) : undefined;
+          const modelChanged = before && after && before.controllerLibraryId !== after.controllerLibraryId;
+          const outputs = modelChanged ? pixelGroundPortCount(libraries.controllers.find(p => p.id === after.controllerLibraryId)) : 0;
+          if (modelChanged && after.distroGrounds) {
+            after.distroGrounds = Object.fromEntries(Object.entries(after.distroGrounds).filter(([port]) => +port <= outputs));
+          }
           const nextProject = {
             ...project,
+            ...(modelChanged && { distros: project.distros.map(d => trimControllerGrounds(d, controllerId, outputs)) }),
             controllers: project.controllers.map((controller) => patchedById.get(controller.id) ?? controller),
             ...(before && after && controllerPowerChanged(before, after) ? withoutAutoSupplyPins(project, [`controller:${controllerId}`]) : {}),
           };
@@ -1311,7 +1326,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             ...project,
             ...withoutAutoSupplyPins(project, [`controller:${controllerId}`]),
             controllers: project.controllers.filter((controller) => controller.id !== controllerId),
-            distros: project.distros.map((distro) => distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro),
+            distros: project.distros.map(distro => trimControllerGrounds(
+              distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro, controllerId, 0,
+            )),
             runs: project.runs.map((run) => {
               let next = run;
               if (next.controllerInstanceId === controllerId) next = { ...next, controllerInstanceId: undefined, controllerPort: undefined };
@@ -1596,7 +1613,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             ? { ...module, psuInstanceId: undefined, psuOutput: undefined } : module),
           runs: project.runs.map((run) => run.psuInstanceId === psuId ? { ...run, psuInstanceId: undefined, psuOutput: undefined, powerInputAtInjection: undefined } : run),
           distros: project.distros.map((distro) => distro.busBar?.returnPsuId === psuId
-            ? { ...distro, busBar: { ...distro.busBar, returnPsuId: undefined, returns: undefined } }
+            ? { ...distro, busBar: { ...distro.busBar, returnPsuId: undefined, returns: groundOnlyReturns(distro.busBar) } }
             : distro.psuInstanceId === psuId ? { ...distro, psuInstanceId: undefined, psuOutput: undefined } : distro),
           controllers: project.controllers.map((controller) => ({
             ...(controller.powerPsuInstanceId === psuId ? { ...controller, powerPsuInstanceId: undefined, psuOutput: undefined } : controller),
@@ -1697,9 +1714,12 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             const before = project.distros.find((distro) => distro.id === distroId);
             if (!before) return {};
             const afterBase = { ...before, ...updates, id: before.id };
-            if (!distroPowerChanged(before, afterBase)) return {};
+            const modelChanged = afterBase.distroLibraryId !== before.distroLibraryId;
+            const outputs = modelChanged ? get().libraries.distros.find(d => d.id === afterBase.distroLibraryId)?.outputCount : undefined;
+            const grounds = modelChanged ? { controllers: project.controllers.map(c => trimDistroGrounds(c, distroId, outputs)) } : {};
+            if (!distroPowerChanged(before, afterBase)) return grounds;
             const unpluggedDefault = project.autoAssignDistroId === distroId && !afterBase.psuInstanceId && !afterBase.psuProductId && !afterBase.autoSupply;
-            return { ...withoutAutoSupplyPins(project, [`distro:${distroId}`]), ...(unpluggedDefault ? { autoAssignDistroId: undefined } : {}) };
+            return { ...grounds, ...withoutAutoSupplyPins(project, [`distro:${distroId}`]), ...(unpluggedDefault ? { autoAssignDistroId: undefined } : {}) };
           })(),
         }));
       },
@@ -1714,7 +1734,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             const bar = distro.busBar;
             if (!bar) return distro;
             if (bar.returnSource === `distro:${distroId}` || bar.returnSource === `dedicated:${distroId}`) {
-              return { ...distro, busBar: { ...bar, returnSource: undefined, returns: undefined } };
+              return { ...distro, busBar: { ...bar, returnSource: undefined, returns: groundOnlyReturns(bar) } };
             }
             const key = JSON.stringify([`distro:${distroId}`, null]);
             if (!bar.returns || !Object.values(bar.returns).includes(key)) return distro;
@@ -1723,7 +1743,8 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           }),
           runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined, powerInputAtInjection: undefined } : run),
           controllers: project.controllers.map((controller) => ({
-            ...(controller.powerDistroInstanceId === distroId ? { ...controller, powerDistroInstanceId: undefined, distroOutput: undefined } : controller),
+            ...trimDistroGrounds(controller, distroId),
+            ...(controller.powerDistroInstanceId === distroId && { powerDistroInstanceId: undefined, distroOutput: undefined }),
             receivers: controller.receivers?.map((receiver) => receiver.powerDistroInstanceId === distroId ? { ...receiver, powerDistroInstanceId: undefined, distroOutput: undefined } : receiver),
           })),
         }));

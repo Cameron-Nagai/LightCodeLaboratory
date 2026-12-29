@@ -1,4 +1,4 @@
-import { barSourceFields } from '../../engine/busBar';
+import { barSourceFields, controllerGroundKey } from '../../engine/busBar';
 import { dcGroundPair } from '../../engine/dcGround';
 import { setMainSource } from '../../engine/mains';
 import { controllerOutputs } from '../../engine/receivers';
@@ -73,7 +73,8 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
     const module = lighting.get(target.key);
     const controller = controllers.get(target.key);
     const receiver = boards.get(target.key);
-    const cableId = JSON.stringify([source.id, target.id, kind, signalInput ?? injectionKey ?? null]);
+    const groundPort = edge.data.controllerGroundPort;
+    const cableId = JSON.stringify([source.id, target.id, kind, groundPort ? `gnd:${groundPort}` : signalInput ?? injectionKey ?? null]);
     const length = saved.cableLengthsMeters?.[edge.id];
     const gauge = saved.cableGauges?.[edge.id];
     if (length !== undefined) (patch.cableLengthsMeters ??= { ...project.cableLengthsMeters })[cableId] = length;
@@ -101,7 +102,9 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
         const copy = distros.get(pin ? source.key : target.key);
         const bar = copy?.busBar && (copy.busBar = { ...copy.busBar });
         if (bar && !pin) Object.assign(bar, barSourceFields(source.id));
-        if (bar && pin) bar.returns = { ...bar.returns, [pin]: returnKey(target.id, injectionKey) };
+        if (bar && pin) bar.returns = { ...bar.returns, [pin]: groundPort ? controllerGroundKey(target.key, groundPort) : returnKey(target.id, injectionKey) };
+      } else if (groundPort && controller) {
+        controller.distroGrounds = { ...controller.distroGrounds, [groundPort]: { distroId: source.key, output: output || undefined } };
       } else if (edge.data.groundControllerId) {
         const owner = controllers.get(source.key);
         if (owner) owner.signalGround = target.id;

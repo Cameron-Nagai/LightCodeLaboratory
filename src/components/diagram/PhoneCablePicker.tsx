@@ -90,7 +90,7 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
             onClick={() => setSelection(direction.find(item => item.type === type))}>{type}</button>)}
         </div>
       </fieldset>
-      <label>Output
+      <label>{choice.type === 'Ground only' ? from.data.barPolarity ? 'Bus bar terminal' : 'Distro ground' : 'Output'}
         <select disabled={outputs.length === 1} value={choice.sourceHandle} onChange={event => {
           const matches = ports.filter(item => item.sourceHandle === event.target.value);
           setSelection(matches.find(item => item.targetHandle === choice.targetHandle) ?? matches[0]);
@@ -98,13 +98,15 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
           {outputs.map(item => <option key={item.sourceHandle} value={item.sourceHandle}>{item.output}{item.inUse ? ' (in use)' : ''}</option>)}
         </select>
       </label>
-      <label>Input
+      <label>{choice.type === 'Ground only' ? 'Controller ground' : 'Input'}
         <select disabled={inputs.length === 1} value={choice.targetHandle} onChange={event => setSelection(inputs.find(item => item.targetHandle === event.target.value))}>
           {inputs.map(item => <option key={item.targetHandle} value={item.targetHandle}>{item.input}</option>)}
         </select>
       </label>
       {choice.replaces && <p role="status" className="text-amber-700 dark:text-amber-300">Replaces: {choice.replaces}</p>}
-    </> : <p role="status">{[first, second].some(n => n.data.barPolarity === 'negative')
+    </> : <p role="status">{[first, second].some(n => n.data.barPolarity === 'negative') && [first, second].some(n => n.data.pixelGroundPortCount)
+      ? 'Use a free numbered negative terminal and a controller output GND that is not already on a bus bar.'
+      : [first, second].some(n => n.data.barPolarity === 'negative')
       ? 'Connect IN - to the source negative and the load positive to the same source. Use a free numbered terminal for each return.'
       : 'No new cable available between these modules. Check for an existing cable, matching voltage and a free port, or choose another module.'}</p>}
     <footer className="flex gap-2">

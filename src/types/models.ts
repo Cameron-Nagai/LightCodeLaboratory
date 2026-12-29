@@ -322,6 +322,8 @@ export interface ProjectController {
   psuOutput?: number;
   /** Independent signal ground: undefined disabled, null terminal enabled but unbonded, else bonded to the given editor node id. */
   signalGround?: string | null;
+  /** Physical pixel GND port to a distro's common negative or a numbered output negative. */
+  distroGrounds?: Record<string, { distroId: string; output?: number }>;
   /** Doubles data outputs at half the per-port pixel capacity; only effective on models with supportsExpandedMode. */
   expandedMode?: boolean;
   /** Installed F16v4 expansion boards and enabled receiver ports, not a PixLite data mode. */
@@ -359,7 +361,7 @@ export interface ProjectDistro {
     returnPsuId?: string;
     /** Diagram node ID when the upstream negative is not a project PSU. */
     returnSource?: string;
-    /** Negative branch terminal number to the serialized load input key. */
+    /** Negative terminal number to a load input key or a controller output GND reference. */
     returns?: Record<string, string>;
   };
   id: string;

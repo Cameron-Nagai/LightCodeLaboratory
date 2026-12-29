@@ -15,7 +15,7 @@ import { formatLength, formatWireGauge, metersToFeet } from '../../engine/units'
 import type { DcGroundNodeId, Libraries, PowerSupplyProduct, Project, UnitSystem } from '../../types/models';
 import { disclaimer, draftNotice } from '../../export/notice';
 import { commonGroundColor, returnKey } from './dcReturns';
-import { resolvePixelSignalGround } from './pixelSignalGround';
+import { distroGroundLinks, resolvePixelSignalGround } from './pixelSignalGround';
 
 interface WiringDiagramSvgProps {
   project: Project;
@@ -408,9 +408,34 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     return run ? [run] : [];
   });
 
+  const controllerGrounds = new Map<string, { pin: string; label: string; port: number }[]>();
+  const boardReturns = new Map<string, string>();
+  const barSources = new Map<string, string | null>();
+  for (const d of negativeBars) {
+    const source = barSource(d);
+    if (source?.startsWith('distro:')) boardReturns.set(d.id, source.slice(7));
+    const branches = barBranches(project, plan.powerPlan, d);
+    const grounds = [];
+    for (const [pin, key] of Object.entries(d.busBar?.returns ?? {})) {
+      const branch = branches.get(key);
+      if (!branch) continue;
+      if (branch.groundPort) {
+        grounds.push({ pin, label: branch.label, port: branch.groundPort });
+        continue;
+      }
+      if (branch.target.startsWith('distro:')) boardReturns.set(branch.target.slice(7), d.id);
+      barSources.set(key, `distro:${d.id}`);
+    }
+    controllerGrounds.set(d.id, grounds);
+  }
+  for (const { controller, port, distroId, output } of distroGroundLinks(project, plan.powerPlan)) {
+    const grounds = controllerGrounds.get(distroId) ?? [];
+    grounds.push({ pin: output ? String(output) : '', label: `${controller.label} GND ${port}`, port });
+    controllerGrounds.set(distroId, grounds);
+  }
   const distroWidthById = new Map(distroPlans.map((distroPlan) => [
     distroPlan.distro.id,
-    Math.max(296, distroPlan.runIds.length * 108 + 40),
+    Math.max(296, distroPlan.runIds.length * 108 + 40, (controllerGrounds.get(distroPlan.distro.id)?.length ?? 0) * 150 + 24),
   ]));
   const maxDistroWidth = Math.max(296, ...distroWidthById.values());
   const mains = plan.powerPlan.mains;
@@ -944,19 +969,6 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     ...psuOutputRoutes.filter(route => route.targetKind === 'run').flatMap(route => [route.negX, route.posX]),
     ...Array.from(injectionRoutes.values(), route => route.targetX),
   ], LEFT_MARGIN, width - rightMargin);
-  const boardReturns = new Map<string, string>();
-  const barSources = new Map<string, string | null>();
-  for (const d of negativeBars) {
-    const source = barSource(d);
-    if (source?.startsWith('distro:')) boardReturns.set(d.id, source.slice(7));
-    const branches = barBranches(project, plan.powerPlan, d);
-    for (const key of Object.values(d.busBar?.returns ?? {})) {
-      const target = branches.get(key)?.target;
-      if (!target) continue;
-      if (target.startsWith('distro:')) boardReturns.set(target.slice(7), d.id);
-      barSources.set(key, `distro:${d.id}`);
-    }
-  }
   const psuOutputChannelH = (maxPsuOutputLanes === 0 ? 46 : Math.max(60, maxPsuOutputLanes * 30 + 34)) + boardReturns.size * 12;
   const distroOutputChannelH = hasPowerModules
     ? Math.max(54, maxDistroOutputLanes * 26 + 34, stepDownPlans.length > 0 ? 34 + maxDistroOutputLanes * 30 : 0)
@@ -1696,6 +1708,14 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             {!negative && terminalBadge(x + 18, DISTRO_Y, '+', colors.dcPositive)}
             <text x={left + 14} y={DISTRO_BOTTOM - 9} fill={colors.faint} fontFamily="monospace" fontSize="8">{bar ? `${negative ? '-' : '+'} UNFUSED` : 'FUSED OUT'}</text>
             {negative && bar && <text x={x} y={DISTRO_BOTTOM - 14} fill={colors.dcGround} fontFamily="monospace" fontSize="9" textAnchor="middle">{bar.terminals} terminals · {bar.terminalAmps} A/branch</text>}
+            {controllerGrounds.get(distroPlan.distro.id)?.map(({ pin, label, port }, i, grounds) => (
+              <g key={pin || `common-${i}`} data-controller-ground={pin || 'common'}>
+                <title>{`${pin ? `Negative ${pin}` : 'Common GND'} to ${label} (ground only)`}</title>
+                <text x={x + (i - (grounds.length - 1) / 2) * 150} y={DISTRO_BOTTOM - 25} fill={dcReturnColor} fontFamily="monospace" fontSize="8" textAnchor="middle">
+                  {`${pin ? `-${pin}` : 'GND'} : ${label.length > 23 ? `${truncate(label, 13)} GND ${port}` : label}`}
+                </text>
+              </g>
+            ))}
             {sortedRuns.map(({ runId }) => {
               const cluster = distroOutputClusters.get(`${distroPlan.distro.id}:${runId}`);
               if (!cluster) return null;

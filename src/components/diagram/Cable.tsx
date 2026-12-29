@@ -65,8 +65,8 @@ export function CablePath(props: EdgeProps<CableEdge>) {
       <BaseEdge id={props.id} path={routed.path} style={{ ...style, strokeDasharray: '6 4' }} interactionWidth={props.interactionWidth} />
     </g>;
   }
-  if (routed && data.dcGroundBond) return <BaseEdge id={props.id} path={routed.path} style={style} interactionWidth={props.interactionWidth} />;
-  if (data.dcGroundBond) {
+  if (data.dcGroundBond || data.controllerGroundPort) {
+    if (routed) return <BaseEdge id={props.id} path={routed.path} style={style} interactionWidth={props.interactionWidth} />;
     // Nearby spans curve to different depths so overlapping bonds stay distinct;
     // cross-tier routes detour around the lower card on a trunk left of both ends.
     const busY = Math.max(sourceY, targetY) + 28;
@@ -165,7 +165,8 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   const tap = target.injectionTaps?.find((candidate) => candidate.key === cable.injectionKey);
   const injectionLocation = tap ? `${tap.distance} from strip start` : `pixel ${cable.injectionPixel}`;
   const description = negative
-    ? cable.pixelSignalGround ? 'Pixel signal ground'
+    ? cable.controllerGroundPort ? `Ground only · ${cable.output ? `Negative ${cable.output}` : 'Common GND'} to GND ${cable.controllerGroundPort}`
+    : cable.pixelSignalGround ? 'Pixel signal ground'
     : cable.dcGroundBond ? (cable.dcGroundBond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond')
     : cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : cable.primaryInjection ? 'Negative return · primary end injection' : 'Negative return'
     : cable.injectionKey !== undefined ? `Injection at ${injectionLocation}`

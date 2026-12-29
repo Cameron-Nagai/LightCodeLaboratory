@@ -1,4 +1,4 @@
-import { barBranches, barSettings, barSource, barSourceFields, negativeBar, positiveBar, returnPatch } from '../../engine/busBar';
+import { barBranches, barSettings, barSource, barSourceFields, controllerGroundKey, groundOnlyReturns, isControllerGround, negativeBar, positiveBar, returnPatch } from '../../engine/busBar';
 import { defaultAutoDistro } from '../../engine/autoDistro';
 import { calculateDecoderDmxPlan, decoderLoads, lightingPorts, lightingTitles, networkPowerLabel, pwmLoad, signalNames, wireLighting } from '../../engine/lighting';
 import { isNetworkDevice, type LightingModule, type LightingSignal } from '../../types/lighting';
@@ -26,7 +26,7 @@ import type { DcGroundNodeId, DiagramDetail, Libraries, Project, Run, UnitSystem
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
 import { acDropColumns } from './acRouting';
 import { bondTargetKinds, commonGroundColor, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
-import { pixelGroundPortCount, resolvePixelSignalGround } from './pixelSignalGround';
+import { distroGroundLinks, resolvePixelSignalGround } from './pixelSignalGround';
 
 export interface DiagramProps {
   project: Project;
@@ -133,6 +133,7 @@ export const injectionColor = '#7c3aed';
 export type WireKind = keyof typeof wireColors;
 export type Cable = {
   barReturn?: { id: string; pin: number; amps: number };
+  controllerGroundPort?: number;
   signalInput?: number;
   kind: WireKind;
   output: number;
@@ -257,6 +258,7 @@ export function receiverSocketSlots(outputs: number, powerCount: number): Receiv
 
 export const cardWidth = (data: HardwareNode['data']) => {
   if (data.barPolarity) return Math.max(244, 40 + (data.outputCount ?? 0) * 32);
+  if (data.kind === 'distro' && data.injectionOutputLimit) return Math.max(244, 20 + (data.outputCount ?? 0) * 56);
   if (data.lighting) {
     const inputs = lightingPorts(data.lighting, 'In').length + Number(data.kind !== 'pwmLed');
     const spacing = 'dmxIn' in data.lighting && (data.lighting.dmxIn > 1 || data.lighting.dmxOut > 1) ? 70 : 60;
@@ -643,7 +645,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       signalGroundEnabled: c.signalGround !== undefined || undefined,
       mainsKey: product?.acInput ? `controller:${c.id}` : undefined,
       controllerPowerCount: product?.pixelPower?.outputs || undefined,
-      pixelGroundPortCount: pixelGroundPortCount(product) || undefined,
+      pixelGroundPortCount: power.controllerGroundPorts[c.id] || undefined,
       outputCount: sender ? (chainedSender ? localOutputs + chainPorts : product?.longRange?.maxReceivers) : controllerPortCount(product, c),
       supportedVoltages: product?.outputVoltages,
       isSender: sender || undefined,
@@ -960,6 +962,22 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   };
   const positive = edges.filter(edge => edge.data.kind === 'power');
   const negatives: CableEdge[] = [];
+  function controllerGround(source: string, pin: number, target: string, port: number, barReturn?: Cable['barReturn']) {
+    const controller = byId.get(target)?.data;
+    const board = byId.get(source)?.data;
+    if (!controller || !board) return;
+    (controller.usedPixelGroundOutputs ??= []).push(port);
+    if (pin && !barReturn) (board.usedPixelGroundOutputs ??= []).push(pin);
+    negatives.push({
+      id: JSON.stringify([source, target, 'negative', `gnd:${port}`]),
+      source, target, sourceHandle: pin ? `gnd:${pin}` : 'gnd', targetHandle: `gnd:${port}`, type: 'cable',
+      data: { kind: 'negative', output: pin, barReturn, controllerGroundPort: port },
+      style: { stroke: wireColors.negative, strokeWidth: 1.75, strokeDasharray: '4 3' },
+    });
+  }
+  for (const { controller, port, distroId, output } of distroGroundLinks(project, power)) {
+    controllerGround(`distro:${distroId}`, output ?? 0, `controller:${controller.id}`, port);
+  }
   const barReturns = new Map<string, { id: string; pin: number; amps: number }>();
   for (const board of power.distroPlans) {
     const d = board.distro;
@@ -967,18 +985,24 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const bar = barSettings(d);
     const source = barSource(d);
     const target = `distro:${d.id}`;
-    if (!source || !byId.get(source)?.data.dcGroundNode) continue;
     const branches = barBranches(project, power, d);
-    byId.get(target)!.data.barInputs = [...branches.keys()];
-    negatives.push({
-      id: JSON.stringify([source, target, 'negative', 'bus']), source, target, type: 'cable',
-      sourceHandle: 'gnd', targetHandle: 'gnd',
-      data: { kind: 'negative', output: 1, barReturn: { id: d.id, pin: 0, amps: board.totalAmps } },
-      style: { stroke: wireColors.negative, strokeWidth: 2.5 },
-    });
+    const connected = source && byId.get(source)?.data.dcGroundNode;
+    if (connected) {
+      byId.get(target)!.data.barInputs = [...branches.keys()];
+      negatives.push({
+        id: JSON.stringify([source, target, 'negative', 'bus']), source, target, type: 'cable',
+        sourceHandle: 'gnd', targetHandle: 'gnd',
+        data: { kind: 'negative', output: 1, barReturn: { id: d.id, pin: 0, amps: board.totalAmps } },
+        style: { stroke: wireColors.negative, strokeWidth: 2.5 },
+      });
+    }
     for (const [pin, key] of Object.entries(bar.returns ?? {})) {
       const branch = branches.get(key);
-      if (branch && +pin < bar.terminals && !barReturns.has(key)) barReturns.set(key, { id: d.id, pin: +pin, amps: branch.amps });
+      if (!branch || +pin >= bar.terminals || barReturns.has(key)) continue;
+      const barReturn = { id: d.id, pin: +pin, amps: branch.amps };
+      const port = branch.groundPort;
+      if (port) controllerGround(target, +pin, branch.target, port, barReturn);
+      if (connected || port) barReturns.set(key, barReturn);
     }
     byId.get(target)!.data.usedOutputs = Object.keys(bar.returns ?? {}).map(Number);
   }
@@ -1037,7 +1061,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       interactionWidth: 8,
     });
   }
-  // Explicit PixLite pixel-port GND leads are reference-only wiring, distinct from power returns.
+  // Explicit pixel-port GND leads are reference-only wiring, distinct from power returns.
   for (const run of project.runs) {
     const binding = resolvePixelSignalGround(run, project.controllers, libraries.controllers);
     if (!binding) continue;
@@ -1087,6 +1111,31 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if (!fromData || !toData || connection.source === connection.target) return;
   const sourceHandle = connection.sourceHandle ?? '';
   let targetHandle = connection.targetHandle ?? '';
+  // Both terminals are drawn as outputs. Normalize either drag direction to distro -> controller.
+  if (fromData.kind === 'controller' && sourceHandle.startsWith('gnd:') && toData.kind === 'distro') {
+    return connectionAction(project, nodes, {
+      source: connection.target, target: connection.source, sourceHandle: targetHandle, targetHandle: sourceHandle,
+    }, mainsFeeds);
+  }
+  if (fromData.kind === 'distro' && toData.kind === 'controller' && targetHandle.startsWith('gnd:')) {
+    const port = Number(/^gnd:([1-9]\d*)$/.exec(targetHandle)?.[1]);
+    const controller = project.controllers.find(c => c.id === toData.key);
+    const key = controllerGroundKey(toData.key, port);
+    if (!controller || !port || port > (toData.pixelGroundPortCount ?? 0) || controller.distroGrounds?.[port]
+      || project.distros.some(d => Object.values(d.busBar?.returns ?? {}).includes(key))) return;
+    const pin = sourceHandle === 'gnd' ? 0 : Number(/^gnd:([1-9]\d*)$/.exec(sourceHandle)?.[1]);
+    if (!Number.isInteger(pin) || pin > (fromData.injectionOutputLimit ?? 0)) return;
+    if (fromData.barPolarity === 'negative') {
+      const board = project.distros.find(d => d.id === fromData.key);
+      if (!board || !pin || board.busBar?.returns?.[pin]) return;
+      return (store: AppState) => store.updateProject(project.id, returnPatch(project, key, undefined, { id: board.id, pin }));
+    }
+    if (fromData.barPolarity || !fromData.dcGroundNode) return;
+    if (pin && project.controllers.some(c => Object.values(c.distroGrounds ?? {}).some(g => g.distroId === fromData.key && g.output === pin))) return;
+    return (store: AppState) => store.updateProjectController(project.id, controller.id, {
+      distroGrounds: { ...controller.distroGrounds, [port]: { distroId: fromData.key, output: pin || undefined } },
+    });
+  }
   if (toData.barPolarity === 'negative' || fromData.barPolarity === 'negative') {
     // Loose GND sockets can both be sources. Normalize reverse drags.
     if (toData.barPolarity === 'negative' && targetHandle.startsWith('gnd:') && sourceHandle === 'gnd'
@@ -1101,7 +1150,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     if (toData.barPolarity === 'negative') {
       if (!fromData.dcGroundNode || fromData.kind === 'stepDown' || sourceHandle !== 'gnd' || targetHandle !== 'gnd'
         || toData.barInputs?.includes(returnKey(connection.source))
-        || barSource(board) === connection.source || Object.keys(bar.returns ?? {}).length) return;
+        || barSource(board) === connection.source || Object.values(bar.returns ?? {}).some(key => !isControllerGround(key))) return;
       return (store: AppState) => store.updateProjectDistro(project.id, board.id, {
         busBar: { ...bar, ...barSourceFields(connection.source) },
       });
@@ -1439,7 +1488,13 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
     const returns = { ...bar.returns };
     delete returns[cable.barReturn.pin];
     store.updateProjectDistro(id, barId, { busBar: cable.barReturn.pin ? { ...bar, returns }
-      : { ...bar, ...barSourceFields(), returns: undefined } });
+      : { ...bar, ...barSourceFields(), returns: groundOnlyReturns(bar) } });
+    return;
+  }
+  if (cable.controllerGroundPort && target.kind === 'controller') {
+    const distroGrounds = { ...project.controllers.find(c => c.id === key)?.distroGrounds };
+    delete distroGrounds[cable.controllerGroundPort];
+    store.updateProjectController(id, key, { distroGrounds: Object.keys(distroGrounds).length ? distroGrounds : undefined });
     return;
   }
   if (target.kind === 'controller' && cable.kind === 'artnet') {

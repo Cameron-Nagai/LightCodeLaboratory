@@ -38,6 +38,7 @@ function socketName(node: HardwareNode, handle: string, output: boolean) {
     if (socket) return socket.label;
   }
   if (kind === 'gnd' && node.data.barPolarity === 'negative') return pin ? `Negative ${pin}` : 'IN -';
+  if (kind === 'gnd' && node.data.kind === 'distro') return pin ? `Negative ${pin}` : 'Common GND';
   if (handle === 'dc-in-negative') return 'IN -';
   if (kind === 'gnd' || handle === RUN_GROUND_INPUT) return pin ? `GND ${pin}` : 'GND';
   if (kind === 'ac') return output ? 'AC out' : 'AC in';
@@ -62,8 +63,12 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
     const inputs = new Set(to.inputs);
     // A DC ground terminal can receive a bond even when drawn as a source.
     if (to.node.data.dcGroundNode && to.outputs.includes('gnd')) inputs.add('gnd');
+    if (from.node.data.kind === 'distro' && to.node.data.pixelGroundPortCount) {
+      for (const handle of to.outputs) if (handle.startsWith('gnd:')) inputs.add(handle);
+    }
     for (const sourceHandle of from.outputs) {
       const kind = sourceHandle.split(':')[0];
+      if (from.node.data.kind === 'controller' && to.node.data.kind === 'distro' && sourceHandle.startsWith('gnd:')) continue;
       for (const targetHandle of inputs) {
         const injection = targetHandle.startsWith('injection:');
         const ground = targetHandle === 'gnd' || targetHandle === RUN_GROUND_INPUT;
@@ -100,7 +105,8 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
         if (bond && current && [source, target].includes(current.source) && [source, target].includes(current.target)) continue;
         if (current?.source === source && (kind === 'ac' || current.sourceHandle === sourceHandle
           || (kind === 'gnd' && current.data.returnKey))) continue;
-        const type = barFeed || barBranch ? 'DC return' : kind === 'gnd' ? (ground ? 'Ground' : 'DC return') : injection ? 'Power injection' : signals[kind];
+        const type = from.node.data.kind === 'distro' && targetHandle.startsWith('gnd:') ? 'Ground only'
+          : barFeed || barBranch ? 'DC return' : kind === 'gnd' ? (ground ? 'Ground' : 'DC return') : injection ? 'Power injection' : signals[kind];
         if (bond && choices.some(choice => choice.sourceHandle === 'gnd' && choice.type === type)) continue;
         if (kind === 'ac' && choices.some(choice => choice.type === type)) continue;
         const inUse = edges.some(edge => edge.source === source && edge.sourceHandle === sourceHandle);

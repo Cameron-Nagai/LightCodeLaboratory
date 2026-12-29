@@ -38,6 +38,26 @@ export function barSourceFields(source?: string) {
     : { returnPsuId: undefined, returnSource: source };
 }
 
+// A numbered controller GND is a reference, not the controller's DC input return.
+export const controllerGroundKey = (controllerId: string, port: number) => `controller-gnd:${port}:${controllerId}`;
+export const isControllerGround = (key: string) => key.startsWith('controller-gnd:');
+
+export function groundOnlyReturns(bar: NonNullable<ProjectDistro['busBar']>) {
+  const grounds = Object.entries(bar.returns ?? {}).filter(([, key]) => isControllerGround(key));
+  return grounds.length ? Object.fromEntries(grounds) : undefined;
+}
+
+export function trimControllerGrounds(distro: ProjectDistro, controllerId: string, outputs: number) {
+  const bar = distro.busBar;
+  if (!bar?.returns) return distro;
+  const entries = Object.entries(bar.returns);
+  const kept = entries.filter(([, key]) => {
+    const match = /^controller-gnd:(\d+):(.+)$/.exec(key);
+    return !match || match[2] !== controllerId || Number(match[1]) <= outputs;
+  });
+  return kept.length === entries.length ? distro : { ...distro, busBar: { ...bar, returns: Object.fromEntries(kept) } };
+}
+
 // A load has one return: a numbered bar terminal or a diagram override, not both.
 export function returnPatch(project: Project, key: string, source?: string | null, terminal?: { id: string; pin: number }) {
   const dcReturns = { ...project.dcReturns };
@@ -82,7 +102,15 @@ export function barFeeds(power: PowerPlan) {
 }
 
 export function barBranches(project: Project, power: PowerPlan, bar: ProjectDistro) {
-  const branches = new Map<string, { target: string; label: string; amps: number; unverified?: boolean }>();
+  const branches = new Map<string, { target: string; label: string; amps: number; unverified?: boolean; groundPort?: number }>();
+  for (const controller of project.controllers) {
+    for (let port = 1; port <= power.controllerGroundPorts[controller.id]; port++) {
+      if (controller.distroGrounds?.[port]) continue;
+      branches.set(controllerGroundKey(controller.id, port), {
+        target: `controller:${controller.id}`, label: `${controller.label} GND ${port}`, groundPort: port, amps: 0,
+      });
+    }
+  }
   const source = barSource(bar);
   const feed = source && barFeeds(power).get(source);
   if (!feed) return branches;

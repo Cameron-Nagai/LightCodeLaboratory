@@ -211,6 +211,9 @@ export const projectControllerSchema = z.object({
   distroOutput: z.number().int().positive().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
   signalGround: z.string().min(1).nullable().optional(),
+  distroGrounds: z.record(z.string().regex(/^[1-9]\d*$/), z.object({
+    distroId: z.string().min(1), output: z.number().int().positive().optional(),
+  })).optional(),
   internalSupplyVoltage: voltageSchema.optional(),
   expandedMode: z.boolean().optional(),
   f16v4BoardMode: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9)]).optional(),
