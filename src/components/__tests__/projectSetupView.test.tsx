@@ -285,7 +285,7 @@ describe('RunCard', () => {
 });
 
 describe('RunInlineEditor', () => {
-  it('keeps clocked strips off the data-only R1F-S on a T8-S with mixed receivers', () => {
+  it('marks only the data-only R1F-S ports on a mixed T8-S and lets the user request an explanation', () => {
     const { project, libraries } = fixture();
     project.controllers = [{
       id: 't8', controllerLibraryId: 'ctrl-advatek-pixlite-t8-s-mk3', label: 'T8', protocol: 'Art-Net', ipAddress: '', startUniverse: 0,
@@ -294,13 +294,14 @@ describe('RunInlineEditor', () => {
         { id: 'dual', label: 'Dual', receiverProductId: 'rcvr-advatek-pixlite-r2f-s', senderPort: 2 },
       ],
     }];
-    const disabledPorts = (protocol: 'spi' | 'single_wire') => {
+    const noClockPorts = (protocol: 'spi' | 'single_wire') => {
       const run = { ...project.runs[0], ledProductId: libraries.leds.find(led => led.protocol === protocol)!.id };
       const html = renderToStaticMarkup(<RunInlineEditor project={project} run={run} libraries={libraries} unitSystem="metric" defaultOpenSections={['assignment']} />);
-      return [...html.matchAll(/<option value="t8:(\d+)"[^>]*disabled/g)].map(match => match[1]);
+      expect(html).not.toMatch(/<option value="t8:\d+"[^>]*disabled/);
+      return [...html.matchAll(/<option value="t8:(\d+)"[^>]*>[^<]*\(no clock\)/g)].map(match => match[1]);
     };
-    expect(disabledPorts('spi')).toEqual(['1', '2']);
-    expect(disabledPorts('single_wire')).toEqual([]);
+    expect(noClockPorts('spi')).toEqual(['1', '2']);
+    expect(noClockPorts('single_wire')).toEqual([]);
   });
 
   it('renders all parameter inputs when every section is opened by default', () => {

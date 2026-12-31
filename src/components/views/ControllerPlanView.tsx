@@ -7,9 +7,10 @@ import { resolveEffectiveLedProduct } from '../../engine/load';
 import { controllerPixelBudget, controllerPortCount } from '../../engine/dataPlan';
 import { controllerOutputs } from '../../engine/receivers';
 import { DataPortOptions, dataPortOptions } from '../controllers/DataPortOptions';
-import { ReceiverSettings } from '../controllers/ReceiverSettings';
+import { usePixelClock } from '../controllers/PixelClockDialog';
+import { ExpandedModeSetting, ReceiverSettings } from '../controllers/ReceiverSettings';
 import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
-import type { ArtNetIndexing, Libraries, Project, ProtocolType } from '../../types/models';
+import type { ArtNetIndexing, Libraries, Project, ProtocolType, Run } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
@@ -28,6 +29,8 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
   const updateProjectController = useAppStore((state) => state.updateProjectController);
   const deleteProjectController = useAppStore((state) => state.deleteProjectController);
   const updateRun = useAppStore((state) => state.updateRun);
+  const { editWithClock, clockDialog } = usePixelClock(project, libraries);
+  const assign = (run: Run, updates: Partial<Run>) => editWithClock([run], updates, patch => updateRun(project.id, run.id, patch));
   const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
   const addReceiver = useAppStore((state) => state.addReceiver);
   const convertControllerToReceiver = useAppStore((state) => state.convertControllerToReceiver);
@@ -58,6 +61,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
 
   return (
     <div className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
+      {clockDialog}
       <section className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <label className="w-96 max-w-full text-xs font-medium text-slate-500">Library controller or receiver
           <ControllerModelSelect aria-label="Library controller or receiver" className="mt-1" value={selectedLibraryId}
@@ -157,7 +161,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                     <td className="py-2 pr-3">
                       <select aria-label={`Controller for ${run.name}`} className={`${inputClass} w-52`} disabled={chainChild} value={chainChild ? 'chain' : run.dataDisconnected ? 'off' : run.controllerInstanceId ?? 'auto'} onChange={(event) => {
                         const controllerId = event.target.value;
-                        updateRun(project.id, run.id, controllerId === 'auto' ? { controllerInstanceId: undefined, controllerPort: undefined } : { controllerInstanceId: controllerId, controllerPort: undefined });
+                        assign(run, { controllerInstanceId: controllerId === 'auto' ? undefined : controllerId, controllerPort: undefined });
                       }}>
                         {run.dataDisconnected && <option disabled value="off">Disconnected</option>}
                         {chainChild && <option disabled value="chain">Follows chain root</option>}
@@ -166,7 +170,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                       </select>
                     </td>
                     <td className="py-2 pr-3">
-                      <select aria-label={`Port for ${run.name}`} className={`${inputClass} w-32`} disabled={!run.controllerInstanceId || chainChild} value={run.controllerPort?.toString() ?? 'auto'} onChange={(event) => updateRun(project.id, run.id, { controllerPort: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
+                      <select aria-label={`Port for ${run.name}`} className={`${inputClass} w-32`} disabled={!run.controllerInstanceId || chainChild} value={run.controllerPort?.toString() ?? 'auto'} onChange={(event) => assign(run, { controllerPort: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
                         <option value="auto">{autoOff ? 'Choose port' : 'Auto'}</option>
                         {selectedController && <DataPortOptions options={dataPortOptions(selectedController, libraries, led?.protocol === 'spi')} />}
                       </select>
@@ -236,13 +240,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                   <label className="text-xs font-medium text-slate-500">Powered by
                     <ControllerPowerSourceSelect project={project} controller={instance} libraries={libraries} mains={plan.powerPlan.mains} className={`${inputClass} mt-1 w-full`} />
                   </label>
-                  {product?.supportsExpandedMode && (
-                    <label className="flex items-center gap-2 self-end pb-1.5 text-xs font-medium text-slate-500">
-                      <input type="checkbox" checked={instance.expandedMode ?? false} onChange={(event) => updateProjectController(project.id, instance.id, { expandedMode: event.target.checked || undefined })} />
-                      Expanded mode ({product.ports * 2} data outputs)
-                      <span className="max-w-56 text-[10px] font-normal text-slate-400">Half the pixels per output; data-only; physical power outputs do not increase.</span>
-                    </label>
-                  )}
+                  <ExpandedModeSetting project={project} controller={instance} libraries={libraries} />
                 </div>
               </div>
 

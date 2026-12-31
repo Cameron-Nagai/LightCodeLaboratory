@@ -1,12 +1,15 @@
 import { suppliesPower } from '../../engine/busBar';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, isChainSender, localOutputCount, receiverCapacity, receiverChainSlots, receiverIdsForMode, senderPortNumbers } from '../../engine/receivers';
+import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, firstChainPortWithCapacity, isChainSender, localOutputCount, receiverCapacity, receiverChainSlots, receiverIdsForMode, senderPortNumbers } from '../../engine/receivers';
 import { longRangeSpec, partialPixLitePairing, pixLiteReceivers } from '../../engine/pixLite';
 import { falconF16v4ChainPorts, falconF16v4Layout } from '../../engine/falconF16v4';
 import { receiverFedRuns, receiverPowerSpec, type ReceiverPowerPlan } from '../../engine/receiverPower';
 import { useAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, ProjectController, ProjectReceiver } from '../../types/models';
+import { receiverClockCheck } from './clockedPixels';
+import { usePixelClock } from './PixelClockDialog';
 import { pairingNote, receiverHostLabel, senderBoardCapacityFull, senderSupportsReceiver } from './receiverPick';
+import { approveSenderMode, modeName, senderModeWarning, shortName } from './senderMode';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -19,7 +22,33 @@ interface ReceiverSettingsProps {
   receiverPlans?: ReceiverPowerPlan[];
 }
 
-const shortName = (name: string) => name.replace(/^Advatek PixLite /, '');
+export function ExpandedModeSetting({ project, controller, libraries }: ReceiverSettingsProps) {
+  const update = useAppStore(state => state.updateProjectController);
+  const product = libraries.controllers.find(item => item.id === controller.controllerLibraryId);
+  if (!product?.supportsExpandedMode) return null;
+  const modeId = `expanded-mode-${controller.id}`;
+  return (
+    <label className={`grid cursor-pointer grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-2 hover:border-sky-500 ${controller.expandedMode
+      ? 'border-sky-400 bg-sky-50 dark:border-sky-600 dark:bg-sky-950/40'
+      : 'border-slate-200 dark:border-slate-700'}`}>
+      <input type="checkbox" className="size-4 cursor-pointer accent-sky-600 dark:[color-scheme:dark]"
+        aria-labelledby={modeId} aria-describedby={`${modeId}-help`}
+        checked={controller.expandedMode ?? false} onChange={event => {
+          const expanded = event.target.checked;
+          if (approveSenderMode({ project, controller, libraries, expanded })) {
+            update(project.id, controller.id, { expandedMode: expanded || undefined });
+          }
+        }} />
+      <span id={modeId} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
+        Expanded mode
+        <span className="rounded bg-slate-100 px-1.5 text-[10px] font-medium tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">{product.ports * 2} data outputs</span>
+      </span>
+      <span id={`${modeId}-help`} className="col-start-2 text-[11px] leading-4 text-slate-600 dark:text-slate-400">
+        Data only, with half the pixel limit per output. Power outputs stay the same.
+      </span>
+    </label>
+  );
+}
 
 /** Compact receiver-board editor for long-range senders: connection, model, RJ45 port, and removal. */
 export function ReceiverSettings({ project, libraries, controller, receiverId, receiverPlans }: ReceiverSettingsProps) {
@@ -29,6 +58,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
   const deleteProjectReceiver = useAppStore((state) => state.deleteProjectReceiver);
   const reorderChainReceiver = useAppStore((state) => state.reorderChainReceiver);
   const updateRun = useAppStore((state) => state.updateRun);
+  const { reviewClock, clockDialog } = usePixelClock(project, libraries);
   const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
   const longRange = longRangeSpec(product);
   if (!product || !longRange) return null;
@@ -61,16 +91,15 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
     }];
   });
 
-  const modeName = (isExpanded: boolean) => (isExpanded ? 'Expanded Mode' : 'Normal Mode');
   const names = (ids: string[], inExpandedMode: boolean) => ids.map((id) => {
     const name = shortName(libraries.receivers.find((r) => r.id === id)?.name ?? id);
     return name + pairingNote(product, inExpandedMode, id);
   }).join(', ');
   const sameLists = normalIds.join('|') === expandedIds.join('|');
-  const modeSwapNotice = expandedIds.length > 0
+  const modeNotice = expandedIds.length > 0
     ? sameLists
-      ? `Both modes: ${names(normalIds, false)}. Switching modes swaps incompatible boards and disconnects manual strips on lost outputs.`
-      : `${modeName(false)}: ${names(normalIds, false) || 'none'}. ${modeName(true)}: ${names(expandedIds, true)}. Switching modes swaps incompatible boards and disconnects manual strips on lost outputs.`
+      ? `Both modes: ${names(normalIds, false)}.`
+      : `Normal Mode: ${names(normalIds, false) || 'none'}. Expanded Mode: ${names(expandedIds, true)}. Disconnect incompatible receivers before switching modes.`
     : undefined;
 
   const renderBoard = (board: ProjectReceiver) => {
@@ -79,6 +108,25 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
     const occupied = new Set(boards.filter((candidate) => candidate.id !== board.id && candidate.senderPort !== undefined).map((candidate) => candidate.senderPort));
     const validNow = compatible.some((receiver) => receiver.id === board.receiverProductId);
     const wrongMode = !validNow && (expanded ? normalIds : expandedIds).includes(board.receiverProductId);
+    const offerNormalMode = wrongMode && expanded && !chained && receiverProduct
+      && !senderModeWarning({ controller, libraries, expanded: false });
+    const setPort = (value: string) => {
+      const senderPort = value === '' ? undefined : Number(value);
+      const switchMode = senderPort !== undefined && offerNormalMode;
+      if (switchMode && !approveSenderMode({ project, controller, libraries, expanded: false, receiver: board, port: senderPort })) return;
+      updateReceiver(project.id, controller.id, board.id, { senderPort }, controller.id, switchMode ? 'normal' : undefined);
+    };
+    const moveToSender = (id: string) => {
+      const sender = senderOptions.find(item => item.id === id);
+      if (!sender || id === controller.id || !receiverProduct) return;
+      const senderPort = firstChainPortWithCapacity(sender.instance, sender.product, receiverProduct, libraries);
+      if (senderPort === undefined) return;
+      const move = (mode?: 'normal') => updateReceiver(project.id, controller.id, board.id, { senderPort }, id, mode);
+      const clock = receiverClockCheck(project, libraries, controller, board, sender.instance);
+      if (clock) return reviewClock([clock], () => move('normal'));
+      if (senderSupportsReceiver(sender, receiverProduct.id)) return move();
+      if (approveSenderMode({ project, controller: sender.instance, libraries, expanded: false, receiver: board, port: senderPort })) move('normal');
+    };
     const partial = validNow && partialPixLitePairing(product, expanded, board.receiverProductId);
     const dataOnly = capacity?.dataOnly;
 
@@ -99,20 +147,27 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
         <div className="mt-1.5 grid gap-1.5">
           <label className="text-[10px] font-medium text-slate-500">Model
             <select aria-label={`Model for ${board.label}`} className={`${inputClass} mt-0.5`} value={board.receiverProductId}
-              onChange={event => updateReceiver(project.id, controller.id, board.id, { receiverProductId: event.target.value })}>
+              onChange={event => {
+                const receiverProductId = event.target.value;
+                const clock = receiverClockCheck(project, libraries, controller, { ...board, receiverProductId }, controller);
+                if (clock) return reviewClock([clock]);
+                updateReceiver(project.id, controller.id, board.id, { receiverProductId });
+              }}>
               {!validNow && receiverProduct && <option value={receiverProduct.id} disabled>{shortName(receiverProduct.name)} ({wrongMode ? `requires ${modeName(!expanded)}` : 'incompatible'})</option>}
               {!receiverProduct && <option value={board.receiverProductId} disabled>Missing product</option>}
               {compatible.map(receiver => <option key={receiver.id} value={receiver.id}>{shortName(receiver.name)}{pairingNote(product, expanded, receiver.id)}</option>)}
             </select>
           </label>
           <label className="text-[10px] font-medium text-slate-500">{chained ? 'Chain (RJ45)' : 'RJ45 output'}
-            <select aria-label={`RJ45 output for ${board.label}`} className={`${inputClass} mt-0.5`} value={board.senderPort?.toString() ?? ''} onChange={(event) => updateReceiver(project.id, controller.id, board.id, { senderPort: event.target.value === '' ? undefined : Number(event.target.value) })}>
+            <select aria-label={`RJ45 output for ${board.label}`} className={`${inputClass} mt-0.5`} value={board.senderPort?.toString() ?? ''} onChange={event => setPort(event.target.value)}>
               <option value="">Disconnected</option>
               {board.senderPort !== undefined && !ports.includes(board.senderPort) && (
                 <option value={board.senderPort} disabled>RJ45 {board.senderPort} (inactive in this configuration)</option>
               )}
               {ports.map((port) => {
-                if (!chained) return <option key={port} value={port} disabled={!validNow || occupied.has(port)}>RJ45 {port}{occupied.has(port) ? ' (in use)' : ''}</option>;
+                if (!chained) return <option key={port} value={port} disabled={(!validNow && !offerNormalMode) || occupied.has(port)}>
+                  RJ45 {port}{occupied.has(port) ? ' (in use)' : offerNormalMode ? ' (Normal Mode)' : ''}
+                </option>;
                 const used = chainSlotsUsed(controller, port, libraries, board.id);
                 const needed = receiverChainSlots(receiverProduct);
                 const fits = slotCapacity - used >= needed;
@@ -122,17 +177,18 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
           </label>
           {senderOptions.length > 1 && (
             <label className="text-[10px] font-medium text-slate-500">Sender
-              <select aria-label={`Sender for ${board.label}`} className={`${inputClass} mt-0.5`} value={controller.id} onChange={(event) => {
-                if (event.target.value && event.target.value !== controller.id) updateReceiver(project.id, controller.id, board.id, {}, event.target.value);
-              }}>
+              <select aria-label={`Sender for ${board.label}`} className={`${inputClass} mt-0.5`} value={controller.id} onChange={event => moveToSender(event.target.value)}>
                 {senderOptions.map((sender) => {
                   if (sender.id === controller.id) return <option key={sender.id} value={sender.id}>{sender.label}</option>;
                   const senderCompatible = receiverProduct && senderSupportsReceiver(sender, board.receiverProductId);
                   const full = senderBoardCapacityFull(sender, libraries, board.receiverProductId);
-                  const blocked = !senderCompatible || full;
+                  const normal = !senderCompatible && sender.instance.expandedMode && sender.product.supportsExpandedMode
+                    && receiverIdsForMode(sender.product, false).includes(board.receiverProductId)
+                    && !senderModeWarning({ controller: sender.instance, libraries, expanded: false });
+                  const blocked = (!senderCompatible && !normal) || full;
                   return (
                     <option key={sender.id} value={sender.id} disabled={blocked}>
-                      {blocked ? `${sender.label} (${senderCompatible ? 'full' : 'incompatible'})` : receiverHostLabel(sender, board.receiverProductId)}
+                      {blocked ? `${sender.label} (${full ? 'full' : 'incompatible'})` : normal ? `${sender.label} (Normal Mode)` : receiverHostLabel(sender, board.receiverProductId)}
                     </option>
                   );
                 })}
@@ -277,7 +333,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
           <div className="mt-1 rounded border border-red-300 bg-red-50 p-1.5 text-[10px] text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">
             {shortName(receiverProduct.name)} requires {modeName(!expanded)} — it cannot drive outputs while the sender is in {modeName(expanded)}.
             <button type="button" className="mt-1 block rounded border border-red-400 px-1.5 py-0.5 font-medium hover:bg-red-100 dark:hover:bg-red-900" onClick={() => {
-              if (window.confirm(`Switching ${controller.label} to ${modeName(!expanded)} affects ALL receiver boards: incompatible models will be swapped and manual strips on lost outputs will be disconnected. Continue?`)) {
+              if (approveSenderMode({ project, controller, libraries, expanded: !expanded, receiver: board })) {
                 updateProjectController(project.id, controller.id, { expandedMode: expanded ? undefined : true });
               }
             }}>Switch sender to {modeName(!expanded)}</button>
@@ -290,11 +346,12 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
   if (receiverId) {
     const board = boards.find((candidate) => candidate.id === receiverId);
     if (!board) return null;
-    return <div className="space-y-2">{renderBoard(board)}</div>;
+    return <div className="space-y-2">{clockDialog}{renderBoard(board)}</div>;
   }
 
   return (
     <section aria-label={`Receivers for ${controller.label}`} className="rounded-md border border-sky-200 bg-sky-50/50 p-2.5 dark:border-sky-900 dark:bg-sky-950/20">
+      {clockDialog}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Long-range receivers</span>
         <span className="text-[10px] tabular-nums text-slate-500">{chained ? `${boards.length} board${boards.length === 1 ? '' : 's'} · ${chainPorts} chains × ${slotCapacity} slots` : `${connected}/${max} RJ45 connected`}</span>
@@ -340,7 +397,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
           </>
         ) : boards.map(renderBoard)}
       </div>
-      {modeSwapNotice && <p className="mt-1.5 text-[10px] text-slate-500 dark:text-slate-400">{modeSwapNotice}</p>}
+      {modeNotice && <p className="mt-1.5 text-[10px] text-slate-500 dark:text-slate-400">{modeNotice} Switching modes disconnects manual strips on lost outputs.</p>}
       <button type="button" className="mt-1.5 inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
         disabled={!compatible.length || senderBoardCapacityFull({ product, instance: controller }, libraries, compatible[0].id)}
         onClick={() => addReceiver(project.id, controller.id)}>

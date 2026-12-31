@@ -6,7 +6,7 @@ import { editorGraph } from '../diagram/editorGraph';
 import { PwmStripCard } from '../runs/PwmStripCard';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
-import { ReceiverSettings } from '../controllers/ReceiverSettings';
+import { ExpandedModeSetting, ReceiverSettings } from '../controllers/ReceiverSettings';
 import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cpu, Plus, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import { countPowerSupplies, type ProjectPlan } from '../../engine';
@@ -365,13 +365,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                         <div className="mt-2 flex justify-between gap-2 tabular-nums text-slate-500"><span>{controller.protocol}</span><span className={max > 0 && used > max ? 'font-semibold text-red-500' : ''}>{used} / {max || '—'} px</span></div>
                         {expanded && (
                           <div className="mt-3 grid gap-2.5 border-t border-slate-200 pt-3 dark:border-slate-800">
-                            {product?.supportsExpandedMode && (
-                              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
-                                <input type="checkbox" checked={controller.expandedMode ?? false} onChange={(event) => updateProjectController(project.id, controller.id, { expandedMode: event.target.checked || undefined })} />
-                                Expanded mode ({product.ports * 2} data outputs)
-                                <span className="text-[10px] font-normal text-slate-500">Half the pixels per output; data-only; physical power outputs do not increase.</span>
-                              </label>
-                            )}
+                            <ExpandedModeSetting project={project} controller={controller} libraries={libraries} />
                             <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1`} value={controller.label} onChange={(event) => updateProjectController(project.id, controller.id, { label: event.target.value })} /></label>
                             <label className="text-xs font-medium text-slate-500">Library model
                               <ControllerModelSelect aria-label={`Model for ${controller.label}`} className="mt-1" controllers={libraries.controllers}
@@ -510,7 +504,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
         </section>
       </div>
 
-      {bulkOpen && <BulkEditModal key={project.id} open onClose={() => setBulkOpen(false)} project={project} libraries={libraries} unitSystem={unitSystem} initialSelectedRunIds={selectedRuns.map(run => run.id)} />}
+      {bulkOpen && <BulkEditModal key={`bulk-${project.id}`} open onClose={() => setBulkOpen(false)} project={project} libraries={libraries} unitSystem={unitSystem} initialSelectedRunIds={selectedRuns.map(run => run.id)} />}
       {pwmBulkOpen && pwmTargets.length > 1 && <ModuleDialog {...diagram} selection={pwmTargets} close={() => setPwmBulkOpen(false)} />}
     </div>
   );

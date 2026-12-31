@@ -8,7 +8,7 @@ import { usesSeparateAutoOutputs } from '../../engine/autoController';
 import type { Connection, Edge, Node } from '@xyflow/react';
 import type { ProjectPlan } from '../../engine';
 import { controllerPortCount, SPLIT_DATA_WARNING, type PixelDataCable } from '../../engine/dataPlan';
-import { chainBoardsOn, chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerOutputs, isChainSender, localOutputCount, receiverDataLabel, senderPortNumbers } from '../../engine/receivers';
+import { chainBoardsOn, chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerOutputs, incompatibleWiredReceivers, isChainSender, localOutputCount, receiverDataLabel, senderPortNumbers } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout, falconF16v4LocalPorts } from '../../engine/falconF16v4';
 import { receiverFedRuns as plannedReceiverRuns, receiverPowerSpec } from '../../engine/receiverPower';
 import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey } from '../../engine/autoPsu';
@@ -23,8 +23,10 @@ import { isStepDownInputVoltage } from '../../engine/stepDown';
 import { formatWireGauge, metersToFeet } from '../../engine/units';
 import type { WireGauge } from '../../types/models';
 import type { AppState } from '../../store/useAppStore';
-import type { DcGroundNodeId, DiagramDetail, GroundLink, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
+import type { DcGroundNodeId, DiagramDetail, GroundLink, Libraries, Project, ProjectController, ProjectReceiver, Run, UnitSystem, Voltage } from '../../types/models';
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
+import { applyClockEdit, clockPortIssues, receiverClockCheck, singleWireClockIssue, type ClockCheck, type ClockIssue } from '../controllers/clockedPixels';
+import { modeName, senderModeWarning, shortName } from '../controllers/senderMode';
 import { acDropColumns } from './acRouting';
 import { bondTargetKinds, commonGroundColor, groundJumper, groundPinTaken, groundSocket, pixelGroundBoard, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
 import { distroGroundLinks, resolvePixelSignalGround } from './pixelSignalGround';
@@ -65,6 +67,8 @@ export type HardwareNode = Node<{
   primaryFeed?: { source: string; output: number };
   dataOnly?: boolean;
   requiresClock?: boolean;
+  /** Shared by the sender and its boards, keyed by logical port (which can be sparse). */
+  clockIssues?: ReadonlyMap<number, ClockIssue>;
   acOutputTargets?: Record<number, string>;
   injectionTaps?: { key: InjectionPointKey; distance: string; connected: boolean; end?: boolean; stats?: string }[];
   /** Opens this run's manual-injection editor; populated by the live diagram editor only. */
@@ -114,6 +118,7 @@ export type HardwareNode = Node<{
   /** True when the chain pass-through output already feeds a downstream board. */
   usedChainOut?: boolean;
   compatibleReceiverIds?: string[];
+  normalModeReceiverIds?: string[];
   /** True when at least one chain on the sender has free slots for another board. */
   hasChainCapacity?: boolean;
   receiverProductId?: string;
@@ -641,6 +646,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     // An idle, automatically supplied controller can still adopt its first strip's voltage.
     const fixedSupply = c.powerPsuInstanceId || c.powerDistroInstanceId || c.autoSupply || c.internalSupplyVoltage;
     const outputs = outputsByController.get(c.id) ?? [];
+    const clockIssues = clockPortIssues(c, libraries, outputs);
+    const local = outputs.find(output => !output.receiver);
     const usage = dataPlan.portUsage.filter(p => p.controllerId === c.id && p.runIds.length);
     const sender = Boolean(product?.longRange);
     const chainedSender = Boolean(product && isChainSender(product));
@@ -657,7 +664,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       controllerPowerCount: product?.pixelPower?.outputs || undefined,
       pixelGroundPortCount: power.controllerGroundPorts[c.id] || undefined,
       outputCount: sender ? (chainedSender ? localOutputs + chainPorts : chainPorts) : controllerPortCount(product, c),
-      dataOnly: outputs.find(output => !output.receiver)?.dataOnly,
+      dataOnly: local?.dataOnly,
+      clockIssues: local?.dataOnly ? clockIssues : undefined,
       voltage: fixedSupply || controllerPower?.runIds.length ? controllerPower?.inputVoltage ?? controllerPower?.voltage : undefined,
       supportedVoltages: product?.outputVoltages,
       isSender: sender || undefined,
@@ -668,6 +676,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       hasChainCapacity: chainedSender && product ? senderPortNumbers(product, c)
         .some(port => chainSlotCapacity(product) - chainSlotsUsed(c, port, libraries) >= 1) : undefined,
       compatibleReceiverIds: sender && product ? compatibleReceivers(product, c, libraries).map(receiver => receiver.id) : undefined,
+      normalModeReceiverIds: sender && product?.supportsExpandedMode && c.expandedMode
+        ? compatibleReceivers(product, {}, libraries).map(receiver => receiver.id) : undefined,
       detail: { protocol: c.protocol, capacity: sender
         ? chainedSender
           ? `${new Set((c.receivers ?? []).filter(board => board.senderPort !== undefined).map(board => board.senderPort)).size}/${chainPorts} chains${localOutputs ? ` · ${localOutputs} local` : ''}`
@@ -704,6 +714,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
           receiverPowerCount: powerSpec?.outputs,
           pixelGroundPortCount: power.receiverGroundPorts[board.id] || undefined,
           dataOnly: boardOutputs[0]?.dataOnly,
+          clockIssues: boardOutputs[0]?.dataOnly ? clockIssues : undefined,
           voltage: dc?.inputVoltage ?? dc?.voltage,
           supportedVoltages: powerSpec?.voltages,
           manualReceiverFeed: Boolean(board.powerStepDownId),
@@ -1130,10 +1141,31 @@ export function barReturnKey(load: HardwareNode['data'], handle: string) {
   return load.returnKeys?.[handle];
 }
 
-function pixelCableAction(project: Project, nodes: HardwareNode[], from: HardwareNode['data'], pin: number, target: string, patch: Partial<Run>) {
+export function pixelClockCheck(from: HardwareNode['data'], pin: number, to: HardwareNode['data']): ClockCheck | undefined {
+  if (!from.dataOnly || !to.requiresClock || to.kind !== 'run') return;
+  const port = from.receiverPorts ? from.receiverPorts[pin - 1] : pin;
+  const issue = from.kind === 'run' ? singleWireClockIssue(from.label) : from.clockIssues?.get(port);
+  if (issue) return { runId: to.key, strip: to.label, issue };
+}
+
+function pixelCableAction(project: Project, nodes: HardwareNode[], from: HardwareNode['data'], pin: number, to: HardwareNode['data'], patch: Partial<Run>): ConnectionAction | undefined {
+  const target = to.key;
+  const clock = pixelClockCheck(from, pin, to);
+  if (from.dataOnly && to.requiresClock && clock?.issue.kind !== 'switch') return;
+  const connect = (store: AppState, approve?: ApproveNormalMode, frozen?: Run[]) => {
+    if (clock && !approve?.(clock)) return false;
+    const update = (changes: Partial<Run>) => store.updateRun(project.id, target, changes);
+    const wire = () => clock ? applyClockEdit(store, project.id, [clock], patch, update) : update(patch);
+    if (!frozen) return wire();
+    return store.batchEdits(() => {
+      // Freeze branches before switching, while the displayed logical port numbers still apply.
+      store.updateProject(project.id, { runs: frozen });
+      wire();
+    });
+  };
   const existing = nodes.find(({ data: { pixelInput: cable } }) => cable && cable.sourceKind === from.kind
     && cable.sourceId === from.key && cable.output === pin && cable.runId !== target)?.data.pixelInput;
-  if (!existing?.controllerId) return (store: AppState) => store.updateRun(project.id, target, patch);
+  if (!existing?.controllerId) return connect;
 
   // Freeze the displayed wiring on this port when splitting it. Otherwise the
   // allocator can move the first cable or append its tail to the longer branch.
@@ -1151,10 +1183,7 @@ function pixelCableAction(project: Project, nodes: HardwareNode[], from: Hardwar
       : { ...run, controllerInstanceId: cable.controllerId, controllerPort: cable.port, dataDirect: true };
   });
   if (from.kind === 'run' && !canLink(runs, from.key, target, 'dataFromRunId')) return;
-  return (store: AppState) => store.batchEdits(() => {
-    store.updateProject(project.id, { runs });
-    store.updateRun(project.id, target, patch);
-  });
+  return (store, approve) => connect(store, approve, runs);
 }
 
 function stripFeeds(nodes: HardwareNode[], source: string, pin: number) {
@@ -1196,7 +1225,28 @@ function editDistroGround(project: Project, target: HardwareNode['data'], port: 
   };
 }
 
-export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection, mainsFeeds?: readonly MainsFeed[]): ((store: AppState) => void) | undefined {
+export type ApproveNormalMode = (request: ClockCheck | { controller: ProjectController; receiver: ProjectReceiver; port: number }) => boolean;
+type ConnectionAction = (store: AppState, approveNormalMode?: ApproveNormalMode) => void | false;
+
+/** Explain a blocked RJ45 drop or an empty phone picker without making the cable selectable. */
+export function receiverCableWarning({ project, libraries }: DiagramProps, nodes: HardwareNode[], first: string, second: string) {
+  const [senderId, receiverId] = first.startsWith('controller:') ? [first, second] : [second, first];
+  const sender = nodes.find(node => node.id === senderId)?.data;
+  const board = nodes.find(node => node.id === receiverId)?.data;
+  if (!board?.receiverProductId || !sender?.isSender || sender.compatibleReceiverIds?.includes(board.receiverProductId)) return;
+  const controller = project.controllers.find(c => c.id === sender.key);
+  const product = libraries.controllers.find(item => item.id === controller?.controllerLibraryId);
+  if (!controller || !product) return;
+  const expanded = !controller.expandedMode;
+  const otherMode = product.supportsExpandedMode && compatibleReceivers(product, { expandedMode: expanded }, libraries)
+    .some(receiver => receiver.id === board.receiverProductId);
+  if (!otherMode) return `${board.label} (${shortName(board.model)}) is not compatible with ${controller.label} (${shortName(product.name)}). Choose a compatible receiver or sender.`;
+  const warning = senderModeWarning({ project, controller, libraries, expanded });
+  if (warning) return `${board.label} requires ${modeName(expanded)}.\n\n${warning}`;
+  if (expanded) return `${board.label} (${shortName(board.model)}) requires Expanded Mode. Enable Expanded Mode on ${controller.label} before connecting this receiver.`;
+}
+
+export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection, mainsFeeds?: readonly MainsFeed[]): ConnectionAction | undefined {
   const fromData = nodes.find(n => n.id === connection.source)?.data;
   const toData = nodes.find(n => n.id === connection.target)?.data;
   if (!fromData || !toData || connection.source === connection.target) return;
@@ -1375,7 +1425,6 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     };
   }
   if (kind !== connection.targetHandle) return;
-  if (kind === 'data' && from.dataOnly && to.requiresClock) return;
   if (kind === 'power') {
     const voltage = from.voltage ?? from.injectionSupplyVoltage;
     if (voltage && to.supportedVoltages && !to.supportedVoltages.includes(voltage)) return;
@@ -1390,7 +1439,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if (from.kind === 'run' && to.kind === 'run' && (kind === 'power' || kind === 'data')) {
     const key = kind === 'power' ? 'powerFromRunId' : 'dataFromRunId';
     if (output !== '1' || !canLink(project.runs, from.key, to.key, key) || (kind === 'power' && from.voltage !== to.voltage)) return;
-    if (kind === 'data') return pixelCableAction(project, nodes, from, 1, to.key, linkPatch(key, from.key));
+    if (kind === 'data') return pixelCableAction(project, nodes, from, 1, to, linkPatch(key, from.key));
     return (store: AppState) => store.updateRun(id, to.key, linkPatch(key, from.key));
   }
   const pin = Number(output);
@@ -1426,26 +1475,38 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     // Transmitter-only senders have no direct pixel outputs; hybrid chain senders permit
     // only their fused local data sockets, never the RJ45 chain sockets.
     if (from.isSender && !(from.chainSender && (from.controllerLocalPorts ? from.controllerLocalPorts.includes(pin) : pin <= (from.localOutputCount ?? 0)))) return;
-    return pixelCableAction(project, nodes, from, pin, to.key, { controllerInstanceId: from.key, controllerPort: pin, dataDirect: true, dataDisconnected: undefined });
+    return pixelCableAction(project, nodes, from, pin, to, { controllerInstanceId: from.key, controllerPort: pin, dataDirect: true, dataDisconnected: undefined });
   }
   if (from.kind === 'receiver' && to.kind === 'run' && kind === 'data') {
     if (!from.senderId) return;
     const globalPort = from.receiverPorts?.[pin - 1];
     if (!globalPort) return;
-    return pixelCableAction(project, nodes, from, pin, to.key, { controllerInstanceId: from.senderId, controllerPort: globalPort, dataDirect: true, dataDisconnected: undefined });
+    return pixelCableAction(project, nodes, from, pin, to, { controllerInstanceId: from.senderId, controllerPort: globalPort, dataDirect: true, dataDisconnected: undefined });
   }
   if (from.kind === 'controller' && to.kind === 'receiver' && kind === 'rj45') {
-    if (!from.isSender || !to.senderId) return;
+    if (!from.isSender || !to.senderId || !to.receiverProductId) return;
     // Hybrid chain senders socket local outputs before the chain ports — subtract the
     // offset so the dragged socket maps back to its chain number.
     const chainPort = from.controllerChainSockets?.find(socket => socket.pin === pin)?.port ?? (from.chainSender ? pin - (from.localOutputCount ?? 0) : pin);
     if (from.chainSender && chainPort < 1) return;
-    if (!to.receiverProductId || !from.compatibleReceiverIds?.includes(to.receiverProductId)) return;
-    // An incompatible board in an imported plan still occupies its jack even
-    // though it has no live data edge. Unplug it before reusing the jack.
-    if (!from.chainSender && project.controllers.find(c => c.id === from.key)?.receivers?.some(board => board.senderPort === pin)) return;
+    const controller = project.controllers.find(c => c.id === from.key);
+    if (!controller) return;
+    const compatible = from.compatibleReceiverIds?.includes(to.receiverProductId);
+    // A saved wrong-mode board can recover its own inactive jack, but never take another board's.
+    if (!from.chainSender && controller.receivers?.some(board => board.senderPort === pin && (compatible || board.id !== to.key))) return;
     if (to.senderId !== from.key && from.chainSender && !from.hasChainCapacity) return;
-    return (store: AppState) => store.updateReceiver(id, to.senderId!, to.key, { senderPort: chainPort }, from.key);
+    if (!compatible && (!from.normalModeReceiverIds?.includes(to.receiverProductId)
+      || incompatibleWiredReceivers(controller, from.normalModeReceiverIds).length)) return;
+    const owner = project.controllers.find(c => c.id === to.senderId);
+    const receiver = owner?.receivers?.find(board => board.id === to.key);
+    if (!owner || !receiver) return;
+    // Handles and the phone picker probe this action repeatedly. Only a drop can ask for consent.
+    return (store, approveNormalMode) => {
+      const clock = owner !== controller ? receiverClockCheck(project, store.libraries, owner, receiver, controller) : undefined;
+      const request = clock ?? (!compatible ? { controller, receiver, port: chainPort } : undefined);
+      if (request && (!approveNormalMode?.(request) || clock?.issue.kind === 'blocked')) return false;
+      store.updateReceiver(id, owner.id, to.key, { senderPort: chainPort }, from.key, request ? 'normal' : undefined);
+    };
   }
   // Daisy-chain extension: dragging one receiver's chain pass-through onto another board's
   // RJ45 input cables it downstream on the same chain — the board joins the chain right

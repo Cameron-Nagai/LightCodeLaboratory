@@ -6,6 +6,7 @@ import { RunGaugeOptions } from '../diagram/CableFields';
 import { calculateRunLoad, changeWattageMode, resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import type { PatchEntry } from '../../engine/dataPlan';
 import { DataPortOptions, dataPortOptions } from '../controllers/DataPortOptions';
+import { usePixelClock } from '../controllers/PixelClockDialog';
 import { stepDownDescription } from '../../engine/stepDown';
 import { RunControllerPreference } from '../controllers/AutoControllerPreferences';
 import { feetToMeters, formatWireGauge, metersToFeet } from '../../engine/units';
@@ -96,6 +97,7 @@ function Section({ id, title, summary, open, onToggle, action, children }: {
 
 export function RunInlineEditor({ project, run, libraries, unitSystem, load, patch, onQuickAddController, defaultOpenSections = [], quickEdit = false, injectionFocusRequest, onInjectionFocusHandled }: RunInlineEditorProps) {
   const updateRun = useAppStore((state) => state.updateRun);
+  const { editWithClock, clockDialog } = usePixelClock(project, libraries);
   const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>(() => ({
     general: defaultOpenSections.includes('general'),
     spec: defaultOpenSections.includes('spec'),
@@ -114,7 +116,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
   const toInput = (meters: number) => unitSystem === 'imperial' ? metersToFeet(meters) : meters;
   const fromInput = (value: number) => unitSystem === 'imperial' ? feetToMeters(value) : value;
   const round = (value: number, digits = 2) => Number(value.toFixed(digits));
-  const update = (updates: Partial<Run>) => updateRun(project.id, run.id, updates);
+  const update = (updates: Partial<Run>) => editWithClock([run], updates, patch => updateRun(project.id, run.id, patch));
   const hasSpecOverrides = Boolean(run.ledTypeOverride || run.voltageOverride || run.pixelsPerMeterOverride || run.ledsPerPixelOverride || run.stripCopperOzOverride);
   const setOverride = <K extends 'ledTypeOverride' | 'voltageOverride' | 'pixelsPerMeterOverride' | 'ledsPerPixelOverride'>(field: K, value: NonNullable<Run[K]>, productValue: NonNullable<Run[K]>) => {
     update({ [field]: value === productValue ? undefined : value });
@@ -205,6 +207,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
 
   return (
     <div className={quickEdit ? 'relative mt-3 space-y-2 [container-type:inline-size] focus-within:z-10' : 'mt-3 space-y-2'} onClick={(event) => event.stopPropagation()}>
+      {clockDialog}
       {quickEdit && (
         <div role="group" aria-label={`Quick settings for ${run.name}`} className="relative grid grid-cols-2 gap-2 tabular-nums [@container(min-width:22rem)]:grid-cols-3 [@container(min-width:32rem)]:grid-cols-[1.1fr_0.9fr_0.9fr_1fr_1.25fr_2.25fr]">
           {lengthField}
@@ -397,8 +400,9 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
                 if (event.target.value === 'auto') update({ controllerInstanceId: undefined, controllerPort: undefined });
                 else if (event.target.value.startsWith('manual:')) update({ controllerInstanceId: event.target.value.slice(7), controllerPort: undefined });
                 else {
-                  const [controllerId, port] = event.target.value.split(':');
-                  update({ controllerInstanceId: controllerId, controllerPort: Number(port) });
+                  const value = event.target.value;
+                  const separator = value.lastIndexOf(':');
+                  update({ controllerInstanceId: value.slice(0, separator), controllerPort: Number(value.slice(separator + 1)) });
                 }
               }}>
                 {run.dataDisconnected && <option disabled value="off">Disconnected</option>}

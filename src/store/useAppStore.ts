@@ -12,7 +12,7 @@ import { pruneGroundLinks, withoutDcGroundBonds } from '../engine/dcGround';
 import { calculateRunLoad, resolveEffectiveLedProduct } from '../engine/load';
 import { withDecoderVoltages } from '../engine/lighting';
 import { receiverPowerSpec } from '../engine/receiverPower';
-import { boardFitsOnPort, compatibleReceivers, controllerOutputs, firstChainPortWithCapacity, isChainSender, localOutputCount, senderPortNumbers, senderWidth } from '../engine/receivers';
+import { boardFitsOnPort, compatibleReceivers, controllerOutputs, firstChainPortWithCapacity, isChainSender, localOutputCount, matchingOutput, senderPortNumbers, senderWidth } from '../engine/receivers';
 import { FALCON_F16V4_ID, falconF16v4Layout } from '../engine/falconF16v4';
 import { conversionHostFor } from '../components/controllers/receiverPick';
 import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
@@ -93,7 +93,7 @@ export interface AppState {
 
   addReceiver: (projectId: string, controllerId: string, options?: { receiverProductId?: string; disconnected?: boolean; label?: string }) => string | undefined;
   convertControllerToReceiver: (projectId: string, controllerId: string, receiverProductId: string) => string | undefined;
-  updateReceiver: (projectId: string, controllerId: string, receiverId: string, updates: Partial<ProjectReceiver>, targetControllerId?: string) => void;
+  updateReceiver: (projectId: string, controllerId: string, receiverId: string, updates: Partial<ProjectReceiver>, targetControllerId?: string, targetMode?: 'normal' | 'expanded') => void;
   reorderChainReceiver: (projectId: string, controllerId: string, receiverId: string, delta: -1 | 1) => void;
   cableReceiverAfter: (projectId: string, upstreamReceiverId: string, receiverId: string) => void;
   deleteReceiver: (productId: string) => void;
@@ -453,14 +453,16 @@ function longRangeProductOf(controller: ProjectController, libraries: Libraries)
 /** Whole-controller patches may repair or unplug a legacy board, but must not create an unsupported link. */
 function invalidReceiverEdit(before: ProjectController | undefined, after: ProjectController, libraries: Libraries) {
   if (!after.receivers?.length || before === after) return false;
-  const sameSender = before?.controllerLibraryId === after.controllerLibraryId && Boolean(before.expandedMode) === Boolean(after.expandedMode);
-  if (sameSender && before.receivers === after.receivers) return false;
+  const sameModel = before?.controllerLibraryId === after.controllerLibraryId;
+  const sameMode = sameModel && Boolean(before.expandedMode) === Boolean(after.expandedMode);
+  if (sameMode && before.receivers === after.receivers) return false;
   const product = longRangeProductOf(after, libraries);
   const compatible = product ? compatibleReceivers(product, after, libraries) : [];
   return after.receivers.some(board => {
-    const previous = sameSender ? before.receivers?.find(old => old.id === board.id) : undefined;
+    const previous = sameModel ? before.receivers?.find(old => old.id === board.id) : undefined;
+    // Unplugged spares keep their model across mode changes. Recheck every wired board.
     if (previous?.receiverProductId === board.receiverProductId
-      && (board.senderPort === undefined || previous.senderPort === board.senderPort)) return false;
+      && (board.senderPort === undefined || (sameMode && previous.senderPort === board.senderPort))) return false;
     const receiver = compatible.find(candidate => candidate.id === board.receiverProductId);
     return !product || !receiver || (board.senderPort !== undefined
       && !boardFitsOnPort(after, product, board.senderPort, receiver, libraries, board.id));
@@ -796,15 +798,8 @@ function reconcileReceiverRunPorts(before: Project, next: Project, libraries: Li
       }
       return base;
     }
-    if (!beforeEntry.receiver) {
-      const afterEntry = outputsAfter.get(run.controllerInstanceId)?.find((output) => output.port === run.controllerPort && !output.receiver);
-      if (afterEntry) return base;
-      changed = true;
-      return { ...base, controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true };
-    }
-    const receiverId = beforeEntry.receiver.id;
-    const ownerId = ownerAfter.get(receiverId);
-    const afterEntry = ownerId ? outputsAfter.get(ownerId)?.find((output) => output.receiver?.id === receiverId && output.output === beforeEntry.output) : undefined;
+    const ownerId = beforeEntry.receiver ? ownerAfter.get(beforeEntry.receiver.id) : run.controllerInstanceId;
+    const afterEntry = ownerId && matchingOutput(outputsAfter.get(ownerId) ?? [], beforeEntry);
     if (!ownerId || !afterEntry) {
       changed = true;
       return { ...base, controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: true };
@@ -1307,17 +1302,14 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               }
             }
             if (next.ethernetInput && !hasControllerEthernet(next)) next = { ...next, ethernetInput: undefined };
-            // The UI unchecks expanded mode by passing undefined, so compare effective values.
-            const modeChanged = Boolean(next.expandedMode) !== Boolean(controller.expandedMode);
             const f16ModeChanged = falconF16v4Layout(nextProduct, next)?.mode !== falconF16v4Layout(nextProduct, controller)?.mode;
-            if (modeChanged || modelChanged || f16ModeChanged) {
+            if (modelChanged || f16ModeChanged) {
               const product = longRangeProductOf(next, libraries);
               if (product?.longRange && next.receivers?.length) {
                 const compatible = compatibleReceivers(product, next, libraries);
-                // Only reconcile inherited hardware. Never substitute a different model
-                // for an explicit, unsupported choice made alongside a mode change.
+                // Replacing the sender may replace inherited boards; toggling its mode never does.
                 const boards = next.receivers.map(board => {
-                  if (!(modeChanged || modelChanged) || !compatible.length
+                  if (!modelChanged || !compatible.length
                     || compatible.some(receiver => receiver.id === board.receiverProductId)) return board;
                   const old = controller.receivers?.find(previous => previous.id === board.id);
                   return old?.receiverProductId === board.receiverProductId ? { ...board, receiverProductId: compatible[0].id } : board;
@@ -1446,16 +1438,21 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         return receiverId;
       },
 
-      updateReceiver: (projectId, controllerId, receiverId, updates, targetControllerId) => {
+      updateReceiver: (projectId, controllerId, receiverId, updates, targetControllerId, targetMode) => {
         mutateProject(projectId, (project) => {
           const libraries = get().libraries;
           const source = project.controllers.find((candidate) => candidate.id === controllerId);
           const board = (source?.receivers ?? []).find((candidate) => candidate.id === receiverId);
           if (!source || !board) return project;
           const targetId = targetControllerId ?? controllerId;
-          const target = project.controllers.find((candidate) => candidate.id === targetId);
+          const currentTarget = project.controllers.find((candidate) => candidate.id === targetId);
+          // Commit the confirmed mode and cable together, or neither if any jack is invalid.
+          const target = currentTarget && targetMode
+            ? { ...currentTarget, expandedMode: targetMode === 'expanded' || undefined }
+            : currentTarget;
           const targetProduct = target ? longRangeProductOf(target, libraries) : undefined;
           if (!target || !targetProduct?.longRange) return project;
+          if (targetMode && (!targetProduct.supportsExpandedMode || !updates.senderPort || invalidReceiverEdit(currentTarget, target, libraries))) return project;
 
           const crossOwner = targetId !== controllerId;
           const nextBoard: ProjectReceiver = { ...board, ...updates, id: board.id };
@@ -1485,7 +1482,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               const boards = targetId === controllerId
                 ? (candidate.receivers ?? []).map((receiver) => receiver.id === receiverId ? nextBoard : receiver)
                 : [...(candidate.receivers ?? []), nextBoard];
-              return [{ ...candidate, receivers: boards }];
+              return [{ ...target, receivers: boards }];
             }
             return [candidate];
           });

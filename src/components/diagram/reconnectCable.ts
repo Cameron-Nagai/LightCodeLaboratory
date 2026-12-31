@@ -7,7 +7,7 @@ import { createAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, UnitSystem } from '../../types/models';
 import {
   canDisconnectCable, connectionAction, disconnectCable, editorGraph,
-  type CableEdge, type HardwareNode,
+  type ApproveNormalMode, type CableEdge, type HardwareNode,
 } from './editorGraph';
 import { returnKey, RUN_GROUND_INPUT } from './dcReturns';
 
@@ -480,7 +480,7 @@ function reconnectPairedInjectionNegative(input: CableReconnectInput, proxy: { e
  * Validates and applies a cable move in a disposable workspace, then returns one project
  * patch. The real workspace is never touched by this helper; callers commit patch once.
  */
-export function reconnectCable(input: CableReconnectInput): CableReconnectResult | undefined {
+export function reconnectCable(input: CableReconnectInput, approveNormalMode?: ApproveNormalMode): CableReconnectResult | undefined {
   const pairedProxy = pairedInjectionProxy(input);
   if (pairedProxy) return reconnectPairedInjectionNegative(input, pairedProxy);
   if (!validateCableReconnect(input)) return undefined;
@@ -557,8 +557,7 @@ export function reconnectCable(input: CableReconnectInput): CableReconnectResult
     if (!project) return false;
     const action = connectionAction(project, validationNodes, prepared.applyConnection, input.mainsFeeds);
     if (!action) return false;
-    action(scratch.getState());
-    return true;
+    return action(scratch.getState(), approveNormalMode) !== false;
   };
 
   const oldTarget = input.nodes.find(node => node.id === edge.target)?.data;

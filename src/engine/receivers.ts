@@ -23,6 +23,11 @@ export interface ControllerOutput {
   hardwareAddress?: { pixelPort: string; senderJack: string };
 }
 
+/** A mode change can renumber a receiver's logical ports without moving its cables. */
+export function matchingOutput(outputs: ControllerOutput[], original: ControllerOutput) {
+  return outputs.find(output => output.receiver?.id === original.receiver?.id && output.output === original.output);
+}
+
 /** Compact board label for the editor and printed wiring diagrams. */
 export function receiverDataLabel(outputs: ControllerOutput[]): string {
   const first = outputs[0];
@@ -182,6 +187,10 @@ export function compatibleReceivers(product: ControllerProduct, ctrl: Pick<Proje
   return receiverIdsForMode(product, Boolean(ctrl.expandedMode))
     .map((id) => libraries.receivers.find((receiver) => receiver.id === id))
     .filter((receiver): receiver is ReceiverProduct => Boolean(receiver));
+}
+
+export function incompatibleWiredReceivers(controller: ProjectController, supportedIds: string[]): ProjectReceiver[] {
+  return (controller.receivers ?? []).filter(board => board.senderPort !== undefined && !supportedIds.includes(board.receiverProductId));
 }
 
 /** A compatible PixLite receiver carries the whole RJ45 stride, even on shared connectors. */

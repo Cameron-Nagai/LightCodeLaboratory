@@ -1,12 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { calculateProjectPlan } from '../../engine';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { createAppStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
+import { approveSenderMode } from '../controllers/senderMode';
 import { cableChoices } from '../diagram/cableChoices';
-import { connectionAction, disconnectCable, editorGraph, nodeId } from '../diagram/editorGraph';
+import { connectionAction, disconnectCable, editorGraph, nodeId, receiverCableWarning, type ApproveNormalMode } from '../diagram/editorGraph';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 import { addDiagramHardware } from '../diagram/addHardware';
 import { duplicateDiagramHardware, duplicateDiagramSelection } from '../diagram/duplicateHardware';
@@ -45,6 +46,89 @@ function senderProject(receivers?: ProjectController['receivers']): Project {
 function graph(project: Project) {
   return editorGraph({ project, plan: calculateProjectPlan(project, libraries), libraries, unitSystem: 'metric' });
 }
+
+describe('T8-S mode and RJ45 dialogs', () => {
+  const approve: ApproveNormalMode = request => 'receiver' in request && approveSenderMode({ ...request, libraries, expanded: false });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('names the incompatible wired receivers, not compatible boards or disconnected spares', () => {
+    const controller = senderProject([
+      { id: 'a', label: 'Porch', receiverProductId: R1F, senderPort: 3 },
+      { id: 'b', label: 'Garage', receiverProductId: R2F, senderPort: 4 },
+      { id: 'c', label: 'Spare', receiverProductId: R1F },
+      { id: 'd', label: 'Roof', receiverProductId: R1F, senderPort: 8 },
+    ]).controllers[0];
+    const alert = vi.fn();
+    vi.stubGlobal('window', { alert });
+    expect(approveSenderMode({ controller, libraries, expanded: true })).toBe(false);
+    expect(alert).toHaveBeenCalledTimes(1);
+    const message = alert.mock.calls[0][0];
+    expect(message).toContain('Cannot switch T8 Sender to Expanded Mode');
+    expect(message).toContain('RJ45 3: Porch (R1F-S Receiver)');
+    expect(message).toContain('RJ45 8: Roof (R1F-S Receiver)');
+    expect(message).not.toMatch(/Spare|Garage|swap/);
+  });
+
+  it('asks only on drop, cancels without edits, then connects the chosen jack and switches mode in one undo step', () => {
+    const project = senderProject([
+      { id: 'a', label: 'Porch', receiverProductId: R1F },
+      { id: 'b', label: 'Garage', receiverProductId: R2F, senderPort: 2 },
+    ]);
+    project.controllers[0].expandedMode = true;
+    project.runs[0].controllerPort = 6; // RJ45 2, D2
+    project.runs.push({ ...project.runs[0], id: 'extra', controllerPort: 7 }); // D3 is expanded-only
+    const store = createAppStore();
+    store.getState().createProject(project);
+    store.getState().clearHistory();
+    const before = store.getState().projects[0];
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('window', { confirm });
+    const plan = calculateProjectPlan(before, libraries);
+    expect(plan.validationIssues.some(issue => issue.code === 'receiver-incompatible')).toBe(false);
+    const { nodes, edges } = graph(before);
+    const choices = cableChoices(before, nodes, edges, plan.powerPlan.mains.feeds,
+      { node: nodes.find(n => n.id === 'receiver:a')!, inputs: ['rj45'], outputs: [] },
+      { node: nodes.find(n => n.id === 'controller:ctrl-1')!, inputs: [], outputs: ['rj45:2', 'rj45:5'] });
+    expect(choices.map(choice => choice.sourceHandle)).toEqual(['rj45:5']);
+    const connect = connectionAction(before, nodes, choices[0])!;
+    expect(confirm).not.toHaveBeenCalled();
+    expect(connect(store.getState())).toBe(false);
+    expect(connect(store.getState(), approve)).toBe(false);
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/R1F-S Receiver.*requires Normal Mode[\s\S]*Expanded Mode to Normal Mode.*RJ45 5/));
+    expect(store.getState().projects[0]).toBe(before);
+    expect(store.getState().canUndo).toBe(false);
+
+    connect(store.getState(), approve);
+    const after = store.getState().projects[0];
+    expect(after.controllers[0].expandedMode).toBeUndefined();
+    expect(after.controllers[0].receivers).toMatchObject([
+      { id: 'a', receiverProductId: R1F, senderPort: 5 }, { id: 'b', receiverProductId: R2F, senderPort: 2 },
+    ]);
+    expect(after.runs[0].controllerPort).toBe(4);
+    expect(after.runs[1].dataDisconnected).toBe(true);
+    expect(graph(after).edges.some(e => e.sourceHandle === 'rj45:5' && e.target === 'receiver:a')).toBe(true);
+    expect(store.getState().undo()).toBe(true);
+    expect(store.getState().projects[0]).toEqual(before);
+  });
+
+  it('explains why an R4D-S blocks an R1F-S connection instead of replacing either board', () => {
+    const project = senderProject([
+      { id: 'a', label: 'Porch', receiverProductId: R1F },
+      { id: 'b', label: 'Roof', receiverProductId: R4D, senderPort: 1 },
+    ]);
+    project.controllers[0].expandedMode = true;
+    const diagram = { project, plan: calculateProjectPlan(project, libraries), libraries, unitSystem: 'metric' as const };
+    const { nodes } = editorGraph(diagram);
+    const source = 'controller:ctrl-1', target = 'receiver:a';
+    expect(connectionAction(project, nodes, { source, target, sourceHandle: 'rj45:4', targetHandle: 'rj45' })).toBeUndefined();
+    expect(receiverCableWarning(diagram, nodes, target, source)).toMatch(/Porch requires Normal Mode[\s\S]*RJ45 1: Roof \(R4D-S Receiver\)/);
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const before = store.getState().projects[0];
+    store.getState().updateReceiver(before.id, 'ctrl-1', 'a', { senderPort: 4 }, 'ctrl-1', 'normal');
+    expect(store.getState().projects[0]).toBe(before);
+  });
+});
 
 describe('editorGraph long-range receivers', () => {
   it.each([
@@ -281,16 +365,22 @@ describe('editorGraph cross-sender receiver moves', () => {
     expect(badMove).toBeUndefined();
   });
 
-  it('expanded T8 allows reconnecting R4D-S boards', () => {
-    const project = senderProject();
+  it.each([R4D, R2F])('connects an expanded-compatible %s without prompting or changing mode', receiverProductId => {
+    const project = senderProject([{ id: 'board-1', label: 'Compatible', receiverProductId }]);
     project.controllers[0].expandedMode = true;
-    project.controllers[0].receivers = [{ id: 'board-1', label: 'R4 board', receiverProductId: 'rcvr-advatek-pixlite-r4d-s' }];
     const { nodes } = graph(project);
     const action = connectionAction(project, nodes, {
       source: nodeId('controller', 'ctrl-1'), target: nodeId('receiver', 'board-1'),
       sourceHandle: 'rj45:2', targetHandle: 'rj45',
     });
-    expect(action).toBeDefined();
+    const store = createAppStore();
+    store.getState().createProject(project);
+    const approve = vi.fn();
+    action!(store.getState(), approve);
+    expect(approve).not.toHaveBeenCalled();
+    expect(store.getState().projects[0].controllers[0]).toMatchObject({
+      expandedMode: true, receivers: [{ receiverProductId, senderPort: 2 }],
+    });
   });
 });
 

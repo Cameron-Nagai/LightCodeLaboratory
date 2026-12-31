@@ -3,7 +3,7 @@ import { useStore, type Connection } from '@xyflow/react';
 import { ArrowDownUp, Cable, ChevronLeft, List, X } from 'lucide-react';
 import { SPLIT_DATA_WARNING } from '../../engine/dataPlan';
 import { cableChoices, type CableChoice } from './cableChoices';
-import { titles, type CableEdge, type DiagramProps, type HardwareNode } from './editorGraph';
+import { pixelClockCheck, receiverCableWarning, titles, type CableEdge, type DiagramProps, type HardwareNode } from './editorGraph';
 
 interface Props {
   diagram: DiagramProps;
@@ -61,6 +61,13 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
   const choice = choices.find(item => item.source === selection?.source && item.sourceHandle === selection.sourceHandle
     && item.targetHandle === selection.targetHandle) ?? choices[0];
   const [from, to] = choice?.source === second.id ? [second, first] : [first, second];
+  const clock = choice?.type === 'Data'
+    ? pixelClockCheck(from.data, Number(choice.sourceHandle.split(':')[1]), to.data)
+    : choices.some(item => item.type === 'Data') ? undefined
+    : pixelClockCheck(first.data, 1, second.data) ?? pixelClockCheck(second.data, 1, first.data);
+  const modeWarning = clock?.issue.kind === 'blocked'
+    ? `${clock.strip} needs a clock signal. ${clock.issue.reason}`
+    : receiverCableWarning(diagram, nodes, first.id, second.id);
   const reverse = choices.find(item => item.source === to.id);
   const direction = choices.filter(item => item.source === from.id);
   const types = [...new Set(direction.map(item => item.type))];
@@ -83,6 +90,7 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
         <ArrowDownUp size={16} />Swap
       </button>}
     </div>
+    {modeWarning && <p role="alert" className="whitespace-pre-line text-amber-700 dark:text-amber-300">{modeWarning}</p>}
     {choice ? <>
       <fieldset>
         <legend>Cable type</legend>
@@ -105,8 +113,9 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
         </select>
       </label>
       {choice.inUse && choice.type === 'Data' && <p role="status" className="text-amber-700 dark:text-amber-300">{SPLIT_DATA_WARNING}</p>}
+      {choice.type === 'Data' && clock?.issue.kind === 'switch' && <p role="status">Clocked LEDs require Normal Mode. You will be asked before switching.</p>}
       {choice.replaces && <p role="status" className="text-amber-700 dark:text-amber-300">Replaces: {choice.replaces}</p>}
-    </> : <p role="status">{[first, second].some(n => n.data.barPolarity === 'negative') && [first, second].some(n => n.data.pixelGroundPortCount)
+    </> : !modeWarning && <p role="status">{[first, second].some(n => n.data.barPolarity === 'negative') && [first, second].some(n => n.data.pixelGroundPortCount)
       ? 'Use a free numbered negative terminal and a pixel output GND that is not already on a bus bar.'
       : [first, second].some(n => n.data.barPolarity === 'negative')
       ? 'Use a free negative terminal for a ground jumper. For a load return, connect the load and bar to the same supply.'

@@ -835,6 +835,25 @@ describe('reconnectCable RJ45 and locked plan cables', () => {
     expect(patched(project, result!.patch).controllers[0].receivers?.[0].senderPort).toBe(3);
   });
 
+  it('preserves the original R1F-S lead until a move to an expanded T8-S is confirmed', () => {
+    const project = senderProject();
+    const board = project.controllers[0].receivers![0];
+    board.receiverProductId = 'rcvr-advatek-pixlite-r1f-s';
+    project.controllers.push({ ...project.controllers[0], id: 'second', expandedMode: true, receivers: [] });
+    const edge = graph(project, seed).edges.find(candidate => candidate.data.kind === 'rj45')!;
+    const move = inputFor(project, edge, { ...edge, source: 'controller:second', sourceHandle: 'rj45:7' }, seed);
+    const before = structuredClone(project);
+    expect(validateCableReconnect(move)).toBe(true);
+    expect(reconnectCable(move, () => false)).toBeUndefined();
+    expect(project).toEqual(before);
+    const result = reconnectCable(move, request => 'receiver' in request &&
+      request.controller.id === 'second' && request.receiver.id === board.id && request.port === 7);
+    const moved = patched(project, result!.patch);
+    expect(moved.controllers[0].receivers).toEqual([]);
+    expect(moved.controllers[1].expandedMode).toBeUndefined();
+    expect(moved.controllers[1].receivers).toEqual([{ ...board, senderPort: 7 }]);
+  });
+
   it('keeps an R2F-S on its original T8-S when the target T16X-S is not in expanded mode', () => {
     const project = senderProject();
     project.controllers.push({ ...project.controllers[0], id: 'second', controllerLibraryId: 'ctrl-advatek-pixlite-t16x-s-mk3', receivers: [] });

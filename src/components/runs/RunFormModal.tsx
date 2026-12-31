@@ -5,6 +5,7 @@ import { parseWireGauge, PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { RunGaugeOptions } from '../diagram/CableFields';
 import { calculateRunLoad, changeWattageMode, resolveEffectiveLedProduct } from '../../engine/load';
 import { DataPortOptions, dataPortOptions } from '../controllers/DataPortOptions';
+import { usePixelClock } from '../controllers/PixelClockDialog';
 import { stepDownDescription } from '../../engine/stepDown';
 import { RunControllerPreference } from '../controllers/AutoControllerPreferences';
 import { feetToMeters, metersToFeet } from '../../engine/units';
@@ -64,6 +65,7 @@ function defaultRun(project: Project, libraries: Libraries): Run {
 export function RunFormModal({ open, onClose, project, libraries, unitSystem, run }: RunFormModalProps) {
   const updateRun = useAppStore((state) => state.updateRun);
   const addRun = useAppStore((state) => state.addRun);
+  const { editWithClock, clockDialog } = usePixelClock(project, libraries);
   const [draft, setDraft] = useState<Run>(() => run ? structuredClone(run) : defaultRun(project, libraries));
 
   useEffect(() => {
@@ -103,7 +105,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
   const assignmentValue = draft.dataDisconnected ? 'off' : draft.controllerInstanceId && draft.controllerPort ? `${draft.controllerInstanceId}:${draft.controllerPort}` : draft.controllerInstanceId ? `manual:${draft.controllerInstanceId}` : 'auto';
   const autoControllersOff = project.assumptions.autoControllerEnabled === false;
   const ports = dataPortOptions(project.controllers, libraries, led?.protocol === 'spi');
-  const clockConflict = ports.some(port => port.value === assignmentValue && port.disabled);
+  const clockConflict = ports.some(port => port.value === assignmentValue && port.clock === 'blocked');
 
   const save = () => {
     const normalized = { ...draft };
@@ -115,9 +117,11 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
       if (normalized.ledsPerPixelOverride === (led.ledsPerPixel ?? 1)) normalized.ledsPerPixelOverride = undefined;
       if (effectiveLed?.type !== 'strip' || normalized.stripCopperOzOverride === led.stripCopperOz) normalized.stripCopperOzOverride = undefined;
     }
-    if (run) updateRun(project.id, run.id, normalized);
-    else addRun(project.id, normalized);
-    onClose();
+    editWithClock([draft], normalized, patch => {
+      if (run) updateRun(project.id, run.id, patch);
+      else addRun(project.id, patch);
+      onClose();
+    });
   };
 
   return (
@@ -125,6 +129,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
       if (event.target === event.currentTarget) onClose();
     }}>
       <section role="dialog" aria-modal="true" aria-labelledby="run-form-title" className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        {clockDialog}
         <header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
           <div>
             <h2 id="run-form-title" className="text-lg font-semibold text-slate-900 dark:text-slate-100">{run ? 'Edit Strip' : 'Add Strip'}</h2>
@@ -358,7 +363,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
 
         <footer className="sticky bottom-0 flex justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
           <button type="button" className="rounded border border-slate-300 px-4 py-2 text-sm dark:border-slate-700" onClick={onClose}>Cancel</button>
-          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50" disabled={clockConflict} onClick={save}>{run ? 'Save Changes' : 'Add Strip'}</button>
+          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500" onClick={save}>{run ? 'Save Changes' : 'Add Strip'}</button>
         </footer>
       </section>
     </div>

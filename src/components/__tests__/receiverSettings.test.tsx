@@ -97,6 +97,18 @@ describe('ReceiverSettings model options', () => {
     expect(html).toContain('Switch sender to Expanded Mode');
   });
 
+  it('offers Normal Mode on free R1F-S jacks only when the other T8-S receivers allow it', () => {
+    const other = { id: 'b2', label: 'Other', receiverProductId: R2F, senderPort: 2 };
+    const controller = sender(T8, { expandedMode: true, receivers: [
+      { id: 'b1', label: 'Porch', receiverProductId: R1F }, other,
+    ] });
+    const html = render(controller, 'b1');
+    expect(html).toContain('RJ45 1 (Normal Mode)');
+    expect(html).toMatch(/<option[^>]*disabled[^>]*>RJ45 2 \(in use\)/);
+    other.receiverProductId = R4D;
+    expect(render(controller, 'b1').match(/<option[^>]*disabled[^>]*>RJ45 /g)).toHaveLength(8);
+  });
+
   it('T8 R1F-S board shows the inline limited pinout warning, in the board list and single-board inspector', () => {
     const controller = sender(T8, {
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R1F, senderPort: 1 }],

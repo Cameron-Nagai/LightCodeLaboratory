@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { DataPortOptions, dataPortOptions } from '../controllers/DataPortOptions';
+import { usePixelClock } from '../controllers/PixelClockDialog';
 import type { FeedPosition, Libraries, Project, Run, UnitSystem, WattageMode } from '../../types/models';
 import { calculateRunLoad } from '../../engine/load';
 import { manualInjectionPixel } from '../../engine/powerPlan';
@@ -29,6 +30,7 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
   const [points, setPoints] = useState<string>();
   const [error, setError] = useState('');
   const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
+  const { editWithClock, clockDialog } = usePixelClock(project, libraries);
   const [checkedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const selectedIds = useMemo(() => selectionOnly ? new Set(initialSelectedRunIds) : checkedIds,
     [selectionOnly, initialSelectedRunIds, checkedIds]);
@@ -96,7 +98,6 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
   };
 
   const apply = () => {
-    if (ports.some(port => port.value === controllerMode && port.disabled)) return setError('Choose a data + clock output for SPI strips.');
     const updates: Partial<Run> = { ...extra };
     if (points !== undefined) {
       const positions = points.trim() ? points.split(',').map(value => unitSystem === 'imperial' ? feetToMeters(Number(value)) : Number(value)) : [];
@@ -128,7 +129,8 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
     if ((updates.dataFromRunId || updates.powerFromRunId) && liveSelectedIds.length !== 1) return setError('Select one strip to connect a chain.');
     if (wattageEnabled && wattageMode === 'preset' && !wattagePresetId) return setError('Choose a wattage preset.');
     if (!Object.keys(updates).length) return setError('Choose at least one field to change.');
-    for (const run of project.runs.filter(r => selectedIds.has(r.id))) {
+    const selected = project.runs.filter(r => selectedIds.has(r.id));
+    for (const run of selected) {
       const next = { ...run, ...updates };
       for (const key of ['powerFromRunId', 'dataFromRunId'] as const) {
         const source = updates[key];
@@ -153,8 +155,10 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
         }
       }
     }
-    bulkUpdateRuns(project.id, liveSelectedIds, updates);
-    onClose();
+    editWithClock(selected, updates, patch => {
+      bulkUpdateRuns(project.id, liveSelectedIds, patch);
+      onClose();
+    });
   };
 
   return (
@@ -162,6 +166,7 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
       if (event.target === event.currentTarget) onClose();
     }}>
       <section role="dialog" aria-modal="true" aria-labelledby="bulk-edit-title" className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        {clockDialog}
         <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <h2 id="bulk-edit-title" className="text-lg font-semibold text-slate-900 dark:text-slate-100">Bulk Edit Strips</h2>
           <button type="button" aria-label="Close bulk editor" className="rounded p-2 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onClose}><X size={18} /></button>

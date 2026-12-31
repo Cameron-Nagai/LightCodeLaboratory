@@ -8,6 +8,8 @@ import {
   Copy, LayoutGrid, Minimize2, Monitor, Network, PlugZap, Plus, RefreshCw, Server, Settings2, Sparkles, SquareMousePointer, Trash2, Workflow, Zap,
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
+import { usePixelClock } from '../controllers/PixelClockDialog';
+import { approveSenderMode } from '../controllers/senderMode';
 import { usePhoneLayout } from '../layout/usePhoneLayout';
 import { hint, ToolbarHint } from '../common/ToolbarHint';
 import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
@@ -29,8 +31,8 @@ import { flushSync } from 'react-dom';
 import { SchematicPreview } from '../diagram/SchematicPreview';
 import { placeDrop, revealDrop } from '../diagram/dropPlacement';
 import {
-  canDisconnectCable, cardWidth, connectionAction, disconnectCable, editorGraph, injectionColor, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
-  type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
+  canDisconnectCable, cardWidth, connectionAction, disconnectCable, editorGraph, injectionColor, pixelClockCheck, receiverCableWarning, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
+  type ApproveNormalMode, type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
 import { commonGroundColor, RUN_GROUND_INPUT } from '../diagram/dcReturns';
 import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
@@ -455,6 +457,7 @@ function Editor(props: DiagramProps) {
   const boxSelectionRef = useRef<Set<string> | null>(null);
   const reconnectEdgeId = useRef<string>();
   const socketCableGrab = useRef<CableSocketGrab>();
+  const rejectedCable = useRef<Connection>();
   const reconnectCancelled = useRef(false);
   const drawingBox = useRef(false);
   const [drag, setDrag] = useState<Record<string, XYPosition>>({});
@@ -664,11 +667,22 @@ function Editor(props: DiagramProps) {
     setPicked(current => current?.[0] === id ? [] : [...(current ?? []), id]);
   }
 
-  function connectCable(connection: Connection) {
+  const { reviewClock, clockDialog } = usePixelClock(project, libraries);
+
+  // React Flow probes connections while dragging. Only ask on the final drop, before
+  // writing anything, and resume the same action if the user accepts the dialog.
+  const reviewMode = (proceed: () => void): ApproveNormalMode => request => {
+    if ('receiver' in request) return approveSenderMode({ ...request, project, libraries, expanded: false });
+    reviewClock([request], proceed);
+    return false;
+  };
+
+  function connectCable(connection: Connection, approved = false) {
     const action = connectionAction(project, graph.nodes, connection, props.plan.powerPlan.mains.feeds);
+    const approve = approved ? () => true : reviewMode(() => connectCable(connection, true));
+    if (action && action(store, approve) === false) return;
     setPicked(undefined);
     if (!action) return showDropNotice('connect-failed');
-    action(store);
     const updated = workspaceStore.getState().projects.find(item => item.id === project.id);
     if (updated && updated !== project) store.insights?.connected(updated);
     inspect();
@@ -857,6 +871,7 @@ function Editor(props: DiagramProps) {
   }
 
   function startSocketCableGrab(params: OnConnectStartParams) {
+    rejectedCable.current = undefined;
     socketCableGrab.current = undefined;
     if (boxSelectionRef.current || drawingBox.current || reconnectEdgeId.current) return;
     const grab = cableGrabAtSocket(graph.edges, params.nodeId, params.handleId, params.handleType);
@@ -873,7 +888,23 @@ function Editor(props: DiagramProps) {
     return connectionForCableSocketGrab(graph.edges, grab, connection);
   }
 
-  const finishSocketCableGrab: OnConnectEnd = (_, state) => {
+  const finishSocketCableGrab: OnConnectEnd = (event, state) => {
+    // React Flow omits both handles on click-to-connect. Keep the rejected candidate
+    // from validation, but never warn for a hover followed by a drop on empty space.
+    const attempt = rejectedCable.current;
+    rejectedCable.current = undefined;
+    if (attempt && (state.toHandle || event.type === 'click') && !reconnectCancelled.current && !pinching.current) {
+      if (attempt.sourceHandle?.startsWith('rj45:') && attempt.targetHandle === 'rj45') {
+        const warning = receiverCableWarning(props, graph.nodes, attempt.source, attempt.target);
+        if (warning) window.alert(warning);
+      }
+      if (attempt.sourceHandle?.startsWith('data:') && attempt.targetHandle === 'data') {
+        const source = graph.nodes.find(node => node.id === attempt.source);
+        const target = graph.nodes.find(node => node.id === attempt.target);
+        const check = source && target && pixelClockCheck(source.data, Number(attempt.sourceHandle.slice(5)), target.data);
+        if (check?.issue.kind === 'blocked') reviewClock([check]);
+      }
+    }
     if (state.isValid === false && state.fromHandle && state.toHandle) {
       const fromBar = state.fromNode.data.barPolarity === 'negative' && state.fromHandle.id?.startsWith('gnd:');
       const toBar = state.toNode?.data.barPolarity === 'negative' && state.toHandle.id?.startsWith('gnd:');
@@ -891,7 +922,9 @@ function Editor(props: DiagramProps) {
     reconnectCancelled.current = false;
   };
 
-  function applyCableReconnect(edgeId: string, connection: Connection) {
+  function applyCableReconnect(edgeId: string, connection: Connection, approved = false) {
+    let cancelled = false;
+    const approve = approved ? () => true : reviewMode(() => applyCableReconnect(edgeId, connection, true));
     const result = reconnectCable({
       project, libraries, unitSystem: props.unitSystem, nodes: graph.nodes, edges: graph.edges,
       edgeId,
@@ -900,9 +933,12 @@ function Editor(props: DiagramProps) {
         sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null,
       },
       mainsFeeds: props.plan.powerPlan.mains.feeds,
+    }, request => {
+      cancelled = !approve(request);
+      return !cancelled;
     });
     if (!result) {
-      showDropNotice('move-failed');
+      if (!cancelled) showDropNotice('move-failed');
       return false;
     }
     store.updateProject(project.id, result.patch);
@@ -938,7 +974,7 @@ function Editor(props: DiagramProps) {
 
   function onEditorKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (preview || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || event.altKey) return;
-    if (connecting && event.key === 'Escape') {
+    if (connecting && !clockDialog && event.key === 'Escape') {
       setPicked(undefined);
       return;
     }
@@ -1233,27 +1269,23 @@ function Editor(props: DiagramProps) {
             onConnectEnd={finishSocketCableGrab}
             onClickConnectEnd={finishSocketCableGrab}
             isValidConnection={connection => {
+              rejectedCable.current = undefined;
               if (boxSelectionRef.current || drawingBox.current) return false;
               const candidate = {
                 source: connection.source, target: connection.target,
                 sourceHandle: connection.sourceHandle ?? null, targetHandle: connection.targetHandle ?? null,
               };
-              if (reconnectEdgeId.current) {
-                if (reconnectCancelled.current) return false;
-                const grabbed = grabbedSocketConnection(candidate);
-                if (grabbed && validateCableReconnect({
-                  project, libraries, nodes: graph.nodes, edges: graph.edges,
-                  edgeId: reconnectEdgeId.current, connection: grabbed,
-                  mainsFeeds: props.plan.powerPlan.mains.feeds,
-                })) return true;
-                if (socketCableGrab.current) return !!connectionAction(project, graph.nodes, candidate, props.plan.powerPlan.mains.feeds);
-                return validateCableReconnect({
-                  project, libraries, nodes: graph.nodes, edges: graph.edges,
-                  edgeId: reconnectEdgeId.current, connection: candidate,
-                  mainsFeeds: props.plan.powerPlan.mains.feeds,
-                });
-              }
-              return !!connectionAction(project, graph.nodes, candidate, props.plan.powerPlan.mains.feeds);
+              const edgeId = reconnectEdgeId.current;
+              if (edgeId && reconnectCancelled.current) return false;
+              const grabbed = grabbedSocketConnection(candidate);
+              const mainsFeeds = props.plan.powerPlan.mains.feeds;
+              if (edgeId && (grabbed || !socketCableGrab.current) && validateCableReconnect({
+                project, libraries, nodes: graph.nodes, edges: graph.edges, edgeId, connection: grabbed ?? candidate, mainsFeeds,
+              })) return true;
+              if ((!edgeId || socketCableGrab.current) && connectionAction(project, graph.nodes, candidate, mainsFeeds)) return true;
+              // Moving a cable between two outputs (or two inputs) keeps the opposite end.
+              rejectedCable.current = grabbed?.sourceHandle?.startsWith(`${grabbed.targetHandle}:`) ? grabbed : candidate;
+              return false;
             }}
             onReconnectStart={(_, edge) => {
               if (!canReconnectCable(edge, graph.nodes)) return;
@@ -1335,6 +1367,7 @@ function Editor(props: DiagramProps) {
         <span className="ml-auto hidden text-slate-500 xl:block">{pendingLayout ? 'Press Apply to move modules' : 'Layout saves with project'}</span>
       </footer>
     </>}
+    {clockDialog}
     {recalculating && <RecalculateAutoPower {...props} close={() => setRecalculating(false)} />}
     {fastEdit && <dialog ref={routingDialog} aria-labelledby="routing-title" aria-describedby="routing-description"
       className="w-[min(27rem,calc(100vw-2rem))] rounded-xl border border-slate-300 bg-white p-5 text-slate-800 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"

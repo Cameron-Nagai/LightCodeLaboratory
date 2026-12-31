@@ -59,7 +59,7 @@ export function pruneGroundLinks(before: Project, next: Project, libraries: Libr
       default: return true;
     }
   };
-  // A model or mode change can replace a receiver without changing its id.
+  // A model change can replace a receiver without changing its id.
   // Keep leads on surviving physical pins, including when moving between senders.
   if (boardsChanged) {
     if (next.runs.some(r => r.pixelSignalGround)) {

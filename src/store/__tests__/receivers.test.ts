@@ -165,8 +165,10 @@ describe('long-range receivers in the store', () => {
     store.getState().updateRun(projectId, run2, { controllerInstanceId: controllerId, controllerPort: 2 });
     expect(store.getState().projects[0].runs.find((r) => r.id === run2)?.controllerPort).toBe(2);
 
-    // switching back to normal mode swaps the board to R1F-S; output 2 no longer exists
+    // Mode alone cannot replace a board. Explicitly selecting the original board and mode is valid.
     store.getState().updateProjectController(projectId, controllerId, { expandedMode: undefined });
+    expect(controllerOf(store, projectId, controllerId)).toEqual(expanded);
+    store.getState().updateProjectController(projectId, controllerId, { expandedMode: undefined, receivers: [board] });
     const normal = controllerOf(store, projectId, controllerId)!;
     expect(normal.expandedMode).toBeUndefined();
     expect(normal.receivers?.[0].receiverProductId).toBe(R1F);
@@ -179,30 +181,34 @@ describe('long-range receivers in the store', () => {
     expect(out2?.dataDisconnected).toBe(true);
   });
 
-  it('T8 expanded mode preserves compatible R2F-S boards but swaps incompatible R1F-S to R4D-S', () => {
-    const { store, projectId } = setup();
-    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
-    // Default R2F-S board is compatible in expanded mode: preserved, not swapped.
-    store.getState().updateProjectController(projectId, controllerId, { expandedMode: true });
-    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R2F);
-    // R1F-S is normal-mode-only on the T8: swapped to the first expanded-compatible model.
-    store.getState().updateProjectController(projectId, controllerId, { expandedMode: undefined });
-    const boardId = controllerOf(store, projectId, controllerId)!.receivers![0].id;
-    store.getState().updateReceiver(projectId, controllerId, boardId, { receiverProductId: R1F });
-    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R1F);
-    store.getState().updateProjectController(projectId, controllerId, { expandedMode: true });
-    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R4D);
-  });
+  it.each([
+    { expandedMode: undefined, receiverProductId: R1F },
+    { expandedMode: true, receiverProductId: R4D },
+  ])('preserves the T8-S and wiring until the incompatible $receiverProductId is unplugged', ({ expandedMode, receiverProductId }) => {
+    const { store, repository, projectId } = setup();
+    const shared = { id: 'both', label: 'Both modes', receiverProductId: R2F, senderPort: 1 };
+    const board = { id: 'fixed', label: 'One mode', receiverProductId, senderPort: 2 };
+    const controllerId = store.getState().addProjectController(projectId, {
+      controllerLibraryId: T8, expandedMode, receivers: [shared, board],
+    });
+    const run = store.getState().addRun(projectId, { name: 'Wired' });
+    store.getState().updateRun(projectId, run, {
+      controllerInstanceId: controllerId, controllerPort: expandedMode ? 5 : 3,
+      powerReceiverId: board.id, receiverPowerOutput: 1,
+    });
+    const before = store.getState().projects[0];
+    store.getState().clearHistory();
+    const switchMode = () => store.getState().updateProjectController(projectId, controllerId, { expandedMode: expandedMode ? undefined : true });
+    switchMode();
+    expect(store.getState().projects[0]).toBe(before);
+    expect(store.getState().canUndo).toBe(false);
 
-  it('unchecking expanded mode with undefined swaps incompatible R4D-S boards back to R2F-S', () => {
-    const { store, projectId } = setup();
-    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
-    store.getState().updateProjectController(projectId, controllerId, { expandedMode: true });
-    const boardId = controllerOf(store, projectId, controllerId)!.receivers![0].id;
-    store.getState().updateReceiver(projectId, controllerId, boardId, { receiverProductId: R4D });
-    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R4D);
-    store.getState().updateProjectController(projectId, controllerId, { expandedMode: undefined });
-    expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].receiverProductId).toBe(R2F);
+    store.getState().updateReceiver(projectId, controllerId, board.id, { senderPort: undefined });
+    switchMode();
+    const saved = controllerOf(createAppStore(repository), projectId, controllerId)!;
+    expect(Boolean(saved.expandedMode)).toBe(!expandedMode);
+    expect(saved.receivers).toEqual([shared, { ...board, senderPort: undefined }]);
+    expect(store.getState().projects[0].runs[0].powerReceiverId).toBe(board.id);
   });
 
   it('auto-generated labels are model-neutral and never duplicate after delete and re-add', () => {

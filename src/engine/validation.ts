@@ -10,7 +10,7 @@ import { calculateDecoderDmxPlan, pwmStripPlan } from './lighting';
 import { manualInjectionPixel } from './powerPlan';
 import { configuredMainSource, isNetworkAcFeed } from './mains';
 import { falconF16v4Layout } from './falconF16v4';
-import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, senderPortNumbers } from './receivers';
+import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, receiverIdsForMode, senderPortNumbers } from './receivers';
 import { partialPixLitePairing } from './pixLite';
 import { receiverPowerSpec } from './receiverPower';
 import { canLink } from './runChains';
@@ -349,10 +349,12 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       const claimedPorts = new Map<number, string>();
       for (const board of boards) {
         const receiverProduct = libraries.receivers.find((candidate) => candidate.id === board.receiverProductId);
+        const spare = board.senderPort === undefined && receiverProduct && !compatibleIds.has(board.receiverProductId)
+          && receiverIdsForMode(product, !instance.expandedMode).includes(board.receiverProductId);
         const partial = partialPixLitePairing(product, Boolean(product.supportsExpandedMode && instance.expandedMode), board.receiverProductId);
         if (!receiverProduct) {
           issues.push(issue('error', 'receiver-missing-product', `Receiver "${board.label}" on "${instance.label}" references missing library product ${board.receiverProductId}.`, 'Select a valid receiver product for this board.', { controllerId: instance.id }));
-        } else if (!compatibleIds.has(board.receiverProductId)) {
+        } else if (!spare && !compatibleIds.has(board.receiverProductId)) {
           issues.push(issue('error', 'receiver-incompatible', `Receiver "${board.label}" (${receiverProduct.name}) is not compatible with "${instance.label}" in its current mode.`, 'Choose a compatible receiver model or change the sender mode.', { controllerId: instance.id }));
         } else if (partial === 'limited-pinout') {
           issues.push(issue('warning', 'receiver-limited-pinout', `Receiver "${board.label}" (R1F-S) on "${instance.label}" has partial support: 2 data-only runs share one 10 A connector, no clock.`, 'Use the expanded wiring layout with sender Expanded Mode OFF. Use the T16X-S Mk3 for data + clock.', { controllerId: instance.id }));
@@ -373,7 +375,8 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
             claimedPorts.set(board.senderPort, board.label);
           }
         } else {
-          issues.push(issue('warning', 'receiver-disconnected', `Receiver "${board.label}" on "${instance.label}" is not connected to an RJ45 output.`, 'Connect the board to an RJ45 output or delete it.', { controllerId: instance.id }));
+          const fix = spare ? `Switch to ${instance.expandedMode ? 'Normal' : 'Expanded'} Mode before connecting this receiver.` : 'Connect the board to an RJ45 output or delete it.';
+          issues.push(issue('warning', 'receiver-disconnected', `Receiver "${board.label}" on "${instance.label}" is not connected to an RJ45 output.`, fix, { controllerId: instance.id }));
         }
       }
       if (isChainSender(product)) {
