@@ -261,7 +261,7 @@ export function pwmLeadEstimates(project: Project, stages = pwmStripPlan(project
   const leads = new Map<string, ReturnType<typeof sizeDcCable> & { endVoltage?: number }>();
   for (const [id, { decoder, head, input, source, throughFullWatts }] of stages) {
     if (!decoder || !input || !source) continue;
-    const voltage = decoder.outputVoltage ?? decoder.voltage;
+    const voltage = decoder.voltage;
     // Dimming changes duty cycle, not the current while the PWM output is on.
     const amps = head.brightness === 0 ? 0 : throughFullWatts / voltage;
     const cableId = pwmLeadId(source, id, input.input);

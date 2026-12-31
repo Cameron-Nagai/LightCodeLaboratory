@@ -1125,7 +1125,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
       feeds.unshift(psu ? `${truncate(psu.label, 28)} ${module.psuOutput ?? ''} → DC` : 'No DC feed');
       const negative = barSources.get(returnKey(`decoder:${module.id}`));
       if (negative) feeds.push(`DC return → ${distroPlanById.get(negative.slice(7))?.distro.label ?? negative}`);
-      spec = `${module.voltage} V in · ${module.pwmOut} PWM @ ${module.outputVoltage ?? module.voltage} V · ${load?.amps.toFixed(2)} A in`;
+      spec = `${module.voltage} V in · ${module.pwmOut} PWM @ ${module.voltage} V · ${load?.amps.toFixed(2)} A in`;
     } else {
       const feed = mains.feeds.find(candidate => candidate.key === `${module.kind}:${module.id}`);
       const main = mains.circuits.find(candidate => candidate.id === feed?.mainId);

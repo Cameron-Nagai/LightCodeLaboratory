@@ -109,11 +109,10 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
         .map(([name, label]) => <Numeric key={name} name={name} label={label} max={maxLightingPorts} integer />)}
       {kind === 'decoder' && <>
         <Numeric name="pwmOut" label="PWM outputs" max={maxLightingPorts} integer />
-        <Choice name="voltage" label="Input voltage">
+        <Choice name="voltage" label="Voltage">
           <option value="auto">Auto · Follow PSU</option>
           {[5, 12, 24, 48].map(v => <option key={v} value={v}>{v} V</option>)}
         </Choice>
-        <Numeric name="outputVoltage" label="PWM output voltage (V)" min={0.001} />
       </>}
     </>}
     {kind === 'pwmLed' && <>

@@ -346,7 +346,7 @@ describe('generic lighting hardware', () => {
     expect(buildCableSchedule(props()).find(r => r.type === 'PWM')).toMatchObject({ voltage: 12, amps: 6 });
   });
 
-  it('follows a moved power cable without overwriting a PWM override or bypassing fixed DC ratings', () => {
+  it('uses the same voltage on both sides after loading a legacy PWM override or moving the power cable', () => {
     const { add, connect, current, props, store } = setup();
     const decoder = add('decoder');
     const strip = add('pwmLed');
@@ -356,18 +356,25 @@ describe('generic lighting hardware', () => {
     expect(connect(`psu:${other}`, 'power:1', decoder, 'power')).toBe(true);
     expect(connect(decoder, 'pwm:1', strip, 'pwm:in:1')).toBe(true);
     expect(current().lightingModules?.[0]).toMatchObject({ voltage: 24 });
-    state.updateProject(id, { lightingModules: current().lightingModules?.map(m => m.kind === 'decoder' ? { ...m, outputVoltage: 10 } : m) });
+    const legacy = projectSchema.parse({
+      ...current(),
+      lightingModules: current().lightingModules?.map(m => m.kind === 'decoder' ? { ...m, outputVoltage: 12 } : m),
+    });
+    expect(legacy.lightingModules?.[0]).not.toHaveProperty('outputVoltage');
+    state.updateProject(id, { lightingModules: legacy.lightingModules });
+    expect(buildCableSchedule(props()).find(r => r.type === 'PWM')).toMatchObject({ voltage: 24, amps: 3 });
     const graph = editorGraph(props());
     const moved = reconnectCable({ ...props(), ...graph, edgeId: graph.edges.find(e => e.target === decoder && e.data.kind === 'power')!.id,
       connection: { source: 'psu:dc', sourceHandle: 'power:2', target: decoder, targetHandle: 'power' } });
     state.updateProject(id, moved!.patch);
-    expect(current().lightingModules?.[0]).toMatchObject({ voltage: 12, outputVoltage: 10, psuInstanceId: 'dc' });
-    expect(buildCableSchedule(props()).find(r => r.type === 'PWM')).toMatchObject({ voltage: 10, amps: 7.2 });
+    expect(current().lightingModules?.[0]).toMatchObject({ voltage: 12, psuInstanceId: 'dc' });
+    expect(buildCableSchedule(props()).find(r => r.type === 'PWM')).toMatchObject({ voltage: 12, amps: 6 });
     state.updateProject(id, { lightingModules: current().lightingModules?.map(m => m.kind === 'decoder' ? { ...m, autoInputVoltage: false } : m) });
     expect(connect(`psu:${other}`, 'power:1', decoder, 'power')).toBe(false);
     state.updateProjectPsu(id, 'dc', { psuProductId: 'supply-24' });
     expect(props().plan.powerPlan.psuInstancePlans[0].voltageMismatch).toBe(true);
-    expect(projectSchema.parse(current()).lightingModules?.[0]).toMatchObject({ voltage: 12, autoInputVoltage: false, outputVoltage: 10 });
+    expect(projectSchema.parse(current()).lightingModules?.[0]).toMatchObject({ voltage: 12, autoInputVoltage: false });
+    expect(buildCableSchedule(props()).find(r => r.type === 'PWM')).toMatchObject({ voltage: 12, amps: 6 });
   });
 
   it('chains PWM strips in wiring order with a shared cap, downstream currents and cumulative cable drop', () => {
@@ -430,26 +437,21 @@ describe('generic lighting hardware', () => {
     expect(edge.data.inputWire?.drop).toBeUndefined();
     const project = current();
     store.getState().updateProject(project.id, {
-      lightingModules: project.lightingModules?.map(m => {
-        if (m.kind === 'decoder') return { ...m, outputVoltage: 10 };
-        if (m.kind === 'pwmLed') return { ...m, brightness: 50 };
-        return m;
-      }),
-      cableLengthsMeters: { [edge.id]: 2 },
+      lightingModules: project.lightingModules?.map(m => m.kind === 'pwmLed' ? { ...m, brightness: 50 } : m),
+      cableLengthsMeters: { [edge.id]: 3 },
       cableGauges: { [edge.id]: 18 },
     });
     const rows = buildCableSchedule(props());
     const row = rows.find(r => r.edge.target === strip)!;
-    // 300 LEDs x 0.24 W / 10 V, using 6.385 ohms per 1000 ft for 18 AWG.
-    const drop = 7.2 * 4 * 6.385 / 304.8;
-    expect(row.voltage).toBe(10);
-    expect(row.amps).toBeCloseTo(7.2);
+    // 300 LEDs x 0.24 W / 12 V, using 6.385 ohms per 1000 ft for 18 AWG.
+    const drop = 6 * 6 * 6.385 / 304.8;
+    expect(row.voltage).toBe(12);
+    expect(row.amps).toBeCloseTo(6);
     expect(row.drop).toBeCloseTo(drop, 6);
-    expect(row.endVoltage).toBeCloseTo(10 - drop, 6);
+    expect(row.endVoltage).toBeCloseTo(12 - drop, 6);
     expect(row.warning).toBeTruthy();
     expect(rows.find(r => r.edge.target === other)?.drop).toBeUndefined();
     expect(props().plan.powerPlan.psuInstancePlans[0].totalAmps).toBeCloseTo(6);
-    expect(projectSchema.parse(current()).lightingModules?.[0]).toMatchObject({ outputVoltage: 10 });
     store.getState().updateProject(project.id, { cableGauges: {} });
     const auto = buildCableSchedule(props()).find(r => r.edge.target === strip)!;
     expect(auto.gauge).toBe(16);
@@ -458,7 +460,7 @@ describe('generic lighting hardware', () => {
     store.getState().setWireStandard(project.id, 'metric');
     const metric = buildCableSchedule(props()).find(r => r.edge.target === strip)!;
     expect(metric.gauge).toBe('mm2:1.5');
-    expect(metric.drop).toBeCloseTo(7.2 * 4 * 0.0133, 6);
+    expect(metric.drop).toBeCloseTo(6 * 6 * 0.0133, 6);
     store.getState().undo();
     expect(buildCableSchedule(props()).find(r => r.edge.target === strip)?.gauge).toBe(16);
   });

@@ -152,7 +152,6 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
             next.autoInputVoltage = value('voltage') === 'auto';
             if (!next.autoInputVoltage) next.voltage = number('voltage') as Voltage;
           }
-          if (value('outputVoltage')) next.outputVoltage = number('outputVoltage');
         }
       }
       return next;

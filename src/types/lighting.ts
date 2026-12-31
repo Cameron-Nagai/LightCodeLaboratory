@@ -30,7 +30,6 @@ export const lightingModuleSchema = z.preprocess(value => {
     kind: z.literal('decoder'), pwmOut: count,
     voltage: z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]),
     autoInputVoltage: z.boolean().optional(),
-    outputVoltage: positive.optional(),
     psuInstanceId: z.string().optional(), psuOutput: positive.int().optional(),
     dmxChannels: z.union([z.literal(3), z.literal(4)]).optional(),
     dmxUniverse: z.number().int().min(0).optional(),

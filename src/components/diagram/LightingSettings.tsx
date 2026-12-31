@@ -34,7 +34,6 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, pwmHead
   pwmHead?: Extract<LightingModule, { kind: 'pwmLed' }>;
 }) {
   const store = useWorkspaceStore();
-  const [outputDraft, setOutputDraft] = useState<string>();
   const [wattsDraft, setWattsDraft] = useState<string>();
   const [universeDraft, setUniverseDraft] = useState<string>();
   const [addressDraft, setAddressDraft] = useState<string>();
@@ -114,29 +113,21 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, pwmHead
         <Numeric ports label="Eth (Art-Net) outputs" value={module.artnetOut} change={artnetOut => save({ ...module, artnetOut })} />
         {module.kind === 'decoder' && <>
           <Numeric ports label="PWM outputs" value={module.pwmOut} change={pwmOut => save({ ...module, pwmOut })} />
-          <label className={field}>DC input voltage
+          <label className={field}>Voltage
             <select value={followsPsuVoltage(module) ? 'auto' : module.voltage} onChange={e => save(e.target.value === 'auto'
               ? { ...module, autoInputVoltage: true }
               : { ...module, autoInputVoltage: false, voltage: Number(e.target.value) as Voltage })}>
-              <option value="auto">Auto · {module.voltage} V</option>
+              <option value="auto">Auto · {followsPsuVoltage(module) && module.psuInstanceId ? `${module.voltage} V` : 'Follow PSU'}</option>
               {[5, 12, 24, 48].map(v => <option key={v} value={v}>{v} V</option>)}
             </select>
           </label>
         </>}
       </div>
+      {module.kind === 'decoder' && <p className={field}>Voltage applies to the DC input and all PWM outputs. Auto follows the connected PSU.</p>}
       <p className={field}>{module.kind === 'networkSwitch'
         ? `${module.artnetIn + module.artnetOut} Eth ports total. Place uplinks on top and device connections below. Use Art-Net Ethernet, not differential pixel data.`
         : 'Inputs are on top, outputs below. Drag DMX out to the next DMX input to chain boards. Eth carries Art-Net, not differential pixel data.'}</p>
       {module.kind === 'decoder' && <>
-        <label className={field}>PWM output voltage (V)
-          <input type="number" min="0.001" step="any" placeholder={`Auto · ${module.voltage} V`}
-            value={outputDraft ?? module.outputVoltage ?? ''}
-            onChange={({ currentTarget: input }) => {
-              setOutputDraft(input.value);
-              if (input.validity.valid) save({ ...module, outputVoltage: input.value === '' ? undefined : input.valueAsNumber });
-            }} onBlur={() => setOutputDraft(undefined)} />
-        </label>
-        <p className={field}>Auto DC input follows the connected PSU. Leave PWM output blank to match it. Check the decoder and strip voltage ratings before changing supplies.</p>
         <h4 className="border-t border-slate-200 pt-3 text-sm font-semibold dark:border-slate-700">DMX addressing</h4>
         <div className="grid grid-cols-2 gap-3">
           <label className={field}>Channel mode

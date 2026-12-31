@@ -866,7 +866,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
         model: {
           ports: module.kind === 'showPc' ? `${module.artnetOut} Eth ${module.artnetOut === 1 ? 'port' : 'ports'}`
             : module.kind === 'networkSwitch' ? `${module.artnetIn + module.artnetOut} Eth ports` : `DMX ${module.dmxIn} in / ${module.dmxOut} out`,
-          voltage: load && `${load.decoder.outputVoltage ?? load.decoder.voltage} V out`,
+          voltage: load && `${load.voltage} V out`,
           protocol: dmxPatch && `U${dmxPatch.universe} Ch ${dmxPatch.startChannel}–${dmxPatch.endChannel} (${dmxPatch.channels}ch)`,
         },
         detail: load ? { watts: `${load.watts.toFixed(2)} W`, amps: `${load.amps.toFixed(2)} A`, load: !load.decoder.psuInstanceId ? 'No DC feed' : undefined }
