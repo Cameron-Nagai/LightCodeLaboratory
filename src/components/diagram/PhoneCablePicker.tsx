@@ -55,8 +55,12 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
   const dialog = useRef<HTMLDialogElement>(null);
   const a = useSockets(first), b = useSockets(second);
   const feeds = diagram.plan.powerPlan.mains.feeds;
-  const choices = useMemo(() => cableChoices(diagram.project, nodes, edges, feeds, a, b),
-    [diagram.project, nodes, edges, feeds, a, b]);
+  const receiver = useMemo(() => receiverCableWarning(diagram, nodes, first.id, second.id), [diagram, nodes, first.id, second.id]);
+  const choices = useMemo(() => cableChoices(diagram.project, nodes, edges, feeds, a, b, (from, to, output) => {
+    const pin = Number(output.split(':')[1]);
+    if (output.startsWith('rj45:')) return !!receiver?.ports.includes(pin);
+    return output.startsWith('data:') && from.data.kind !== 'run' && pixelClockCheck(from.data, pin, to.data)?.issue.kind === 'blocked';
+  }), [diagram.project, nodes, edges, feeds, a, b, receiver]);
   const [selection, setSelection] = useState<CableChoice>();
   const choice = choices.find(item => item.source === selection?.source && item.sourceHandle === selection.sourceHandle
     && item.targetHandle === selection.targetHandle) ?? choices[0];
@@ -67,7 +71,7 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
     : pixelClockCheck(first.data, 1, second.data) ?? pixelClockCheck(second.data, 1, first.data);
   const modeWarning = clock?.issue.kind === 'blocked'
     ? `${clock.strip} needs a clock signal. ${clock.issue.reason}`
-    : receiverCableWarning(diagram, nodes, first.id, second.id);
+    : !choice || choice.type === 'RJ45' ? receiver?.message : undefined;
   const reverse = choices.find(item => item.source === to.id);
   const direction = choices.filter(item => item.source === from.id);
   const types = [...new Set(direction.map(item => item.type))];
@@ -123,7 +127,7 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
     <footer className="flex gap-2">
       <button type="button" onClick={back}><ChevronLeft size={16} />Back</button>
       {choice && <button type="button" className="mode flex-1" onClick={() => connect(choice)}>
-        <Cable size={17} />{choice.replaces ? 'Replace cable' : 'Connect cable'}
+        <Cable size={17} />{modeWarning && (choice.type === 'Data' || choice.type === 'RJ45') ? 'Review options' : choice.replaces ? 'Replace cable' : 'Connect cable'}
       </button>}
     </footer>
   </dialog>;

@@ -121,7 +121,9 @@ describe('T8-S mode and RJ45 dialogs', () => {
     const { nodes } = editorGraph(diagram);
     const source = 'controller:ctrl-1', target = 'receiver:a';
     expect(connectionAction(project, nodes, { source, target, sourceHandle: 'rj45:4', targetHandle: 'rj45' })).toBeUndefined();
-    expect(receiverCableWarning(diagram, nodes, target, source)).toMatch(/Porch requires Normal Mode[\s\S]*RJ45 1: Roof \(R4D-S Receiver\)/);
+    const warning = receiverCableWarning(diagram, nodes, target, source)!;
+    expect(warning.message).toMatch(/Porch requires Normal Mode[\s\S]*RJ45 1: Roof \(R4D-S Receiver\)/);
+    expect(warning.ports).toEqual([2, 3, 4, 5, 6, 7, 8]);
     const store = createAppStore();
     store.getState().createProject(project);
     const before = store.getState().projects[0];

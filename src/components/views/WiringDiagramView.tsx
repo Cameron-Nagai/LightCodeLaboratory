@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { usePixelClock } from '../controllers/PixelClockDialog';
-import { approveSenderMode } from '../controllers/senderMode';
+import type { SenderPatch } from '../controllers/senderChoices';
 import { usePhoneLayout } from '../layout/usePhoneLayout';
 import { hint, ToolbarHint } from '../common/ToolbarHint';
 import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
@@ -35,7 +35,7 @@ import {
   type ApproveNormalMode, type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
 } from '../diagram/editorGraph';
 import { commonGroundColor, RUN_GROUND_INPUT } from '../diagram/dcReturns';
-import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
+import { cableGrabAtSocket, canReconnectCable, connectionForCableSocketGrab, hardwareCablePatch, reconnectCable, validateCableReconnect, type CableSocketGrab } from '../diagram/reconnectCable';
 import { DEFAULT_ROUTING, routeCables, RoutingSceneContext, type CableEndpoints, type DiagramRouting, type RoutingScene } from '../diagram/wireRouting';
 import { arrangeDiagram, type DiagramLayout } from '../diagram/arrangeDiagram';
 import { beginCopyDrag, duplicateDiagramSelection, settleCopyDrag, type CopyDragState } from '../diagram/duplicateHardware';
@@ -457,7 +457,7 @@ function Editor(props: DiagramProps) {
   const boxSelectionRef = useRef<Set<string> | null>(null);
   const reconnectEdgeId = useRef<string>();
   const socketCableGrab = useRef<CableSocketGrab>();
-  const rejectedCable = useRef<Connection>();
+  const rejectedCable = useRef<{ connection: Connection; edgeId?: string }>();
   const reconnectCancelled = useRef(false);
   const drawingBox = useRef(false);
   const [drag, setDrag] = useState<Record<string, XYPosition>>({});
@@ -667,26 +667,75 @@ function Editor(props: DiagramProps) {
     setPicked(current => current?.[0] === id ? [] : [...(current ?? []), id]);
   }
 
-  const { reviewClock, clockDialog } = usePixelClock(project, libraries);
+  const { reviewClock, reviewClockEdit, reviewHardware, clockDialog } = usePixelClock(project, libraries);
 
   // React Flow probes connections while dragging. Only ask on the final drop, before
   // writing anything, and resume the same action if the user accepts the dialog.
-  const reviewMode = (proceed: () => void): ApproveNormalMode => request => {
-    if ('receiver' in request) return approveSenderMode({ ...request, project, libraries, expanded: false });
-    reviewClock([request], proceed);
+  const reviewMode = (connection: Connection, proceed: () => void, edgeId?: string): ApproveNormalMode => request => {
+    if ('receiver' in request) reviewReceiverCable(connection, edgeId);
+    else if (connection.targetHandle === 'data') reviewDataCable(connection, edgeId, proceed);
+    else if (request.issue.kind === 'blocked') reviewReceiverCable(connection, edgeId, request.issue.reason);
+    else reviewClock([request], proceed);
     return false;
   };
 
-  function connectCable(connection: Connection, approved = false) {
-    const action = connectionAction(project, graph.nodes, connection, props.plan.powerPlan.mains.feeds);
-    const approve = approved ? () => true : reviewMode(() => connectCable(connection, true));
-    if (action && action(store, approve) === false) return;
+  function finishConnection() {
     setPicked(undefined);
-    if (!action) return showDropNotice('connect-failed');
     const updated = workspaceStore.getState().projects.find(item => item.id === project.id);
     if (updated && updated !== project) store.insights?.connected(updated);
     inspect();
     showDropNotice('connected');
+  }
+
+  function applyHardwareCable(connection: Connection, previous?: CableEdge) {
+    return (hardware: SenderPatch) => {
+      const patch = hardwareCablePatch(props, hardware, connection, previous);
+      if (!patch) return showDropNotice(previous ? 'move-failed' : 'connect-failed');
+      store.updateProject(project.id, patch);
+      finishConnection();
+    };
+  }
+
+  function reviewReceiverCable(connection: Connection, edgeId?: string, clockWarning?: string) {
+    const warning = receiverCableWarning(props, graph.nodes, connection.source, connection.target, clockWarning);
+    if (!warning) return;
+    const { controller, receiver, expanded, message } = warning;
+    const port = Number(connection.sourceHandle?.slice(5));
+    const previous = graph.edges.find(edge => edgeId ? edge.id === edgeId : edge.target === connection.target && edge.data.kind === 'rj45');
+    const disconnect = previous && previous.target !== connection.target && previous.source === connection.source
+      ? controller.receivers?.find(board => nodeId('receiver', board.id) === previous.target && board.senderPort === port) : undefined;
+    if (disconnect && receiver.senderPort !== undefined) return showDropNotice('move-failed');
+    const occupied = !disconnect && !warning.ports.includes(port);
+    reviewHardware({ controller, receiver, expanded, port, disconnect },
+      occupied ? `RJ45 ${port} is unavailable. Choose a free jack on a compatible sender.` : message,
+      applyHardwareCable(connection, previous));
+  }
+
+  function reviewDataCable(connection: Connection, edgeId?: string, proceed?: () => void) {
+    const source = graph.nodes.find(node => node.id === connection.source)?.data;
+    const target = graph.nodes.find(node => node.id === connection.target)?.data;
+    const pin = Number(connection.sourceHandle?.slice(5));
+    const check = source && target && pixelClockCheck(source, pin, target);
+    const run = project.runs.find(item => item.id === check?.runId);
+    if (!source || !check || !run || (!proceed && check.issue.kind !== 'blocked')) return;
+    if (source.kind === 'run') return reviewClock([check]);
+    const previous = graph.edges.find(edge => edge.id === edgeId);
+    if (previous && previous.target !== connection.target && target?.pixelInput) return showDropNotice('move-failed');
+    const updates = { controllerInstanceId: source.senderId ?? source.key,
+      controllerPort: source.receiverPorts?.[pin - 1] ?? pin, dataDirect: true };
+    reviewClockEdit([check], [run], updates, applyHardwareCable(connection, previous), proceed);
+  }
+
+  function connectCable(connection: Connection, approved = false) {
+    const action = connectionAction(project, graph.nodes, connection, props.plan.powerPlan.mains.feeds);
+    if (!action && connection.targetHandle === 'rj45') return reviewReceiverCable(connection);
+    if (!action && connection.targetHandle === 'data') return reviewDataCable(connection);
+    if (!action) {
+      setPicked(undefined);
+      return showDropNotice('connect-failed');
+    }
+    const approve = approved ? () => true : reviewMode(connection, () => connectCable(connection, true));
+    if (action(store, approve) !== false) finishConnection();
   }
 
   // Once dropped cards have rendered, correct their estimated positions using measured dimensions
@@ -891,18 +940,15 @@ function Editor(props: DiagramProps) {
   const finishSocketCableGrab: OnConnectEnd = (event, state) => {
     // React Flow omits both handles on click-to-connect. Keep the rejected candidate
     // from validation, but never warn for a hover followed by a drop on empty space.
-    const attempt = rejectedCable.current;
+    const attempt = rejectedCable.current?.connection;
+    const edgeId = rejectedCable.current?.edgeId;
     rejectedCable.current = undefined;
     if (attempt && (state.toHandle || event.type === 'click') && !reconnectCancelled.current && !pinching.current) {
       if (attempt.sourceHandle?.startsWith('rj45:') && attempt.targetHandle === 'rj45') {
-        const warning = receiverCableWarning(props, graph.nodes, attempt.source, attempt.target);
-        if (warning) window.alert(warning);
+        reviewReceiverCable(attempt, edgeId);
       }
       if (attempt.sourceHandle?.startsWith('data:') && attempt.targetHandle === 'data') {
-        const source = graph.nodes.find(node => node.id === attempt.source);
-        const target = graph.nodes.find(node => node.id === attempt.target);
-        const check = source && target && pixelClockCheck(source.data, Number(attempt.sourceHandle.slice(5)), target.data);
-        if (check?.issue.kind === 'blocked') reviewClock([check]);
+        reviewDataCable(attempt, edgeId);
       }
     }
     if (state.isValid === false && state.fromHandle && state.toHandle) {
@@ -924,7 +970,7 @@ function Editor(props: DiagramProps) {
 
   function applyCableReconnect(edgeId: string, connection: Connection, approved = false) {
     let cancelled = false;
-    const approve = approved ? () => true : reviewMode(() => applyCableReconnect(edgeId, connection, true));
+    const approve = approved ? () => true : reviewMode(connection, () => applyCableReconnect(edgeId, connection, true), edgeId);
     const result = reconnectCable({
       project, libraries, unitSystem: props.unitSystem, nodes: graph.nodes, edges: graph.edges,
       edgeId,
@@ -1284,7 +1330,8 @@ function Editor(props: DiagramProps) {
               })) return true;
               if ((!edgeId || socketCableGrab.current) && connectionAction(project, graph.nodes, candidate, mainsFeeds)) return true;
               // Moving a cable between two outputs (or two inputs) keeps the opposite end.
-              rejectedCable.current = grabbed?.sourceHandle?.startsWith(`${grabbed.targetHandle}:`) ? grabbed : candidate;
+              rejectedCable.current = grabbed?.sourceHandle?.startsWith(`${grabbed.targetHandle}:`)
+                ? { connection: grabbed, edgeId } : { connection: candidate, edgeId: socketCableGrab.current ? undefined : edgeId };
               return false;
             }}
             onReconnectStart={(_, edge) => {

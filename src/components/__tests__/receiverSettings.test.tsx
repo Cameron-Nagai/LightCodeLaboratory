@@ -87,12 +87,12 @@ describe('ReceiverSettings model options', () => {
     expect(normalR1f).not.toContain('10 A total, not per strip');
   });
 
-  it('disables a saved wrong-mode board and its jacks until the sender is switched or the board replaced', () => {
+  it('labels wrong-mode jacks for hardware review rather than pretending they can connect immediately', () => {
     const html = render(sender(T8, {
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R4D, senderPort: 1 }],
     }));
     expect(html).toMatch(/<option[^>]*disabled[^>]*>R4D-S Receiver \(requires Expanded Mode\)/);
-    expect(html.match(/<option[^>]*disabled[^>]*>RJ45 /g)).toHaveLength(8);
+    expect(html.match(/RJ45 \d+ \(review hardware\)/g)).toHaveLength(8);
     expect(html).toContain('it cannot drive outputs while the sender is in Normal Mode');
     expect(html).toContain('Switch sender to Expanded Mode');
   });
@@ -106,7 +106,10 @@ describe('ReceiverSettings model options', () => {
     expect(html).toContain('RJ45 1 (Normal Mode)');
     expect(html).toMatch(/<option[^>]*disabled[^>]*>RJ45 2 \(in use\)/);
     other.receiverProductId = R4D;
-    expect(render(controller, 'b1').match(/<option[^>]*disabled[^>]*>RJ45 /g)).toHaveLength(8);
+    const blocked = render(controller, 'b1');
+    expect(blocked.match(/RJ45 \d+ \(review hardware\)/g)).toHaveLength(7);
+    expect(blocked).toMatch(/<option[^>]*disabled[^>]*>RJ45 2 \(in use\)/);
+    expect(blocked).not.toContain('RJ45 1 (Normal Mode)');
   });
 
   it('T8 R1F-S board shows the inline limited pinout warning, in the board list and single-board inspector', () => {
@@ -153,6 +156,7 @@ describe('ReceiverSettings model options', () => {
     }));
     expect(html).toMatch(/<option[^>]*disabled[^>]*>R4D-S Receiver \(incompatible\)/);
     expect(html).not.toContain('Switch sender to');
+    expect(html).toContain('Choose compatible hardware');
   });
 });
 

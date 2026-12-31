@@ -26,7 +26,7 @@ import type { AppState } from '../../store/useAppStore';
 import type { DcGroundNodeId, DiagramDetail, GroundLink, Libraries, Project, ProjectController, ProjectReceiver, Run, UnitSystem, Voltage } from '../../types/models';
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
 import { applyClockEdit, clockPortIssues, receiverClockCheck, singleWireClockIssue, type ClockCheck, type ClockIssue } from '../controllers/clockedPixels';
-import { modeName, senderModeWarning, shortName } from '../controllers/senderMode';
+import { receiverRequirement } from '../controllers/senderMode';
 import { acDropColumns } from './acRouting';
 import { bondTargetKinds, commonGroundColor, groundJumper, groundPinTaken, groundSocket, pixelGroundBoard, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
 import { distroGroundLinks, resolvePixelSignalGround } from './pixelSignalGround';
@@ -1228,22 +1228,21 @@ function editDistroGround(project: Project, target: HardwareNode['data'], port: 
 export type ApproveNormalMode = (request: ClockCheck | { controller: ProjectController; receiver: ProjectReceiver; port: number }) => boolean;
 type ConnectionAction = (store: AppState, approveNormalMode?: ApproveNormalMode) => void | false;
 
-/** Explain a blocked RJ45 drop or an empty phone picker without making the cable selectable. */
-export function receiverCableWarning({ project, libraries }: DiagramProps, nodes: HardwareNode[], first: string, second: string) {
+/** An incompatible jack stays out of live connection probes. Only a final drop or
+ * an explicit choice in the phone picker may propose changing hardware. */
+export function receiverCableWarning({ project, libraries }: DiagramProps, nodes: HardwareNode[], first: string, second: string, clockWarning?: string) {
   const [senderId, receiverId] = first.startsWith('controller:') ? [first, second] : [second, first];
   const sender = nodes.find(node => node.id === senderId)?.data;
   const board = nodes.find(node => node.id === receiverId)?.data;
-  if (!board?.receiverProductId || !sender?.isSender || sender.compatibleReceiverIds?.includes(board.receiverProductId)) return;
+  if (!board?.receiverProductId || !sender?.isSender || (!clockWarning && sender.compatibleReceiverIds?.includes(board.receiverProductId))) return;
   const controller = project.controllers.find(c => c.id === sender.key);
   const product = libraries.controllers.find(item => item.id === controller?.controllerLibraryId);
-  if (!controller || !product) return;
-  const expanded = !controller.expandedMode;
-  const otherMode = product.supportsExpandedMode && compatibleReceivers(product, { expandedMode: expanded }, libraries)
-    .some(receiver => receiver.id === board.receiverProductId);
-  if (!otherMode) return `${board.label} (${shortName(board.model)}) is not compatible with ${controller.label} (${shortName(product.name)}). Choose a compatible receiver or sender.`;
-  const warning = senderModeWarning({ project, controller, libraries, expanded });
-  if (warning) return `${board.label} requires ${modeName(expanded)}.\n\n${warning}`;
-  if (expanded) return `${board.label} (${shortName(board.model)}) requires Expanded Mode. Enable Expanded Mode on ${controller.label} before connecting this receiver.`;
+  const receiver = project.controllers.find(c => c.id === board.senderId)?.receivers?.find(item => item.id === board.key);
+  if (!controller || !product || !receiver) return;
+  const ports = sender.chainSender || board.chainOut ? [] : senderPortNumbers(product, controller)
+    .filter(port => !controller.receivers?.some(other => other.id !== receiver.id && other.senderPort === port));
+  return clockWarning ? { message: clockWarning, ports, controller, receiver, expanded: false }
+    : { ...receiverRequirement(project, libraries, controller, receiver), ports };
 }
 
 export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection, mainsFeeds?: readonly MainsFeed[]): ConnectionAction | undefined {

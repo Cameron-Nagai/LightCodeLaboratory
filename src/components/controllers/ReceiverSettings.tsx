@@ -9,7 +9,8 @@ import type { Libraries, Project, ProjectController, ProjectReceiver } from '../
 import { receiverClockCheck } from './clockedPixels';
 import { usePixelClock } from './PixelClockDialog';
 import { pairingNote, receiverHostLabel, senderBoardCapacityFull, senderSupportsReceiver } from './receiverPick';
-import { approveSenderMode, modeName, senderModeWarning, shortName } from './senderMode';
+import { useSenderChange } from './SenderCompatibilityDialog';
+import { modeName, receiverRequirement, senderModeWarning, shortName } from './senderMode';
 
 const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -23,22 +24,18 @@ interface ReceiverSettingsProps {
 }
 
 export function ExpandedModeSetting({ project, controller, libraries }: ReceiverSettingsProps) {
-  const update = useAppStore(state => state.updateProjectController);
+  const { changeMode, hardwareDialog } = useSenderChange(project, libraries);
   const product = libraries.controllers.find(item => item.id === controller.controllerLibraryId);
   if (!product?.supportsExpandedMode) return null;
   const modeId = `expanded-mode-${controller.id}`;
-  return (
+  return <>
+    {hardwareDialog}
     <label className={`grid cursor-pointer grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-2 hover:border-sky-500 ${controller.expandedMode
       ? 'border-sky-400 bg-sky-50 dark:border-sky-600 dark:bg-sky-950/40'
       : 'border-slate-200 dark:border-slate-700'}`}>
       <input type="checkbox" className="size-4 cursor-pointer accent-sky-600 dark:[color-scheme:dark]"
         aria-labelledby={modeId} aria-describedby={`${modeId}-help`}
-        checked={controller.expandedMode ?? false} onChange={event => {
-          const expanded = event.target.checked;
-          if (approveSenderMode({ project, controller, libraries, expanded })) {
-            update(project.id, controller.id, { expandedMode: expanded || undefined });
-          }
-        }} />
+        checked={controller.expandedMode ?? false} onChange={event => changeMode({ controller, expanded: event.target.checked })} />
       <span id={modeId} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
         Expanded mode
         <span className="rounded bg-slate-100 px-1.5 text-[10px] font-medium tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">{product.ports * 2} data outputs</span>
@@ -47,18 +44,17 @@ export function ExpandedModeSetting({ project, controller, libraries }: Receiver
         Data only, with half the pixel limit per output. Power outputs stay the same.
       </span>
     </label>
-  );
+  </>;
 }
 
 /** Compact receiver-board editor for long-range senders: connection, model, RJ45 port, and removal. */
 export function ReceiverSettings({ project, libraries, controller, receiverId, receiverPlans }: ReceiverSettingsProps) {
   const addReceiver = useAppStore((state) => state.addReceiver);
   const updateReceiver = useAppStore((state) => state.updateReceiver);
-  const updateProjectController = useAppStore((state) => state.updateProjectController);
   const deleteProjectReceiver = useAppStore((state) => state.deleteProjectReceiver);
   const reorderChainReceiver = useAppStore((state) => state.reorderChainReceiver);
   const updateRun = useAppStore((state) => state.updateRun);
-  const { reviewClock, clockDialog } = usePixelClock(project, libraries);
+  const { reviewClock, reviewHardware, clockDialog } = usePixelClock(project, libraries);
   const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
   const longRange = longRangeSpec(product);
   if (!product || !longRange) return null;
@@ -99,7 +95,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
   const modeNotice = expandedIds.length > 0
     ? sameLists
       ? `Both modes: ${names(normalIds, false)}.`
-      : `Normal Mode: ${names(normalIds, false) || 'none'}. Expanded Mode: ${names(expandedIds, true)}. Disconnect incompatible receivers before switching modes.`
+      : `Normal Mode: ${names(normalIds, false) || 'none'}. Expanded Mode: ${names(expandedIds, true)}.`
     : undefined;
 
   const renderBoard = (board: ProjectReceiver) => {
@@ -110,11 +106,14 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
     const wrongMode = !validNow && (expanded ? normalIds : expandedIds).includes(board.receiverProductId);
     const offerNormalMode = wrongMode && expanded && !chained && receiverProduct
       && !senderModeWarning({ controller, libraries, expanded: false });
+    const reviewReceiver = (sender: ProjectController, port?: number) => {
+      const request = receiverRequirement(project, libraries, sender, board);
+      reviewHardware({ ...request, port }, request.message);
+    };
     const setPort = (value: string) => {
       const senderPort = value === '' ? undefined : Number(value);
-      const switchMode = senderPort !== undefined && offerNormalMode;
-      if (switchMode && !approveSenderMode({ project, controller, libraries, expanded: false, receiver: board, port: senderPort })) return;
-      updateReceiver(project.id, controller.id, board.id, { senderPort }, controller.id, switchMode ? 'normal' : undefined);
+      if (senderPort !== undefined && !validNow) return reviewReceiver(controller, senderPort);
+      updateReceiver(project.id, controller.id, board.id, { senderPort });
     };
     const moveToSender = (id: string) => {
       const sender = senderOptions.find(item => item.id === id);
@@ -123,9 +122,12 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
       if (senderPort === undefined) return;
       const move = (mode?: 'normal') => updateReceiver(project.id, controller.id, board.id, { senderPort }, id, mode);
       const clock = receiverClockCheck(project, libraries, controller, board, sender.instance);
+      if (clock?.issue.kind === 'blocked') return reviewHardware({
+        controller: sender.instance, expanded: false, receiver: board, port: senderPort,
+      }, clock.issue.reason);
       if (clock) return reviewClock([clock], () => move('normal'));
       if (senderSupportsReceiver(sender, receiverProduct.id)) return move();
-      if (approveSenderMode({ project, controller: sender.instance, libraries, expanded: false, receiver: board, port: senderPort })) move('normal');
+      reviewReceiver(sender.instance, senderPort);
     };
     const partial = validNow && partialPixLitePairing(product, expanded, board.receiverProductId);
     const dataOnly = capacity?.dataOnly;
@@ -150,6 +152,9 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
               onChange={event => {
                 const receiverProductId = event.target.value;
                 const clock = receiverClockCheck(project, libraries, controller, { ...board, receiverProductId }, controller);
+                if (clock?.issue.kind === 'blocked') return reviewHardware({
+                  controller, receiver: { ...board, receiverProductId }, expanded: false,
+                }, clock.issue.reason);
                 if (clock) return reviewClock([clock]);
                 updateReceiver(project.id, controller.id, board.id, { receiverProductId });
               }}>
@@ -165,8 +170,8 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
                 <option value={board.senderPort} disabled>RJ45 {board.senderPort} (inactive in this configuration)</option>
               )}
               {ports.map((port) => {
-                if (!chained) return <option key={port} value={port} disabled={(!validNow && !offerNormalMode) || occupied.has(port)}>
-                  RJ45 {port}{occupied.has(port) ? ' (in use)' : offerNormalMode ? ' (Normal Mode)' : ''}
+                if (!chained) return <option key={port} value={port} disabled={!receiverProduct || occupied.has(port)}>
+                  RJ45 {port}{occupied.has(port) ? ' (in use)' : offerNormalMode ? ' (Normal Mode)' : !validNow ? ' (review hardware)' : ''}
                 </option>;
                 const used = chainSlotsUsed(controller, port, libraries, board.id);
                 const needed = receiverChainSlots(receiverProduct);
@@ -185,10 +190,11 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
                   const normal = !senderCompatible && sender.instance.expandedMode && sender.product.supportsExpandedMode
                     && receiverIdsForMode(sender.product, false).includes(board.receiverProductId)
                     && !senderModeWarning({ controller: sender.instance, libraries, expanded: false });
-                  const blocked = (!senderCompatible && !normal) || full;
+                  const blocked = !receiverProduct || (!senderCompatible && (chained || isChainSender(sender.product))) || full;
                   return (
                     <option key={sender.id} value={sender.id} disabled={blocked}>
-                      {blocked ? `${sender.label} (${full ? 'full' : 'incompatible'})` : normal ? `${sender.label} (Normal Mode)` : receiverHostLabel(sender, board.receiverProductId)}
+                      {blocked ? `${sender.label} (${full ? 'full' : 'incompatible'})` : normal ? `${sender.label} (Normal Mode)`
+                        : !senderCompatible ? `${sender.label} (review hardware)` : receiverHostLabel(sender, board.receiverProductId)}
                     </option>
                   );
                 })}
@@ -329,14 +335,12 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
             </div>
           );
         })()}
-        {wrongMode && receiverProduct && (
+        {!validNow && !chained && receiverProduct && (
           <div className="mt-1 rounded border border-red-300 bg-red-50 p-1.5 text-[10px] text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">
-            {shortName(receiverProduct.name)} requires {modeName(!expanded)} — it cannot drive outputs while the sender is in {modeName(expanded)}.
-            <button type="button" className="mt-1 block rounded border border-red-400 px-1.5 py-0.5 font-medium hover:bg-red-100 dark:hover:bg-red-900" onClick={() => {
-              if (approveSenderMode({ project, controller, libraries, expanded: !expanded, receiver: board })) {
-                updateProjectController(project.id, controller.id, { expandedMode: expanded ? undefined : true });
-              }
-            }}>Switch sender to {modeName(!expanded)}</button>
+            {wrongMode ? `${shortName(receiverProduct.name)} requires ${modeName(!expanded)} — it cannot drive outputs while the sender is in ${modeName(expanded)}.`
+              : `${shortName(receiverProduct.name)} is not compatible with ${shortName(product.name)}.`}
+            <button type="button" className="mt-1 block rounded border border-red-400 px-1.5 py-0.5 font-medium hover:bg-red-100 dark:hover:bg-red-900"
+              onClick={() => reviewReceiver(controller)}>{wrongMode ? `Switch sender to ${modeName(!expanded)}` : 'Choose compatible hardware'}</button>
           </div>
         )}
       </div>

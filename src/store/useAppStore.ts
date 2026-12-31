@@ -459,8 +459,8 @@ function invalidReceiverEdit(before: ProjectController | undefined, after: Proje
   const product = longRangeProductOf(after, libraries);
   const compatible = product ? compatibleReceivers(product, after, libraries) : [];
   return after.receivers.some(board => {
-    const previous = sameModel ? before.receivers?.find(old => old.id === board.id) : undefined;
-    // Unplugged spares keep their model across mode changes. Recheck every wired board.
+    const previous = before?.receivers?.find(old => old.id === board.id);
+    // A spare occupies no jack, even when the user changes the sender itself.
     if (previous?.receiverProductId === board.receiverProductId
       && (board.senderPort === undefined || (sameMode && previous.senderPort === board.senderPort))) return false;
     const receiver = compatible.find(candidate => candidate.id === board.receiverProductId);
@@ -727,7 +727,7 @@ function initializeLegacyReceivers(project: Project, libraries: Libraries): Proj
  * output to the new global port (or owning controller); outputs that vanish leave the
  * run data-disconnected instead of silently repatching elsewhere.
  */
-function reconcileReceiverRunPorts(before: Project, next: Project, libraries: Libraries): Project {
+export function reconcileReceiverRunPorts(before: Project, next: Project, libraries: Libraries): Project {
   const outputsBefore = new Map(before.controllers.map((controller) => [controller.id, controllerOutputs(controller, libraries)]));
   const outputsAfter = new Map(next.controllers.map((controller) => [controller.id, controllerOutputs(controller, libraries)]));
   const ownerAfter = new Map<string, string>();
@@ -1309,7 +1309,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
                 const compatible = compatibleReceivers(product, next, libraries);
                 // Replacing the sender may replace inherited boards; toggling its mode never does.
                 const boards = next.receivers.map(board => {
-                  if (!modelChanged || !compatible.length
+                  if (!modelChanged || board.senderPort === undefined || !compatible.length
                     || compatible.some(receiver => receiver.id === board.receiverProductId)) return board;
                   const old = controller.receivers?.find(previous => previous.id === board.id);
                   return old?.receiverProductId === board.receiverProductId ? { ...board, receiverProductId: compatible[0].id } : board;

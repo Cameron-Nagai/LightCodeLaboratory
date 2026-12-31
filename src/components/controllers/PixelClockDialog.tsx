@@ -3,7 +3,10 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Libraries, Project, Run } from '../../types/models';
-import { applyClockEdit, clockChecksForEdit, clockSwitches, lostClockSwitchConnections, type ClockCheck } from './clockedPixels';
+import { applyClockEdit, applyClockHardware, clockChecksForEdit, clockHardwareRequest, clockSwitches, lostClockSwitchConnections, type ClockCheck, type ClockTarget } from './clockedPixels';
+import { useSenderChange } from './SenderCompatibilityDialog';
+import { senderChoices, type SenderPatch } from './senderChoices';
+import { shortName } from './senderMode';
 
 interface ClockPrompt {
   project: Project;
@@ -11,9 +14,10 @@ interface ClockPrompt {
   checks: ClockCheck[];
   lost: string[];
   proceed?: () => void;
+  alternatives?: () => void;
 }
 
-export function PixelClockDialog({ checks, lost, proceed, close }: ClockPrompt & { close: () => void }) {
+export function PixelClockDialog({ checks, lost, proceed, alternatives, close }: ClockPrompt & { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const blocked = checks.filter(check => check.issue.kind === 'blocked');
   const canSwitch = !blocked.length && !!proceed;
@@ -44,7 +48,9 @@ export function PixelClockDialog({ checks, lost, proceed, close }: ClockPrompt &
         <strong>Switching will disconnect data for:</strong> {lost.join(', ')}. Normal Mode has fewer outputs.
       </p>}
     </div>
-    <div className="flex justify-end gap-2">
+    <div className="flex flex-wrap justify-end gap-2">
+      {alternatives && <button type="button" onClick={() => { close(); alternatives(); }}
+        className="mr-auto min-h-11 font-semibold text-sky-700 hover:underline dark:text-sky-300">Other controllers</button>}
       <button type="button" onClick={close} className="min-h-11 min-w-20 rounded-lg border border-slate-300 px-4 font-semibold hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800">
         {canSwitch ? 'No' : 'OK'}
       </button>
@@ -57,18 +63,39 @@ export function PixelClockDialog({ checks, lost, proceed, close }: ClockPrompt &
 /** Keep the original selection and project intact until the user approves the complete edit. */
 export function usePixelClock(project: Project, libraries: Libraries) {
   const workspace = useWorkspaceStore();
+  const { reviewHardware, hardwareDialog } = useSenderChange(project, libraries);
   const [prompt, setPrompt] = useState<ClockPrompt>();
-  const reviewClock = (checks: ClockCheck[], proceed?: () => void, reassigned?: Run[]) => {
+  const reviewClock = (checks: ClockCheck[], proceed?: () => void, reassigned?: Run[], alternatives?: () => void) => {
     const lost = lostClockSwitchConnections(project, libraries, checks, reassigned);
-    setPrompt({ project, libraries, checks, lost, proceed });
+    setPrompt({ project, libraries, checks, lost, proceed, alternatives });
+  };
+  const reviewClockEdit = (checks: ClockCheck[], runs: Run[], updates: Partial<Run>,
+    commit: (patch: SenderPatch, clock: ClockTarget[]) => void, proceed?: () => void) => {
+    const request = clockHardwareRequest(project, libraries, checks, runs, updates);
+    const blocked = checks.some(check => check.issue.kind === 'blocked');
+    const choices = request && senderChoices(project, libraries, request);
+    const reassigned = updates.controllerPort ? runs : undefined;
+    if (!request || !choices || (!choices.canReplace && !choices.controllers.some(item => item.controllerLibraryId !== choices.current.id))) {
+      return reviewClock(checks, proceed, reassigned);
+    }
+    const { controller, clock } = request;
+    const strips = checks.map(check => check.strip).join(', ');
+    const sockets = [...new Set(clock.map(item => item.socket?.label).filter(Boolean))].join(', ');
+    const reason = `${strips} ${checks.length === 1 ? 'needs' : 'need'} a clock signal (SPI). ${controller.label} (${shortName(choices.current.name)}) `
+      + `cannot supply a clock${sockets ? ` on ${sockets}` : ''}${controller.expandedMode ? ' in Expanded Mode' : ' with this hardware'}.`;
+    const alternatives = () => reviewHardware(request, reason, patch => commit(patch, clock), choices);
+    if (blocked) return alternatives();
+    reviewClock(checks, proceed, reassigned, alternatives);
   };
   const editWithClock = (runs: Run[], updates: Partial<Run>, apply: (patch: Partial<Run>) => void) => {
     const checks = clockChecksForEdit(project, libraries, runs, updates);
     if (!checks.length) return apply(updates);
-    reviewClock(checks, () => applyClockEdit(workspace.getState(), project.id, checks, updates, apply), updates.controllerPort ? runs : undefined);
+    reviewClockEdit(checks, runs, updates,
+      (patch, clock) => applyClockHardware(workspace.getState(), project.id, patch, clock, updates, apply),
+      () => applyClockEdit(workspace.getState(), project.id, checks, updates, apply));
   };
   const clockDialog = prompt && prompt.project === project && prompt.libraries === libraries
     ? createPortal(<PixelClockDialog {...prompt} close={() => setPrompt(undefined)} />, document.body)
     : null;
-  return { reviewClock, editWithClock, clockDialog };
+  return { reviewHardware, reviewClock, reviewClockEdit, editWithClock, clockDialog: hardwareDialog ?? clockDialog };
 }

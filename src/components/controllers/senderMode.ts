@@ -5,13 +5,16 @@ import type { Libraries, Project, ProjectController, ProjectReceiver } from '../
 export const modeName = (expanded: boolean) => expanded ? 'Expanded Mode' : 'Normal Mode';
 export const shortName = (name: string) => name.replace(/^Advatek PixLite /, '');
 
-interface ModeRequest {
-  project?: Project;
+export interface SenderChange {
   controller: ProjectController;
-  libraries: Libraries;
   expanded: boolean;
   receiver?: ProjectReceiver;
   port?: number;
+}
+
+interface ModeRequest extends SenderChange {
+  project?: Project;
+  libraries: Libraries;
 }
 
 export function describeReceiver(board: ProjectReceiver, libraries: Libraries) {
@@ -61,12 +64,30 @@ export function senderModeWarning({ project, controller, libraries, expanded }: 
   }
 }
 
+/** If the board is unsupported in both modes, prefer keeping the current mode
+ * on a replacement sender. A jack request may offer either mode explicitly. */
+export function receiverRequirement(project: Project, libraries: Libraries, controller: ProjectController, receiver: ProjectReceiver) {
+  const product = libraries.controllers.find(item => item.id === controller.controllerLibraryId);
+  const expanded = !controller.expandedMode;
+  const otherMode = product?.supportsExpandedMode && compatibleReceivers(product, { expandedMode: expanded }, libraries)
+    .some(item => item.id === receiver.receiverProductId);
+  if (!otherMode) {
+    const model = product ? ` (${shortName(product.name)})` : '';
+    return { controller, receiver, expanded: Boolean(controller.expandedMode),
+      message: `${describeReceiver(receiver, libraries)} is not compatible with ${controller.label}${model}. Choose a compatible receiver or sender.` };
+  }
+  const warning = senderModeWarning({ project, controller, libraries, expanded });
+  const message = warning ? `${receiver.label} requires ${modeName(expanded)}.\n\n${warning}`
+    : `${describeReceiver(receiver, libraries)} requires ${modeName(expanded)} on ${controller.label}.`;
+  return { controller, receiver, expanded, message };
+}
+
 /** A checkbox requests the mode directly. A receiver or cable needs explicit consent to change it. */
-export function approveSenderMode(request: ModeRequest) {
+export function approveSenderMode(request: ModeRequest, onBlocked: (warning: string) => void = message => window.alert(message)) {
   const { project, controller, libraries, expanded, receiver, port } = request;
   const warning = senderModeWarning(request);
   if (warning) {
-    window.alert(warning);
+    onBlocked(warning);
     return false;
   }
   const lost = project && !expanded ? lostExpandedStrips(project, controller, libraries) : [];

@@ -49,7 +49,7 @@ function socketName(node: HardwareNode, handle: string, output: boolean) {
 // Use the actual sockets on each rendered card (including sparse controller ports)
 // and the same validation as a dragged wire. Never manufacture a port from a count.
 export function cableChoices(project: Project, nodes: HardwareNode[], edges: CableEdge[], feeds: readonly MainsFeed[],
-  first: ModuleSockets, second: ModuleSockets) {
+  first: ModuleSockets, second: ModuleSockets, reviewable?: (from: HardwareNode, to: HardwareNode, output: string) => boolean) {
   const choices: CableChoice[] = [];
   function previousPort(edge: CableEdge, bond: boolean) {
     const module = nodes.find(n => n.id === (bond ? edge.target : edge.source));
@@ -88,7 +88,7 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
         const connection = { source, target, sourceHandle, targetHandle };
         const jumper = kind === 'gnd' && groundJumper(connection, from.node.data, to.node.data);
         if (jumper && jumper.source !== source) continue;
-        if (!connectionAction(project, nodes, connection, feeds)) continue;
+        if (!connectionAction(project, nodes, connection, feeds) && !reviewable?.(from.node, to.node, sourceHandle)) continue;
 
         const bond = !jumper && !barFeed && ground && sourceHandle === 'gnd';
         const current = jumper ? undefined : edges.find(edge => {

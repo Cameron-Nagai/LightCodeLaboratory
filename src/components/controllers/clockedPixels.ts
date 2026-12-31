@@ -13,6 +13,32 @@ export interface ClockCheck {
   issue: ClockIssue;
 }
 
+export interface ClockTarget {
+  run: Run;
+  socket?: ControllerOutput;
+}
+
+/** A replacement has to serve the requested physical socket, not whichever
+ * receiver happens to inherit the same logical port number on the new model. */
+export function clockHardwareRequest(project: Project, libraries: Libraries, checks: ClockCheck[], runs: Run[], updates: Partial<Run>) {
+  const affected = new Set(checks.map(check => check.runId));
+  const checked = runs.filter(run => affected.has(run.id));
+  if (!affected.size || checked.length !== affected.size) return;
+  // A shared bulk destination must fit the whole selection, not only its SPI strips.
+  const selected = updates.controllerInstanceId && 'controllerPort' in updates ? runs : checked;
+  const proposed = selected.map(run => ({ ...run, ...updates }));
+  const controller = project.controllers.find(item => item.id === proposed[0]?.controllerInstanceId);
+  if (!controller || proposed.some(run => run.controllerInstanceId !== controller.id || (run.dataFromRunId && !updates.controllerInstanceId))) return;
+  const outputs = controllerOutputs(controller, libraries);
+  const clock: ClockTarget[] = [];
+  for (const run of proposed) {
+    const socket = outputs.find(output => output.port === run.controllerPort);
+    if (run.controllerPort !== undefined && !socket) return;
+    clock.push({ run: { ...run, dataFromRunId: undefined, dataDisconnected: undefined }, socket });
+  }
+  return { controller, clock, expanded: false };
+}
+
 function clockAlternative(controller: ProjectController, libraries: Libraries) {
   const product = libraries.controllers.find(item => item.id === controller.controllerLibraryId);
   const normal = { ...controller, expandedMode: undefined };
@@ -146,6 +172,22 @@ export function applyClockEdit(store: AppState, projectId: string, checks: Clock
     // Changing ports can also remove the old socket, which clears its controller in the store.
     const { controllerId, normalPort } = switches[0];
     apply('controllerPort' in updates ? { ...updates, controllerInstanceId: controllerId, controllerPort: normalPort } : updates);
+  });
+}
+
+export function applyClockHardware(store: AppState, projectId: string, patch: Pick<Project, 'controllers' | 'runs'>,
+  clock: ClockTarget[], updates: Partial<Run>, apply: (patch: Partial<Run>) => void) {
+  // An explicit bulk port edit has one destination. LED-only edits follow the
+  // individual sockets already remapped in the proposed controller patch.
+  const { run, socket } = clock[0];
+  const controller = patch.controllers.find(item => item.id === run.controllerInstanceId);
+  if (!controller) return;
+  const outputs = controllerOutputs(controller, store.libraries).filter(output => !output.dataOnly);
+  if (!outputs.length || clock.some(item => item.socket && !matchingOutput(outputs, item.socket))) return;
+  const output = socket && matchingOutput(outputs, socket);
+  store.batchEdits(() => {
+    store.updateProject(projectId, patch);
+    apply('controllerPort' in updates ? { ...updates, controllerInstanceId: controller.id, controllerPort: output?.port } : updates);
   });
 }
 

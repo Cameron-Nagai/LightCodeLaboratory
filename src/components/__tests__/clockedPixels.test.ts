@@ -75,7 +75,7 @@ describe('PixLite clock compatibility', () => {
         expect(connect!(storeFor(project).getState())).toBe(false);
       } else {
         expect(connect).toBeUndefined();
-        expect(receiverCableWarning(graph, graph.nodes, source.id, 'controller:sender')).toMatch(/requires Expanded Mode|not compatible/);
+        expect(receiverCableWarning(graph, graph.nodes, source.id, 'controller:sender')?.message).toMatch(/requires Expanded Mode|not compatible/);
       }
       return;
     }

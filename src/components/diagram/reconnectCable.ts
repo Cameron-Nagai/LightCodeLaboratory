@@ -5,9 +5,10 @@ import type { MainsFeed } from '../../engine/mains';
 import type { StorageRepository } from '../../data/repository';
 import { createAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, UnitSystem } from '../../types/models';
+import type { SenderPatch } from '../controllers/senderChoices';
 import {
   canDisconnectCable, connectionAction, disconnectCable, editorGraph,
-  type ApproveNormalMode, type CableEdge, type HardwareNode,
+  type ApproveNormalMode, type CableEdge, type DiagramProps, type HardwareNode,
 } from './editorGraph';
 import { returnKey, RUN_GROUND_INPUT } from './dcReturns';
 
@@ -445,6 +446,38 @@ function createReconnectScratch(project: Project, libraries: Libraries, unitSyst
     libraries,
   });
   return scratch;
+}
+
+/** Replay the drop against the replacement's real sockets. Commit neither the
+ * hardware nor the cable if the requested endpoints no longer match. */
+export function hardwareCablePatch({ project, libraries, unitSystem }: DiagramProps, hardware: SenderPatch,
+  connection: Connection, previous?: CableEdge): Partial<Project> | undefined {
+  let next = { ...project, ...hardware };
+  const graphFor = (project: Project) => {
+    const plan = calculateProjectPlan(project, libraries);
+    return { plan, ...editorGraph({ project, plan, libraries, unitSystem }, { connectionsOnly: true }) };
+  };
+  let graph = graphFor(next);
+  // RJ45 choices already include the selected jack. Data connections still need
+  // the ordinary branch freezing, input detachment and cable move logic.
+  if (connection.targetHandle === 'data') {
+    if (previous && graph.edges.some(edge => edge.id === previous.id)) {
+      const result = reconnectCable({ project: next, libraries, unitSystem, nodes: graph.nodes, edges: graph.edges,
+        edgeId: previous.id, connection, mainsFeeds: graph.plan.powerPlan.mains.feeds });
+      return result && { ...hardware, ...result.patch };
+    }
+    if (previous && previous.target !== connection.target) return;
+    const action = connectionAction(next, graph.nodes, connection, graph.plan.powerPlan.mains.feeds);
+    const scratch = createReconnectScratch(next, libraries, unitSystem);
+    if (!action || action(scratch.getState()) === false) return;
+    next = scratch.getState().projects[0];
+    graph = graphFor(next);
+  }
+  const cable = graph.edges.find(edge => endpointsMatch(edge, connection.source, connection.target,
+    handle(connection.sourceHandle), handle(connection.targetHandle), false));
+  if (!cable) return;
+  if (previous) next = moveKeyedCableMetadata(next, previous.id, cable.id);
+  return projectPatch(project, next);
 }
 
 function reconnectPairedInjectionNegative(input: CableReconnectInput, proxy: { edgeId: string; connection: Connection }): CableReconnectResult | undefined {
