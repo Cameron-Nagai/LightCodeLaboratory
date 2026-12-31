@@ -5,6 +5,7 @@ import { ModuleDialog } from '../diagram/BulkModuleEdit';
 import { editorGraph } from '../diagram/editorGraph';
 import { PwmStripCard } from '../runs/PwmStripCard';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSwitchDialog } from '../common/SwitchDialog';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { ExpandedModeSetting, ReceiverSettings } from '../controllers/ReceiverSettings';
 import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
@@ -61,6 +62,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   const updateProjectController = useAppStore((state) => state.updateProjectController);
   const addReceiver = useAppStore((state) => state.addReceiver);
   const convertControllerToReceiver = useAppStore((state) => state.convertControllerToReceiver);
+  const { reviewSwitch, switchDialog } = useSwitchDialog(project, libraries);
   const deleteProjectController = useAppStore((state) => state.deleteProjectController);
   const selectedRunId = useAppStore((state) => state.selectedRunId);
   const setSelectedRunId = useAppStore((state) => state.setSelectedRunId);
@@ -207,6 +209,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
   };
   return (
     <div className="project-setup flex flex-col gap-5 p-4 text-slate-900 xl:h-full dark:text-slate-100">
+      {switchDialog}
       <section className="grid shrink-0 grid-cols-2 gap-3 md:grid-cols-4" aria-label="Project setup summary">
         <SummaryCard label="Strips" value={stripCount} />
         <SummaryCard label="Total pixels" value={totals.pixels} />
@@ -372,7 +375,7 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
                                 receivers={libraries.receivers} receiverOptions={receiverPickOptions(project, libraries, controller.id)}
                                 value={controller.controllerLibraryId} onPick={picked => {
                                 if (isReceiverPick(picked)) {
-                                  confirmAndConvertControllerToReceiver({ project, libraries, controller, receiverProductId: receiverPickId(picked), convertControllerToReceiver });
+                                  confirmAndConvertControllerToReceiver({ project, libraries, controller, receiverProductId: receiverPickId(picked), reviewSwitch, convertControllerToReceiver });
                                   return;
                                 }
                                 const next = libraries.controllers.find((candidate) => candidate.id === picked);

@@ -23,12 +23,16 @@ export function describeReceiver(board: ProjectReceiver, libraries: Libraries) {
 }
 
 /** A different logical port number isn't a lost cable if the same physical socket survives. */
-export function lostExpandedStrips(project: Project, controller: ProjectController, libraries: Libraries) {
-  const normal = controllerOutputs({ ...controller, expandedMode: undefined }, libraries);
+export function lostControllerStrips(project: Project, controller: ProjectController, next: ProjectController, libraries: Libraries) {
+  const outputs = controllerOutputs(next, libraries);
   const removed = new Set(controllerOutputs(controller, libraries)
-    .filter(output => !matchingOutput(normal, output)).map(output => output.port));
+    .filter(output => !matchingOutput(outputs, output)).map(output => output.port));
   return project.runs.filter(run => run.controllerInstanceId === controller.id
     && !run.dataFromRunId && run.controllerPort !== undefined && removed.has(run.controllerPort));
+}
+
+export function lostExpandedStrips(project: Project, controller: ProjectController, libraries: Libraries) {
+  return lostControllerStrips(project, controller, { ...controller, expandedMode: undefined }, libraries);
 }
 
 export function wiredClockedStrips(project: Project, controller: ProjectController, libraries: Libraries, receiverId?: string) {
@@ -80,23 +84,4 @@ export function receiverRequirement(project: Project, libraries: Libraries, cont
   const message = warning ? `${receiver.label} requires ${modeName(expanded)}.\n\n${warning}`
     : `${describeReceiver(receiver, libraries)} requires ${modeName(expanded)} on ${controller.label}.`;
   return { controller, receiver, expanded, message };
-}
-
-/** A checkbox requests the mode directly. A receiver or cable needs explicit consent to change it. */
-export function approveSenderMode(request: ModeRequest, onBlocked: (warning: string) => void = message => window.alert(message)) {
-  const { project, controller, libraries, expanded, receiver, port } = request;
-  const warning = senderModeWarning(request);
-  if (warning) {
-    onBlocked(warning);
-    return false;
-  }
-  const lost = project && !expanded ? lostExpandedStrips(project, controller, libraries) : [];
-  const impact = lost.length
-    ? `\n\nThese strips will lose their data connections because their outputs exist only in Expanded Mode:\n\n${lost.map(run => run.name).join('\n')}`
-    : '';
-  if (!receiver) return !lost.length || window.confirm(`Switch ${controller.label} to Normal Mode?${impact}`);
-
-  const reason = `${describeReceiver(receiver, libraries)} requires ${modeName(expanded)}.`;
-  const connect = port === undefined ? '' : ` and connect ${receiver.label} to RJ45 ${port}`;
-  return window.confirm(`${reason}\n\nPress OK to switch ${controller.label} from ${modeName(!expanded)} to ${modeName(expanded)}${connect}.${impact}`);
 }

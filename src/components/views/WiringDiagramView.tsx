@@ -11,6 +11,7 @@ import { useAppStore, useWorkspaceStore } from '../../store/useAppStore';
 import { usePixelClock } from '../controllers/PixelClockDialog';
 import type { SenderPatch } from '../controllers/senderChoices';
 import { usePhoneLayout } from '../layout/usePhoneLayout';
+import { SwitchDialog } from '../common/SwitchDialog';
 import { hint, ToolbarHint } from '../common/ToolbarHint';
 import { CableBadgeLayerContext, CableInspector, CablePath } from '../diagram/Cable';
 import { HardwareInspector } from '../diagram/HardwareInspector';
@@ -391,6 +392,18 @@ const routingOptions = [
 const fastScene: RoutingScene = { mode: 'classic', obstacles: [], fastEdit: true };
 const classicScene: RoutingScene = { mode: 'classic', obstacles: [] };
 
+// React Flow reuses cached handles with measured cards. A mode switch or Undo
+// can restore a cable and its socket together, before the next resize.
+function portLayout(data?: HardwareNode['data']) {
+  const module = data?.lighting;
+  if (module && module.kind !== 'pwmLed') {
+    return [module.artnetIn, module.artnetOut, 'dmxIn' in module && module.dmxIn,
+      'dmxOut' in module && module.dmxOut, module.kind === 'decoder' && module.pwmOut].join(':');
+  }
+  return data && [data.outputCount, data.barPolarity, data.isSender, data.ethernetEnabled, data.controllerLocalPorts,
+    data.controllerChainSockets?.map(socket => socket.pin), data.controllerPowerCount, data.receiverPowerCount, data.pixelGroundPortCount].join(':');
+}
+
 function copyTargets(copy: { start: XYPosition; sources: HardwareNode[] }, drop: XYPosition) {
   const dx = drop.x - copy.start.x;
   const dy = drop.y - copy.start.y;
@@ -413,7 +426,7 @@ function Editor(props: DiagramProps) {
   const [fastEdit, setFastEdit] = useState(() => {
     try { return localStorage.getItem(fastEditKey) === 'true'; } catch { return false; }
   });
-  const routingDialog = useRef<HTMLDialogElement>(null);
+  const [pendingRouting, setPendingRouting] = useState<DiagramRouting>();
   const routingSelect = useRef<HTMLSelectElement>(null);
   function changeDetail(fast: boolean) {
     setFastEdit(fast);
@@ -461,7 +474,7 @@ function Editor(props: DiagramProps) {
   const reconnectCancelled = useRef(false);
   const drawingBox = useRef(false);
   const [drag, setDrag] = useState<Record<string, XYPosition>>({});
-  const [sizes, setSizes] = useState<Record<string, Dimensions>>({});
+  const [sizes, setSizes] = useState<Record<string, Dimensions & { ports?: string }>>({});
   const canvas = useRef<HTMLDivElement>(null);
   const schematic = useRef<SVGSVGElement>(null);
   const draggingNode = useRef(false);
@@ -521,7 +534,8 @@ function Editor(props: DiagramProps) {
     ...n,
     // React Flow's nokey class prevents Shift + pointer jitter starting a marquee on a card.
     className: connecting && picked.includes(n.id) ? 'nokey cable-endpoint' : 'nokey',
-    measured: sizes[n.id], selected: boxSelection?.has(n.id) ?? (selected === n.id),
+    measured: sizes[n.id]?.ports === portLayout(n.data) ? sizes[n.id] : undefined,
+    selected: boxSelection?.has(n.id) ?? (selected === n.id),
     zIndex: n.id === frontId ? 1 : 0,
     ariaLabel: `${titles[n.data.kind]}: ${n.data.label}`,
   })), [interactiveNodes, sizes, boxSelection, selected, frontId, connecting, picked]);
@@ -1138,7 +1152,7 @@ function Editor(props: DiagramProps) {
           {fastEdit ? <button type="button" aria-haspopup="dialog" aria-label="Simple curves: change wire routing"
             {...hint('Simple curves', 'Choose another routing style and switch to Full Detail.')}
             className="border border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800"
-            disabled={exporting} onClick={() => routingDialog.current?.showModal()}>
+            disabled={exporting} onClick={() => setPendingRouting(routingMode)}>
             Simple curves
           </button> : <select ref={routingSelect} aria-label="Wire routing" {...hint('Wire routing', 'Change how cables are drawn without moving hardware or changing connections.')} className="rounded-md border border-slate-300 bg-white p-2 text-xs font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
             value={routingMode} onChange={event => changeRouting(event.target.value as DiagramRouting)}>
@@ -1236,12 +1250,14 @@ function Editor(props: DiagramProps) {
             onPointerCancelCapture={() => { if (drawingBox.current) finishBoxSelection(); }}
             onNodesChange={changes => {
               const updates: Record<string, XYPosition> = {};
-              const measurements: Record<string, Dimensions> = {};
+              const measurements: typeof sizes = {};
               // Clicks and marquee gestures own selection. React Flow also emits
               // select changes before onNodeClick, which would toggle a card twice.
               let moving = false;
               for (const change of changes) {
-                if (change.type === 'dimensions' && change.dimensions) measurements[change.id] = change.dimensions;
+                if (change.type === 'dimensions' && change.dimensions) {
+                  measurements[change.id] = { ...change.dimensions, ports: portLayout(flow.getNode(change.id)?.data) };
+                }
                 if (change.type === 'position' && change.position && !pinching.current) {
                   // An Option/Alt-drag copies instead of moving: suppress every position
                   // update (including the final dragging:false emitted before drag stop)
@@ -1259,7 +1275,7 @@ function Editor(props: DiagramProps) {
               }
               if (Object.keys(measurements).length) setSizes(current => {
                 const changed = Object.entries(measurements).some(([id, size]) =>
-                  current[id]?.width !== size.width || current[id]?.height !== size.height);
+                  current[id]?.width !== size.width || current[id]?.height !== size.height || current[id]?.ports !== size.ports);
                 return changed ? { ...current, ...measurements } : current;
               });
               if (Object.keys(updates).length) {
@@ -1416,41 +1432,28 @@ function Editor(props: DiagramProps) {
     </>}
     {clockDialog}
     {recalculating && <RecalculateAutoPower {...props} close={() => setRecalculating(false)} />}
-    {fastEdit && <dialog ref={routingDialog} aria-labelledby="routing-title" aria-describedby="routing-description"
-      className="w-[min(27rem,calc(100vw-2rem))] rounded-xl border border-slate-300 bg-white p-5 text-slate-800 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
-      onClose={event => event.currentTarget.querySelector('form')?.reset()}>
-      <form onSubmit={event => {
-        event.preventDefault();
-        const value = new FormData(event.currentTarget).get('routing');
-        const option = routingOptions.find(item => item.value === value);
-        if (!option) return;
-        routingDialog.current?.close();
-        changeRouting(option.value);
+    {fastEdit && pendingRouting && <SwitchDialog title="Switch to Full Detail?"
+      reason="Fast Edit uses simple curves to keep large diagrams responsive. Full Detail shows cable labels and lets you choose how wires are drawn."
+      close={() => setPendingRouting(undefined)}
+      proceed={() => {
+        changeRouting(pendingRouting);
         changeDetail(false);
         requestAnimationFrame(() => routingSelect.current?.focus({ preventScroll: true }));
-      }}>
-        <h2 id="routing-title" className="text-base font-semibold">Exit Fast Edit mode?</h2>
-        <p id="routing-description" className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-          Fast Edit uses simple curves to keep large diagrams responsive. Switch to Full Detail to choose how wires are drawn and see cable labels.
-        </p>
-        <fieldset className="mt-4 grid gap-2">
-          <legend className="mb-2 text-sm font-semibold">Wire routing</legend>
-          {routingOptions.map(option => <label key={option.value} className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium has-[:checked]:border-sky-500 has-[:checked]:bg-sky-50 dark:border-slate-700 dark:has-[:checked]:bg-sky-950/50">
-            <input type="radio" name="routing" value={option.value} defaultChecked={routingMode === option.value} className="accent-sky-600" />
+      }}
+      detail={{
+        title: 'Wire routing',
+        content: <fieldset aria-label="Wire routing" className="grid gap-1">
+          {routingOptions.map(option => <label key={option.value} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-transparent px-2 font-medium has-[:checked]:border-sky-500 has-[:checked]:bg-white dark:has-[:checked]:bg-slate-900">
+            <input type="radio" name="routing" value={option.value} checked={pendingRouting === option.value}
+              onChange={() => setPendingRouting(option.value)} className="accent-sky-600" />
             {option.label}
             <svg aria-hidden="true" viewBox="0 0 52 32" className="ml-auto h-7 w-12 text-sky-600 dark:text-sky-400">
               <path d={option.path} stroke="currentColor" strokeWidth="2" fill="none" />
               <circle cx="5" cy="4" r="3" fill="currentColor" /><circle cx="47" cy="28" r="3" fill="currentColor" />
             </svg>
           </label>)}
-        </fieldset>
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
-          <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800"
-            onClick={() => routingDialog.current?.close()}>Stay in Fast Edit</button>
-          <button type="submit" className="rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-600">Switch to Full Detail</button>
-        </div>
-      </form>
-    </dialog>}
+        </fieldset>,
+      }} />}
   </div>;
 }
 

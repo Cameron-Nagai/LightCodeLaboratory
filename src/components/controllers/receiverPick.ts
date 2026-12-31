@@ -1,6 +1,7 @@
 import type { ControllerProduct, Libraries, Project, ProjectController } from '../../types/models';
-import { chainBoardsOn, chainPortCount, chainSlotCapacity, receiverIdsForMode, senderHasCapacityFor, senderPortNumbers } from '../../engine/receivers';
+import { chainBoardsOn, chainPortCount, chainSlotCapacity, firstChainPortWithCapacity, receiverIdsForMode, senderHasCapacityFor, senderPortNumbers } from '../../engine/receivers';
 import { partialPixLitePairing } from '../../engine/pixLite';
+import type { SwitchPrompt } from '../common/SwitchDialog';
 
 /**
  * Receiver boards can be picked in the controller library dropdowns using values
@@ -104,43 +105,44 @@ export function conversionHostFor(
   return defaultSenderForReceiver(conversionHosts(project, libraries, excludeControllerId), receiverProductId, libraries);
 }
 
-/**
- * Shared handler for picking a receiver product in a controller's model dropdown:
- * the controller instance is removed and a receiver board is created on the best
- * host sender (carrying over the controller's DC power feed). Runs wired to the
- * controller are disconnected and, if the controller was itself a sender, its
- * receiver boards are removed with it — the confirm dialog says so. Always call
- * through the store action so the mutation stays atomic; returns the new board id,
- * or undefined when the user cancelled or no host sender has a free slot.
- */
+/** Preview the same sender and available jack the store will use on confirmation. */
 export function confirmAndConvertControllerToReceiver(options: {
   project: Project;
   libraries: Libraries;
   controller: ProjectController;
   receiverProductId: string;
+  reviewSwitch: (prompt: SwitchPrompt) => void;
   convertControllerToReceiver: (projectId: string, controllerId: string, receiverProductId: string) => string | undefined;
-}): string | undefined {
-  const { project, libraries, controller, receiverProductId, convertControllerToReceiver } = options;
+}) {
+  const { project, libraries, controller, receiverProductId, convertControllerToReceiver, reviewSwitch } = options;
   const receiver = libraries.receivers.find((candidate) => candidate.id === receiverProductId);
-  if (!receiver) return undefined;
+  if (!receiver) return;
   const host = conversionHostFor(project, libraries, controller.id, receiverProductId);
-  if (!host) {
-    window.alert(
-      `"${receiver.name}" needs a long-range sender with a free slot that supports it in the current mode. Check the sender model and Expanded Mode setting.`,
-    );
-    return undefined;
+  const port = host && firstChainPortWithCapacity(host.instance, host.product, receiver, libraries);
+  if (!host || port === undefined) {
+    return reviewSwitch({
+      title: 'No compatible sender available',
+      reason: `${receiver.name} needs a long-range sender with a free slot that supports it in the current mode. Check the sender model and Expanded Mode setting.`,
+    });
   }
-  const wiredRuns = project.runs.filter((run) => run.controllerInstanceId === controller.id).length;
-  const nestedBoards = (controller.receivers ?? []).length;
-  const consequences = [
-    `"${controller.label}" will be removed and the receiver added to "${receiverHostLabel(host, receiverProductId)}".`,
-  ];
-  if (wiredRuns > 0) consequences.push(`${wiredRuns} LED strip${wiredRuns === 1 ? '' : 's'} wired to it will be disconnected.`);
-  if (nestedBoards > 0) consequences.push(`Its ${nestedBoards} receiver board${nestedBoards === 1 ? '' : 's'} will be removed with it.`);
+  const wiredRuns = project.runs.filter(run => run.controllerInstanceId === controller.id);
+  const removedBoards = new Set(controller.receivers?.map(board => board.id));
+  const poweredRuns = project.runs.filter(run => run.powerControllerId === controller.id
+    || (run.powerReceiverId && removedBoards.has(run.powerReceiverId)));
+  const consequences = [];
+  if (wiredRuns.length) consequences.push(`Data will disconnect: ${wiredRuns.map(run => run.name).join(', ')}.`);
+  if (poweredRuns.length) consequences.push(`Power will disconnect: ${poweredRuns.map(run => run.name).join(', ')}.`);
+  if (controller.receivers?.length) consequences.push(`Receiver boards will be removed: ${controller.receivers.map(board => board.label).join(', ')}.`);
   const powered = controller.powerPsuInstanceId || controller.powerDistroInstanceId;
-  if (powered) consequences.push('Its DC power feed will be transferred to the receiver board.');
-  if (!window.confirm(`Convert "${controller.label}" into a ${receiver.name} board?\n\n${consequences.join('\n')}`)) return undefined;
-  const receiverId = convertControllerToReceiver(project.id, controller.id, receiverProductId);
-  if (!receiverId) window.alert('Conversion failed — no sender has a free receiver slot.');
-  return receiverId;
+  reviewSwitch({
+    title: 'Switch to a receiver?',
+    reason: `This will replace ${controller.label} with ${receiver.name}.${powered ? ' The receiver will keep its DC power feed.' : ''}`,
+    detail: { title: 'New receiver connection', content: `${receiverHostLabel(host, receiverProductId)} · RJ45 ${port}` },
+    impact: consequences.join('\n'),
+    proceed: () => {
+      if (!convertControllerToReceiver(project.id, controller.id, receiverProductId)) {
+        reviewSwitch({ title: 'Receiver not connected', reason: 'No compatible sender has a free receiver slot.' });
+      }
+    },
+  });
 }

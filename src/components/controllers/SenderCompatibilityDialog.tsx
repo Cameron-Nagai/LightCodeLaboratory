@@ -1,20 +1,20 @@
-import { AlertTriangle, Cable, CircuitBoard, X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { Cable, CircuitBoard } from 'lucide-react';
+import { useId, useState } from 'react';
 import { partialPixLitePairing } from '../../engine/pixLite';
-import { controllerMaxPixelsPerPort, controllerPortCount, receiverCapacity, senderPortNumbers, senderWidth } from '../../engine/receivers';
+import { controllerMaxPixelsPerPort, controllerOutputs, controllerPortCount, receiverCapacity, senderPortNumbers, senderWidth } from '../../engine/receivers';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { ControllerProduct, Libraries, Project, ProjectController, ReceiverProduct } from '../../types/models';
+import { SwitchDialog, useSwitchDialog } from '../common/SwitchDialog';
 import { pairingNote } from './receiverPick';
 import { replaceReceivers, senderChoices, senderPatch, type HardwareRequest, type SenderChoices, type SenderPatch } from './senderChoices';
-import { approveSenderMode, describeReceiver, lostExpandedStrips, modeName, senderModeWarning, shortName, type SenderChange } from './senderMode';
+import { describeReceiver, lostExpandedStrips, modeName, senderModeWarning, shortName, type SenderChange } from './senderMode';
 
 interface Prompt {
   project: Project;
   libraries: Libraries;
   request: HardwareRequest;
   warning: string;
-  choices?: SenderChoices;
+  choices: SenderChoices;
   apply: (patch: SenderPatch) => void;
 }
 
@@ -58,130 +58,145 @@ function Choice({ group, checked, onSelect, name, detail }: {
   </label>;
 }
 
+function wiringImpact(lost: string[], { disconnect, port }: HardwareRequest) {
+  if (!disconnect && !lost.length) return;
+  return <>
+    {disconnect && <p>This will unplug {disconnect.label} from RJ45 {port}.</p>}
+    {!!lost.length && <p><strong>Data will disconnect:</strong> {lost.join(', ')}. These outputs are not available in the new configuration.</p>}
+  </>;
+}
+
 function SenderCompatibilityDialog({ request, project, libraries, choices, warning, close, apply }: Prompt & { close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const [selected, select] = useState<ProjectController | 'receivers'>();
   const [picks, setPicks] = useState<Record<string, string>>({});
   const { controller, receiver, port, expanded, clock } = request;
-  const available = choices && (choices.controllers.length > 0 || choices.canReplace);
-  const next = selected === 'receivers' ? choices && replaceReceivers(choices, picks) : selected;
+  const next = selected === 'receivers' ? replaceReceivers(choices, picks) : selected;
   const preview = next && senderPatch(project, libraries, next, clock);
   const changingReceiver = receiver && controller.receivers?.some(item => item.id === receiver.id && item.receiverProductId !== receiver.receiverProductId);
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
-
+  const reason = port ? warning.split('\n')[0]
+    : clock || changingReceiver || !choices.replacements.length ? warning
+    : <><strong>{controller.label}</strong> ({modelName(choices.current)}) cannot use {choices.replacements.length === 1 ? 'this receiver' : 'these receivers'} in {modeName(expanded)}.</>;
+  const sockets = [...new Set(clock?.map(({ socket }) => socket?.receiver
+    ? `${describeReceiver(socket.receiver, libraries)} · RJ45 ${socket.receiver.senderPort} · Out ${socket.output}`
+    : socket?.label ?? 'Automatic port'))];
+  const affected = choices.replacements.filter(({ board }) => !(port && board.id === receiver?.id)
+    && !clock?.some(item => item.socket?.receiver?.id === board.id));
+  const detail = {
+    title: port || clock ? 'Requested connection' : affected.length ? `Affected receiver${affected.length === 1 ? '' : 's'}` : 'Current controller',
+    content: <>
+      {port && receiver && <p>{controller.label}: {describeReceiver(receiver, libraries)} · RJ45 {port}</p>}
+      {sockets.map(socket => <p key={socket}>{controller.label}: {socket}</p>)}
+      {affected.map(({ board }) =>
+        <p key={board.id}>{board.senderPort && <strong>RJ45 {board.senderPort} · </strong>}{describeReceiver(board, libraries)}</p>)}
+      {!port && !clock && !affected.length && <p>{controller.label} · {modelName(choices.current)} · {modeName(Boolean(controller.expandedMode))}</p>}
+    </>,
+  };
   const heading = 'mb-2 flex items-center gap-2 text-sm font-semibold';
-  return <dialog ref={dialog} aria-labelledby={title} aria-describedby={`${title}-reason`}
-    onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); close(); }}
-    className="m-auto w-[min(30rem,calc(100vw-1.5rem))] max-w-none overflow-hidden rounded-xl border border-slate-300 bg-white p-0 text-sm leading-5 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
-    <div className="flex max-h-[90dvh] flex-col">
-      <header className="flex shrink-0 items-center gap-2 pl-4 pr-2 py-2 sm:pl-5">
-        <AlertTriangle size={20} className="shrink-0 text-amber-500" />
-        <h2 id={title} className="flex-1 text-base font-semibold">{available ? 'Choose compatible hardware' : 'Incompatible hardware'}</h2>
-        <button type="button" aria-label="Close" onClick={close} className="grid size-10 place-items-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><X size={18} /></button>
-      </header>
-      <div className="min-h-0 space-y-4 overflow-y-auto break-words px-4 pb-4 sm:px-5">
-        {available ? <>
-          <div id={`${title}-reason`} className="space-y-2 rounded-lg bg-amber-50 p-3 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
-            {port && receiver ? <p><strong>{controller.label}</strong> ({modelName(choices.current)}) · RJ45 {port}</p>
-              : clock || changingReceiver || !choices.replacements.length ? <p>{warning}</p>
-              : <p><strong>{controller.label}</strong> ({modelName(choices.current)}) cannot use {choices.replacements.length === 1 ? 'this receiver' : 'these receivers'} in {modeName(expanded)}.</p>}
-            {port && <p>{warning.split('\n')[0]}</p>}
-            {request.disconnect && <p>This will unplug {request.disconnect.label} from RJ45 {port}.</p>}
-            {choices.replacements.map(({ board }) => <p key={board.id} className="flex flex-wrap items-baseline gap-x-2 font-medium">
-              {board.senderPort && <span className="font-mono text-xs font-bold">RJ45 {board.senderPort}</span>}
-              <span>{describeReceiver(board, libraries)}</span>
-            </p>)}
-          </div>
-          {choices.controllers.length > 0 && <section>
-            <h3 className={heading}><CircuitBoard size={17} />{!choices.current.longRange ? 'Compatible controllers'
-              : changingReceiver ? 'Use the selected receiver'
-              : 'Keep the receivers'}</h3>
-            <div className="space-y-2">
-              {choices.controllers.map(candidate => {
-                const model = libraries.controllers.find(item => item.id === candidate.controllerLibraryId)!;
-                const same = model.id === choices.current.id;
-                const mode = modeName(Boolean(candidate.expandedMode));
-                return <Choice key={model.id} group={title} checked={selected === candidate} onSelect={() => select(candidate)}
-                  name={same ? `Switch ${controller.label} to ${mode}` : `Switch to ${model.longRange ? modelName(model) : model.name}`}
-                  detail={`${same ? 'Keep ' + modelName(model) : mode} · ${controllerDetail(model, candidate, receiver?.id)}`} />;
-              })}
-            </div>
-          </section>}
-          {choices.canReplace && <section>
-            <h3 className={heading}><Cable size={17} />Keep the {modelName(choices.current)} in {modeName(expanded)}</h3>
-            <div className="space-y-2">
-              {choices.replacements.length === 1 ? choices.replacements[0].models.map(model => {
-                const board = choices.replacements[0].board;
-                return <Choice key={model.id} group={title} checked={selected === 'receivers' && picks[board.id] === model.id}
-                  onSelect={() => { select('receivers'); setPicks({ [board.id]: model.id }); }}
-                  name={`Use ${shortName(model.name)}`} detail={receiverDetail(choices.current, choices.target, model)} />;
-              }) : <>
-                <Choice group={title} checked={selected === 'receivers'} onSelect={() => select('receivers')}
-                  name={`Change ${choices.replacements.length} receivers`} detail="Choose a replacement for each jack." />
-                {selected === 'receivers' && choices.replacements.map(({ board, models }) =>
-                  <label key={board.id} className="block text-xs font-medium">
-                    RJ45 {board.senderPort}: {board.label}
-                    <select className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-950"
-                      value={picks[board.id] ?? ''} onChange={event => setPicks({ ...picks, [board.id]: event.target.value })}>
-                      <option value="">Choose a receiver</option>
-                      {models.map(model => <option key={model.id} value={model.id}>{shortName(model.name)}{pairingNote(choices.current, expanded, model.id)}</option>)}
-                    </select>
-                  </label>)}
-              </>}
-            </div>
-          </section>}
-        </> : <p id={`${title}-reason`} className="whitespace-pre-line">{warning}</p>}
+  return <SwitchDialog title="Choose compatible hardware" reason={reason} detail={detail} close={close}
+    impact={wiringImpact(preview?.lost ?? [], request)} disabled={!preview} proceed={() => { if (preview) apply(preview.patch); }}>
+    {choices.controllers.length > 0 && <section>
+      <h3 className={heading}><CircuitBoard size={17} />{!choices.current.longRange ? 'Compatible controllers'
+        : changingReceiver ? 'Use the selected receiver'
+        : 'Keep the receivers'}</h3>
+      <div className="space-y-2">
+        {choices.controllers.map(candidate => {
+          const model = libraries.controllers.find(item => item.id === candidate.controllerLibraryId)!;
+          const same = model.id === choices.current.id;
+          const mode = modeName(Boolean(candidate.expandedMode));
+          return <Choice key={model.id} group={title} checked={selected === candidate} onSelect={() => select(candidate)}
+            name={same ? `Switch ${controller.label} to ${mode}` : `Switch to ${model.longRange ? modelName(model) : model.name}`}
+            detail={`${same ? 'Keep ' + modelName(model) : mode} · ${controllerDetail(model, candidate, receiver?.id)}`} />;
+        })}
       </div>
-      <footer className="shrink-0 space-y-3 border-t border-slate-200 px-4 py-3 dark:border-slate-700 sm:px-5">
-        {!!preview?.lost.length && <p role="alert" className="max-h-[18dvh] overflow-auto break-words text-amber-800 dark:text-amber-200">
-          <strong>Data will disconnect:</strong> {preview.lost.join(', ')}. These outputs are not available in the new configuration.
-        </p>}
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={close} className="min-h-11 min-w-20 rounded-lg border border-slate-300 px-4 font-semibold hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800">{available ? 'Cancel' : 'OK'}</button>
-          {available && <button type="button" disabled={!preview} onClick={() => { if (preview) { close(); apply(preview.patch); } }}
-            className="min-h-11 rounded-lg bg-sky-700 px-4 font-semibold text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50">
-            {port || clock ? 'Apply and connect' : 'Apply changes'}
-          </button>}
-        </div>
-      </footer>
-    </div>
-  </dialog>;
+    </section>}
+    {choices.canReplace && <section>
+      <h3 className={heading}><Cable size={17} />Keep the {modelName(choices.current)} in {modeName(expanded)}</h3>
+      <div className="space-y-2">
+        {choices.replacements.length === 1 ? choices.replacements[0].models.map(model => {
+          const board = choices.replacements[0].board;
+          return <Choice key={model.id} group={title} checked={selected === 'receivers' && picks[board.id] === model.id}
+            onSelect={() => { select('receivers'); setPicks({ [board.id]: model.id }); }}
+            name={`Use ${shortName(model.name)}`} detail={receiverDetail(choices.current, choices.target, model)} />;
+        }) : <>
+          <Choice group={title} checked={selected === 'receivers'} onSelect={() => select('receivers')}
+            name={`Change ${choices.replacements.length} receivers`} detail="Choose a replacement for each jack." />
+          {selected === 'receivers' && choices.replacements.map(({ board, models }) =>
+            <label key={board.id} className="block text-xs font-medium">
+              RJ45 {board.senderPort}: {board.label}
+              <select className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-950"
+                value={picks[board.id] ?? ''} onChange={event => setPicks({ ...picks, [board.id]: event.target.value })}>
+                <option value="">Choose a receiver</option>
+                {models.map(model => <option key={model.id} value={model.id}>{shortName(model.name)}{pairingNote(choices.current, expanded, model.id)}</option>)}
+              </select>
+            </label>)}
+        </>}
+      </div>
+    </section>}
+  </SwitchDialog>;
 }
 
 export function useSenderChange(project: Project, libraries: Libraries) {
   const workspace = useWorkspaceStore();
+  const { reviewSwitch, switchDialog } = useSwitchDialog(project, libraries);
   const [prompt, setPrompt] = useState<Prompt>();
   const reviewHardware = (request: HardwareRequest, warning: string, commit?: Prompt['apply'], choices = senderChoices(project, libraries, request)) => {
+    if (!choices || (!choices.controllers.length && !choices.canReplace)) {
+      return reviewSwitch({ title: 'Incompatible hardware', reason: warning });
+    }
     const apply = (patch: SenderPatch) => {
       const state = workspace.getState();
       if (!state.projects.includes(project) || state.libraries !== libraries) return;
       if (commit) commit(patch);
       else state.updateProject(project.id, patch);
     };
-    setPrompt({ project, libraries, request, choices, warning, apply });
+    const choose = () => setPrompt({ project, libraries, request, choices, warning, apply });
+    const { receiver, controller, expanded } = request;
+    if (!receiver || !choices.modeSwitch) return choose();
+
+    const mode = modeName(expanded);
+    const port = request.port ?? receiver.senderPort;
+    const { patch, lost } = senderPatch(project, libraries, choices.modeSwitch);
+    const model = libraries.receivers.find(item => item.id === receiver.receiverProductId);
+    const partial = model && partialPixLitePairing(choices.current, expanded, model.id);
+    reviewSwitch({
+      title: `Switch to ${mode}?`,
+      reason: <><strong>{describeReceiver(receiver, libraries)}</strong> requires {mode}. {controller.label} is in {modeName(!expanded)}.</>,
+      detail: {
+        title: port ? `Connection in ${mode}` : `Controller in ${mode}`,
+        content: <>
+          <p>{controller.label}: {receiver.label}{port ? ` · RJ45 ${port}` : ' stays disconnected until you choose a jack.'}</p>
+          {partial && <p className="mt-1 text-xs">{receiverDetail(choices.current, choices.modeSwitch, model)}</p>}
+        </>,
+      },
+      impact: wiringImpact(lost, request),
+      proceed: () => apply(patch),
+      alternatives: choices.controllers.length > 1 ? choose : undefined,
+    });
   };
   const changeMode = (request: SenderChange) => {
-    const change = { ...request, project, libraries };
-    if (!request.expanded && !senderModeWarning(change)) {
-      const lost = lostExpandedStrips(project, request.controller, libraries);
-      if (lost.length) {
-        const choices = senderChoices(project, libraries, request);
-        if (choices?.controllers.some(item => item.controllerLibraryId !== request.controller.controllerLibraryId)) {
-          return reviewHardware(request, `Switching ${request.controller.label} to Normal Mode would disconnect ${lost.map(run => run.name).join(', ')}. A larger controller can keep these outputs.`, undefined, choices);
-        }
-      }
-    }
-    if (approveSenderMode(change, warning => reviewHardware(request, warning))) {
-      workspace.getState().updateProjectController(project.id, request.controller.id, { expandedMode: request.expanded || undefined });
-    }
+    const { controller, expanded } = request;
+    const warning = senderModeWarning({ project, controller, libraries, expanded });
+    if (warning) return reviewHardware(request, warning);
+    const proceed = () => workspace.getState().updateProjectController(project.id, controller.id, { expandedMode: expanded || undefined });
+    const lost = expanded ? [] : lostExpandedStrips(project, controller, libraries);
+    if (!lost.length) return proceed();
+
+    const choices = senderChoices(project, libraries, request);
+    const count = controllerOutputs({ ...controller, expandedMode: undefined }, libraries).length;
+    reviewSwitch({
+      title: 'Switch to Normal Mode?',
+      reason: <><strong>{controller.label}</strong> uses outputs that are only available in Expanded Mode.</>,
+      detail: { title: 'Outputs in Normal Mode', content: `${controller.label}: ${count} data output${count === 1 ? '' : 's'}` },
+      impact: wiringImpact(lost.map(run => run.name), request),
+      proceed,
+      alternatives: choices?.controllers.some(item => item.controllerLibraryId !== controller.controllerLibraryId)
+        ? () => reviewHardware(request, `Switching ${controller.label} to Normal Mode would disconnect ${lost.map(run => run.name).join(', ')}. A larger controller can keep these outputs.`, undefined, choices)
+        : undefined,
+    });
   };
   const hardwareDialog = prompt && prompt.project === project && prompt.libraries === libraries
-    ? createPortal(<SenderCompatibilityDialog {...prompt} close={() => setPrompt(undefined)} />, document.body)
-    : null;
-  return { changeMode, reviewHardware, hardwareDialog };
+    ? <SenderCompatibilityDialog {...prompt} close={() => setPrompt(undefined)} />
+    : switchDialog;
+  return { changeMode, reviewHardware, reviewSwitch, hardwareDialog };
 }

@@ -29,7 +29,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
   const updateProjectController = useAppStore((state) => state.updateProjectController);
   const deleteProjectController = useAppStore((state) => state.deleteProjectController);
   const updateRun = useAppStore((state) => state.updateRun);
-  const { editWithClock, clockDialog } = usePixelClock(project, libraries);
+  const { editWithClock, reviewSwitch, clockDialog } = usePixelClock(project, libraries);
   const assign = (run: Run, updates: Partial<Run>) => editWithClock([run], updates, patch => updateRun(project.id, run.id, patch));
   const bulkUpdateRuns = useAppStore((state) => state.bulkUpdateRuns);
   const addReceiver = useAppStore((state) => state.addReceiver);
@@ -228,7 +228,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                     receivers={libraries.receivers} receiverOptions={receiverPickOptions(project, libraries, instance.id)}
                     value={instance.controllerLibraryId} onPick={picked => {
                     if (isReceiverPick(picked)) {
-                      confirmAndConvertControllerToReceiver({ project, libraries, controller: instance, receiverProductId: receiverPickId(picked), convertControllerToReceiver });
+                      confirmAndConvertControllerToReceiver({ project, libraries, controller: instance, receiverProductId: receiverPickId(picked), reviewSwitch, convertControllerToReceiver });
                       return;
                     }
                     updateProjectController(project.id, instance.id, { controllerLibraryId: picked });

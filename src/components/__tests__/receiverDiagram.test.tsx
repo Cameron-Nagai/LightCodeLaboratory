@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { calculateProjectPlan } from '../../engine';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { createAppStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
-import { approveSenderMode } from '../controllers/senderMode';
+import { senderModeWarning } from '../controllers/senderMode';
 import { cableChoices } from '../diagram/cableChoices';
 import { connectionAction, disconnectCable, editorGraph, nodeId, receiverCableWarning, type ApproveNormalMode } from '../diagram/editorGraph';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
@@ -48,9 +48,6 @@ function graph(project: Project) {
 }
 
 describe('T8-S mode and RJ45 dialogs', () => {
-  const approve: ApproveNormalMode = request => 'receiver' in request && approveSenderMode({ ...request, libraries, expanded: false });
-  afterEach(() => vi.unstubAllGlobals());
-
   it('names the incompatible wired receivers, not compatible boards or disconnected spares', () => {
     const controller = senderProject([
       { id: 'a', label: 'Porch', receiverProductId: R1F, senderPort: 3 },
@@ -58,11 +55,7 @@ describe('T8-S mode and RJ45 dialogs', () => {
       { id: 'c', label: 'Spare', receiverProductId: R1F },
       { id: 'd', label: 'Roof', receiverProductId: R1F, senderPort: 8 },
     ]).controllers[0];
-    const alert = vi.fn();
-    vi.stubGlobal('window', { alert });
-    expect(approveSenderMode({ controller, libraries, expanded: true })).toBe(false);
-    expect(alert).toHaveBeenCalledTimes(1);
-    const message = alert.mock.calls[0][0];
+    const message = senderModeWarning({ controller, libraries, expanded: true });
     expect(message).toContain('Cannot switch T8 Sender to Expanded Mode');
     expect(message).toContain('RJ45 3: Porch (R1F-S Receiver)');
     expect(message).toContain('RJ45 8: Roof (R1F-S Receiver)');
@@ -81,8 +74,7 @@ describe('T8-S mode and RJ45 dialogs', () => {
     store.getState().createProject(project);
     store.getState().clearHistory();
     const before = store.getState().projects[0];
-    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
-    vi.stubGlobal('window', { confirm });
+    const approve = vi.fn<ApproveNormalMode>().mockReturnValueOnce(false).mockReturnValueOnce(true);
     const plan = calculateProjectPlan(before, libraries);
     expect(plan.validationIssues.some(issue => issue.code === 'receiver-incompatible')).toBe(false);
     const { nodes, edges } = graph(before);
@@ -91,10 +83,12 @@ describe('T8-S mode and RJ45 dialogs', () => {
       { node: nodes.find(n => n.id === 'controller:ctrl-1')!, inputs: [], outputs: ['rj45:2', 'rj45:5'] });
     expect(choices.map(choice => choice.sourceHandle)).toEqual(['rj45:5']);
     const connect = connectionAction(before, nodes, choices[0])!;
-    expect(confirm).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
     expect(connect(store.getState())).toBe(false);
     expect(connect(store.getState(), approve)).toBe(false);
-    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/R1F-S Receiver.*requires Normal Mode[\s\S]*Expanded Mode to Normal Mode.*RJ45 5/));
+    expect(approve).toHaveBeenCalledWith({
+      controller: before.controllers[0], receiver: before.controllers[0].receivers![0], port: 5,
+    });
     expect(store.getState().projects[0]).toBe(before);
     expect(store.getState().canUndo).toBe(false);
 

@@ -9,7 +9,7 @@ import { createAppStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
 import { applyClockEdit, clockChecksForEdit, lostClockSwitchConnections, receiverClockCheck } from '../controllers/clockedPixels';
 import { dataPortOptions } from '../controllers/DataPortOptions';
-import { approveSenderMode } from '../controllers/senderMode';
+import { lostExpandedStrips, senderModeWarning } from '../controllers/senderMode';
 import { cableChoices } from '../diagram/cableChoices';
 import { connectionAction, editorGraph, pixelClockCheck, receiverCableWarning } from '../diagram/editorGraph';
 import { reconnectCable, validateCableReconnect } from '../diagram/reconnectCable';
@@ -140,38 +140,20 @@ describe('PixLite clock compatibility', () => {
     expect(after.runs[0]).toMatchObject({ controllerPort: 6, ledProductId: spi });
     expect(after.runs[1].dataDisconnected).toBe(true);
     const controller = after.controllers[0];
-    const alert = vi.fn();
-    vi.stubGlobal('window', { alert });
-    try {
-      expect(approveSenderMode({ project: after, controller, libraries, expanded: true })).toBe(false);
-      expect(alert).toHaveBeenCalledWith(expect.stringMatching(/Expanded Mode.*clocked LEDs[\s\S]*Trim/));
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(senderModeWarning({ project: after, controller, libraries, expanded: true })).toMatch(/Expanded Mode.*clocked LEDs[\s\S]*Trim/);
     const replacement = { ...controller.receivers![0], receiverProductId: r1f.id };
     expect(receiverClockCheck(after, libraries, controller, replacement, controller)?.issue.kind).toBe('blocked');
     expect(store.getState().undo()).toBe(true);
     expect(store.getState().projects[0]).toEqual(project);
   });
 
-  it('asks before a manual switch removes a socket, not when it just renumbers one', () => {
+  it('lists only strips losing their physical socket in a manual switch, not renumbered ports', () => {
     const project = fixture(t8.id, true, r2f.id);
     const controller = project.controllers[0];
-    const request = { project, controller, libraries, expanded: false };
     project.runs = [testRun({ name: 'Porch trim', ledProductId: single, controllerInstanceId: controller.id, controllerPort: 10 })];
-    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
-    vi.stubGlobal('window', { confirm });
-    try {
-      expect(approveSenderMode(request)).toBe(true);
-      expect(confirm).not.toHaveBeenCalled();
-      project.runs.push({ ...project.runs[0], id: 'tree', name: 'Tree', controllerPort: 11 });
-      expect(approveSenderMode(request)).toBe(false);
-      expect(confirm.mock.calls[0][0]).toMatch(/Normal Mode[\s\S]*Tree/);
-      expect(confirm.mock.calls[0][0]).not.toContain('Porch trim');
-      expect(approveSenderMode(request)).toBe(true);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(lostExpandedStrips(project, controller, libraries)).toEqual([]);
+    project.runs.push({ ...project.runs[0], id: 'tree', name: 'Tree', controllerPort: 11 });
+    expect(lostExpandedStrips(project, controller, libraries).map(run => run.name)).toEqual(['Tree']);
   });
 
   it('repairs a saved SPI strip on a disappearing port when only the port selector changes', () => {

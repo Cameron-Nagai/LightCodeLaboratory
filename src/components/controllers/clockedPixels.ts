@@ -50,7 +50,7 @@ function clockAlternative(controller: ProjectController, libraries: Libraries) {
 }
 
 /** A receiver's manually wired strips follow the board when its model or sender changes. */
-export function receiverClockCheck(project: Project, libraries: Libraries, owner: ProjectController, board: ProjectReceiver, target: ProjectController): ClockCheck | undefined {
+export function receiverClockCheck(project: Project, libraries: Libraries, owner: ProjectController, board: ProjectReceiver, target: ProjectController, targetPort?: number): ClockCheck | undefined {
   if (board.senderPort === undefined) return;
   const run = wiredClockedStrips(project, owner, libraries, board.id)[0];
   if (!run) return;
@@ -64,8 +64,9 @@ export function receiverClockCheck(project: Project, libraries: Libraries, owner
   }
   if (!target.expandedMode || !product?.supportsExpandedMode) return;
   const warning = senderModeWarning({ controller: target, libraries, expanded: false });
+  const destination = `${target.label}: ${board.label}${targetPort ? ` \u00b7 RJ45 ${targetPort}` : ''}`;
   return { ...strip, issue: warning ? { kind: 'blocked', reason: warning }
-    : { kind: 'switch', controllerId: target.id, destination: `${target.label}: ${board.label}` } };
+    : { kind: 'switch', controllerId: target.id, destination } };
 }
 
 /** Keyed by the current logical port. Never substitute another board or local output. */

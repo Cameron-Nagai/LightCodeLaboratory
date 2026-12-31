@@ -168,7 +168,7 @@ export function senderChoices(project: Project, libraries: Libraries, request: H
   const validCombination = (next: ProjectController) => !clock || fitsWiring(project, libraries, next, assigned, clock);
   if (clock && replacements.length && replacements.every(item => item.models.length)) {
     // Test each option with the other conflicting jacks resolved. No receiver
-    // is actually picked for the user; Apply still requires every selection.
+    // is actually picked for the user; confirmation still requires every selection.
     const base = Object.fromEntries(replacements.map(({ board, models }) => [board.id, models[0].id]));
     for (const choice of replacements) {
       choice.models = choice.models.filter(model => validCombination(withReplacements(target, replacements, { ...base, [choice.board.id]: model.id })));
@@ -176,7 +176,12 @@ export function senderChoices(project: Project, libraries: Libraries, request: H
   }
   const canReplace = current.protocolsSupported.includes(controller.protocol) && replacements.length > 0 && replacements.every(item => item.models.length > 0)
     && (!expanded || (current.supportsExpandedMode && !clocked.length));
-  return { current, target, controllers, replacements, canReplace, validCombination };
+  // A simple Yes may change the mode and connect the requested jack, never swap hardware.
+  const modeSwitch = receiver && Boolean(controller.expandedMode) !== expanded
+    && !controller.receivers?.some(board => board.id === receiver.id && board.receiverProductId !== receiver.receiverProductId)
+    ? controllers.find(item => item.controllerLibraryId === current.id && Boolean(item.expandedMode) === expanded)
+    : undefined;
+  return { current, target, controllers, replacements, canReplace, validCombination, modeSwitch };
 }
 
 export type SenderChoices = NonNullable<ReturnType<typeof senderChoices>>;

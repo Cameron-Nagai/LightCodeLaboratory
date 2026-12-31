@@ -53,6 +53,31 @@ function commit(project: Project, choice: ProjectController) {
 }
 
 describe('compatible hardware for sender warnings', () => {
+  it.each([
+    { receiver: r1f, expanded: false },
+    { receiver: r4d, expanded: true },
+  ])('can switch to expanded=$expanded and connect the requested jack without selecting new hardware', ({ receiver, expanded }) => {
+    const project = fixture([board('Roof', r2f, 1), board('Spare', receiver)], t8.id, !expanded);
+    const [controller] = project.controllers;
+    const request = { controller, receiver: controller.receivers![1], port: 5, expanded };
+    const choices = senderChoices(project, libraries, request)!;
+    expect(choices.modeSwitch).toBeDefined();
+    const { after } = commit(project, choices.modeSwitch!);
+    expect(after.controllers[0].controllerLibraryId).toBe(t8.id);
+    expect(Boolean(after.controllers[0].expandedMode)).toBe(expanded);
+    expect(after.controllers[0].receivers).toEqual([board('Roof', r2f, 1), board('Spare', receiver, 5)]);
+    expect(controller.receivers![1].senderPort).toBeUndefined();
+    expect(senderChoices(project, libraries, { ...request, port: 1 })?.modeSwitch).toBeUndefined();
+  });
+
+  it('distinguishes a mode-only switch from an edit that also changes the selected receiver model', () => {
+    const project = fixture([board('Roof', r2f, 1)], t8.id, true);
+    const controller = project.controllers[0];
+    const choices = senderChoices(project, libraries, { controller, receiver: board('Roof', r1f, 1), expanded: false })!;
+    expect(choices.controllers.length).toBeGreaterThan(0);
+    expect(choices.modeSwitch).toBeUndefined();
+  });
+
   it('offers a T16X-S for the T8-S/R1F-S warning and keeps the entire RJ45 layout, including a spare', () => {
     const receivers = [board('Main', r2f, 1), board('Roof', r1f, 2), board('Spare', r4d)];
     const project = fixture(receivers);
@@ -177,6 +202,7 @@ describe('compatible hardware for sender warnings', () => {
     const controller = project.controllers[0];
     const request = { controller, receiver: controller.receivers![1], port: 4, expanded: false };
     const choices = senderChoices(project, libraries, request)!;
+    expect(choices.modeSwitch).toBeUndefined();
     const { after } = commit(project, replaceReceivers(choices, { Roof: r2f.id })!);
     expect(after.controllers[0].expandedMode).toBeUndefined();
     expect(after.controllers[0].receivers).toEqual([board('Roof', r2f, 1), board('New', r1f, 4)]);

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSeedLibraries } from '../../data/seedLibraries';
+import { testRun } from '../../engine/__tests__/helpers';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
+import type { SwitchPrompt } from '../common/SwitchDialog';
 import { controllerPickerGroups, psuPickerGroups } from '../hardwarePickerGroups';
 import {
   confirmAndConvertControllerToReceiver, conversionHostFor, conversionHosts,
@@ -197,74 +199,47 @@ describe('conversionHosts / conversionHostFor', () => {
 });
 
 describe('confirmAndConvertControllerToReceiver', () => {
-  function confirmEnvironment(confirmResult: boolean) {
-    const confirms: string[] = [];
-    const alerts: string[] = [];
-    vi.stubGlobal('window', {
-      confirm: (message?: string) => { confirms.push(String(message)); return confirmResult; },
-      alert: (message?: string) => { alerts.push(String(message)); },
+  function review(project: Project, controller: ProjectController, receiverProductId: string) {
+    const reviewSwitch = vi.fn<(prompt: SwitchPrompt) => void>();
+    const convert = vi.fn().mockReturnValue('new-board');
+    confirmAndConvertControllerToReceiver({
+      project, libraries, controller, receiverProductId, reviewSwitch, convertControllerToReceiver: convert,
     });
-    return {
-      confirms,
-      alerts,
-      restore: () => vi.unstubAllGlobals(),
-    };
+    expect(convert).not.toHaveBeenCalled();
+    return { prompt: reviewSwitch.mock.calls[0][0], convert };
   }
 
-  it('alerts and converts nothing when no sender can host the board', () => {
-    const env = confirmEnvironment(true);
-    try {
-      const project = projectWith([controller('quad', DIG_QUAD)]);
-      const convert = vi.fn();
-      const result = confirmAndConvertControllerToReceiver({
-        project, libraries, controller: project.controllers[0], receiverProductId: R2F, convertControllerToReceiver: convert,
-      });
-      expect(result).toBeUndefined();
-      expect(convert).not.toHaveBeenCalled();
-      expect(env.alerts[0]).toContain('needs a long-range sender');
-      expect(env.confirms).toHaveLength(0);
-    } finally {
-      env.restore();
-    }
+  it('explains why no switch is possible without offering a conversion', () => {
+    const project = projectWith([controller('quad', DIG_QUAD)]);
+    const { prompt } = review(project, project.controllers[0], R2F);
+    expect(prompt.reason).toContain('needs a long-range sender');
+    expect(prompt.proceed).toBeUndefined();
   });
 
-  it('does not convert when the user cancels the confirmation', () => {
-    const env = confirmEnvironment(false);
-    try {
-      const project = projectWith([controller('t8', T8), controller('quad', DIG_QUAD)]);
-      const convert = vi.fn();
-      const result = confirmAndConvertControllerToReceiver({
-        project, libraries, controller: project.controllers[1], receiverProductId: R2F, convertControllerToReceiver: convert,
-      });
-      expect(result).toBeUndefined();
-      expect(convert).not.toHaveBeenCalled();
-    } finally {
-      env.restore();
-    }
+  it('previews the first free jack and retained DC feed before changing anything', () => {
+    const busy = controller('t8', T8, [{ id: 'b1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 1 }]);
+    const quad = { ...controller('quad', DIG_QUAD), powerPsuInstanceId: 'psu1' };
+    const { prompt } = review(projectWith([busy, quad]), quad, R2F);
+    expect(prompt.detail?.content).toMatch(/t8.*RJ45 2/);
+    expect(prompt.reason).toContain('DC power feed');
+    expect(prompt.proceed).toBeDefined();
   });
 
   it('confirms with run/board consequences and converts through the store action', () => {
-    const env = confirmEnvironment(true);
-    try {
-      const sender = controller('t8', T8, [{ id: 'b1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 1 }]);
-      const project = projectWith([controller('host16', T16X), sender]);
-      project.runs = [
-        { id: 'run1', name: 'A', controllerInstanceId: 't8' } as never,
-        { id: 'run2', name: 'B', controllerInstanceId: 't8' } as never,
-      ];
-      const convert = vi.fn().mockReturnValue('new-board');
-      const result = confirmAndConvertControllerToReceiver({
-        project, libraries, controller: sender, receiverProductId: R1F, convertControllerToReceiver: convert,
-      });
-      expect(result).toBe('new-board');
-      expect(convert).toHaveBeenCalledWith('p1', 't8', R1F);
-      const message = env.confirms[0];
-      expect(message).toContain('R1F-S');
-      expect(message).toContain('host16');
-      expect(message).toContain('2 LED strips wired to it will be disconnected');
-      expect(message).toContain('1 receiver board will be removed with it');
-    } finally {
-      env.restore();
-    }
+    const sender = controller('t8', T8, [{ id: 'b1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 1 }]);
+    const project = projectWith([controller('host16', T16X), sender]);
+    project.runs = [
+      testRun({ id: 'run1', name: 'A', controllerInstanceId: 't8' }),
+      testRun({ id: 'run2', name: 'B', controllerInstanceId: 't8', powerReceiverId: 'b1' }),
+      testRun({ id: 'run3', name: 'C', controllerInstanceId: 'host16', powerReceiverId: 'other' }),
+    ];
+    const { prompt, convert } = review(project, sender, R1F);
+    expect(prompt.reason).toContain('R1F-S');
+    expect(prompt.detail?.content).toContain('host16');
+    expect(prompt.impact).toContain('Data will disconnect: A, B.');
+    expect(prompt.impact).toContain('Power will disconnect: B.');
+    expect(prompt.impact).toContain('Receiver boards will be removed: Receiver 1');
+    prompt.proceed!();
+    expect(convert).toHaveBeenCalledWith('p1', 't8', R1F);
   });
 });

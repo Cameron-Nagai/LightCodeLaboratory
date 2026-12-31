@@ -1501,7 +1501,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     if (!owner || !receiver) return;
     // Handles and the phone picker probe this action repeatedly. Only a drop can ask for consent.
     return (store, approveNormalMode) => {
-      const clock = owner !== controller ? receiverClockCheck(project, store.libraries, owner, receiver, controller) : undefined;
+      const clock = owner !== controller ? receiverClockCheck(project, store.libraries, owner, receiver, controller, chainPort) : undefined;
       const request = clock ?? (!compatible ? { controller, receiver, port: chainPort } : undefined);
       if (request && (!approveNormalMode?.(request) || clock?.issue.kind === 'blocked')) return false;
       store.updateReceiver(id, owner.id, to.key, { senderPort: chainPort }, from.key, request ? 'normal' : undefined);

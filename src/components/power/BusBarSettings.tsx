@@ -3,18 +3,12 @@ import type { DistroPlan, PowerPlan } from '../../engine';
 import { groundLabel, linkedGroundPins, withoutGroundLink } from '../../engine/groundLinks';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, ProjectDistro } from '../../types/models';
+import { useSwitchDialog } from '../common/SwitchDialog';
 
 type Settings = NonNullable<ProjectDistro['busBar']>;
 const field = 'mt-1 block w-full min-w-0 rounded border border-slate-300 bg-white p-2 dark:border-slate-700 dark:bg-slate-950';
 
-export function changeBoard(plan: DistroPlan, id: string, label?: string): Partial<ProjectDistro> | undefined {
-  const d = plan.distro;
-  if (id === negativeBar && plan.outputAssignments.length) {
-    window.alert('Disconnect positive loads before changing this board to a negative bus bar.');
-    return;
-  }
-  if (id !== d.distroLibraryId && d.busBar?.returns && Object.keys(d.busBar.returns).length &&
-    !window.confirm('Changing this model removes its negative bus bar connections. Continue?')) return;
+function boardPatch(d: ProjectDistro, id: string, label?: string): Partial<ProjectDistro> {
   const name = barModels.find(m => m.id === id)?.name ?? 'Distro';
   const defaultLabel = /^(?:Distro|Positive bus bar \(\+\)|Negative bus bar \(-\)) (\d+)$/.exec(d.label);
   return {
@@ -25,8 +19,34 @@ export function changeBoard(plan: DistroPlan, id: string, label?: string): Parti
   };
 }
 
+export function useBoardChange(project: Project, plan?: DistroPlan) {
+  const store = useWorkspaceStore();
+  const { reviewSwitch, switchDialog } = useSwitchDialog(project);
+  const changeBoard = (id: string, label?: string) => {
+    if (!plan) return;
+    const { distro } = plan;
+    if (id === negativeBar && plan.outputAssignments.length) {
+      return reviewSwitch({
+        title: 'Positive loads still connected',
+        reason: <>Disconnect positive loads from <strong>{distro.label}</strong> before switching to a negative bus bar.</>,
+      });
+    }
+    const proceed = () => store.getState().updateProjectDistro(project.id, distro.id, boardPatch(distro, id, label));
+    if (id === distro.distroLibraryId || !Object.keys(distro.busBar?.returns ?? {}).length) return proceed();
+    const model = [...barModels, ...store.getState().libraries.distros].find(item => item.id === id);
+    reviewSwitch({
+      title: 'Switch board models?',
+      reason: <>Switching models will remove the negative bus bar connections on <strong>{distro.label}</strong>.</>,
+      detail: { title: 'New board', content: model?.name ?? id },
+      proceed,
+    });
+  };
+  return { changeBoard, boardDialog: switchDialog };
+}
+
 export function BusBarSettings({ project, plan, power }: { project: Project; plan: DistroPlan; power: PowerPlan }) {
   const store = useWorkspaceStore();
+  const { reviewSwitch, switchDialog } = useSwitchDialog(project);
   const d = plan.distro;
   const bar = barSettings(d);
   const negative = !suppliesPower(d);
@@ -43,6 +63,7 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
     ['terminalAmps', 'Per branch (A)'], ['ratedWatts', 'Max power (W)'],
   ] as const;
   return <div className="my-2 space-y-2 rounded-lg border border-slate-300 p-3 text-xs dark:border-slate-700">
+    {switchDialog}
     <strong className={negative ? 'text-blue-500' : 'text-red-500'}>{plan.product?.name} · Unfused</strong>
     <p>1 {negative ? 'return to PSU' : 'supply input'} + {bar.terminals - 1} {negative ? 'negative' : 'positive'} branches. Verify these example ratings against your hardware.</p>
     <div className="grid grid-cols-2 gap-2">{fields.map(([key, label]) =>
@@ -63,8 +84,15 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
     {!negative ? <p>Use external fuses. Negative leads return to the supply unless routed through a negative bar.</p> : <>
       <label className="block">Return PSU or distribution board (-)
         <select className={field} value={source ?? ''} onChange={e => {
-          if (Object.values(bar.returns ?? {}).some(key => !isPixelGround(key)) && !window.confirm('Changing the source resets branch returns to their original supply. Continue?')) return;
-          update({ ...barSourceFields(e.target.value || undefined), returns: groundOnlyReturns(bar) });
+          const next = e.target.value;
+          const proceed = () => update({ ...barSourceFields(next || undefined), returns: groundOnlyReturns(bar) });
+          if (!Object.values(bar.returns ?? {}).some(key => !isPixelGround(key))) return proceed();
+          reviewSwitch({
+            title: 'Switch the return source?',
+            reason: <>The branch returns on <strong>{d.label}</strong> will move back to their original supply.</>,
+            detail: { title: 'New return source', content: feeds.get(next)?.label ?? 'Not connected' },
+            proceed,
+          });
         }}>
           <option value="">Not connected</option>
           {source && !feeds.has(source) && <option value={source}>Missing return source</option>}

@@ -1,5 +1,5 @@
 import { barModels, isBusBar, suppliesPower } from '../../engine/busBar';
-import { BusBarSettings, changeBoard } from '../power/BusBarSettings';
+import { BusBarSettings, useBoardChange } from '../power/BusBarSettings';
 import { ControllerModelSelect, PsuModelSelect } from '../LibraryModelSelect';
 import { groupProducts } from '../hardwarePickerGroups';
 import { DistroSupplyPicker } from '../power/DistroSupplyPicker';
@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { Cable, Trash2, X } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
+import { useSwitchDialog } from '../common/SwitchDialog';
 import { ProductPicker } from '../runs/LedProductPicker';
 import { RunInlineEditor } from '../runs/RunInlineEditor';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
@@ -43,12 +44,14 @@ export function HardwareInspector(props: Props) {
   const { kind, key } = item;
   const labelKey = nodeId(kind, key);
   const workspace = useWorkspaceStore();
+  const { reviewSwitch, switchDialog } = useSwitchDialog(project, libraries);
   const store = workspace.getState();
   const id = project.id;
   const run = kind === 'run' && project.runs.find(r => r.id === key);
   const psu = kind === 'psu' && project.psus.find(p => p.id === key);
   const board = (kind === 'distro' || kind === 'dedicated') && project.distros.find(d => d.id === key);
   const distroPlan = kind === 'distro' ? plan.powerPlan.distroPlans.find((candidate) => candidate.distro.id === key) : undefined;
+  const { changeBoard, boardDialog } = useBoardChange(project, distroPlan);
   const distroSupplyIssues = distroPlan ? plan.validationIssues.filter((issue) => issue.distroId === key && (issue.code === 'multiple-distro-power-sources' || issue.code === 'distro-single-psu-overload')) : [];
   const ctrl = kind === 'controller' && project.controllers.find(c => c.id === key);
   const receiverOwner = kind === 'receiver' ? project.controllers.find(c => (c.receivers ?? []).some(r => r.id === key)) : undefined;
@@ -60,6 +63,8 @@ export function HardwareInspector(props: Props) {
   const stepDownPlan = kind === 'stepDown' ? plan.powerPlan.stepDownPlans.find(candidate => candidate.stepDown.id === key) : undefined;
   const updateCtrl = (patch: Partial<ProjectController>) => store.updateProjectController(id, key, patch);
   return <InspectorPanel label="Component properties">
+    {switchDialog}
+    {boardDialog}
     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
       <h3 className="mr-auto font-semibold">{titles[kind]}</h3>
       {props.connect && <button type="button" className="phone-connect" onClick={props.connect}><Cable size={16} />Connect</button>}
@@ -175,10 +180,7 @@ export function HardwareInspector(props: Props) {
             })))}
             value={board.distroLibraryId}
             projectLabel={board.label}
-            onChange={(productId, label) => {
-              const patch = distroPlan && changeBoard(distroPlan, productId, label);
-              if (patch) store.updateProjectDistro(id, key, patch);
-            }}
+            onChange={changeBoard}
           /></Field>
           {distroPlan && isBusBar(board.distroLibraryId) && <BusBarSettings project={project} plan={distroPlan} power={plan.powerPlan} />}
           {suppliesPower(board) && <Field name="Associated controller"><select value={board.controllerInstanceId ?? ''} onChange={e => store.updateProjectDistro(id, key, { controllerInstanceId: e.target.value || undefined })}>
@@ -289,7 +291,7 @@ export function HardwareInspector(props: Props) {
           controllers={libraries.controllers} receivers={libraries.receivers} receiverOptions={receiverPickOptions(project, libraries, ctrl.id)}
           onPick={(picked, label) => {
             if (isReceiverPick(picked)) {
-              confirmAndConvertControllerToReceiver({ project, libraries, controller: ctrl, receiverProductId: receiverPickId(picked), convertControllerToReceiver: store.convertControllerToReceiver });
+              confirmAndConvertControllerToReceiver({ project, libraries, controller: ctrl, receiverProductId: receiverPickId(picked), reviewSwitch, convertControllerToReceiver: store.convertControllerToReceiver });
               return;
             }
             const product = (label === undefined ? libraries : workspace.getState().libraries).controllers.find(p => p.id === picked);
@@ -301,7 +303,15 @@ export function HardwareInspector(props: Props) {
           <label className="flex items-center gap-2 font-medium">
             <input type="checkbox" checked={!!item.ethernetEnabled} onChange={event => {
               const ethernetEnabled = event.target.checked;
-              if (!ethernetEnabled && ctrl.ethernetInput && !window.confirm('Remove the Ethernet cable and disable the Eth input?')) return;
+              if (!ethernetEnabled && ctrl.ethernetInput) {
+                const { source, output } = ctrl.ethernetInput;
+                return reviewSwitch({
+                  title: 'Switch off Ethernet?',
+                  reason: <>Disabling the Ethernet input on <strong>{ctrl.label}</strong> will unplug its network cable.</>,
+                  detail: { title: 'Connection to remove', content: `${project.lightingModules?.find(m => m.id === source)?.label ?? 'Unknown source'} · Eth ${output}` },
+                  proceed: () => updateCtrl({ ethernetEnabled }),
+                });
+              }
               updateCtrl({ ethernetEnabled });
             }}/>
             Eth input (Ethernet)

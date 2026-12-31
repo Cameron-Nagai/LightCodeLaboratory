@@ -5,6 +5,7 @@ import { feetToMeters, formatLength, metersToFeet } from '../../engine/units';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import { maxLightingPorts, type LightingModule } from '../../types/lighting';
 import type { Project, UnitSystem, Voltage } from '../../types/models';
+import { useSwitchDialog } from '../common/SwitchDialog';
 import { CableGauge, CableLength, PwmLeadReading } from './CableFields';
 import type { CableEdge } from './editorGraph';
 
@@ -34,6 +35,7 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, pwmHead
   pwmHead?: Extract<LightingModule, { kind: 'pwmLed' }>;
 }) {
   const store = useWorkspaceStore();
+  const { reviewSwitch, switchDialog } = useSwitchDialog(project);
   const [wattsDraft, setWattsDraft] = useState<string>();
   const [universeDraft, setUniverseDraft] = useState<string>();
   const [addressDraft, setAddressDraft] = useState<string>();
@@ -46,14 +48,27 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, pwmHead
   const save = (next: LightingModule) => {
     const changed = modules.map(m => m.id === module.id ? next : m);
     const lightingModules = pruneLightingInputs(changed);
-    const lost = changed.reduce((n, m, i) => n + m.inputs.length - lightingModules[i].inputs.length,
-      lostEthernetInputs(project.controllers, lightingModules).length);
-    if (lost && !window.confirm(`Removing these ports disconnects ${lost} cable(s). Continue?`)) return;
-    store.getState().updateProject(project.id, { lightingModules });
+    const lost = lostEthernetInputs(project.controllers, lightingModules).map(controller => `${controller.label}: Ethernet input`);
+    changed.forEach((target, index) => {
+      const kept = lightingModules[index].inputs;
+      if (kept.length === target.inputs.length) return;
+      for (const link of target.inputs) {
+        if (!kept.includes(link)) lost.push(`${target.label}: ${signalNames[link.signal]} input ${link.input}`);
+      }
+    });
+    const proceed = () => store.getState().updateProject(project.id, { lightingModules });
+    if (!lost.length) return proceed();
+    reviewSwitch({
+      title: 'Switch port configurations?',
+      reason: <>The new port layout on <strong>{module.label}</strong> will disconnect {lost.length} {lost.length === 1 ? 'cable' : 'cables'}.</>,
+      detail: { title: 'Inputs to disconnect', content: lost.join(', ') },
+      proceed,
+    });
   };
   const load = module.kind === 'pwmLed' ? pwmLoad(module, pwmHead?.brightness) : undefined;
   const chained = pwmHead && pwmHead.id !== module.id;
   return <>
+    {switchDialog}
     <label className={field}>Label<input value={module.label} onChange={e => save({ ...module, label: e.target.value })} /></label>
     {module.kind !== 'decoder' && module.kind !== 'pwmLed' && <>
       <label className={field}>Power consumption (W)

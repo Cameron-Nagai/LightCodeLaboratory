@@ -54,7 +54,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
   const deleteProjectReceiver = useAppStore((state) => state.deleteProjectReceiver);
   const reorderChainReceiver = useAppStore((state) => state.reorderChainReceiver);
   const updateRun = useAppStore((state) => state.updateRun);
-  const { reviewClock, reviewHardware, clockDialog } = usePixelClock(project, libraries);
+  const { reviewClock, reviewHardware, reviewSwitch, clockDialog } = usePixelClock(project, libraries);
   const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
   const longRange = longRangeSpec(product);
   if (!product || !longRange) return null;
@@ -121,7 +121,7 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
       const senderPort = firstChainPortWithCapacity(sender.instance, sender.product, receiverProduct, libraries);
       if (senderPort === undefined) return;
       const move = (mode?: 'normal') => updateReceiver(project.id, controller.id, board.id, { senderPort }, id, mode);
-      const clock = receiverClockCheck(project, libraries, controller, board, sender.instance);
+      const clock = receiverClockCheck(project, libraries, controller, board, sender.instance, senderPort);
       if (clock?.issue.kind === 'blocked') return reviewHardware({
         controller: sender.instance, expanded: false, receiver: board, port: senderPort,
       }, clock.issue.reason);
@@ -261,9 +261,16 @@ export function ReceiverSettings({ project, libraries, controller, receiverId, r
             if (!runId) return;
             const run = project.runs.find((candidate) => candidate.id === runId);
             if (!run) return;
-            if ((run.psuInstanceId || run.distroInstanceId || (run.powerReceiverId && run.powerReceiverId !== board.id))
-              && !window.confirm(`"${run.name}" already has an explicit power feed — replace it with ${board.label} P${output}?`)) return;
-            updateRun(project.id, runId, { powerReceiverId: board.id, receiverPowerOutput: output });
+            const proceed = () => updateRun(project.id, runId, { powerReceiverId: board.id, receiverPowerOutput: output });
+            if (run.psuInstanceId || run.distroInstanceId || (run.powerReceiverId && run.powerReceiverId !== board.id)) {
+              return reviewSwitch({
+                title: 'Switch power feeds?',
+                reason: <>This will replace the existing power feed for <strong>{run.name}</strong>.</>,
+                detail: { title: 'New power connection', content: `${board.label} P${output} to ${run.name}` },
+                proceed,
+              });
+            }
+            proceed();
           };
           return (
             <div className="mt-1.5 rounded border border-slate-200 p-1.5 dark:border-slate-700" data-testid={`receiver-power-${board.id}`}>
