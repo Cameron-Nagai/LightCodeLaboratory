@@ -2,7 +2,7 @@ import type { CalculationAssumptions, Libraries, Project, ProjectPsu, ProjectSte
 import { explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
 import { autoPsuScope, selectedPsuSeries } from './autoPsu';
 import type { ControllerPowerPlan } from './controllerPower';
-import type { ReceiverPowerPlan } from './receiverPower';
+import { receiverInputLoad, type ReceiverPowerPlan } from './receiverPower';
 import { sizePowerWire, voltageDropLimitVolts, type RunPowerPlan } from './powerPlan';
 
 export const STEP_DOWN_OUTPUT_VOLTAGE = 12;
@@ -69,7 +69,7 @@ export function calculateStepDownPlans(project: Project, libraries: Libraries, r
     const runIds = runsByStepDown.get(stepDown.id) ?? [];
     const incompatibleRunIds: string[] = [];
     const boards = receivers.filter(load => load.receiver.powerStepDownId === stepDown.id);
-    let outputWatts = boards.reduce((sum, load) => sum + load.totalWatts, 0);
+    let outputWatts = boards.reduce((sum, load) => sum + receiverInputLoad(load, outputVoltage).watts, 0);
     for (const runId of runIds) {
       const load = powerByRun.get(runId);
       if (!load) continue;
@@ -164,7 +164,7 @@ export function automaticStepDowns(project: Project, libraries: Libraries, loads
       || board.psuOutput !== undefined || board.distroOutput !== undefined || pinned.has(`receiver:${board.id}`)) continue;
     if (!load.spec.voltages.includes(outputVoltage) || load.mixedVoltage || (load.voltage && load.voltage !== outputVoltage)) continue;
     const label = `${load.controllerLabel} / ${board.label}`;
-    let stage = attach(`receiver:${board.id}`, label, load.totalWatts, load.runIds);
+    let stage = attach(`receiver:${board.id}`, label, receiverInputLoad(load, outputVoltage).watts, load.runIds);
     stage.receiverIds.push(board.id);
     for (const chain of branches.get(board.id) ?? []) {
       const watts = chain.reduce((sum, run) => sum + run.watts, 0);

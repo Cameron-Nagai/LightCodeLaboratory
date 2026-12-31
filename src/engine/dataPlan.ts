@@ -1,7 +1,7 @@
 import type { ArtNetIndexing, ControllerProduct, Libraries, Project, ProjectController, ProtocolType, Run } from '../types/models';
 import { resolveEffectiveLedProduct, type RunLoad } from './load';
-import { controllerMaxPixelsPerPort, controllerOutputs, type ControllerOutput } from './receivers';
-import { chainMembers, validUpstreamId } from './runChains';
+import { controllerMaxPixelsPerPort, controllerOutputs, controllerPortCount, type ControllerOutput } from './receivers';
+import { linkedRunGroups, validUpstreamId } from './runChains';
 import { autoControllerPortMode, preferredControllerId } from './autoController';
 
 export interface ArtNetAddress {
@@ -61,14 +61,41 @@ export interface PortUsage {
   maxFps: number;
   lowFpsWarning: boolean;
   runIds: string[];
+  branched?: boolean;
   hardwareAddress?: ControllerOutput['hardwareAddress'];
+}
+
+/** Physical source of a strip's DIN, independent of its logical patch address. */
+export interface PixelDataCable {
+  sourceKind: 'controller' | 'receiver' | 'run';
+  sourceId: string;
+  output: number;
+  runId: string;
+  controllerId?: string;
+  port?: number;
 }
 
 export interface DataPlan {
   assignments: RunAssignment[];
   patchTable: PatchEntry[];
   portUsage: PortUsage[];
+  cables: PixelDataCable[];
+  /** One group per physical data socket with more than one outgoing cable. */
+  splitOutputs: PixelDataCable[][];
   unassignedRunIds: string[];
+}
+
+export const SPLIT_DATA_WARNING = 'Multiple data cables from one output can cause noise or flicker. All branches receive the same pixel data.';
+
+function splitDataOutputs(cables: PixelDataCable[]): PixelDataCable[][] {
+  const outputs = new Map<string, PixelDataCable[]>();
+  for (const cable of cables) {
+    const key = `${cable.sourceKind}:${cable.sourceId}:${cable.output}`;
+    const feeds = outputs.get(key) ?? [];
+    feeds.push(cable);
+    outputs.set(key, feeds);
+  }
+  return [...outputs.values()].filter(feeds => feeds.length > 1);
 }
 
 /**
@@ -108,13 +135,9 @@ export function calculatePortFps(
   return 1 / (dataSeconds + 0.00005);
 }
 
-interface PortState {
+interface PortState extends ControllerOutput {
   controller: ProjectController;
   product: ControllerProduct;
-  port: number;
-  maxPixelsPerPort: number;
-  dataOnly?: boolean;
-  sharedPixelBudgetPort?: number;
   pixels: number;
   runIds: string[];
   channelsPerPixelMax: number;
@@ -122,11 +145,29 @@ interface PortState {
   ledProtocol: 'single_wire' | 'spi';
 }
 
-/** Number of selectable data outputs; expanded mode doubles the physical outputs. */
-export { controllerPortCount, controllerMaxPixelsPerPort } from './receivers';
+export { controllerPortCount, controllerMaxPixelsPerPort };
+
+// Use the four-channel limit for the whole output if any strip on it requires RGBW.
+function pixelLimit(output: ControllerOutput, rgbw: boolean): number {
+  return rgbw ? output.maxRgbwPixelsPerPort ?? output.maxPixelsPerPort : output.maxPixelsPerPort;
+}
+
+/** Estimate idle ports in the active format for all-RGBW projects; otherwise show RGB headroom. */
+export function controllerPixelBudget(product: ControllerProduct | undefined, instance: ProjectController, ports: PortUsage[]) {
+  const rgbwOnly = ports.length > 0 && ports.every(port => port.channels === 4 * port.pixelCount);
+  const idle = controllerMaxPixelsPerPort(product, instance, rgbwOnly ? 4 : 3);
+  if (!product?.maxRgbwPixelsPerPort || !ports.length) return { idle, total: product?.maxPixelsTotal ?? 0 };
+  const active = ports.reduce((sum, port) => sum + port.maxPixelsPerPort, 0);
+  const unused = controllerPortCount(product, instance) - ports.length;
+  return { idle, total: Math.min(product.maxPixelsTotal, active + unused * idle) };
+}
 
 function controllerProducts(libraries: Libraries): Map<string, ControllerProduct> {
   return new Map(libraries.controllers.map((controller) => [controller.id, controller]));
+}
+
+function directCable(run: Run) {
+  return run.dataDirect && run.controllerInstanceId && run.controllerPort !== undefined;
 }
 
 /** Resolves manual assignments and first-fit auto assignments without splitting runs or explicit chains across ports. */
@@ -141,12 +182,9 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
     states.set(
       controller.id,
       controllerOutputs(controller, libraries).map((output) => ({
+        ...output,
         controller,
         product,
-        port: output.port,
-        maxPixelsPerPort: output.maxPixelsPerPort,
-        dataOnly: output.dataOnly,
-        sharedPixelBudgetPort: output.sharedPixelBudgetPort,
         pixels: 0,
         runIds: [],
         channelsPerPixelMax: 3,
@@ -168,12 +206,8 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
     state.sharedPixelBudgetPort === undefined ? undefined : `${state.controller.id}:${state.sharedPixelBudgetPort}`
   );
 
-  const addToPort = (run: Run, load: RunLoad, state: PortState, manual: boolean): RunAssignment => {
-    state.pixels += load.pixels;
+  const addToPort = (run: Run, state: PortState, manual: boolean): RunAssignment => {
     state.runIds.push(run.id);
-    totals.set(state.controller.id, (totals.get(state.controller.id) ?? 0) + load.pixels);
-    const key = chainKey(state);
-    if (key) chainPixels.set(key, (chainPixels.get(key) ?? 0) + load.pixels);
     const baseLed = ledById.get(run.ledProductId);
     const led = baseLed ? resolveEffectiveLedProduct(run, baseLed) : undefined;
     if (led) {
@@ -186,18 +220,17 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
 
   type AllocationUnit = { root: Run; runs: Run[]; pixels: number; missingLoad: boolean };
   const units: AllocationUnit[] = [];
-  const grouped = new Set<string>();
-  for (const root of project.runs) {
-    if (validUpstreamId(project.runs, root, 'dataFromRunId') || grouped.has(root.id)) continue;
-    const runs = chainMembers(project.runs, root.id, 'dataFromRunId');
-    runs.forEach((run) => grouped.add(run.id));
-    const pixels = runs.reduce((sum, run) => sum + (loadByRun.get(run.id)?.pixels ?? 0), 0);
-    units.push({ root, runs, pixels, missingLoad: runs.some((run) => !loadByRun.get(run.id)) });
-  }
-  for (const run of project.runs) {
-    if (grouped.has(run.id)) continue;
-    const load = loadByRun.get(run.id);
-    units.push({ root: run, runs: [run], pixels: load?.pixels ?? 0, missingLoad: !load });
+  for (const runs of linkedRunGroups(project.runs, 'dataFromRunId')) {
+    // Each branch sees the same stream after its parent. Only the longest path
+    // consumes addresses, even though every strip still contributes to power.
+    const ends = new Map<string, number>();
+    let pixels = 0;
+    for (const run of runs) {
+      const end = (ends.get(run.dataFromRunId ?? '') ?? 0) + (loadByRun.get(run.id)?.pixels ?? 0);
+      ends.set(run.id, end);
+      pixels = Math.max(pixels, end);
+    }
+    units.push({ root: runs[0], runs, pixels, missingLoad: runs.some(run => !loadByRun.has(run.id)) });
   }
 
   const requiresClock = (unit: AllocationUnit) => unit.runs.some((r) => ledById.get(r.ledProductId)?.protocol === 'spi');
@@ -209,10 +242,11 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
 
   const fits = (unit: AllocationUnit, port: PortState) => {
     const controllerTotal = totals.get(port.controller.id) ?? 0;
+    const rgbw = port.channelsPerPixelMax === 4 || unit.runs.some(run => ledById.get(run.ledProductId)?.channelsPerPixel === 4);
     const key = chainKey(port);
     const chainFits = key === undefined || (chainPixels.get(key) ?? 0) + unit.pixels <= controllerMaxPixelsPerPort(port.product, port.controller);
     return !(requiresClock(unit) && port.dataOnly)
-      && port.pixels + unit.pixels <= port.maxPixelsPerPort
+      && port.pixels + unit.pixels <= pixelLimit(port, rgbw)
       && controllerTotal + unit.pixels <= port.product.maxPixelsTotal
       && chainFits;
   };
@@ -231,13 +265,15 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
   // explicit wiring, then controller-only units, then preference-constrained automatic
   // units, then unconstrained automatic units. Emission below restores original order.
   const buckets = {
+    direct: [] as AllocationUnit[],
     exactPin: [] as AllocationUnit[],
     controllerOnly: [] as AllocationUnit[],
     preferred: [] as AllocationUnit[],
     unconstrained: [] as AllocationUnit[],
   };
   for (const unit of units) {
-    if (unit.root.controllerInstanceId && unit.root.controllerPort !== undefined) buckets.exactPin.push(unit);
+    if (directCable(unit.root)) buckets.direct.push(unit);
+    else if (unit.root.controllerInstanceId && unit.root.controllerPort !== undefined) buckets.exactPin.push(unit);
     else if (unit.root.controllerInstanceId) buckets.controllerOnly.push(unit);
     else if (preferredControllerId(project, unit.root)) buckets.preferred.push(unit);
     else buckets.unconstrained.push(unit);
@@ -248,11 +284,12 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
     results.set(unit, unit.runs.map((run) => ({ runId: run.id, assigned: false, manual, reason })));
   };
   const recordAssign = (unit: AllocationUnit, state: PortState, manual: boolean) => {
-    results.set(unit, unit.runs.map((run) => {
-      const load = loadByRun.get(run.id);
-      if (load) return addToPort(run, load, state, manual);
-      return { runId: run.id, assigned: false, manual, reason: 'Missing LED product or load calculation' };
-    }));
+    const added = directCable(unit.root) ? Math.max(0, unit.pixels - state.pixels) : unit.pixels;
+    state.pixels += added;
+    totals.set(state.controller.id, (totals.get(state.controller.id) ?? 0) + added);
+    const key = chainKey(state);
+    if (key) chainPixels.set(key, (chainPixels.get(key) ?? 0) + added);
+    results.set(unit, unit.runs.map(run => addToPort(run, state, manual)));
   };
 
   const processUnit = (unit: AllocationUnit) => {
@@ -329,6 +366,7 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
       : 'No controller port with sufficient pixel capacity — add a controller or free capacity');
   };
 
+  for (const unit of buckets.direct) processUnit(unit);
   for (const unit of buckets.exactPin) processUnit(unit);
   for (const unit of buckets.controllerOnly) processUnit(unit);
   for (const unit of buckets.preferred) processUnit(unit);
@@ -342,7 +380,7 @@ export function resolvePortAssignments(project: Project, libraries: Libraries, r
 }
 
 /**
- * Builds a sequential channel patch. Channels are 1-based within each universe and
+ * Builds a channel patch. Channels are 1-based within each universe and
  * universes contain assumptions.channelsPerUniverse channels (512 or 510). Ports on
  * a controller are laid out consecutively after prior ports' actual channel use.
  */
@@ -363,6 +401,7 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
 
   const patchTable: PatchEntry[] = [];
   const portUsage: PortUsage[] = [];
+  const cables: PixelDataCable[] = [];
   const orderedKeys = [...grouped.keys()].sort((a, b) => {
     const [ac, ap] = a.split(':');
     const [bc, bp] = b.split(':');
@@ -398,6 +437,7 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
   };
   const patchRank = (assignment: RunAssignment): number => {
     const root = chainRootOf(assignment.runId);
+    if (root && directCable(root)) return -1;
     if (root?.controllerInstanceId && root.controllerPort !== undefined) return 0;
     if (root?.controllerInstanceId) return 1;
     return 2;
@@ -414,6 +454,8 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
     let controllerOffset = controllerOffsets.get(controller.id) ?? 0;
     let portChannelOffset = 0;
     let portPixels = 0;
+    const ends = new Map<string, { pixels: number; channels: number }>();
+    let tail: string | undefined;
     let maxChannelsPerPixel = 3;
     let minDataRate = Number.POSITIVE_INFINITY;
     let spi = false;
@@ -424,9 +466,22 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
       const baseLed = run ? ledById.get(run.ledProductId) : undefined;
       const led = run && baseLed ? resolveEffectiveLedProduct(run, baseLed) : undefined;
       if (!run || !load || !led) continue;
+      // Ordinary shared-port assignments still daisy-chain. Explicit connections
+      // start at the socket they were drawn from, regardless of project order.
+      const parent = run.dataFromRunId && ends.has(run.dataFromRunId) ? run.dataFromRunId
+        : directCable(run) ? undefined : tail;
+      const previous = parent ? ends.get(parent) : undefined;
+      const startPixels = previous?.pixels ?? 0;
+      const startChannels = previous?.channels ?? 0;
+      cables.push({
+        runId: run.id, controllerId: controller.id, port: assignment.port,
+        sourceKind: parent ? 'run' : portOutput?.receiver ? 'receiver' : 'controller',
+        sourceId: parent ?? portOutput?.receiver?.id ?? controller.id,
+        output: parent ? 1 : portOutput?.receiver ? portOutput.output : assignment.port!,
+      });
       const channels = load.pixels * led.channelsPerPixel;
       const cpu = project.assumptions.channelsPerUniverse;
-      const absoluteStart = (controller.startUniverse + controllerOffset) * cpu + portChannelOffset;
+      const absoluteStart = (controller.startUniverse + controllerOffset) * cpu + startChannels;
       const absoluteEndInclusive = absoluteStart + channels - 1;
       const startUniverse = Math.floor(absoluteStart / cpu);
       const endUniverse = Math.floor(absoluteEndInclusive / cpu);
@@ -464,8 +519,8 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
         startChannel: (absoluteStart % cpu) + 1,
         endUniverse,
         endChannel: (absoluteEndInclusive % cpu) + 1,
-        pixelStart: portPixels + 1,
-        pixelEnd: portPixels + load.pixels,
+        pixelStart: startPixels + 1,
+        pixelEnd: startPixels + load.pixels,
         pixelCount: load.pixels,
         channels,
         protocol: controller.protocol,
@@ -474,8 +529,11 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
         artNet,
       });
 
-      portChannelOffset += channels;
-      portPixels += load.pixels;
+      const end = { pixels: startPixels + load.pixels, channels: startChannels + channels };
+      ends.set(run.id, end);
+      if (end.pixels >= portPixels) tail = run.id;
+      portPixels = Math.max(portPixels, end.pixels);
+      portChannelOffset = Math.max(portChannelOffset, end.channels);
       maxChannelsPerPixel = Math.max(maxChannelsPerPixel, led.channelsPerPixel);
       minDataRate = Math.min(minDataRate, led.dataRateKhz);
       spi ||= led.protocol === 'spi';
@@ -484,7 +542,7 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
     const channels = portChannelOffset;
     const fps = calculatePortFps(portPixels, maxChannelsPerPixel, spi ? 'spi' : 'single_wire', minDataRate);
     const universesUsed = channels === 0 ? 0 : Math.ceil(channels / project.assumptions.channelsPerUniverse);
-    const usageMax = portOutput?.maxPixelsPerPort ?? controllerMaxPixelsPerPort(product, controller);
+    const usageMax = portOutput ? pixelLimit(portOutput, maxChannelsPerPixel === 4) : controllerMaxPixelsPerPort(product, controller, maxChannelsPerPixel);
     portUsage.push({
       controllerId: controller.id,
       receiverId: portOutput?.receiver?.id,
@@ -503,10 +561,22 @@ export function calculateDataPlan(project: Project, libraries: Libraries, runLoa
     controllerOffsets.set(controller.id, controllerOffset);
   }
 
+  // Keep physical strip jumpers visible even when the head is disconnected.
+  for (const assignment of assignments) {
+    if (assignment.assigned) continue;
+    const run = runById.get(assignment.runId);
+    const sourceId = run && validUpstreamId(project.runs, run, 'dataFromRunId');
+    if (sourceId) cables.push({ runId: assignment.runId, sourceKind: 'run', sourceId, output: 1 });
+  }
+  const splitOutputs = splitDataOutputs(cables);
+  const splitPorts = new Set(splitOutputs.map(([cable]) => `${cable.controllerId}:${cable.port}`));
+  for (const usage of portUsage) usage.branched = splitPorts.has(`${usage.controllerId}:${usage.port}`);
   return {
     assignments,
     patchTable,
     portUsage,
+    cables,
+    splitOutputs,
     unassignedRunIds: assignments.filter((assignment) => !assignment.assigned).map((assignment) => assignment.runId),
   };
 }

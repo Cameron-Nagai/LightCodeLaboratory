@@ -41,7 +41,8 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
     project.assumptions.artNetUniverseIndexing,
   );
   const decoderChannels = decoderDmxPlan.reduce((sum, patch) => sum + patch.channels, 0);
-  const totalChannels = plan.dataPlan.patchTable.reduce((sum, patch) => sum + patch.channels, 0) + decoderChannels;
+  const totalChannels = plan.dataPlan.portUsage.reduce((sum, port) => sum + port.channels, 0) + decoderChannels;
+  const splitWarnings = plan.validationIssues.filter(issue => issue.code === 'split-data-output');
   const universesUsed = plan.dataPlan.portUsage.reduce((sum, port) => sum + port.universesUsed, 0);
   const activePorts = plan.dataPlan.portUsage.length;
   const unassigned = plan.dataPlan.unassignedRunIds;
@@ -107,6 +108,10 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <header className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <h2 className="font-semibold">Patch Table</h2>
+          {splitWarnings.length > 0 && <div className="mt-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+            <AlertTriangle size={15} className="shrink-0" aria-hidden="true" />
+            <div>{splitWarnings.map((issue, index) => <p key={index}>{issue.message}</p>)}</div>
+          </div>}
         </header>
         <div className="overflow-x-auto">
           <PlanTable className="w-full min-w-[1000px] text-left text-sm tabular-nums">
@@ -253,7 +258,7 @@ export function DataPlanView({ project, plan, libraries, unitSystem = 'imperial'
           return (
             <article key={`${port.controllerId}-${port.port}`} className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold">{controllerLabels.get(port.controllerId) ?? port.controllerId} — Port {port.hardwareAddress?.pixelPort ?? port.port}</h3>
+                <h3 className="font-semibold">{controllerLabels.get(port.controllerId) ?? port.controllerId} — Port {port.hardwareAddress?.pixelPort ?? port.port}{port.branched && ' (split data)'}</h3>
                 <span className={`rounded-full px-2 py-1 text-xs font-semibold tabular-nums ${port.lowFpsWarning ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'}`}>{port.maxFps.toFixed(1)} FPS{port.lowFpsWarning ? ` < ${project.assumptions.minFpsWarning}` : ''}</span>
               </div>
               <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">

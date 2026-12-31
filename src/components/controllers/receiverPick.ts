@@ -1,5 +1,6 @@
 import type { ControllerProduct, Libraries, Project, ProjectController } from '../../types/models';
-import { chainPortCount, senderHasCapacityFor, senderPortNumbers, receiverIdsForMode } from '../../engine/receivers';
+import { chainBoardsOn, chainPortCount, chainSlotCapacity, receiverIdsForMode, senderHasCapacityFor, senderPortNumbers } from '../../engine/receivers';
+import { partialPixLitePairing } from '../../engine/pixLite';
 
 /**
  * Receiver boards can be picked in the controller library dropdowns using values
@@ -25,41 +26,61 @@ export function longRangeSenders(project: Project, libraries: Libraries): Sender
   });
 }
 
-/** True when the receiver model is supported by the sender in either normal or expanded mode. */
-export function senderSupportsReceiver(product: ControllerProduct, receiverProductId: string): boolean {
-  if (!product.longRange) return false;
-  return receiverIdsForMode(product, false).includes(receiverProductId)
-    || receiverIdsForMode(product, true).includes(receiverProductId);
+export function senderSupportsReceiver({ product, instance }: SenderCandidate, receiverProductId: string): boolean {
+  return receiverIdsForMode(product, Boolean(instance.expandedMode)).includes(receiverProductId);
 }
 
-/** Default sender for a new board: the first sender with free capacity that supports the model in either mode, else the first available sender. */
+export function pairingNote(product: ControllerProduct, expanded: boolean, receiverId: string) {
+  switch (partialPixLitePairing(product, expanded, receiverId)) {
+    case 'limited-pinout': return ' (partial, data-only, Expanded Mode OFF)';
+    case 'shared-connectors': return ' (partial, data-only, R4D-S recommended)';
+    default: return '';
+  }
+}
+
+export function receiverHostLabel({ product, instance }: SenderCandidate, receiverId: string) {
+  return instance.label + pairingNote(product, Boolean(instance.expandedMode), receiverId);
+}
+
+export interface ReceiverPickOption {
+  hosts: SenderCandidate[];
+  disabledReason?: string;
+}
+
+/** The first free, fully supported pairing wins. Partial pairings remain explicit choices. */
+function receiverPickOption(senders: SenderCandidate[], id: string, libraries?: Libraries): ReceiverPickOption {
+  const compatible = senders.filter(sender => senderSupportsReceiver(sender, id));
+  const hosts = compatible.filter(sender => !senderBoardCapacityFull(sender, libraries, id));
+  if (hosts.length) {
+    const partial = ({ product, instance }: SenderCandidate) => Number(Boolean(partialPixLitePairing(product, Boolean(instance.expandedMode), id)));
+    return { hosts: hosts.sort((a, b) => partial(a) - partial(b)) };
+  }
+  if (compatible.length) return { hosts, disabledReason: 'No free receiver slots in this mode' };
+  const other = senders.find(({ product, instance }) => product.supportsExpandedMode && receiverIdsForMode(product, !instance.expandedMode).includes(id));
+  const disabledReason = other
+    ? `Requires ${other.instance.expandedMode ? 'Normal' : 'Expanded'} Mode on ${other.instance.label}`
+    : 'Needs a compatible long-range sender';
+  return { hosts, disabledReason };
+}
+
+export function receiverPickOptions(project: Project, libraries: Libraries, excludeControllerId?: string) {
+  const senders = longRangeSenders(project, libraries).filter(sender => sender.instance.id !== excludeControllerId);
+  return new Map(libraries.receivers.map(receiver => [receiver.id, receiverPickOption(senders, receiver.id, libraries)]));
+}
+
 export function defaultSenderForReceiver(senders: SenderCandidate[], receiverProductId: string, libraries?: Libraries): SenderCandidate | undefined {
-  const available = senders.filter((sender) => !senderBoardCapacityFull(sender, libraries, receiverProductId));
-  const pool = available.length > 0 ? available : senders;
-  return pool.find((sender) => senderSupportsReceiver(sender.product, receiverProductId)) ?? pool[0];
+  if (libraries && !libraries.receivers.some(receiver => receiver.id === receiverProductId)) return;
+  return receiverPickOption(senders, receiverProductId, libraries).hosts[0];
 }
 
-/**
- * True when no chain on the sender can fit even a one-slot receiver board. Point-to-point
- * senders are full at maxReceivers boards; chain senders are full when every chain is out
- * of free slots. Board-size-specific checks belong to firstChainPortWithCapacity — this is
- * the coarse "can it host anything more" test used for dropdown availability.
- */
+/** Check actual jacks, not inventory count: disconnected spares don't occupy an output. */
 export function senderBoardCapacityFull(sender: SenderCandidate, libraries?: Libraries, receiverProductId?: string): boolean {
-  // Chain-capable senders with library context: exact board-size-aware capacity, including
-  // sparse active jack layouts (F16v4 Board Configuration).
-  const slots = sender.product.longRange?.chainSlotsPerPort ?? 1;
-  if (slots > 1 && libraries) {
-    return !senderHasCapacityFor(sender.instance, sender.product, libraries.receivers.find((receiver) => receiver.id === receiverProductId), libraries);
+  const { instance, product } = sender;
+  if (libraries) {
+    const receiver = libraries.receivers.find(candidate => candidate.id === receiverProductId);
+    return !senderHasCapacityFor(instance, product, receiver, libraries);
   }
-  if (slots <= 1) return (sender.instance.receivers ?? []).length >= (sender.product.longRange?.maxReceivers ?? 0);
-  for (const port of senderPortNumbers(sender.product, sender.instance)) {
-    const used = (sender.instance.receivers ?? [])
-      .filter((board) => board.senderPort === port)
-      .reduce((sum, board) => sum + (libraries?.receivers.find((candidate) => candidate.id === board.receiverProductId)?.chainSlots ?? 1), 0);
-    if (used < slots) return false;
-  }
-  return true;
+  return senderPortNumbers(product, instance).every(port => chainBoardsOn(instance, port).length >= chainSlotCapacity(product));
 }
 
 /** Long-range senders — excluding the given controller — with a free receiver-board slot. */
@@ -70,9 +91,8 @@ export function conversionHosts(project: Project, libraries: Libraries, excludeC
 }
 
 /**
- * Host a controller→receiver conversion would use: the first sender with free
- * capacity that supports the receiver model in either mode, else the first
- * sender with free capacity. The controller being converted is excluded since it
+ * Use the same sender preference as a new receiver, but require a free slot.
+ * The controller being converted is excluded since it
  * ceases to exist — a sender can never host a board on itself after removal.
  */
 export function conversionHostFor(
@@ -81,8 +101,7 @@ export function conversionHostFor(
   excludeControllerId: string,
   receiverProductId: string,
 ): SenderCandidate | undefined {
-  const hosts = conversionHosts(project, libraries, excludeControllerId).filter((sender) => !senderBoardCapacityFull(sender, libraries, receiverProductId));
-  return hosts.find((sender) => senderSupportsReceiver(sender.product, receiverProductId)) ?? hosts[0];
+  return defaultSenderForReceiver(conversionHosts(project, libraries, excludeControllerId), receiverProductId, libraries);
 }
 
 /**
@@ -107,14 +126,14 @@ export function confirmAndConvertControllerToReceiver(options: {
   const host = conversionHostFor(project, libraries, controller.id, receiverProductId);
   if (!host) {
     window.alert(
-      `"${receiver.name}" is a receiver board and needs a long-range sender (PixLite T8-S, T16X-S, or Mk2 Long Range) with a free receiver slot. Add a sender controller first.`,
+      `"${receiver.name}" needs a long-range sender with a free slot that supports it in the current mode. Check the sender model and Expanded Mode setting.`,
     );
     return undefined;
   }
   const wiredRuns = project.runs.filter((run) => run.controllerInstanceId === controller.id).length;
   const nestedBoards = (controller.receivers ?? []).length;
   const consequences = [
-    `"${controller.label}" will be removed and the receiver added to "${host.instance.label}".`,
+    `"${controller.label}" will be removed and the receiver added to "${receiverHostLabel(host, receiverProductId)}".`,
   ];
   if (wiredRuns > 0) consequences.push(`${wiredRuns} LED strip${wiredRuns === 1 ? '' : 's'} wired to it will be disconnected.`);
   if (nestedBoards > 0) consequences.push(`Its ${nestedBoards} receiver board${nestedBoards === 1 ? '' : 's'} will be removed with it.`);

@@ -26,7 +26,12 @@ export function heldPowerAllocation(project: Project, libraries: Libraries, excl
     psuGroups: [], generatedDistros: [], distroSplits: [], controllerDistroFeeds: [], autoDistroFallbacks: [],
   };
   const eligible = project.runs.filter(r => !r.powerDisconnected && !excluded.has(r.id) && power.has(r.id));
-  const members = (ids: string[]) => eligible.filter(r => ids.includes(roots.get(r.id) ?? r.id)).map(r => r.id);
+  const explicitGroup = (target: string) => Object.entries(project.autoSupplyPins ?? {}).find(([, pins]) => pins[target])?.[0];
+  const members = (ids: string[], groupId?: string) => eligible.filter(run => {
+    const root = roots.get(run.id) ?? run.id;
+    const pinned = explicitGroup(`run:${root}`);
+    return pinned && held.groups.some(group => group.groupId === pinned) ? pinned === groupId : ids.includes(root);
+  }).map(run => run.id);
   const controllers = new Set(project.controllers.filter(c => !c.powerDisconnected && !c.powerDistroInstanceId
     && !c.powerPsuInstanceId && !libraries.controllers.find(model => model.id === c.controllerLibraryId)?.acInput).map(c => c.id));
   for (const board of held.boards) {
@@ -39,7 +44,6 @@ export function heldPowerAllocation(project: Project, libraries: Libraries, excl
   }
   const boardIds = new Set([...project.distros.map(d => d.id), ...result.generatedDistros.map(b => b.distro.id),
     ...result.distroSplits.map(b => b.distro.id)]);
-  const explicitGroup = (target: string) => Object.entries(project.autoSupplyPins ?? {}).find(([, pins]) => pins[target])?.[0];
   result.controllerDistroFeeds = held.controllerFeeds.filter(f => controllers.has(f.controllerId) && boardIds.has(f.distroId)
     && !explicitGroup(`controller:${f.controllerId}`));
   for (const group of held.groups) {
@@ -47,7 +51,7 @@ export function heldPowerAllocation(project: Project, libraries: Libraries, excl
     const powerSupply = libraries.powerSupplies.find(p => p.id === modelId);
     result.psuGroups.push({
       groupId: group.groupId, module: group.module, voltage: group.voltage, powerSupply, count: powerSupply ? 1 : 0,
-      runIds: members(group.runIds), poweredControllerIds: [...controllers].filter(id => {
+      runIds: members(group.runIds, group.groupId), poweredControllerIds: [...controllers].filter(id => {
         const pinned = explicitGroup(`controller:${id}`);
         return pinned ? pinned === group.groupId : group.poweredControllerIds.includes(id);
       }),
@@ -116,11 +120,16 @@ export function applyFeedSources(project: Project, allocation: AutomaticPowerAll
 
 /** Reserve live overrides first. New or displaced feeds take unused sockets only. */
 export function assignOutputs<T>(feeds: T[], pins: Record<string, number>, limit: number,
-  key: (feed: T) => string, current: (feed: T) => number, set: (feed: T, output: number) => void) {
+  key: (feed: T) => string, current: (feed: T) => number, set: (feed: T, output: number) => void,
+  canShare?: (feed: T, output: number) => boolean) {
   const used = new Set<number>();
+  const shared = new Set<number>();
   const pending = feeds.filter(feed => {
     const output = pins[key(feed)];
-    if (!output || output > limit || used.has(output)) return true;
+    if (!output || output > limit) return true;
+    const strip = canShare?.(feed, output);
+    if (used.has(output) && !(strip && shared.has(output))) return true;
+    if (strip) shared.add(output);
     used.add(output);
     set(feed, output);
     return false;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { calculateDataPlan, calculatePortFps, toArtNetAddress } from '../dataPlan';
+import { SEED_CONTROLLERS, SEED_RECEIVERS } from '../../data/seedLibraries';
+import { calculateDataPlan, calculatePortFps, controllerPixelBudget, toArtNetAddress } from '../dataPlan';
 import { calculateRunLoad } from '../load';
 import { controllerProduct, ledProduct, testLibraries, testProject, testRun } from './helpers';
 
@@ -72,6 +73,49 @@ describe('calculateDataPlan', () => {
     const plan = calculateDataPlan(project, libraries, [calculateRunLoad(run, libraries.leds[0])]);
     expect(plan.patchTable[0].channels).toBe(516);
     expect(plan.patchTable[0]).toMatchObject({ endUniverse: 1, endChannel: 4 });
+  });
+
+  it.each([
+    { model: 'a4-s-mk3', expandedMode: false, receiver: '', limit: 768, total: 3072 },
+    { model: 'a4-s-mk3', expandedMode: true, receiver: '', limit: 384, total: 3072 },
+    { model: '4-rugged', expandedMode: false, receiver: '', limit: 512, total: 2048 },
+    { model: '4-rugged', expandedMode: true, receiver: '', limit: 256, total: 2048 },
+    { model: 't8-s-mk3', expandedMode: false, receiver: 'r2f-s', limit: 768, total: 12288 },
+    { model: 't8-s-mk3', expandedMode: true, receiver: 'r4d-s', limit: 384, total: 12288 },
+    { model: 't16x-s-mk3', expandedMode: true, receiver: 'r1f-s', limit: 384, total: 12288 },
+  ])('applies the RGBW limit on $model $receiver (expanded: $expandedMode) for automatic and pinned strips', ({ model, expandedMode, receiver, limit, total }) => {
+    const led = ledProduct({ channelsPerPixel: 4, colorOrder: 'GRBW' });
+    const libraries = testLibraries({ controllers: SEED_CONTROLLERS, receivers: SEED_RECEIVERS, leds: [led] });
+    const product = SEED_CONTROLLERS.find(c => c.id === `ctrl-advatek-pixlite-${model}`)!;
+    const controller = {
+      ...testProject().controllers[0], controllerLibraryId: product.id, expandedMode,
+      receivers: receiver ? [{ id: 'rx', label: 'RX', receiverProductId: `rcvr-advatek-pixlite-${receiver}`, senderPort: 1 }] : [],
+    };
+    const plan = (pixelCount: number, manual = false) => {
+      const run = testRun({ inputMode: 'pixels', pixelCount, ...(manual ? { controllerInstanceId: controller.id, controllerPort: 1 } : {}) });
+      return calculateDataPlan(testProject({ controllers: [controller], runs: [run] }), libraries, [calculateRunLoad(run, led)]);
+    };
+    const full = plan(limit);
+    expect(full.portUsage[0]).toMatchObject({ maxPixelsPerPort: limit, channels: limit * 4, overloaded: false });
+    expect(controllerPixelBudget(product, controller, full.portUsage).total).toBe(total);
+    expect(plan(limit + 1).unassignedRunIds).toEqual(['run-1']);
+    expect(plan(limit + 1, true).portUsage[0]).toMatchObject({ maxPixelsPerPort: limit, overloaded: true });
+  });
+
+  it('keeps the RGB limit on other ports and considers the entire chain before placing an RGBW strip', () => {
+    const rgb = ledProduct();
+    const rgbw = ledProduct({ id: 'rgbw', channelsPerPixel: 4, colorOrder: 'RGBW' });
+    const controller = controllerProduct({ maxPixelsPerPort: 1020, maxRgbwPixelsPerPort: 768, maxPixelsTotal: 4080 });
+    const libraries = testLibraries({ controllers: [controller], leds: [rgb, rgbw] });
+    const runs = [
+      testRun({ id: 'rgb', inputMode: 'pixels', pixelCount: 1020 }),
+      testRun({ id: 'first', inputMode: 'pixels', pixelCount: 700, ledProductId: rgbw.id }),
+      testRun({ id: 'second', inputMode: 'pixels', pixelCount: 60, ledProductId: rgbw.id }),
+      testRun({ id: 'last', inputMode: 'pixels', pixelCount: 10, ledProductId: rgbw.id, dataFromRunId: 'second' }),
+    ];
+    const loads = runs.map(run => calculateRunLoad(run, run.ledProductId === rgbw.id ? rgbw : rgb));
+    const plan = calculateDataPlan(testProject({ runs }), libraries, loads);
+    expect(plan.portUsage.map(port => [port.pixelCount, port.maxPixelsPerPort])).toEqual([[1020, 1020], [700, 768], [70, 768]]);
   });
 
   it('reports one-based Art-Net display while subtracting one on the wire', () => {

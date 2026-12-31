@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createExampleProject } from '../../data/exampleProject';
+import { memoryRepository } from '../../data/repository';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { calculateProjectPlan } from '../../engine';
 import { setMainSource } from '../../engine/mains';
@@ -212,7 +213,76 @@ describe('Wiring editor', () => {
 
     expect(connectionAction(current(), localGraph(current()).nodes, wire('run-c', 'run-a', 'power'))).toBeUndefined();
     expect(connectionAction(current(), localGraph(current()).nodes, wire('run-a', 'run-a', 'power'))).toBeUndefined();
-    expect(connectionAction(current(), localGraph(current()).nodes, wire('run-a', 'run-c', 'power'))).toBeUndefined();
+    connectionAction(current(), localGraph(current()).nodes, wire('run-a', 'run-c', 'power'))!(store.getState());
+    expect(localGraph(current()).edges.filter(edge => edge.source === 'run:run-a' && edge.data.kind === 'power')
+      .map(edge => edge.target).sort()).toEqual(['run:run-b', 'run:run-c']);
+  });
+
+  it('splits an automatically assigned data port without moving the first cable or its daisy chain', () => {
+    const local = testLibraries();
+    const original = testProject({ runs: [
+      testRun({ id: 'head', inputMode: 'pixels', pixelCount: 40 }),
+      testRun({ id: 'tail', inputMode: 'pixels', pixelCount: 30 }),
+      testRun({ id: 'mirror', inputMode: 'pixels', pixelCount: 120, dataDisconnected: true }),
+    ] });
+    const store = createAppStore(memoryRepository({ projects: [original], libraries: local }));
+    const current = () => store.getState().projects[0];
+    const draw = (project: Project) => editorGraph({ project, plan: calculateProjectPlan(project, local), libraries: local, unitSystem: 'metric' });
+    const source = 'controller:controller-instance-1';
+    connectionAction(current(), draw(current()).nodes, {
+      source, sourceHandle: 'data:1', target: 'run:mirror', targetHandle: 'data',
+    })!(store.getState());
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    saved.runs.reverse();
+    const { edges, nodes } = draw(saved);
+    const data = edges.filter(edge => edge.data.kind === 'data');
+    expect(data).toHaveLength(3);
+    expect(data.filter(edge => edge.source === source && edge.sourceHandle === 'data:1')
+      .map(edge => edge.target).sort()).toEqual(['run:head', 'run:mirror']);
+    expect(data.filter(edge => edge.data.feedWarning?.includes('noise'))).toHaveLength(2);
+    expect(data.find(edge => edge.target === 'run:tail')).toMatchObject({ source: 'run:head', data: { feedWarning: undefined } });
+    const { dataPlan } = calculateProjectPlan(saved, local);
+    expect(dataPlan.portUsage[0]).toMatchObject({ pixelCount: 120, channels: 360, branched: true });
+    expect(dataPlan.patchTable.find(p => p.runId === 'tail')).toMatchObject({ pixelStart: 41, pixelEnd: 70 });
+
+    const branch = data.find(edge => edge.target === 'run:mirror')!;
+    disconnectCable(store.getState(), current(), nodes.find(n => n.id === branch.target)!.data, branch.data);
+    expect(draw(current()).edges.filter(e => e.data.kind === 'data').map(e => e.id).sort())
+      .toEqual(draw(original).edges.filter(e => e.data.kind === 'data').map(e => e.id).sort());
+    expect(calculateProjectPlan(current(), local).dataPlan.splitOutputs).toEqual([]);
+  });
+
+  it('keeps separate strip leads and returns on one distro fuse and checks the combined current', () => {
+    const local = testLibraries({ distros: [distroProduct({ outputCount: 1, outputMaxAmps: 5 })] });
+    const original = testProject({
+      distros: [{ id: 'd', distroLibraryId: 'distro-1', label: 'Distro', psuProductId: 'psu-100-5' }],
+      runs: [
+        testRun({ id: 'a', lengthMeters: 1, distroInstanceId: 'd', injectionModeOverride: 'manual' }),
+        testRun({ id: 'b', lengthMeters: 1, powerDisconnected: true, injectionModeOverride: 'manual' }),
+      ],
+    });
+    const store = createAppStore(memoryRepository({ projects: [original], libraries: local }));
+    const draw = (project: Project) => editorGraph({ project, plan: calculateProjectPlan(project, local), libraries: local, unitSystem: 'metric' });
+    connectionAction(original, draw(original).nodes, {
+      source: 'distro:d', sourceHandle: 'power:1', target: 'run:b', targetHandle: 'power',
+    })!(store.getState());
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(store.getState().projects[0])));
+    expect(saved.runs.map(r => r.distroOutput)).toEqual([1, 1]);
+    const { powerPlan, validationIssues } = calculateProjectPlan(saved, local);
+    expect(powerPlan.distroPlans[0]).toMatchObject({ outputCountRequired: 1, outputCountExceeded: false, outputOverloaded: true });
+    expect(powerPlan.distroPlans[0].maxEstimatedOutputAmps).toBeCloseTo(7.2);
+    expect(validationIssues.find(i => i.code === 'distro-output-overload')?.message).toContain('7.20A');
+    expect(validationIssues.some(i => i.code === 'split-data-output')).toBe(false);
+    const { nodes, edges } = draw(saved);
+    for (const target of ['run:a', 'run:b']) {
+      expect(edges.filter(e => e.source === 'distro:d' && e.sourceHandle === 'power:1' && e.target === target)
+        .map(e => e.data.kind).sort()).toEqual(['negative', 'power']);
+    }
+    const cable = edges.find(e => e.target === 'run:a' && e.data.kind === 'power')!;
+    disconnectCable(store.getState(), saved, nodes.find(n => n.id === cable.target)!.data, cable.data);
+    const remaining = calculateProjectPlan(store.getState().projects[0], local).powerPlan.distroPlans[0];
+    expect(remaining.outputOverloaded).toBe(false);
+    expect(remaining.outputAssignments).toMatchObject([{ runId: 'b', output: 1, amps: 3.6 }]);
   });
 
   it('rejects power chaining strips with different effective voltages', () => {
@@ -497,7 +567,7 @@ describe('Wiring editor', () => {
   });
 
 
-  it('reassigns used automatic supply outputs to a run, controller and distro while keeping prior consumers fed', () => {
+  it('shares an automatic supply pin between strips and keeps the controller and distro on separate pins', () => {
     const localLibraries = testLibraries();
     const base = testProject();
     const controller = base.controllers[0];
@@ -533,6 +603,7 @@ describe('Wiring editor', () => {
 
     const updated = current();
     expect(updated.autoSupplyPins?.[groupId]).toMatchObject({
+      'run:run-a': 1,
       'run:run-b': 1,
       [`controller:${controller.id}`]: 2,
       'distro:distro-a': 3,
@@ -546,8 +617,8 @@ describe('Wiring editor', () => {
     expect(handleFor('run', 'run-b')).toBe('power:1');
     expect(handleFor('controller', controller.id)).toBe('power:2');
     expect(handleFor('distro', 'distro-a')).toBe('power:3');
-    expect(handleFor('run', 'run-a')).toBe('power:4');
-    expect(new Set(wired.map((edge) => edge.sourceHandle)).size).toBe(wired.length);
+    expect(handleFor('run', 'run-a')).toBe('power:1');
+    expect(new Set(wired.map((edge) => edge.sourceHandle)).size).toBe(3);
 
     const roundtrip = projectSchema.parse(JSON.parse(JSON.stringify(updated)));
     expect(roundtrip.autoSupplyPins?.[groupId]?.['distro:distro-a']).toBe(3);

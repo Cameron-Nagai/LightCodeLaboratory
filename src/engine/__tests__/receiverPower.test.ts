@@ -11,6 +11,8 @@ const R1F = 'rcvr-advatek-pixlite-r1f-s';
 const R2F = 'rcvr-advatek-pixlite-r2f-s';
 const R4D = 'rcvr-advatek-pixlite-r4d-s';
 const MK2_RCVR = 'rcvr-advatek-pixlite-mk2-long-range-receiver';
+const MK2_ISOLATED = 'rcvr-advatek-pixlite-mk2-isolated-receiver';
+const MK2_SENDER = 'ctrl-sheet-advatek-pixlite-16-long-range-mk2';
 const LED_12V = 'led-ws2815-12v-60-dual-data-strip';
 
 function sender(overrides: Partial<ProjectController> = {}): ProjectController {
@@ -147,25 +149,85 @@ describe('long-range common DC grounding', () => {
 
 describe('receiverPowerSpec', () => {
   it('documents exact physical output counts, continuous limits, and voltages per model', () => {
-    expect(receiverPowerSpec(R4D)).toEqual({ outputs: 4, maxAmpsPerOutput: 6, maxAmps: 24, voltages: [5, 12, 24] });
-    expect(receiverPowerSpec(R2F)).toEqual({ outputs: 2, maxAmpsPerOutput: 6, maxAmps: 12, voltages: [5, 12, 24] });
-    expect(receiverPowerSpec(MK2_RCVR)).toEqual({ outputs: 2, maxAmpsPerOutput: 7.5, maxAmps: 15, voltages: [5, 12, 24] });
+    expect(receiverPowerSpec(R4D)).toMatchObject({ outputs: 4, maxAmpsPerOutput: 6, maxAmps: 24, voltages: [5, 12, 24], outputFuse: { amps: 7.5, type: 'mini-blade', hardwareRevision: '1.3' } });
+    expect(receiverPowerSpec(R2F)).toMatchObject({ outputs: 2, maxAmpsPerOutput: 6, maxAmps: 12, voltages: [5, 12, 24], outputFuse: { amps: 7.5, type: 'mini-blade', hardwareRevision: '1.0' } });
     expect(receiverPowerSpec(R1F)).toEqual({ outputs: 1, maxAmpsPerOutput: 10, maxAmps: 10, voltages: [5, 12, 24, 48] });
   });
 
-  it('uses 6 A continuous, not the 7.5 A fuse rating, for R2F/R4D', () => {
-    expect(receiverPowerSpec(R4D)!.maxAmpsPerOutput).toBe(6);
-    expect(receiverPowerSpec(R2F)!.maxAmpsPerOutput).toBe(6);
+  it.each([MK2_RCVR, MK2_ISOLATED])('shares two 7.5 A fuses between four expanded data outputs on %s', receiverProductId => {
+    const project = poweredProject([1, 1, 2, 2].map(receiverPowerOutput => ({
+      receiverPowerOutput, pixelCount: 100, wattageMode: 'custom_amps', customAmpsPerPixel: 0.0375,
+    })), { receiverProductId });
+    Object.assign(project.controllers[0], { controllerLibraryId: MK2_SENDER, expandedMode: true });
+    const plan = calculateProjectPlan(project, libraries);
+    const receiver = plan.powerPlan.receiverPlans[0];
+    expect(receiver.spec).toMatchObject({ outputs: 2, maxAmpsPerOutput: 7.5, maxAmps: 15, voltages: [5, 12, 24] });
+    expect(plan.dataPlan.portUsage).toHaveLength(4);
+    expect(receiver.outputs).toHaveLength(2);
+    for (const output of receiver.outputs) expect(output.amps).toBeCloseTo(7.5, 8);
+    expect(receiver.input.amps).toBeCloseTo(15, 8);
+    expect(receiver).toMatchObject({ powered: true, overloaded: false, outputOverloaded: false, input: { logicAmps: 0 } });
+    expect(plan.validationIssues.some(i => i.code === 'split-data-output')).toBe(false);
+    project.runs[1].customAmpsPerPixel = 0.04;
+    const codes = calculateProjectPlan(project, libraries).validationIssues.map(issue => issue.code);
+    expect(codes).toEqual(expect.arrayContaining(['receiver-power-output-overload', 'receiver-power-overload']));
+  });
+
+  it.each([MK2_RCVR, MK2_ISOLATED])('counts 0.1 A of logic once at the 5 V input, not on either %s output', receiverProductId => {
+    const ledProductId = libraries.leds.find(led => led.voltage === 5)!.id;
+    const project = poweredProject([1, 2].map(receiverPowerOutput => ({
+      ledProductId, receiverPowerOutput, pixelCount: 100, wattageMode: 'custom_amps', customAmpsPerPixel: 0.01,
+    })), { receiverProductId });
+    project.controllers[0].controllerLibraryId = MK2_SENDER;
+    project.psus[0].psuProductId = libraries.powerSupplies.find(psu => psu.voltage === 5)!.id;
+    const direct = calculateProjectPlan(project, libraries).powerPlan;
+    expect(direct.receiverPlans[0].outputs.map(output => output.amps)).toEqual([1, 1]);
+    expect(direct.psuInstancePlans[0]).toMatchObject({ totalAmps: 2.1, totalWatts: 10.5 });
+    const atLimit = calculateProjectPlan({ ...project, runs: project.runs.map(run => ({ ...run, customAmpsPerPixel: 0.075 })) }, libraries);
+    expect(atLimit.powerPlan.receiverPlans[0].outputOverloaded).toBe(false);
+    expect(atLimit.validationIssues.find(i => i.code === 'receiver-power-overload')?.message).toContain('15.1A');
+
+    project.distros = [{ id: 'fuses', label: 'Fuses', distroLibraryId: 'distro-quinled-dig-octa-power-7', psuInstanceId: project.psus[0].id }];
+    Object.assign(project.controllers[0].receivers![0], { powerPsuInstanceId: undefined, powerDistroInstanceId: 'fuses' });
+    const distributed = calculateProjectPlan(project, libraries).powerPlan;
+    expect(distributed.distroPlans[0].outputAssignments[0].amps).toBeCloseTo(2.1);
+    expect(distributed.psuInstancePlans[0].totalWatts).toBeCloseTo(10.5);
+    project.runs = [];
+    expect(calculateProjectPlan(project, libraries).powerPlan.psuInstancePlans[0].totalWatts).toBeCloseTo(0.5);
+  });
+
+  it.each([R2F, R4D])('allows 6 A but rejects 6.5 A despite the 7.5 A fuse on %s', (receiverProductId) => {
+    const project = poweredProject([{ pixelCount: 100, wattageMode: 'custom_amps', customAmpsPerPixel: 0.06 }], { receiverProductId });
+    project.controllers[0].expandedMode = receiverProductId === R4D;
+    expect(calculateProjectPlan(project, libraries).powerPlan.receiverPlans[0].outputOverloaded).toBe(false);
+    project.runs[0].customAmpsPerPixel = 0.065;
+    const { validationIssues } = calculateProjectPlan(project, libraries);
+    expect(validationIssues).toContainEqual(expect.objectContaining({ code: 'receiver-power-output-overload', severity: 'error' }));
   });
 
   it('returns undefined for unknown or unsupported hardware', () => {
-    expect(receiverPowerSpec('rcvr-advatek-pixlite-mk2-isolated-receiver')).toBeUndefined();
     expect(receiverPowerSpec('rcvr-experience-lights-genius-16')).toBeUndefined();
     expect(receiverPowerSpec('nonsense')).toBeUndefined();
   });
 });
 
 describe('calculateReceiverPowerPlans', () => {
+  it.each([
+    { controllerLibraryId: T8, expandedMode: false },
+    { controllerLibraryId: 'ctrl-advatek-pixlite-t16x-s-mk3', expandedMode: true },
+  ])('combines both R1F-S data runs on a single 10 A connector for $controllerLibraryId', ({ controllerLibraryId, expandedMode }) => {
+    const run = { wattageMode: 'custom_amps' as const, customAmpsPerPixel: 0.055, pixelCount: 100 };
+    const project = poweredProject([run, run], { receiverProductId: R1F });
+    project.controllers[0] = { ...project.controllers[0], controllerLibraryId, expandedMode };
+    const plan = calculateProjectPlan(project, libraries);
+    expect(plan.dataPlan.portUsage.map(port => port.port)).toEqual([1, 2]);
+    const receiver = plan.powerPlan.receiverPlans[0];
+    expect(receiver.outputs).toHaveLength(1);
+    expect(receiver.outputs[0].amps).toBeCloseTo(11);
+    expect(receiver.overloaded).toBe(true);
+    expect(plan.validationIssues.some(issue => issue.code === 'receiver-power-overload')).toBe(true);
+  });
+
   it('groups run loads by physical output at full current, counted once', () => {
     const project = poweredProject([{ receiverPowerOutput: 1 }, { receiverPowerOutput: 2 }]);
     project.runs[1].powerReceiverId = 'board-1';
@@ -256,10 +318,10 @@ describe('calculateReceiverPowerPlans', () => {
     expect(partial?.severity).toBe('warning');
   });
 
-  it('cautions Mk2 receivers fed above 12V', () => {
+  it.each([MK2_RCVR, MK2_ISOLATED])('cautions %s fed above 12V', receiverProductId => {
     const project = ledProject([{}]);
     project.psus = [{ id: 'psu-instance-1', psuProductId: 'psu-hlg-240h-24', label: 'PSU 1' }];
-    project.controllers = [sender({ controllerLibraryId: 'ctrl-sheet-advatek-pixlite-16-long-range-mk2', receivers: [board({ receiverProductId: MK2_RCVR, powerPsuInstanceId: 'psu-instance-1' })] })];
+    project.controllers = [sender({ controllerLibraryId: MK2_SENDER, receivers: [board({ receiverProductId, powerPsuInstanceId: 'psu-instance-1' })] })];
     const led24 = libraries.leds.find((candidate) => candidate.voltage === 24)!;
     project.runs = project.runs.map((run) => ({ ...run, ledProductId: led24.id, powerReceiverId: 'board-1', receiverPowerOutput: 1 }));
     const plan = calculateProjectPlan(project, libraries);

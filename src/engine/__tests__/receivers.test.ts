@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedLibraries } from '../../data/seedLibraries';
 import { calculateDataPlan } from '../dataPlan';
-import { compatibleReceivers, controllerOutputs, isLongRangeSender } from '../receivers';
+import { compatibleReceivers, controllerOutputs, isLongRangeSender, receiverCapacity, senderPortNumbers } from '../receivers';
 import { validateProjectPlan } from '../validation';
 import { calculateProjectPlan, calculateRunLoad } from '..';
 import { DEFAULT_ASSUMPTIONS } from '../constants';
@@ -13,6 +13,9 @@ const T16X = 'ctrl-advatek-pixlite-t16x-s-mk3';
 const R1F = 'rcvr-advatek-pixlite-r1f-s';
 const R2F = 'rcvr-advatek-pixlite-r2f-s';
 const R4D = 'rcvr-advatek-pixlite-r4d-s';
+const MK2 = 'ctrl-sheet-advatek-pixlite-16-long-range-mk2';
+const MK2_RX = 'rcvr-advatek-pixlite-mk2-long-range-receiver';
+const ISOLATED = 'rcvr-advatek-pixlite-mk2-isolated-receiver';
 
 function sender(controllerLibraryId: string, overrides: Partial<ProjectController> = {}): ProjectController {
   return {
@@ -26,6 +29,56 @@ function sender(controllerLibraryId: string, overrides: Partial<ProjectControlle
   };
 }
 
+describe('PixLite long-range pairing limits', () => {
+  it.each([
+    [T8, false, [R2F, R1F], 8],
+    [T8, true, [R4D, R2F], 8],
+    [T16X, false, [R1F], 16],
+    [T16X, true, [R1F, R2F], 16],
+    [MK2, false, [MK2_RX, ISOLATED], 8],
+    [MK2, true, [MK2_RX, ISOLATED], 8],
+  ] as const)('limits %s (expanded: %s) to its physical jacks and compatible boards even with stale inventory', (id, expandedMode, allowed, jacks) => {
+    const saved = createSeedLibraries();
+    const product = saved.controllers.find(p => p.id === id)!;
+    const all = saved.receivers.map(r => r.id);
+    product.longRange = { maxReceivers: 32, receiverProductIds: all, expandedReceiverProductIds: all, chainSlotsPerPort: 6 };
+    const ctrl = sender(id, { expandedMode });
+    expect(compatibleReceivers(product, ctrl, saved).map(r => r.id)).toEqual(allowed);
+    expect(senderPortNumbers(product, ctrl)).toHaveLength(jacks);
+    for (const receiver of saved.receivers) {
+      ctrl.receivers = Array.from({ length: jacks + 1 }, (_, i) => ({
+        id: `board-${i}`, label: `Receiver ${i}`, receiverProductId: receiver.id, senderPort: i + 1,
+      }));
+      const outputs = controllerOutputs(ctrl, saved);
+      if (!allowed.some(allowedId => allowedId === receiver.id)) {
+        expect(outputs).toHaveLength(0);
+        expect(receiverCapacity(product, ctrl, receiver).outputs).toBe(0);
+        continue;
+      }
+      const dataOnly = expandedMode || (id === T8 && receiver.id === R1F);
+      expect(outputs).toHaveLength(expandedMode ? 32 : 16);
+      expect(outputs.every(output => Boolean(output.dataOnly) === dataOnly)).toBe(true);
+      expect(outputs.reduce((sum, output) => sum + output.maxPixelsPerPort, 0)).toBe(16320);
+      expect(outputs.reduce((sum, output) => sum + output.maxRgbwPixelsPerPort!, 0)).toBe(12288);
+    }
+    expect(product.longRange.receiverProductIds).toEqual(all);
+  });
+
+  it('respects a custom transmitter pinout and never substitutes a deleted receiver', () => {
+    const saved = createSeedLibraries();
+    const product = saved.controllers.find(p => p.id === T8)!;
+    saved.receivers = saved.receivers.filter(r => r.id === R4D);
+    const ctrl = sender(T8, { receivers: [{ id: 'board', label: 'B', receiverProductId: R4D, senderPort: 1 }] });
+    expect(compatibleReceivers(product, ctrl, saved)).toEqual([]);
+    expect(controllerOutputs(ctrl, saved)).toEqual([]);
+    product.isCustom = true;
+    product.longRange = { maxReceivers: 4, receiverProductIds: [R4D], expandedReceiverProductIds: [R1F] };
+    expect(controllerOutputs(ctrl, saved)).toHaveLength(4);
+    ctrl.expandedMode = true;
+    expect(compatibleReceivers(product, ctrl, saved)).toEqual([]);
+  });
+});
+
 describe('controllerOutputs', () => {
   it('exposes sequential ports for direct controllers', () => {
     const outputs = controllerOutputs(sender('ctrl-advatek-pixlite-16-mkii'), libraries);
@@ -35,7 +88,7 @@ describe('controllerOutputs', () => {
     expect(outputs[15].port).toBe(16);
   });
 
-  it('T8 normal mode is compatible with R2F-S then R1F-S, expanded only R4D-S', () => {
+  it('T8 normal mode prefers R2F-S to the partial R1F-S pairing and excludes R4D-S', () => {
     const ctrl = sender(T8);
     const product = libraries.controllers.find((candidate) => candidate.id === T8)!;
     const compatible = compatibleReceivers(product, ctrl, libraries).map((receiver) => receiver.id);
@@ -62,6 +115,13 @@ describe('controllerOutputs', () => {
     expect(ids[0]).toBe(R4D);
     expect(ids).toEqual([R4D, R2F]);
     expect(ids).not.toContain(R1F);
+  });
+
+  it('does not treat an old R1F-S expanded wiring entry as T8-S Expanded Mode support', () => {
+    const product = libraries.controllers.find(candidate => candidate.id === T8)!;
+    const stale = { ...product, longRange: { ...product.longRange!, expandedReceiverProductIds: [R1F] } };
+    expect(compatibleReceivers(stale, sender(T8, { expandedMode: true }), libraries).map(receiver => receiver.id)).toEqual([R4D, R2F]);
+    expect(stale.longRange.expandedReceiverProductIds).toEqual([R1F]);
   });
 
   it('maps T8 receiver outputs to global ports by RJ45 position (width 2 normal)', () => {
@@ -132,8 +192,6 @@ describe('controllerOutputs', () => {
   });
 
   it('Mk2 receivers carry 1020 px in normal mode and 510 px in expanded mode', () => {
-    const MK2 = 'ctrl-sheet-advatek-pixlite-16-long-range-mk2';
-    const MK2_RX = 'rcvr-advatek-pixlite-mk2-long-range-receiver';
     const normal = controllerOutputs(sender(MK2, { receivers: [{ id: 'b1', label: 'R', receiverProductId: MK2_RX, senderPort: 1 }] }), libraries);
     // normal mode width = 16/8 = 2 outputs per RJ45
     expect(normal.map((output) => output.port)).toEqual([1, 2]);
@@ -311,7 +369,8 @@ describe('validation', () => {
     const limited = issues.find((issue) => issue.code === 'receiver-limited-pinout');
     expect(limited).toBeDefined();
     expect(limited?.severity).toBe('warning');
-    expect(limited?.suggestedFix).toBe('Two data-only strips only. Use the expanded pinout with sender Expanded Mode OFF.');
+    expect(limited?.message).toContain('2 data-only runs share one 10 A connector');
+    expect(limited?.suggestedFix).toContain('expanded wiring layout with sender Expanded Mode OFF');
     // not incompatible — the pairing is valid, just limited
     expect(issues.some((issue) => issue.code === 'receiver-incompatible')).toBe(false);
   });

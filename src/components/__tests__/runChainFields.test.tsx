@@ -41,7 +41,7 @@ function fixture() {
   const compatible = testRun({ id: 'compatible', name: 'Compatible' });
   const mismatch = testRun({ id: 'mismatch', name: 'Mismatch', voltageOverride: 12 });
   const occupied = testRun({ id: 'occupied', name: 'Occupied' });
-  const powerConsumer = testRun({ id: 'power-consumer', name: 'Power consumer', powerFromRunId: 'occupied', voltageOverride: 12 });
+  const powerConsumer = testRun({ id: 'power-consumer', name: 'Power consumer', powerFromRunId: 'occupied' });
   const dataChild = testRun({ id: 'data-child', name: 'Data child', dataFromRunId: 'target' });
   const project = testProject({ runs: [target, compatible, mismatch, occupied, powerConsumer, dataChild] });
   return { project, run: target, libraries: testLibraries() };
@@ -66,7 +66,8 @@ describe('RunChainFields combined upstream picker', () => {
     expect(combined).toBeDefined();
     expect(dataOnly).toBeDefined();
     expect(optionValues(combined!)).toContain('compatible');
-    for (const ineligible of ['target', 'mismatch', 'occupied', 'data-child']) {
+    expect(optionValues(combined!)).toContain('occupied');
+    for (const ineligible of ['target', 'mismatch', 'data-child']) {
       expect(optionValues(combined!)).not.toContain(ineligible);
     }
     expect(optionValues(dataOnly!)).toContain('mismatch');

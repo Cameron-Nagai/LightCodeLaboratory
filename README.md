@@ -33,6 +33,7 @@ A desktop-first engineering planner for addressable LED installations. It combin
 - **Deterministic Vector SVG Wiring Diagram**
   - Print-compatible SVG using explicit dimensions and SVG attributes.
   - Mains, PSU, fuse, controller, data, run, and injection topology.
+  - Drag from the same power or pixel-data output to another strip to add a branch. Select a cable to move or remove just that branch. Power branches share the output's current limit. A data split mirrors the stream and can cause noise or flicker; use separate outputs for independent control. To continue the stream instead, wire the first strip's data out to the next strip's data in.
   - Pan/zoom interactive viewer, print preview, SVG download, and run selection.
   - **Wiring Diagram > Share** previews the editor layout or schematic without project details or controller IP fields. Download or share the same snapshot as a PNG or a single-page PDF. Check visible labels first. Signed-in users can also create a read-only image link and revoke it under **Account > Shared diagrams**.
 

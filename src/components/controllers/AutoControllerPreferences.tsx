@@ -2,6 +2,7 @@ import { ControllerModelSelect } from '../LibraryModelSelect';
 import type { ProjectPlan } from '../../engine';
 import { autoControllerEnabled, autoControllerScope } from '../../engine/autoController';
 import { compatibleReceivers, isChainSender, localOutputCount } from '../../engine/receivers';
+import { pairingNote } from './receiverPick';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Libraries, Project, Run } from '../../types/models';
 import { validUpstreamId } from '../../engine/runChains';
@@ -107,11 +108,13 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
             </label>
           )}
           {senders.map(sender => {
-            const options = compatibleReceivers(sender, { expandedMode: project.assumptions.autoControllerExpandedMode }, libraries);
+            const expandedMode = Boolean(sender.supportsExpandedMode && project.assumptions.autoControllerExpandedMode);
+            const options = compatibleReceivers(sender, { expandedMode }, libraries);
             const saved = project.assumptions.preferredReceiverBySender?.[sender.id];
             const unavailable = saved && !options.some(receiver => receiver.id === saved);
             const label = senders.length === 1 ? 'Preferred receiver' : `Preferred receiver for ${sender.name}`;
-            const fallback = localOutputCount(sender) ? 'Local outputs only' : options[0]?.name ?? 'No compatible receiver';
+            const fallback = localOutputCount(sender) ? 'Local outputs only'
+              : options[0] ? options[0].name + pairingNote(sender, expandedMode, options[0].id) : 'No compatible receiver';
             return <div key={sender.id} className="mt-2">
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">{label}
                 <select aria-label={label} className={inputClass} value={saved ?? ''} onChange={event => {
@@ -122,7 +125,7 @@ export function AutoControllerPreferences({ project, libraries, plan }: AutoCont
                 }}>
                   <option value="">Automatic ({fallback})</option>
                   {unavailable && <option value={saved} disabled>Unavailable in this mode</option>}
-                  {options.map(receiver => <option key={receiver.id} value={receiver.id}>{receiver.name}</option>)}
+                  {options.map(receiver => <option key={receiver.id} value={receiver.id}>{receiver.name}{pairingNote(sender, expandedMode, receiver.id)}</option>)}
                 </select>
               </label>
               <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">

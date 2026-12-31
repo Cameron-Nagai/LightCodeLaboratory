@@ -110,6 +110,7 @@ export const controllerProductSchema = z.object({
   manufacturer: z.string().optional(),
   ports: z.number().int().positive(),
   maxPixelsPerPort: z.number().int().positive(),
+  maxRgbwPixelsPerPort: z.number().int().positive().optional(),
   maxPixelsTotal: z.number().int().positive(),
   protocolsSupported: z.array(protocolTypeSchema),
   outputVoltages: z.array(voltageSchema),
@@ -150,7 +151,9 @@ export const controllerProductSchema = z.object({
 export const receiverProductSchema = z.object({
   ...libraryItemBase,
   outputs: z.number().int().positive(),
+  pixelGroundPorts: z.number().int().nonnegative().optional(),
   maxPixelsPerOutput: z.number().int().positive(),
+  maxRgbwPixelsPerOutput: z.number().int().positive().optional(),
   chainSlots: z.number().int().positive().optional(),
   price: z.number().nonnegative(),
 });
@@ -189,6 +192,10 @@ export const accessoryProductSchema = z.object({
   quantityMultiplier: z.number().nonnegative(),
 });
 
+const distroGroundsSchema = z.record(z.string().regex(/^[1-9]\d*$/), z.object({
+  distroId: z.string().min(1), output: z.number().int().positive().optional(),
+}));
+
 export const projectReceiverSchema = z.object({
   id: z.string().min(1),
   label: z.string(),
@@ -199,6 +206,7 @@ export const projectReceiverSchema = z.object({
   powerDistroInstanceId: z.string().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
   distroOutput: z.number().int().positive().optional(),
+  distroGrounds: distroGroundsSchema.optional(),
 });
 
 export const projectControllerSchema = z.object({
@@ -220,9 +228,7 @@ export const projectControllerSchema = z.object({
   distroOutput: z.number().int().positive().optional(),
   psuOutput: z.number().int().positive().max(10000).optional(),
   signalGround: z.string().min(1).nullable().optional(),
-  distroGrounds: z.record(z.string().regex(/^[1-9]\d*$/), z.object({
-    distroId: z.string().min(1), output: z.number().int().positive().optional(),
-  })).optional(),
+  distroGrounds: distroGroundsSchema.optional(),
   internalSupplyVoltage: voltageSchema.optional(),
   expandedMode: z.boolean().optional(),
   f16v4BoardMode: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9)]).optional(),
@@ -307,6 +313,7 @@ export const runSchema = z.object({
   customInjectionIntervalMeters: z.number().positive().optional(),
   controllerInstanceId: z.string().optional(),
   controllerPort: z.number().int().positive().optional(),
+  dataDirect: z.boolean().optional(),
   dataDisconnected: z.boolean().optional(),
   powerDisconnected: z.boolean().optional(),
   powerInputAtInjection: z.boolean().optional(),
@@ -315,10 +322,10 @@ export const runSchema = z.object({
   receiverPowerOutput: z.number().int().positive().optional(),
   powerControllerId: z.string().optional(),
   controllerPowerOutput: z.number().int().positive().optional(),
-  pixelSignalGround: z.object({
-    controllerId: z.string().min(1),
-    port: z.number().int().positive(),
-  }).optional(),
+  pixelSignalGround: z.union([
+    z.object({ controllerId: z.string().min(1), receiverId: z.never().optional(), port: z.number().int().positive() }),
+    z.object({ receiverId: z.string().min(1), controllerId: z.never().optional(), port: z.number().int().positive() }),
+  ]).optional(),
   powerStepDownId: z.string().min(1).optional(),
   dataFromRunId: z.string().optional(),
   distroOutput: z.number().int().positive().optional(),

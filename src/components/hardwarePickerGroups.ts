@@ -1,6 +1,6 @@
 import type { ControllerProduct, PowerSupplyProduct, ReceiverProduct } from '../types/models';
 import { groupControllersByBrand } from './controllers/controllerGroups';
-import { receiverPickValue } from './controllers/receiverPick';
+import { pairingNote, receiverPickValue, type ReceiverPickOption } from './controllers/receiverPick';
 import type { PickerProduct } from './runs/LedProductPicker';
 
 export function groupProducts(products: (PickerProduct & { group: string })[]) {
@@ -15,22 +15,27 @@ export function groupProducts(products: (PickerProduct & { group: string })[]) {
 export interface ControllerChoices {
   controllers: ControllerProduct[];
   receivers?: ReceiverProduct[];
-  receiversDisabled?: boolean;
+  receiverOptions?: ReadonlyMap<string, ReceiverPickOption>;
   showPrice?: boolean;
 }
 
-export function controllerPickerGroups({ controllers, receivers, receiversDisabled, showPrice }: ControllerChoices) {
+export function controllerPickerGroups({ controllers, receivers, receiverOptions, showPrice }: ControllerChoices) {
   return groupProducts(groupControllersByBrand(controllers, receivers).flatMap(group => [
     ...group.controllers.map(p => ({
       id: p.id, name: p.name, price: showPrice ? p.price : undefined,
       group: group.brand, detail: `${p.ports} ports · ${p.protocolsSupported.join(', ')}`,
       badges: [`${p.ports} ports`, ...p.protocolsSupported],
     })),
-    ...group.receivers.map(p => ({
-      id: receiverPickValue(p.id), name: p.name, price: showPrice ? p.price : undefined,
-      group: `${group.brand} receivers`, disabled: receiversDisabled,
-      detail: receiversDisabled ? 'Needs a free long-range sender' : 'Receiver board', badges: ['Receiver'],
-    })),
+    ...group.receivers.map(p => {
+      const option = receiverOptions?.get(p.id);
+      const host = option?.hosts[0];
+      const note = host ? pairingNote(host.product, Boolean(host.instance.expandedMode), p.id) : '';
+      return {
+        id: receiverPickValue(p.id), name: p.name, price: showPrice ? p.price : undefined,
+        group: `${group.brand} receivers`, disabled: Boolean(option?.disabledReason),
+        detail: option?.disabledReason ?? `Receiver board${note}`, badges: ['Receiver'],
+      };
+    }),
   ]));
 }
 

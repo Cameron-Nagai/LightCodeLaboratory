@@ -189,6 +189,8 @@ export interface ControllerProduct {
   manufacturer?: string;
   ports: number;
   maxPixelsPerPort: number;
+  /** Normal-mode four-channel limit, when different from the RGB rating. */
+  maxRgbwPixelsPerPort?: number;
   maxPixelsTotal: number;
   protocolsSupported: ProtocolType[];
   outputVoltages: Voltage[];
@@ -213,7 +215,11 @@ export interface ReceiverProduct {
   id: string;
   name: string;
   outputs: number;
+  /** Numbered grounds on the local pixel plugs, not the board's DC input or expanded data lines. */
+  pixelGroundPorts?: number;
   maxPixelsPerOutput: number;
+  /** Receiver ceiling; the transmitter's active mode can impose a lower limit. */
+  maxRgbwPixelsPerOutput?: number;
   price: number;
   supplierLink: string;
   notes?: string;
@@ -281,6 +287,9 @@ export interface AutoSupplyBinding {
   voltage: Voltage;
 }
 
+/** Physical pixel GND port to a distro's common negative or a numbered output negative. */
+type DistroGrounds = Record<string, { distroId: string; output?: number }>;
+
 export interface ProjectReceiver {
   id: string;
   label: string;
@@ -294,6 +303,7 @@ export interface ProjectReceiver {
   /** 1-based pin on the feeding PSU instance / fused output on the feeding distro. */
   psuOutput?: number;
   distroOutput?: number;
+  distroGrounds?: DistroGrounds;
 }
 
 /** Falcon F16v4 firmware Board Configuration values (manual Table 4-1). */
@@ -322,8 +332,7 @@ export interface ProjectController {
   psuOutput?: number;
   /** Independent signal ground: undefined disabled, null terminal enabled but unbonded, else bonded to the given editor node id. */
   signalGround?: string | null;
-  /** Physical pixel GND port to a distro's common negative or a numbered output negative. */
-  distroGrounds?: Record<string, { distroId: string; output?: number }>;
+  distroGrounds?: DistroGrounds;
   /** Doubles data outputs at half the per-port pixel capacity; only effective on models with supportsExpandedMode. */
   expandedMode?: boolean;
   /** Installed F16v4 expansion boards and enabled receiver ports, not a PixLite data mode. */
@@ -361,7 +370,7 @@ export interface ProjectDistro {
     returnPsuId?: string;
     /** Diagram node ID when the upstream negative is not a project PSU. */
     returnSource?: string;
-    /** Negative terminal number to a load input key or a controller output GND reference. */
+    /** Negative terminal number to a load input key or a local pixel GND reference. */
     returns?: Record<string, string>;
   };
   id: string;
@@ -416,6 +425,8 @@ export interface Run {
   customInjectionIntervalMeters?: number;
   controllerInstanceId?: string;
   controllerPort?: number;
+  /** Drawn cable straight from a controller/receiver pin, not an implicit daisy-chain extension. */
+  dataDirect?: boolean;
   dataDisconnected?: boolean;
   powerDisconnected?: boolean;
   /** Primary DC feed physically enters through the end injection point instead of the top input. */
@@ -429,8 +440,9 @@ export interface Run {
   /** Explicit feed from a manual or automatically planned step-down converter. */
   powerStepDownId?: string;
   controllerPowerOutput?: number;
-  /** Explicit pixel-port signal-ground lead from a supported controller to this run's GND terminal. */
-  pixelSignalGround?: { controllerId: string; port: number };
+  /** Local signal reference, independent of pixel power and the receiver's sender assignment. */
+  pixelSignalGround?: { controllerId: string; receiverId?: never; port: number }
+    | { receiverId: string; controllerId?: never; port: number };
   dataFromRunId?: string;
   distroOutput?: number;
   psuOutput?: number;

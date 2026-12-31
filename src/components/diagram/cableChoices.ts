@@ -66,7 +66,7 @@ export function cableChoices(project: Project, nodes: HardwareNode[], edges: Cab
     for (const handle of to.outputs) if (handle.startsWith('gnd:')) inputs.add(handle);
     for (const sourceHandle of from.outputs) {
       const kind = sourceHandle.split(':')[0];
-      if (from.node.data.kind === 'controller' && to.node.data.kind === 'distro' && sourceHandle.startsWith('gnd:')) continue;
+      if (from.node.data.pixelGroundPortCount && to.node.data.kind === 'distro' && sourceHandle.startsWith('gnd:')) continue;
       for (const targetHandle of inputs) {
         const injection = targetHandle.startsWith('injection:');
         const ground = targetHandle === 'gnd' || targetHandle === RUN_GROUND_INPUT;

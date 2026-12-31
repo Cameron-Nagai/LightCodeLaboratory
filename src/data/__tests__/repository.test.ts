@@ -61,6 +61,122 @@ describe('LocalStorageRepository', () => {
     expect(repository.loadUiPrefs()).toEqual({ theme: 'light', unitSystem: 'metric', activeProjectId: 'p1' });
   });
 
+  it('refreshes old Advatek estimates and fuse notes in local, cloud and imported catalogs only once', () => {
+    const existing = createSeedLibraries();
+    const a4 = existing.controllers.find(c => c.id === 'ctrl-advatek-pixlite-a4-s-mk3')!;
+    const plug = existing.controllers.find(c => c.id === 'ctrl-sheet-advatek-pixlite-16-plug-and-play-mk2')!;
+    const r4d = existing.receivers.find(r => r.id === 'rcvr-advatek-pixlite-r4d-s')!;
+    a4.price = 649;
+    a4.notes = '24 universes; expanded mode doubles DATA outputs to 8 at 510 px each but physical power outputs do not increase (four total). Powered pixel outputs use smart electronic fusing; planning limit 7A/output and 28A total; 5-24V DC input. Verify against datasheet';
+    plug.price = 500;
+    plug.notes = undefined;
+    r4d.notes = 'Four-output data-only differential receiver with 4 powered connectors (6 A continuous each, 24 A total), 510 RGB pixels per output; compatible with T8-S Mk3 expanded mode only (requires full-width transmitter output); verify against datasheet';
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '18',
+    });
+    const repository = new LocalStorageRepository();
+    for (const catalog of [repository.loadLibraries(), repository.loadLibraries(), memoryRepository({ libraries: existing }).loadLibraries(), normalizeImportedLibraries(existing)]) {
+      const updated = catalog.controllers.find(c => c.id === a4.id)!;
+      expect(updated).toMatchObject({ price: 715, notes: expect.stringContaining('PIXA4S3CC') });
+      expect(catalog.controllers.find(c => c.id === plug.id)).toMatchObject({ price: 1299, notes: expect.stringContaining('Discontinued') });
+      expect(catalog.receivers.find(r => r.id === r4d.id)?.notes).toContain('7.5 A mini-blade');
+      updated.price = 649;
+      expect(withStockCatalogAdditions(catalog)).toBe(catalog);
+    }
+    expect(a4.price).toBe(649);
+  });
+
+  it('refreshes stale Mk2 power notes and supplier links without changing independent user edits', () => {
+    const existing = createSeedLibraries();
+    const standard = existing.receivers.find(r => r.id === 'rcvr-advatek-pixlite-mk2-long-range-receiver')!;
+    const isolated = existing.receivers.find(r => r.id === 'rcvr-advatek-pixlite-mk2-isolated-receiver')!;
+    standard.notes = 'Shop spare';
+    standard.supplierLink = 'https://www.advateklights.com/pixlite-16-mk2-long-range-control-board';
+    isolated.notes = 'Isolated receiver for the PixLite 16 Long Range Mk2 transmitter; 1020 px per output in normal mode, 510 px per output in expanded mode; price unknown — confirm current pricing before ordering; verify against datasheet';
+    isolated.supplierLink = 'https://example.com/my-supplier';
+    isolated.price = 90;
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '20',
+    });
+    for (const catalog of [new LocalStorageRepository().loadLibraries(), memoryRepository({ libraries: existing }).loadLibraries(), normalizeImportedLibraries(existing)]) {
+      expect(catalog.receivers.find(r => r.id === standard.id)).toMatchObject({ notes: 'Shop spare', supplierLink: expect.stringContaining('products/t16-long-range') });
+      expect(catalog.receivers.find(r => r.id === isolated.id)).toMatchObject({ price: 90, supplierLink: isolated.supplierLink, notes: expect.stringContaining('7.5 A each, 15 A total') });
+      expect(withStockCatalogAdditions(catalog)).toBe(catalog);
+    }
+  });
+
+  it('adds missing PixLite grounds to v21, cloud and imported libraries without replacing receiver edits', () => {
+    const existing = createSeedLibraries();
+    const board = existing.receivers.find(r => r.id === 'rcvr-advatek-pixlite-mk2-isolated-receiver')!;
+    const custom = existing.receivers.find(r => r.id === 'rcvr-advatek-pixlite-r1f-s')!;
+    const edited = existing.receivers.find(r => r.id === 'rcvr-advatek-pixlite-r2f-s')!;
+    delete board.pixelGroundPorts;
+    board.notes = 'Front truss';
+    board.price = 87;
+    delete custom.pixelGroundPorts;
+    custom.isCustom = true;
+    edited.pixelGroundPorts = 1;
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '21',
+    });
+    const local = new LocalStorageRepository();
+    for (const catalog of [local.loadLibraries(), local.loadLibraries(), memoryRepository({ libraries: existing }).loadLibraries(), normalizeImportedLibraries(existing)]) {
+      expect(catalog.receivers.find(r => r.id === board.id)).toEqual({ ...board, pixelGroundPorts: 2 });
+      expect(catalog.receivers.find(r => r.id === edited.id)).toEqual(edited);
+      expect(catalog.receivers.find(r => r.id === custom.id)).toEqual(custom);
+      expect(withStockCatalogAdditions(catalog)).toBe(catalog);
+    }
+  });
+
+  it('leaves edited Advatek prices, custom items, user notes and deleted models alone', () => {
+    const existing = createSeedLibraries();
+    const a4 = existing.controllers.find(c => c.id === 'ctrl-advatek-pixlite-a4-s-mk3')!;
+    const plug = existing.controllers.find(c => c.id === 'ctrl-sheet-advatek-pixlite-16-plug-and-play-mk2')!;
+    const r2f = existing.receivers.find(r => r.id === 'rcvr-advatek-pixlite-r2f-s')!;
+    existing.controllers = [{ ...a4, notes: undefined, price: 570 }, { ...plug, notes: undefined, isCustom: true, price: 500 }];
+    existing.receivers = [{ ...r2f, notes: 'Installed by the stage door' }];
+    const cloud = memoryRepository({ libraries: existing }).loadLibraries();
+    for (const catalog of [cloud, normalizeImportedLibraries(existing)]) {
+      expect(catalog.controllers.map(c => c.price)).toEqual([570, 500]);
+      expect(catalog.controllers[1]).toEqual(existing.controllers[1]);
+      expect(catalog.receivers).toEqual(existing.receivers);
+    }
+  });
+
+  it('backfills missing PixLite RGBW limits and the old Rugged kit price without resetting user values', () => {
+    const existing = createSeedLibraries();
+    const rugged = existing.controllers.find(c => c.id === 'ctrl-advatek-pixlite-4-rugged')!;
+    const a4 = existing.controllers.find(c => c.id === 'ctrl-advatek-pixlite-a4-s-mk3')!;
+    const r1f = existing.receivers.find(r => r.id === 'rcvr-advatek-pixlite-r1f-s')!;
+    const r4d = existing.receivers.find(r => r.id === 'rcvr-advatek-pixlite-r4d-s')!;
+    delete rugged.maxRgbwPixelsPerPort;
+    rugged.price = 145;
+    rugged.notes = '4 powered fused pixel outputs, 680 px each (2720 total); expanded mode doubles DATA outputs to 8 at 340 px each but physical power outputs do not increase (four total). Stock 5A fuse planning limit per output, 30A total; hardware supports 7.5A/output only with correctly sized fuses and wiring per the manual. 5V/12V operation. Manuals: https://www.advateklighting.com/downloads/user-manuals';
+    delete a4.maxRgbwPixelsPerPort;
+    a4.price = 649; // Switched back to the standard model after v19.
+    delete r1f.maxRgbwPixelsPerOutput;
+    r1f.notes = 'Front of house';
+    r4d.maxRgbwPixelsPerOutput = 300;
+    installLocalStorage({
+      'led-install-planner:libraries': JSON.stringify(existing),
+      'led-install-planner:library-migration-version': '19',
+    });
+    const repository = new LocalStorageRepository();
+    for (const catalog of [repository.loadLibraries(), repository.loadLibraries(), memoryRepository({ libraries: existing }).loadLibraries(), normalizeImportedLibraries(existing)]) {
+      expect(catalog.controllers.find(c => c.id === rugged.id)).toMatchObject({ price: 549, maxRgbwPixelsPerPort: 512, notes: expect.stringContaining('PIX4MKIIRUGKITCC') });
+      expect(catalog.controllers.find(c => c.id === a4.id)).toMatchObject({ price: 649, maxRgbwPixelsPerPort: 768 });
+      expect(catalog.receivers.find(r => r.id === r1f.id)).toMatchObject({ notes: 'Front of house', maxRgbwPixelsPerOutput: 768 });
+      expect(catalog.receivers.find(r => r.id === r4d.id)).toEqual(r4d);
+    }
+    rugged.price = 175;
+    expect(withStockCatalogAdditions(existing).controllers.find(c => c.id === rugged.id)?.price).toBe(175);
+    rugged.isCustom = true;
+    expect(withStockCatalogAdditions(existing).controllers.find(c => c.id === rugged.id)).toEqual(rugged);
+  });
+
   it('calibrates legacy stock strips across local, cloud and imported libraries without replacing custom values', () => {
     const existing = createSeedLibraries();
     const stock = { ...existing.leds[0], stripCopperOz: undefined, stripResistanceOhmsPerMeter: 0.02, pricePerReelOrUnit: 42 };
@@ -325,7 +441,7 @@ describe('LocalStorageRepository', () => {
     expect(t16x.notes).toBe('custom T16X notes');
     const r1f = migrated.receivers.find((r) => r.id === 'rcvr-advatek-pixlite-r1f-s')!;
     expect(r1f.notes).toBe(seeds.receivers.find((r) => r.id === r1f.id)!.notes);
-    expect(r1f.notes).toContain('10A');
+    expect(r1f.notes).toContain('10 A total shared');
   });
 it('migration v9 refreshes v8-era default notes and never loses the R4D-S expanded default', () => {
     const existing = createSeedLibraries();
@@ -629,7 +745,7 @@ it('migration v9 refreshes v8-era default notes and never loses the R4D-S expand
       isCustom: false,
     });
     expect(migrated.distros.some((product) => product.id === 'distro-quinled-dig-octa-power-7')).toBe(false);
-    expect(storage.get('led-install-planner:library-migration-version')).toBe('18');
+    expect(storage.get('led-install-planner:library-migration-version')).toBe('22');
 
     repository.saveLibraries({
       ...migrated,

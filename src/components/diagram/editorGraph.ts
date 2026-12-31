@@ -1,4 +1,4 @@
-import { barBranches, barSettings, barSource, barSourceFields, controllerGroundKey, groundOnlyReturns, isControllerGround, negativeBar, positiveBar, returnPatch } from '../../engine/busBar';
+import { barBranches, barSettings, barSource, barSourceFields, groundOnlyReturns, isPixelGround, negativeBar, pixelGroundKey, positiveBar, returnPatch } from '../../engine/busBar';
 import { defaultAutoDistro } from '../../engine/autoDistro';
 import { calculateDecoderDmxPlan, decoderLoads, followsPsuVoltage, lightingPorts, lightingTitles, networkPowerLabel, pwmLoad, pwmStripPlan, signalNames, wireLighting } from '../../engine/lighting';
 import { isNetworkDevice, type LightingModule, type LightingSignal } from '../../types/lighting';
@@ -7,8 +7,8 @@ import { assignOutputs, outputKey } from '../../engine/autoOutputPins';
 import { usesSeparateAutoOutputs } from '../../engine/autoController';
 import type { Connection, Edge, Node } from '@xyflow/react';
 import type { ProjectPlan } from '../../engine';
-import { controllerPortCount } from '../../engine/dataPlan';
-import { chainBoardsOn, chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerOutputs, isChainSender, localOutputCount, senderPortNumbers } from '../../engine/receivers';
+import { controllerPortCount, SPLIT_DATA_WARNING, type PixelDataCable } from '../../engine/dataPlan';
+import { chainBoardsOn, chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerOutputs, isChainSender, localOutputCount, receiverDataLabel, senderPortNumbers } from '../../engine/receivers';
 import { falconF16v4ChainPorts, falconF16v4Layout, falconF16v4LocalPorts } from '../../engine/falconF16v4';
 import { receiverFedRuns as plannedReceiverRuns, receiverPowerSpec } from '../../engine/receiverPower';
 import { autoPsuModuleLabel, autoPsuScope, parsePreferredGroupKey } from '../../engine/autoPsu';
@@ -18,7 +18,7 @@ import { manualInjectionPixel, pwmLeadEstimates, type InjectionPointKey, type Ru
 import { injectionGauge, runFeedEstimate, runFeedWarning, type RunFeedEstimate } from '../../engine/powerNetwork';
 import { usesAutomaticDistros } from '../../engine/autoPowerAllocation';
 import { dcGroundPair, dcGroundPairId, type DcGroundBond } from '../../engine/dcGround';
-import { groundLinkId, groundPin, withoutGroundLink } from '../../engine/groundLinks';
+import { groundLinkId, groundPin, pixelSignalSource, withoutGroundLink } from '../../engine/groundLinks';
 import { isStepDownInputVoltage } from '../../engine/stepDown';
 import { formatWireGauge, metersToFeet } from '../../engine/units';
 import type { WireGauge } from '../../types/models';
@@ -26,7 +26,7 @@ import type { AppState } from '../../store/useAppStore';
 import type { DcGroundNodeId, DiagramDetail, GroundLink, Libraries, Project, Run, UnitSystem, Voltage } from '../../types/models';
 import { canLink, linkPatch, validUpstreamId } from '../../engine/runChains';
 import { acDropColumns } from './acRouting';
-import { bondTargetKinds, commonGroundColor, groundJumper, groundPinTaken, groundSocket, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
+import { bondTargetKinds, commonGroundColor, groundJumper, groundPinTaken, groundSocket, pixelGroundBoard, returnKey, returnSourceKinds, RUN_GROUND_INPUT } from './dcReturns';
 import { distroGroundLinks, resolvePixelSignalGround } from './pixelSignalGround';
 
 export interface DiagramProps {
@@ -60,6 +60,11 @@ export type HardwareNode = Node<{
   error?: boolean;
   outputCount?: number;
   usedOutputs?: number[];
+  /** Actual strip inputs, including connections chosen by the automatic planners. */
+  pixelInput?: PixelDataCable;
+  primaryFeed?: { source: string; output: number };
+  dataOnly?: boolean;
+  requiresClock?: boolean;
   acOutputTargets?: Record<number, string>;
   injectionTaps?: { key: InjectionPointKey; distance: string; connected: boolean; end?: boolean; stats?: string }[];
   /** Opens this run's manual-injection editor; populated by the live diagram editor only. */
@@ -90,7 +95,7 @@ export type HardwareNode = Node<{
   controllerPowerCount?: number;
   /** Occupied physical power-output pins on a receiver board (independent of data pins). */
   usedPowerOutputs?: number[];
-  /** Physical numbered pixel-port GND terminals on supported controller boards. */
+  /** Physical numbered pixel-port GND terminals on controllers and receivers. */
   pixelGroundPortCount?: number;
   /** Physical pixel GND terminals with at least one explicit signal-ground lead. */
   usedPixelGroundOutputs?: number[];
@@ -109,8 +114,6 @@ export type HardwareNode = Node<{
   /** True when the chain pass-through output already feeds a downstream board. */
   usedChainOut?: boolean;
   compatibleReceiverIds?: string[];
-  /** Number of receiver boards owned by a sender (for cross-sender capacity checks). */
-  receiverCount?: number;
   /** True when at least one chain on the sender has free slots for another board. */
   hasChainCapacity?: boolean;
   receiverProductId?: string;
@@ -135,6 +138,7 @@ export const injectionColor = '#7c3aed';
 export type WireKind = keyof typeof wireColors;
 export type Cable = {
   barReturn?: { id: string; pin: number; amps: number };
+  /** Ground-only lead from a distro or bar to the controller or receiver's pixel connector. */
   controllerGroundPort?: number;
   groundLink?: GroundLink;
   signalInput?: number;
@@ -170,11 +174,14 @@ const injectionPinTarget = (runNode: string, pointKey: InjectionPointKey) => JSO
 function createPinAllocator() {
   const pins = new Map<string, number>();
   const reserved = new Set<number>();
+  const stripPins = new Set<number>();
   return {
     reserve(target: string, pin?: number) {
-      if (pin && !reserved.has(pin)) {
+      const strip = target.startsWith('run:');
+      if (pin && (!reserved.has(pin) || (strip && stripPins.has(pin)))) {
         pins.set(target, pin);
         reserved.add(pin);
+        if (strip) stripPins.add(pin);
       }
     },
     pinFor(target?: string) {
@@ -210,6 +217,9 @@ export function droppedRunSettings(project: Project, libraries: Libraries, sourc
     ? project.controllers.some((controller) => controller.id === sources.data?.id) ? sources.data : fallback
     : sources.data?.kind === 'run' && project.runs.some((run) => run.id === sources.data?.id) ? sources.data : fallback;
 
+  // Automatic drops may extend a chain, but only explicit wiring may split one.
+  const freeEnd = (source: string, key: 'powerFromRunId' | 'dataFromRunId') =>
+    !project.runs.some(run => run[key] === source) && canLink(project.runs, source, '', key);
   const powerSettings = (): Partial<Run> => {
     if (usesAutomaticDistros(project.assumptions) || defaultAutoDistro(project) || !powerSource) return {};
     if (powerSource.kind === 'psu') {
@@ -219,7 +229,7 @@ export function droppedRunSettings(project: Project, libraries: Libraries, sourc
     }
     const run = project.runs.find((candidate) => candidate.id === powerSource.id);
     const led = libraries.leds.find((product) => product.id === run?.ledProductId);
-    const canChainPower = run && led && resolveEffectiveLedProduct(run, led).voltage === targetVoltage && canLink(project.runs, run.id, '', 'powerFromRunId');
+    const canChainPower = run && led && resolveEffectiveLedProduct(run, led).voltage === targetVoltage && freeEnd(run.id, 'powerFromRunId');
     return canChainPower ? { powerFromRunId: powerSource.id } : { powerDisconnected: true };
   };
   const dataSettings = (): Partial<Run> => {
@@ -228,7 +238,7 @@ export function droppedRunSettings(project: Project, libraries: Libraries, sourc
     if (usesSeparateAutoOutputs(project)) return {};
     if (!dataSource) return {};
     if (dataSource.kind === 'controller') return { controllerInstanceId: dataSource.id };
-    return canLink(project.runs, dataSource.id, '', 'dataFromRunId') ? { dataFromRunId: dataSource.id } : { dataDisconnected: true };
+    return freeEnd(dataSource.id, 'dataFromRunId') ? { dataFromRunId: dataSource.id } : { dataDisconnected: true };
   };
   return { ...powerSettings(), ...dataSettings() };
 }
@@ -237,20 +247,17 @@ export interface ReceiverSocketSlot {
   n: number;
 }
 
-/**
- * Bottom-row socket order for receiver cards: each physical power connector is
- * interleaved with the data outputs it feeds — PWR n then its DATA outputs — matching
- * the contiguous connector blocks documented for each board. Examples: R4D-S pairs
- * PWR1/DATA1…PWR4/DATA4; expanded R2F-S groups PWR1 DATA1+2, PWR2 DATA3+4.
- */
-export function receiverSocketSlots(outputs: number, powerCount: number): ReceiverSocketSlot[] {
+/** Group data lines by physical connector, e.g. PWR 1, GND 1, DATA 1, DATA 2 in expanded mode. */
+export function receiverSocketSlots(outputs: number, powerCount: number, groundCount = 0): ReceiverSocketSlot[] {
   const slots: ReceiverSocketSlot[] = [];
-  if (powerCount > 0) {
-    const stride = Math.max(1, Math.round(outputs / powerCount));
-    for (let power = 1; power <= powerCount; power += 1) {
-      slots.push({ role: 'power', n: power });
-      const first = (power - 1) * stride + 1;
-      const last = power === powerCount ? outputs : Math.min(power * stride, outputs);
+  const connectors = Math.max(powerCount, groundCount);
+  if (connectors > 0) {
+    const stride = Math.max(1, Math.round(outputs / connectors));
+    for (let n = 1; n <= connectors; n += 1) {
+      if (n <= powerCount) slots.push({ role: 'power', n });
+      if (n <= groundCount) slots.push({ role: 'gnd', n });
+      const first = (n - 1) * stride + 1;
+      const last = n === connectors ? outputs : Math.min(n * stride, outputs);
       for (let output = first; output <= last; output += 1) slots.push({ role: 'data', n: output });
     }
   } else {
@@ -279,6 +286,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   const rows: HardwareNode[][] = [[], [], [], []];
   const edges: CableEdge[] = [];
   const feeds = new Map(power.runPowerPlans.map(w => [w.runId, w]));
+  const splitDataInputs = new Set(dataPlan.splitOutputs.flatMap(cables => cables.map(cable => cable.runId)));
   const inputWires = new Map(power.receiverPlans.map(p => [nodeId('receiver', p.receiver.id), p.stepDownWire]));
   const modules = power.lightingModules;
   const pwmStages = pwmStripPlan(modules);
@@ -329,7 +337,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const estimate = runPower && runFeedEstimate(runPower, injectionKey);
     const gauge = runFeed ? estimate?.wire.awg ?? (targetRun && injectionKey !== undefined ? injectionGauge(targetRun, injectionKey) : targetRun?.feedWireGaugeAwg)
       : inputWire?.awg ?? project.cableGauges?.[id];
-    const feedWarning = runPower && runFeedWarning(runPower, estimate, project.assumptions.feedDropBudgetRatio);
+    const feedWarning = type === 'data' && targetRun && splitDataInputs.has(targetRun.id)
+      ? SPLIT_DATA_WARNING : runPower && runFeedWarning(runPower, estimate, project.assumptions.feedDropBudgetRatio);
     const run = targetRun;
     const injection = injectionKey === undefined ? undefined : feeds.get(target.slice(4))?.injection;
     const positionIndex = injection && injectionKey !== undefined ? injection.pointKeys.indexOf(injectionKey) : -1;
@@ -361,7 +370,6 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const upstreamId = validUpstreamId(project.runs, run, 'powerFromRunId');
     return upstreamId && voltageByRun.get(upstreamId) === voltageByRun.get(run.id) ? upstreamId : undefined;
   };
-  const dataUpstream = (run: Run | undefined) => run ? validUpstreamId(project.runs, run, 'dataFromRunId') : undefined;
   const powerChainDisconnected = (run: Run | undefined) => {
     const seen = new Set<string>();
     let current = run;
@@ -409,17 +417,11 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     }
   }
   const runPrimaryInputs = new Set<string>();
-  const runDataInputs = new Set<string>();
   for (const run of project.runs) {
     const powerSource = powerUpstream(run);
     if (powerSource) {
       runPrimaryInputs.add(run.id);
       link(nodeId('run', powerSource), nodeId('run', run.id), 'power', 1);
-    }
-    const dataSource = dataUpstream(run);
-    if (dataSource) {
-      runDataInputs.add(run.id);
-      link(nodeId('run', dataSource), nodeId('run', run.id), 'data', 1);
     }
   }
   function direct(source: string, key: string, pinFor?: (target?: string) => number) {
@@ -556,7 +558,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
         edge => edge.data.output, (edge, output) => {
           edge.data.output = output;
           edge.sourceHandle = `power:${output}`;
-        });
+        }, (edge, output) => !group.module && !!edge.data.runFeed && edge.data.injectionKey === undefined && savedPins?.[edge.target] === output);
       outputs.set(id, cables.map(edge => edge.data.output));
     }
   }
@@ -635,6 +637,10 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   }
   for (const c of project.controllers) {
     const product = libraries.controllers.find(item => item.id === c.controllerLibraryId);
+    const controllerPower = power.controllerPlans.find(p => p.controller.id === c.id);
+    // An idle, automatically supplied controller can still adopt its first strip's voltage.
+    const fixedSupply = c.powerPsuInstanceId || c.powerDistroInstanceId || c.autoSupply || c.internalSupplyVoltage;
+    const outputs = outputsByController.get(c.id) ?? [];
     const usage = dataPlan.portUsage.filter(p => p.controllerId === c.id && p.runIds.length);
     const sender = Boolean(product?.longRange);
     const chainedSender = Boolean(product && isChainSender(product));
@@ -650,23 +656,24 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       mainsKey: product?.acInput ? `controller:${c.id}` : undefined,
       controllerPowerCount: product?.pixelPower?.outputs || undefined,
       pixelGroundPortCount: power.controllerGroundPorts[c.id] || undefined,
-      outputCount: sender ? (chainedSender ? localOutputs + chainPorts : product?.longRange?.maxReceivers) : controllerPortCount(product, c),
+      outputCount: sender ? (chainedSender ? localOutputs + chainPorts : chainPorts) : controllerPortCount(product, c),
+      dataOnly: outputs.find(output => !output.receiver)?.dataOnly,
+      voltage: fixedSupply || controllerPower?.runIds.length ? controllerPower?.inputVoltage ?? controllerPower?.voltage : undefined,
       supportedVoltages: product?.outputVoltages,
       isSender: sender || undefined,
       chainSender: chainedSender || undefined,
       localOutputCount: chainedSender ? localOutputs : undefined,
       controllerLocalPorts: f16Locals,
       controllerChainSockets: f16Sockets,
-      receiverCount: sender ? (c.receivers ?? []).length : undefined,
       hasChainCapacity: chainedSender && product ? senderPortNumbers(product, c)
         .some(port => chainSlotCapacity(product) - chainSlotsUsed(c, port, libraries) >= 1) : undefined,
       compatibleReceiverIds: sender && product ? compatibleReceivers(product, c, libraries).map(receiver => receiver.id) : undefined,
       detail: { protocol: c.protocol, capacity: sender
         ? chainedSender
           ? `${new Set((c.receivers ?? []).filter(board => board.senderPort !== undefined).map(board => board.senderPort)).size}/${chainPorts} chains${localOutputs ? ` · ${localOutputs} local` : ''}`
-          : `${(c.receivers ?? []).filter(board => board.senderPort !== undefined).length}/${product?.longRange?.maxReceivers ?? '?'} RJ45${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}`
+          : `${(c.receivers ?? []).filter(board => board.senderPort !== undefined).length}/${chainPorts} RJ45${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}`
         : `${usage.length}/${controllerPortCount(product, c) || '?'} ports${c.expandedMode && product?.supportsExpandedMode ? ' (expanded)' : ''}${product?.pixelPower?.outputs ? ` · ${product.pixelPower.outputs} PWR` : ''}` },
-      error: !product || usage.some(p => p.overloaded) || (sender && localOutputs === 0 && !(c.receivers ?? []).some(board => board.senderPort !== undefined)),
+      error: !product || usage.some(p => p.overloaded) || (sender && !outputs.length),
     });
     if (product?.acInput) ac(id, `controller:${c.id}`);
     const network = ethernetSource(modules, c.ethernetInput);
@@ -679,7 +686,6 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       if (Number.isInteger(pin) && pin >= 1 && pin <= powerCount) link(id, nodeId('run', run.id), 'power', pin);
     }
     if (sender && product?.longRange) {
-      const outputs = outputsByController.get(c.id) ?? [];
       const boards = chainedSender
         ? [...(c.receivers ?? [])].sort((a, b) => (a.senderPort ?? 0) - (b.senderPort ?? 0))
         : [...(c.receivers ?? [])].sort((a, b) => (a.senderPort ?? 0) - (b.senderPort ?? 0));
@@ -687,6 +693,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
         const receiverProduct = libraries.receivers.find(item => item.id === board.receiverProductId);
         const boardOutputs = outputs.filter(output => output.receiver?.id === board.id);
         const powerSpec = receiverPowerSpec(board.receiverProductId);
+        const dc = power.receiverPlans.find(p => p.receiver.id === board.id);
         const fedRuns = receiverFedRuns.get(board.id) ?? [];
         const receiverNodeId = add(2, {
           kind: 'receiver', key: board.id, label: board.label, model: { model: receiverProduct?.name ?? 'Missing receiver' },
@@ -695,23 +702,18 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
           receiverPorts: boardOutputs.map(output => output.port),
           receiverProductId: board.receiverProductId,
           receiverPowerCount: powerSpec?.outputs,
+          pixelGroundPortCount: power.receiverGroundPorts[board.id] || undefined,
+          dataOnly: boardOutputs[0]?.dataOnly,
+          voltage: dc?.inputVoltage ?? dc?.voltage,
+          supportedVoltages: powerSpec?.voltages,
           manualReceiverFeed: Boolean(board.powerStepDownId),
-          receiverStepDown: power.receiverPlans.some(plan => plan.receiver.id === board.id && plan.stepDownId),
+          receiverStepDown: Boolean(dc?.stepDownId),
           chainOut: chainedSender || undefined,
-          detail: { ports: board.senderPort ? chainedSender ? (f16Sockets?.find(socket => socket.port === board.senderPort)?.label ?? `Chain ${board.senderPort}`) : `RJ45 ${board.senderPort}` : 'Disconnected', capacity: boardOutputs.length ? `${boardOutputs.length} out · ${boardOutputs[0].maxPixelsPerPort} px` : 'No active outputs' },
-          error: !boardOutputs.length || (() => {
-            const dc = power.receiverPlans.find((receiverPlan) => receiverPlan.receiver.id === board.id);
-            return Boolean(dc && (
-              !dc.powered
-              || dc.outputOverloaded
-              || dc.overloaded
-              || dc.mixedVoltage
-              || (dc.inputVoltage && (
-                (dc.voltage && dc.voltage !== dc.inputVoltage)
-                || !dc.spec.voltages.includes(dc.inputVoltage)
-              ))
-            ));
-          })(),
+          detail: { ports: board.senderPort ? chainedSender ? (f16Sockets?.find(socket => socket.port === board.senderPort)?.label ?? `Chain ${board.senderPort}`) : `RJ45 ${board.senderPort}` : 'Disconnected', capacity: receiverDataLabel(boardOutputs) },
+          error: !boardOutputs.length || Boolean(dc && (
+            !dc.powered || dc.outputOverloaded || dc.overloaded || dc.mixedVoltage
+            || (dc.inputVoltage && ((dc.voltage && dc.voltage !== dc.inputVoltage) || !dc.spec.voltages.includes(dc.inputVoltage)))
+          )),
         });
         receiverNodes.set(board.id, receiverNodeId);
         if (boardOutputs.length) {
@@ -746,18 +748,13 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
         }
       }
     }
-    for (const port of usage) {
-      const output = (outputsByController.get(c.id) ?? []).find(candidate => candidate.port === port.port);
-      const sourceNode = output?.receiver ? receiverNodes.get(output.receiver.id) : undefined;
-      port.runIds.forEach((key, i) => {
-        if (runDataInputs.has(key)) return;
-        const startNode = i ? nodeId('run', port.runIds[i - 1]) : sourceNode ?? id;
-        const startOutput = i ? 1 : output?.receiver ? output.output : port.port;
-        if (!i && output?.receiver && !sourceNode) return;
-        link(startNode, nodeId('run', key), 'data', startOutput);
-      });
-    }
   }
+  const pixelInputs = new Map(dataPlan.cables.map(cable => [cable.runId, cable]));
+  for (const { sourceKind, sourceId, output, runId } of dataPlan.cables) {
+    link(nodeId(sourceKind, sourceId), nodeId('run', runId), 'data', output);
+  }
+  const primaryFeeds = new Map(edges.flatMap(edge => edge.data.runFeed && edge.data.injectionKey === undefined
+    ? [[edge.data.runFeed, { source: edge.source, output: edge.data.output }] as const] : []));
   const wiredInjectionHandles = new Set(edges.flatMap((edge) => edge.data.kind === 'power' && edge.data.injectionKey !== undefined ? [`${edge.target}:${edge.targetHandle}`] : []));
   const incomingPowerRunIds = new Set(edges.flatMap((edge) => edge.data.kind === 'power' && edge.target.startsWith('run:') ? [edge.target.slice(4)] : []));
   const primaryInjectionRunIds = new Set(edges.flatMap((edge) => edge.data.kind === 'power' && edge.targetHandle === 'injection:primary' && edge.target.startsWith('run:') ? [edge.target.slice(4)] : []));
@@ -791,10 +788,14 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const load = loadByRun.get(run.id);
     const wire = wireByRun.get(run.id);
     const led = libraries.leds.find(l => l.id === run.ledProductId);
+    const inputs = {
+      pixelInput: pixelInputs.get(run.id), primaryFeed: primaryFeeds.get(run.id),
+      dataOnly: led?.protocol === 'single_wire', requiresClock: led?.protocol === 'spi',
+    };
     let newInjection: { key?: InjectionPointKey; positionMeters: number; distance: string; firstFeed?: true } | undefined;
     const unpowered = !incomingPowerRunIds.has(run.id);
     if (connectionsOnly) {
-      add(3, { kind: 'run', key: run.id, label: run.name, voltage: load?.voltage, model: {}, detail: {} });
+      add(3, { ...inputs, kind: 'run', key: run.id, label: run.name, voltage: load?.voltage, model: {}, detail: {} });
       continue;
     }
     if (unpowered && load && manualInjectionPixel(load.lengthMeters, load) !== undefined) {
@@ -818,7 +819,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       };
     });
     add(3, {
-      kind: 'run', key: run.id, label: run.name, model: load ? {
+      ...inputs, kind: 'run', key: run.id, label: run.name, model: load ? {
         pixelType: led?.chip, voltage: `${load.voltage} V`, pixels: `${load.pixels} px`, stripLength: length(load.lengthMeters),
       } : { model: 'Missing LED' },
       injectionTaps,
@@ -890,8 +891,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     if (bondable.has(node.id)) node.data.dcGroundNode = node.id as DcGroundNodeId;
     const data = node.data;
     const outputRole = data.kind === 'mains' ? 'ac' : data.kind === 'controller' || data.kind === 'receiver' ? 'data' : 'power';
-    data.usedOutputs = outputs.get(data.kind === 'run' || data.kind === 'receiver' || data.kind === 'stepDown' ? `${node.id}:${outputRole}` : node.id) ?? [];
-    if (data.kind === 'receiver' || data.kind === 'controller') data.usedPowerOutputs = outputs.get(`${node.id}:power`) ?? [];
+    data.usedOutputs = [...new Set(outputs.get(data.kind === 'run' || data.kind === 'receiver' || data.kind === 'stepDown' ? `${node.id}:${outputRole}` : node.id))];
+    if (data.kind === 'receiver' || data.kind === 'controller') data.usedPowerOutputs = [...new Set(outputs.get(`${node.id}:power`))];
     if (data.kind === 'receiver') data.usedChainOut = (outputs.get(`${node.id}:rj45`) ?? []).length > 0;
     if (data.kind === 'psu') data.outputCount = Math.max(data.outputCount ?? data.usedOutputs.length + 1, ...data.usedOutputs);
     if (data.kind === 'mains') {
@@ -902,6 +903,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     if (data.kind !== 'run' && data.kind !== 'group') data.outputCount ??= data.usedOutputs.length;
   }
   const outputNodes = new Map(nodes.map(node => [node.id, node.data]));
+  const stripSupplies = new Set([...primaryFeeds.values()].map(feed => feed.source));
   const hasSpareOutput = (source: HardwareNode['data'] | undefined) => {
     const pinLimit = source?.injectionOutputLimit ?? source?.outputCount ?? 0;
     for (let pin = 1; pin <= pinLimit; pin++) {
@@ -912,7 +914,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   for (const node of nodes) {
     if (!node.data.newInjection) continue;
     const spareOutput = node.data.newInjection.firstFeed
-      ? [...outputNodes.values()].some(source => source.injectionSupplyVoltage !== undefined && source.injectionSupplyVoltage === node.data.voltage && hasSpareOutput(source))
+      ? nodes.some(({ id, data }) => data.injectionSupplyVoltage !== undefined && data.injectionSupplyVoltage === node.data.voltage
+        && (hasSpareOutput(data) || (!data.barPolarity && stripSupplies.has(id))))
       : hasSpareOutput(node.data.injectionSource ? outputNodes.get(node.data.injectionSource) : undefined);
     node.data.newInjection = { ...node.data.newInjection, spareOutput };
   }
@@ -968,11 +971,11 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   };
   const positive = edges.filter(edge => edge.data.kind === 'power');
   const negatives: CableEdge[] = [];
-  function controllerGround(source: string, pin: number, target: string, port: number, barReturn?: Cable['barReturn']) {
-    const controller = byId.get(target)?.data;
+  function outputGround(source: string, pin: number, target: string, port: number, barReturn?: Cable['barReturn']) {
+    const device = byId.get(target)?.data;
     const board = byId.get(source)?.data;
-    if (!controller || !board) return;
-    (controller.usedPixelGroundOutputs ??= []).push(port);
+    if (!device || !board) return;
+    (device.usedPixelGroundOutputs ??= []).push(port);
     if (pin && !barReturn) (board.usedPixelGroundOutputs ??= []).push(pin);
     negatives.push({
       id: JSON.stringify([source, target, 'negative', `gnd:${port}`]),
@@ -981,8 +984,8 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       style: { stroke: wireColors.negative, strokeWidth: 1.75, strokeDasharray: '4 3' },
     });
   }
-  for (const { controller, port, distroId, output } of distroGroundLinks(project, power)) {
-    controllerGround(`distro:${distroId}`, output ?? 0, `controller:${controller.id}`, port);
+  for (const { target, port, distroId, output } of distroGroundLinks(project, power)) {
+    outputGround(`distro:${distroId}`, output ?? 0, target, port);
   }
   const barReturns = new Map<string, { id: string; pin: number; amps: number }>();
   for (const board of power.distroPlans) {
@@ -1007,7 +1010,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       if (!branch || +pin >= bar.terminals || barReturns.has(key)) continue;
       const barReturn = { id: d.id, pin: +pin, amps: branch.amps };
       const port = branch.groundPort;
-      if (port) controllerGround(target, +pin, branch.target, port, barReturn);
+      if (port) outputGround(target, +pin, branch.target, port, barReturn);
       if (connected || port) barReturns.set(key, barReturn);
     }
     byId.get(target)!.data.usedOutputs = Object.keys(bar.returns ?? {}).map(Number);
@@ -1069,9 +1072,9 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   }
   // Explicit pixel-port GND leads are reference-only wiring, distinct from power returns.
   for (const run of project.runs) {
-    const binding = resolvePixelSignalGround(run, project.controllers, libraries.controllers);
+    const binding = resolvePixelSignalGround(run, power);
     if (!binding) continue;
-    const source = nodeId('controller', binding.controllerId);
+    const source = pixelSignalSource(binding);
     const target = nodeId('run', run.id);
     if (!nodeIds.has(source) || !nodeIds.has(target)) continue;
     const sourceData = byId.get(source)?.data;
@@ -1127,6 +1130,72 @@ export function barReturnKey(load: HardwareNode['data'], handle: string) {
   return load.returnKeys?.[handle];
 }
 
+function pixelCableAction(project: Project, nodes: HardwareNode[], from: HardwareNode['data'], pin: number, target: string, patch: Partial<Run>) {
+  const existing = nodes.find(({ data: { pixelInput: cable } }) => cable && cable.sourceKind === from.kind
+    && cable.sourceId === from.key && cable.output === pin && cable.runId !== target)?.data.pixelInput;
+  if (!existing?.controllerId) return (store: AppState) => store.updateRun(project.id, target, patch);
+
+  // Freeze the displayed wiring on this port when splitting it. Otherwise the
+  // allocator can move the first cable or append its tail to the longer branch.
+  const inputs = new Map<string, PixelDataCable>();
+  for (const { data: { pixelInput: cable } } of nodes) {
+    if (cable && cable.controllerId === existing.controllerId && cable.port === existing.port && cable.runId !== target) {
+      inputs.set(cable.runId, cable);
+    }
+  }
+  const runs = project.runs.map(run => {
+    const cable = inputs.get(run.id);
+    if (!cable) return run;
+    return cable.sourceKind === 'run'
+      ? { ...run, ...linkPatch('dataFromRunId', cable.sourceId) }
+      : { ...run, controllerInstanceId: cable.controllerId, controllerPort: cable.port, dataDirect: true };
+  });
+  if (from.kind === 'run' && !canLink(runs, from.key, target, 'dataFromRunId')) return;
+  return (store: AppState) => store.batchEdits(() => {
+    store.updateProject(project.id, { runs });
+    store.updateRun(project.id, target, patch);
+  });
+}
+
+function stripFeeds(nodes: HardwareNode[], source: string, pin: number) {
+  return nodes.flatMap(({ data }) => data.primaryFeed?.source === source && data.primaryFeed.output === pin ? [data.key] : []);
+}
+
+function stripPowerAction(project: Project, nodes: HardwareNode[], from: HardwareNode['data'], pin: number, to: HardwareNode['data'], end = false) {
+  if (from.kind !== 'psu' && from.kind !== 'distro') return;
+  if (pin > (from.injectionOutputLimit ?? from.outputCount ?? 0)) return;
+  const occupied = from.usedOutputs?.includes(pin);
+  const peers = occupied ? stripFeeds(nodes, nodeId(from.kind, from.key), pin) : [];
+  // Reserve equipment inputs, injection feeds and numbered bus terminals exclusively.
+  if (occupied && (!peers.length || peers.includes(to.key) || from.barPolarity)) return;
+  const psu = from.kind === 'psu';
+  const patch: Partial<Run> = {
+    psuInstanceId: psu ? from.key : undefined, psuOutput: psu ? pin : undefined,
+    distroInstanceId: psu ? undefined : from.key, distroOutput: psu ? undefined : pin,
+    powerDisconnected: undefined,
+    ...(end ? { feedPosition: 'end', powerInputAtInjection: true } : {}),
+  };
+  if (!peers.length) return (store: AppState) => store.updateRun(project.id, to.key, patch);
+  return (store: AppState) => store.batchEdits(() => {
+    // An existing feed may have been allocated a socket without a saved pin.
+    store.bulkUpdateRuns(project.id, peers, psu ? { psuOutput: pin } : { distroOutput: pin });
+    store.updateRun(project.id, to.key, patch);
+  });
+}
+
+function editDistroGround(project: Project, target: HardwareNode['data'], port: number, lead?: { distroId: string; output?: number }) {
+  const board = pixelGroundBoard(project, target);
+  if (!board) return;
+  const grounds = { ...board.distroGrounds };
+  if (lead) grounds[port] = lead;
+  else delete grounds[port];
+  const patch = { distroGrounds: Object.keys(grounds).length ? grounds : undefined };
+  return (store: AppState) => {
+    if (target.kind === 'receiver' && target.senderId) store.updateReceiver(project.id, target.senderId, board.id, patch);
+    else if (target.kind === 'controller') store.updateProjectController(project.id, board.id, patch);
+  };
+}
+
 export function connectionAction(project: Project, nodes: HardwareNode[], connection: Connection, mainsFeeds?: readonly MainsFeed[]): ((store: AppState) => void) | undefined {
   const fromData = nodes.find(n => n.id === connection.source)?.data;
   const toData = nodes.find(n => n.id === connection.target)?.data;
@@ -1140,28 +1209,25 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     if (project.groundLinks?.some(link => groundLinkId(link) === groundLinkId(jumper))) return;
     return store => store.updateProject(project.id, { groundLinks: [...(project.groundLinks ?? []), jumper] });
   }
-  // Both terminals are drawn as outputs. Normalize either drag direction to distro -> controller.
-  if (fromData.kind === 'controller' && sourceHandle.startsWith('gnd:') && toData.kind === 'distro') {
+  // Both terminals are drawn as outputs. Normalize either drag direction to distro -> pixel GND.
+  if (fromData.pixelGroundPortCount && sourceHandle.startsWith('gnd:') && toData.kind === 'distro') {
     return connectionAction(project, nodes, {
       source: connection.target, target: connection.source, sourceHandle: targetHandle, targetHandle: sourceHandle,
     }, mainsFeeds);
   }
-  if (fromData.kind === 'distro' && toData.kind === 'controller' && targetHandle.startsWith('gnd:')) {
-    const port = Number(/^gnd:([1-9]\d*)$/.exec(targetHandle)?.[1]);
-    const controller = project.controllers.find(c => c.id === toData.key);
-    const key = controllerGroundKey(toData.key, port);
-    if (!controller || !port || port > (toData.pixelGroundPortCount ?? 0)) return;
+  if (fromData.kind === 'distro' && (toData.kind === 'controller' || toData.kind === 'receiver') && targetHandle.startsWith('gnd:')) {
+    const port = groundPin(targetHandle);
+    if (!port || !groundSocket(toData, targetHandle) || !pixelGroundBoard(project, toData)) return;
     const pin = sourceHandle === 'gnd' ? 0 : Number(/^gnd:([1-9]\d*)$/.exec(sourceHandle)?.[1]);
     if (!Number.isInteger(pin) || pin > (fromData.injectionOutputLimit ?? 0)) return;
     if (fromData.barPolarity === 'negative') {
       const board = project.distros.find(d => d.id === fromData.key);
       if (!board || !pin || board.busBar?.returns?.[pin]) return;
+      const key = pixelGroundKey(toData.kind, toData.key, port);
       return (store: AppState) => store.updateProject(project.id, returnPatch(project, key, undefined, { id: board.id, pin }));
     }
     if (fromData.barPolarity || !fromData.dcGroundNode) return;
-    return (store: AppState) => store.updateProjectController(project.id, controller.id, {
-      distroGrounds: { ...controller.distroGrounds, [port]: { distroId: fromData.key, output: pin || undefined } },
-    });
+    return editDistroGround(project, toData, port, { distroId: fromData.key, output: pin || undefined });
   }
   if (toData.barPolarity === 'negative' || fromData.barPolarity === 'negative') {
     // Loose GND sockets can both be sources. Normalize reverse drags.
@@ -1177,7 +1243,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     if (toData.barPolarity === 'negative') {
       if (!fromData.dcGroundNode || fromData.kind === 'stepDown' || sourceHandle !== 'gnd' || targetHandle !== 'gnd'
         || toData.barInputs?.includes(returnKey(connection.source))
-        || barSource(board) === connection.source || Object.values(bar.returns ?? {}).some(key => !isControllerGround(key))) return;
+        || barSource(board) === connection.source || Object.values(bar.returns ?? {}).some(key => !isPixelGround(key))) return;
       return (store: AppState) => store.updateProjectDistro(project.id, board.id, {
         busBar: { ...bar, ...barSourceFields(connection.source) },
       });
@@ -1224,16 +1290,13 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     }
     return;
   }
-  const pixelGroundMatch = /^gnd:(\d+)$/.exec(sourceHandle);
-  if (pixelGroundMatch) {
-    const port = Number(pixelGroundMatch[1]);
+  const port = groundPin(sourceHandle);
+  if (port) {
     const run = toData.kind === 'run' ? project.runs.find((candidate) => candidate.id === toData.key) : undefined;
-    if (fromData.kind !== 'controller' || toData.kind !== 'run' || targetHandle !== RUN_GROUND_INPUT || !run) return;
-    const projectController = project.controllers.find((candidate) => candidate.id === fromData.key);
-    if (!projectController || port < 1 || port > (fromData.pixelGroundPortCount ?? 0)) return;
-    if (run.pixelSignalGround?.controllerId === fromData.key && run.pixelSignalGround.port === port) return;
+    if (!run || targetHandle !== RUN_GROUND_INPUT || !pixelGroundBoard(project, fromData) || !groundSocket(fromData, sourceHandle)) return;
+    if (run.pixelSignalGround?.port === port && pixelSignalSource(run.pixelSignalGround) === connection.source) return;
     return (store: AppState) => store.updateRun(project.id, toData.key, {
-      pixelSignalGround: { controllerId: fromData.key, port },
+      pixelSignalGround: fromData.kind === 'receiver' ? { receiverId: fromData.key, port } : { controllerId: fromData.key, port },
     });
   }
   if (toData.kind === 'run' && targetHandle === 'gnd') return;
@@ -1275,7 +1338,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     const pin = Number(output);
     if (!Number.isInteger(pin) || pin < 1 || pin > 10000) return;
     const pinLimit = from.injectionOutputLimit ?? from.outputCount ?? 0;
-    if (pin > pinLimit || from.usedOutputs?.includes(pin)) return;
+    if (pin > pinLimit) return;
     const run = project.runs.find(candidate => candidate.id === to.key);
     if (!run) return;
     const sourceNode = nodeId(from.kind, from.key);
@@ -1284,18 +1347,9 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
       : undefined;
     if (to.newInjection?.firstFeed && (targetHandle === 'injection:add' || firstFeedEndTap)) {
       if ((from.kind !== 'psu' && from.kind !== 'distro') || from.injectionSupplyVoltage === undefined || from.injectionSupplyVoltage !== to.voltage) return;
-      const psuInstanceId = from.kind === 'psu' ? from.key : undefined;
-      const distroInstanceId = from.kind === 'distro' ? from.key : undefined;
-      return (store: AppState) => store.updateRun(id, to.key, {
-        psuInstanceId,
-        psuOutput: psuInstanceId ? pin : undefined,
-        distroInstanceId,
-        distroOutput: distroInstanceId ? pin : undefined,
-        powerDisconnected: undefined,
-        feedPosition: 'end',
-        powerInputAtInjection: true,
-      });
+      return stripPowerAction(project, nodes, from, pin, to, true);
     }
+    if (from.usedOutputs?.includes(pin)) return;
     if (from.kind !== 'psu' && from.kind !== 'distro' && from.kind !== 'group') return;
     if (to.injectionSource !== sourceNode) return;
     let injectionKey: InjectionPointKey;
@@ -1321,6 +1375,13 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     };
   }
   if (kind !== connection.targetHandle) return;
+  if (kind === 'data' && from.dataOnly && to.requiresClock) return;
+  if (kind === 'power') {
+    const voltage = from.voltage ?? from.injectionSupplyVoltage;
+    if (voltage && to.supportedVoltages && !to.supportedVoltages.includes(voltage)) return;
+    if (to.kind === 'run' && ((voltage && voltage !== to.voltage)
+      || (to.voltage && from.supportedVoltages && !from.supportedVoltages.includes(to.voltage)))) return;
+  }
   // Generated boards stay locked except for manual DC controller power feeds: wiring a
   // controller onto a free fused output persists as the controller's explicit distro feed.
   if (kind === 'power' && (to.autoStepDownHardware || (from.autoStepDownHardware && from.kind !== 'stepDown'))) return;
@@ -1328,7 +1389,8 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   if (kind === 'power' && !generatedControllerFeed && (from.autoSplitFrom || to.autoSplitFrom || from.autoGeneratedDistro || to.autoGeneratedDistro || from.splitSupply)) return;
   if (from.kind === 'run' && to.kind === 'run' && (kind === 'power' || kind === 'data')) {
     const key = kind === 'power' ? 'powerFromRunId' : 'dataFromRunId';
-    if (!canLink(project.runs, from.key, to.key, key) || (kind === 'power' && from.voltage !== to.voltage)) return;
+    if (output !== '1' || !canLink(project.runs, from.key, to.key, key) || (kind === 'power' && from.voltage !== to.voltage)) return;
+    if (kind === 'data') return pixelCableAction(project, nodes, from, 1, to.key, linkPatch(key, from.key));
     return (store: AppState) => store.updateRun(id, to.key, linkPatch(key, from.key));
   }
   const pin = Number(output);
@@ -1344,9 +1406,11 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     : kind === 'power' && from.autoGeneratedDistro ? (from.injectionOutputLimit ?? from.outputCount ?? 0)
     : (from.outputCount ?? 0);
   if (!(sparsePin ?? (pin <= pinLimit))) return;
-  // Receiver power outputs may feed several runs (expanded connectors share power); no occupancy limit.
+  // Pin existing automatic feeds too, so adding a branch reports an overload
+  // instead of quietly moving the first strip to the converter.
   if (from.kind === 'receiver' && to.kind === 'run' && kind === 'power') {
-    return (store: AppState) => store.updateRun(id, to.key, { powerReceiverId: from.key, receiverPowerOutput: pin });
+    const peers = stripFeeds(nodes, connection.source, pin);
+    return (store: AppState) => store.bulkUpdateRuns(id, [...peers, to.key], { powerReceiverId: from.key, receiverPowerOutput: pin });
   }
   // Controller fused outputs may deliberately feed several runs (including split DATA pairs).
   if (from.kind === 'controller' && to.kind === 'run' && kind === 'power') {
@@ -1362,14 +1426,13 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     // Transmitter-only senders have no direct pixel outputs; hybrid chain senders permit
     // only their fused local data sockets, never the RJ45 chain sockets.
     if (from.isSender && !(from.chainSender && (from.controllerLocalPorts ? from.controllerLocalPorts.includes(pin) : pin <= (from.localOutputCount ?? 0)))) return;
-    return (store: AppState) => store.updateRun(id, to.key, { controllerInstanceId: from.key, controllerPort: pin, dataDisconnected: undefined });
+    return pixelCableAction(project, nodes, from, pin, to.key, { controllerInstanceId: from.key, controllerPort: pin, dataDirect: true, dataDisconnected: undefined });
   }
   if (from.kind === 'receiver' && to.kind === 'run' && kind === 'data') {
     if (!from.senderId) return;
     const globalPort = from.receiverPorts?.[pin - 1];
     if (!globalPort) return;
-    if (from.usedOutputs?.includes(pin)) return;
-    return (store: AppState) => store.updateRun(id, to.key, { controllerInstanceId: from.senderId, controllerPort: globalPort, dataDisconnected: undefined });
+    return pixelCableAction(project, nodes, from, pin, to.key, { controllerInstanceId: from.senderId, controllerPort: globalPort, dataDirect: true, dataDisconnected: undefined });
   }
   if (from.kind === 'controller' && to.kind === 'receiver' && kind === 'rj45') {
     if (!from.isSender || !to.senderId) return;
@@ -1377,10 +1440,10 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     // offset so the dragged socket maps back to its chain number.
     const chainPort = from.controllerChainSockets?.find(socket => socket.pin === pin)?.port ?? (from.chainSender ? pin - (from.localOutputCount ?? 0) : pin);
     if (from.chainSender && chainPort < 1) return;
-    if (!from.chainSender && from.usedOutputs?.includes(pin)) return;
     if (!to.receiverProductId || !from.compatibleReceiverIds?.includes(to.receiverProductId)) return;
-    // Moving to a different sender requires a free board slot on it.
-    if (to.senderId !== from.key && !from.chainSender && (from.receiverCount ?? 0) >= (from.outputCount ?? 0)) return;
+    // An incompatible board in an imported plan still occupies its jack even
+    // though it has no live data edge. Unplug it before reusing the jack.
+    if (!from.chainSender && project.controllers.find(c => c.id === from.key)?.receivers?.some(board => board.senderPort === pin)) return;
     if (to.senderId !== from.key && from.chainSender && !from.hasChainCapacity) return;
     return (store: AppState) => store.updateReceiver(id, to.senderId!, to.key, { senderPort: chainPort }, from.key);
   }
@@ -1388,7 +1451,9 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
   // RJ45 input cables it downstream on the same chain — the board joins the chain right
   // after the upstream board in physical order.
   if (from.kind === 'receiver' && to.kind === 'receiver' && kind === 'rj45') {
-    if (from.key === to.key) return;
+    if (from.key === to.key || !from.chainOut || pin !== 1 || !from.senderId || from.senderId !== to.senderId) return;
+    const owner = nodes.find(node => node.id === nodeId('controller', from.senderId!))?.data;
+    if (!to.receiverProductId || !owner?.compatibleReceiverIds?.includes(to.receiverProductId)) return;
     return (store: AppState) => store.cableReceiverAfter(id, from.key, to.key);
   }
   if (kind === 'power' && to.kind === 'stepDown') {
@@ -1412,6 +1477,9 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
       : !to.mainsKey && to.supportedVoltages?.includes(from.voltage) && (to.kind !== 'distro' || to.voltage === undefined || to.voltage === from.voltage);
     if (!compatible) return;
     const targetNode = nodeId(to.kind, to.key);
+    const peers = stripFeeds(nodes, connection.source, pin);
+    if (to.kind !== 'run' && peers.length > 1) return;
+    if (to.kind === 'run' && from.usedOutputs?.includes(pin) && !peers.length) return;
     const binding = { groupId: from.key, voltage: from.voltage };
     return (store: AppState) => {
       const nextPins: NonNullable<Project['autoSupplyPins']> = {};
@@ -1423,13 +1491,18 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
       for (const [target, targetPin] of Object.entries(groupPins)) {
         if (targetPin === pin) delete groupPins[target];
       }
+      if (to.kind === 'run') for (const peer of peers) groupPins[nodeId('run', peer)] = pin;
       groupPins[targetNode] = pin;
       nextPins[from.key] = groupPins;
+      const heldPins = project.autoOutputPins?.[connection.source];
+      const outputs = heldPins && { ...heldPins, [outputKey(targetNode)]: pin };
+      if (outputs && to.kind === 'run') for (const peer of peers) outputs[outputKey(nodeId('run', peer))] = pin;
       const manualGroup = from.key.startsWith('manual:') ? from.key.slice(7) : undefined;
       const preferredKey = parsePreferredGroupKey(from.key);
       const perRun = autoPsuScope(project) === 'perRun';
       store.updateProject(id, {
         autoSupplyPins: nextPins,
+        ...(outputs ? { autoOutputPins: { ...project.autoOutputPins, [connection.source]: outputs } } : {}),
         runs: project.runs.map((run) => {
           if (to.kind !== 'run' || run.id !== to.key) return run;
           const wasAutomatic = !run.psuInstanceId && !run.distroInstanceId && !run.powerDisconnected && !run.powerFromRunId && !run.powerReceiverId && !run.powerControllerId && !run.powerStepDownId;
@@ -1479,6 +1552,7 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     };
   }
   if (kind !== 'power' || (from.kind !== 'psu' && from.kind !== 'distro')) return;
+  if (to.kind === 'run') return stripPowerAction(project, nodes, from, pin, to);
   if (from.usedOutputs?.includes(pin)) return;
   const psuInstanceId = from.kind === 'psu' ? from.key : undefined;
   const distroInstanceId = from.kind === 'distro' ? from.key : undefined;
@@ -1488,7 +1562,6 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
     if (!to.receiverPowerCount) return;
     return (store: AppState) => store.updateReceiver(id, to.senderId!, to.key, { powerPsuInstanceId: psuInstanceId, powerDistroInstanceId: distroInstanceId, distroOutput, psuOutput });
   }
-  if (to.kind === 'run') return (store: AppState) => store.updateRun(id, to.key, { psuInstanceId, distroInstanceId, distroOutput, psuOutput, powerDisconnected: undefined });
   if (to.kind === 'controller' && !to.mainsKey) {
     if (from.autoGeneratedDistro && (from.voltage === undefined || !to.supportedVoltages?.includes(from.voltage))) return;
     return (store: AppState) => store.updateProjectController(id, to.key, {
@@ -1523,10 +1596,8 @@ export function disconnectCable(store: AppState, project: Project, target: Hardw
       : { ...bar, ...barSourceFields(), returns: groundOnlyReturns(bar) } });
     return;
   }
-  if (cable.controllerGroundPort && target.kind === 'controller') {
-    const distroGrounds = { ...project.controllers.find(c => c.id === key)?.distroGrounds };
-    delete distroGrounds[cable.controllerGroundPort];
-    store.updateProjectController(id, key, { distroGrounds: Object.keys(distroGrounds).length ? distroGrounds : undefined });
+  if (cable.controllerGroundPort) {
+    editDistroGround(project, target, cable.controllerGroundPort)?.(store);
     return;
   }
   if (target.kind === 'controller' && cable.kind === 'artnet') {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedLibraries } from '../../data/seedLibraries';
-import { calculateProjectPlan } from '../../engine';
+import { calculateProjectPlan, DEFAULT_AUTO_STEP_DOWN } from '../../engine';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { createAppStore } from '../../store/useAppStore';
 import type { Libraries, Project, Run } from '../../types/models';
@@ -69,6 +69,14 @@ function graph(project: Project) {
   return editorGraph({ project, plan: calculateProjectPlan(project, libraries), libraries, unitSystem: 'metric' });
 }
 
+function expandedMk2() {
+  const project = receiverProject();
+  const controller = project.controllers[0];
+  controller.controllerLibraryId = 'ctrl-sheet-advatek-pixlite-16-long-range-mk2';
+  controller.receivers![0].receiverProductId = 'rcvr-advatek-pixlite-mk2-isolated-receiver';
+  return project;
+}
+
 class MemoryRepository implements StorageRepository {
   projects: Project[];
   libraries: Libraries = createSeedLibraries();
@@ -104,6 +112,28 @@ describe('receiver power in the wiring graph', () => {
     expect(dataEdges.every((edge) => edge.sourceHandle?.startsWith('data:'))).toBe(true);
     expect(receiver.data.usedOutputs).toContain(1);
     expect(receiver.data.usedPowerOutputs).toEqual(expect.arrayContaining([1, 2]));
+  });
+
+  it('warns only when a data pin is split, not for distinct R1F-S outputs sharing the 10 A connector', () => {
+    const project = receiverProject();
+    project.controllers[0].controllerLibraryId = 'ctrl-advatek-pixlite-t16x-s-mk3';
+    project.controllers[0].receivers![0].receiverProductId = 'rcvr-advatek-pixlite-r1f-s';
+    for (const run of project.runs) Object.assign(run, { receiverPowerOutput: 1, wattageMode: 'custom_amps', customAmpsPerPixel: 0.055 });
+    expect(calculateProjectPlan(project, libraries).validationIssues.some(i => i.code === 'split-data-output')).toBe(false);
+    const store = storeWith(project);
+    connectionAction(project, graph(project).nodes, {
+      source: 'receiver:board-1', sourceHandle: 'data:1', target: 'run:run-2', targetHandle: 'data',
+    })!(store.getState());
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(store.getState().projects[0])));
+    const { dataPlan, powerPlan, validationIssues } = calculateProjectPlan(saved, libraries);
+    expect(dataPlan.patchTable.map(p => [p.receiverOutput, p.pixelStart])).toEqual([[1, 1], [1, 1]]);
+    expect(powerPlan.receiverPlans[0]).toMatchObject({ outputOverloaded: true, overloaded: true });
+    expect(powerPlan.receiverPlans[0].totalAmps).toBeCloseTo(11);
+    const warnings = validationIssues.filter(i => i.code === 'split-data-output');
+    expect(warnings).toMatchObject([{ severity: 'warning', message: expect.stringMatching(/Receiver 1 D1.*noise/) }]);
+    const feeds = graph(saved).edges.filter(e => e.source === 'receiver:board-1');
+    expect(feeds.filter(e => e.data.kind === 'power' && e.sourceHandle === 'power:1')).toHaveLength(2);
+    expect(feeds.filter(e => e.sourceHandle === 'data:1' && e.data.feedWarning)).toHaveLength(2);
   });
 
   it('routes the PSU feed into the receiver power input', () => {
@@ -155,6 +185,47 @@ describe('receiver power in the wiring graph', () => {
     project.runs[0].receiverPowerOutput = undefined;
     const { nodes } = graph(project);
     expect(connectionAction(project, nodes, { source: 'receiver:board-1', target: 'run:run-1', sourceHandle: 'power:5', targetHandle: 'power' })).toBeUndefined();
+  });
+
+  it('checks supply voltage and clock requirements independently when branching from a Mk2', () => {
+    const project = expandedMk2();
+    const strip = project.runs[1];
+    strip.powerReceiverId = undefined;
+    strip.receiverPowerOutput = undefined;
+    strip.powerDisconnected = true;
+    strip.ledProductId = libraries.leds.find(led => led.voltage === 5 && led.protocol === 'single_wire')!.id;
+    const branch = (kind: 'power' | 'data') => connectionAction(project, graph(project).nodes, {
+      source: 'receiver:board-1', sourceHandle: `${kind}:1`, target: 'run:run-2', targetHandle: kind,
+    });
+    expect(branch('power')).toBeUndefined();
+    expect(branch('data')).toBeDefined();
+    strip.ledProductId = libraries.leds.find(led => led.protocol === 'spi')!.id;
+    expect(branch('data')).toBeUndefined();
+    project.controllers[0].expandedMode = false;
+    expect(branch('data')).toBeDefined();
+  });
+
+  it('keeps an automatic Mk2 feed on its original fuse when a manual branch takes P1 above 7.5 A', () => {
+    const project = expandedMk2();
+    project.controllers[0].receivers![0].powerPsuInstanceId = undefined;
+    project.assumptions.autoStepDown = { ...DEFAULT_AUTO_STEP_DOWN, enabled: true, outputVoltage: 12 };
+    project.runs = project.runs.map((run, i) => ({
+      ...run, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: i === 1,
+      wattageMode: 'custom_amps', customAmpsPerPixel: 0.04,
+    }));
+    const store = storeWith(project);
+    const { nodes, edges } = graph(project);
+    const output = { source: 'receiver:board-1', sourceHandle: 'power:1', targetHandle: 'power' };
+    expect(edges.find(e => e.target === 'run:run-1' && e.data.kind === 'power')).toMatchObject(output);
+    connectionAction(project, nodes, { ...output, target: 'run:run-2' })!(store.getState());
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(store.getState().projects[0])));
+    const { powerPlan, validationIssues } = calculateProjectPlan(saved, libraries);
+    expect(powerPlan.receiverPlans[0].outputs).toMatchObject([{ output: 1, amps: 8, runIds: ['run-1', 'run-2'] }]);
+    expect(powerPlan.stepDownPlans[0].runIds).toEqual([]);
+    expect(validationIssues.some(issue => issue.code === 'receiver-power-output-overload')).toBe(true);
+    expect(validationIssues.some(issue => issue.code === 'split-data-output')).toBe(false);
+    store.getState().undo();
+    expect(store.getState().projects[0].runs).toEqual(project.runs);
   });
 
   it('disconnectCable clears the receiver power input and run feeds explicitly', () => {
@@ -227,26 +298,26 @@ describe('receiver power in the wiring graph', () => {
 });
 
 describe('receiverSocketSlots pairing order', () => {
-  const names = (slots: ReturnType<typeof receiverSocketSlots>) => slots.map((slot) => `${slot.role === 'power' ? 'PWR' : 'DATA'} ${slot.n}`);
+  const names = (slots: ReturnType<typeof receiverSocketSlots>) => slots.map((slot) => `${slot.role === 'power' ? 'PWR' : slot.role.toUpperCase()} ${slot.n}`);
 
   it('pairs one power connector per data output for R4D-S (4 data / 4 power)', () => {
-    expect(names(receiverSocketSlots(4, 4))).toEqual([
-      'PWR 1', 'DATA 1', 'PWR 2', 'DATA 2', 'PWR 3', 'DATA 3', 'PWR 4', 'DATA 4',
+    expect(names(receiverSocketSlots(4, 4, 4))).toEqual([
+      'PWR 1', 'GND 1', 'DATA 1', 'PWR 2', 'GND 2', 'DATA 2', 'PWR 3', 'GND 3', 'DATA 3', 'PWR 4', 'GND 4', 'DATA 4',
     ]);
   });
 
   it('groups expanded R2F-S/Mk2 outputs across two shared power connectors (4 data / 2 power)', () => {
-    expect(names(receiverSocketSlots(4, 2))).toEqual([
-      'PWR 1', 'DATA 1', 'DATA 2', 'PWR 2', 'DATA 3', 'DATA 4',
+    expect(names(receiverSocketSlots(4, 2, 2))).toEqual([
+      'PWR 1', 'GND 1', 'DATA 1', 'DATA 2', 'PWR 2', 'GND 2', 'DATA 3', 'DATA 4',
     ]);
   });
 
   it('pairs normal-mode R2F-S/Mk2 outputs (2 data / 2 power)', () => {
-    expect(names(receiverSocketSlots(2, 2))).toEqual(['PWR 1', 'DATA 1', 'PWR 2', 'DATA 2']);
+    expect(names(receiverSocketSlots(2, 2, 2))).toEqual(['PWR 1', 'GND 1', 'DATA 1', 'PWR 2', 'GND 2', 'DATA 2']);
   });
 
   it('shares the single R1F-S connector across both limited-pinout data outputs (2 data / 1 power)', () => {
-    expect(names(receiverSocketSlots(2, 1))).toEqual(['PWR 1', 'DATA 1', 'DATA 2']);
+    expect(names(receiverSocketSlots(2, 1, 1))).toEqual(['PWR 1', 'GND 1', 'DATA 1', 'DATA 2']);
   });
 
   it('covers every data output exactly once even when the division is uneven', () => {
@@ -256,7 +327,7 @@ describe('receiverSocketSlots pairing order', () => {
   });
 
   it('keeps power connectors available on boards with no active data outputs (wrong mode / disconnected)', () => {
-    expect(names(receiverSocketSlots(0, 2))).toEqual(['PWR 1', 'PWR 2']);
+    expect(names(receiverSocketSlots(0, 2, 2))).toEqual(['PWR 1', 'GND 1', 'PWR 2', 'GND 2']);
   });
 
   it('falls back to data-only ordering for receivers without a power spec', () => {

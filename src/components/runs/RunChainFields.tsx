@@ -1,4 +1,5 @@
 import { canLink, linkPatch, type LinkKey } from '../../engine/runChains';
+import { SPLIT_DATA_WARNING } from '../../engine/dataPlan';
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import type { Libraries, Project, Run } from '../../types/models';
 
@@ -23,7 +24,7 @@ export function RunChainFields({ project, run, libraries, onChange, idPrefix, in
     if (!canLink(project.runs, candidate.id, run.id, key) && candidate.id !== run[key]) return false;
     return key === 'dataFromRunId' || targetVoltage === undefined || voltageFor(candidate) === targetVoltage;
   });
-  const downstream = (key: LinkKey) => project.runs.find((candidate) => candidate.id !== run.id && candidate[key] === run.id);
+  const downstream = (key: LinkKey) => project.runs.filter((candidate) => candidate.id !== run.id && candidate[key] === run.id).map(candidate => candidate.name);
   const upstream = (key: LinkKey) => project.runs.find((candidate) => candidate.id === run[key]);
   const combinedOptions = project.runs.filter((candidate) => {
     if (candidate.id === run.id) return false;
@@ -70,14 +71,15 @@ export function RunChainFields({ project, run, libraries, onChange, idPrefix, in
         </select>
         <span className="mt-1 block text-[10px] font-normal normal-case tracking-normal text-slate-500 dark:text-slate-400">
           Selecting a strip replaces both input sources; the individual fields can change or clear either one separately.
-          {combinedOptions.length === 0 && ' No shared upstream strips: both outputs must be available and the effective voltages must match.'}
+          {combinedOptions.length === 0 && ' Choose a strip with matching voltage that does not create a loop.'}
         </span>
       </label>
       {select('powerFromRunId', 'Power in from strip', 'Use supply settings')}
       {select('dataFromRunId', 'Data in from strip', 'Use controller settings')}
       <div className="rounded bg-white p-2 text-[11px] leading-5 dark:bg-slate-900 sm:col-span-2">
-        <div><span className="font-semibold text-[#e69228]">Power out:</span> {powerOut?.name ?? 'Not chained'}</div>
-        <div><span className="font-semibold text-[#0da99d]">Data out:</span> {dataOut?.name ?? 'Not chained'}</div>
+        <div><span className="font-semibold text-[#e69228]">Power out:</span> {powerOut.join(', ') || 'Not chained'}</div>
+        <div><span className="font-semibold text-[#0da99d]">Data out:</span> {dataOut.join(', ') || 'Not chained'}</div>
+        {dataOut.length > 1 && <div className="text-amber-700 dark:text-amber-300">{SPLIT_DATA_WARNING}</div>}
         {powerIn && <div className="text-slate-500">Power supply, distro, group, and disconnect settings are inherited from {powerIn.name}.</div>}
         {dataIn && <div className="text-slate-500">Controller and port settings come through {dataIn.name}.</div>}
       </div>

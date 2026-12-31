@@ -10,7 +10,7 @@ import type { Project, ProjectController } from '../../types/models';
 import { ProductPicker } from '../runs/LedProductPicker';
 import { RunInlineEditor } from '../runs/RunInlineEditor';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
-import { confirmAndConvertControllerToReceiver, conversionHosts, isReceiverPick, receiverPickId } from '../controllers/receiverPick';
+import { confirmAndConvertControllerToReceiver, isReceiverPick, receiverPickId, receiverPickOptions } from '../controllers/receiverPick';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
@@ -286,7 +286,7 @@ export function HardwareInspector(props: Props) {
       {ctrl && <>
         <Field name="Label"><input value={ctrl.label} onChange={e => updateCtrl({ label: e.target.value })} /></Field>
         <Field name="Controller model"><ControllerModelSelect aria-label="Controller model" projectLabel={ctrl.label} value={ctrl.controllerLibraryId}
-          controllers={libraries.controllers} receivers={libraries.receivers} receiversDisabled={!conversionHosts(project, libraries, ctrl.id).length}
+          controllers={libraries.controllers} receivers={libraries.receivers} receiverOptions={receiverPickOptions(project, libraries, ctrl.id)}
           onPick={(picked, label) => {
             if (isReceiverPick(picked)) {
               confirmAndConvertControllerToReceiver({ project, libraries, controller: ctrl, receiverProductId: receiverPickId(picked), convertControllerToReceiver: store.convertControllerToReceiver });

@@ -1,6 +1,7 @@
 import { barBranches, barSettings, isBusBar, negativeBar, positiveBar } from './busBar';
 import type { Libraries, Project, ValidationIssue, Voltage, WireGauge } from '../types/models';
 import { autoPsuScope } from './autoPsu';
+import { SPLIT_DATA_WARNING } from './dataPlan';
 import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS, wireSpec } from './constants';
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
@@ -9,7 +10,8 @@ import { calculateDecoderDmxPlan, pwmStripPlan } from './lighting';
 import { manualInjectionPixel } from './powerPlan';
 import { configuredMainSource, isNetworkAcFeed } from './mains';
 import { falconF16v4Layout } from './falconF16v4';
-import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, senderPortNumbers, usesT8LimitedPinout } from './receivers';
+import { chainSlotCapacity, chainSlotsUsed, compatibleReceivers, controllerMaxPixelsPerPort, controllerOutputs, isChainSender, senderPortNumbers } from './receivers';
+import { partialPixLitePairing } from './pixLite';
 import { receiverPowerSpec } from './receiverPower';
 import { canLink } from './runChains';
 import { formatWireGauge, metersToFeet } from './units';
@@ -44,7 +46,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     ...plan.powerPlan.stepDownPlans.flatMap((stepDown) => stepDown.runIds.filter((id) => !stepDown.incompatibleRunIds.includes(id))),
     ...plan.powerPlan.distroPlans.flatMap((distro) => distro.outputAssignments.flatMap((output) => output.kind === 'injection' && !output.unverified && output.runId ? [output.runId] : [])),
   ]);
-  const chainedSecondaryRunIds = new Set(plan.dataPlan.portUsage.flatMap((usage) => usage.runIds.slice(1)));
+  const chainedSecondaryRunIds = new Set(plan.dataPlan.cables.filter(cable => cable.sourceKind === 'run').map(cable => cable.runId));
   const effectiveControllerById = new Map(project.controllers.map((controller) => [controller.id, controller]));
   const dataWarnMeters = project.assumptions.dataLineWarningLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineWarningLengthMeters ?? 3.6576;
   const dataMaxMeters = project.assumptions.dataLineMaxLengthMeters ?? DEFAULT_ASSUMPTIONS.dataLineMaxLengthMeters ?? 4.8768;
@@ -84,12 +86,12 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       const kind = key === 'powerFromRunId' ? 'power' : 'data';
       const source = project.runs.find((candidate) => candidate.id === sourceId);
       const conflict = key === 'powerFromRunId'
-        ? Boolean(run.powerDisconnected || run.psuInstanceId || run.distroInstanceId || run.powerStepDownId)
+        ? Boolean(run.powerDisconnected || run.psuInstanceId || run.distroInstanceId || run.powerStepDownId || run.powerReceiverId || run.powerControllerId)
         : Boolean(run.dataDisconnected || run.controllerInstanceId);
       if (!source) {
         issues.push(issue('error', `missing-${kind}-chain-source`, `Strip "${run.name}" references a missing upstream ${kind} strip.`, 'Choose an existing upstream strip or use direct settings.', { runId: run.id }));
       } else if (!canLink(project.runs, sourceId, run.id, key)) {
-        issues.push(issue('error', `invalid-${kind}-chain`, `Strip "${run.name}" has a cyclic or conflicting ${kind} chain link.`, `Keep each ${kind} chain linear with only one downstream strip per output.`, { runId: run.id }));
+        issues.push(issue('error', `invalid-${kind}-chain`, `Strip "${run.name}" has a cyclic or invalid ${kind} chain link.`, `Check each ${kind} chain for loops and give each strip only one input source.`, { runId: run.id }));
       } else if (conflict) {
         issues.push(issue('error', `conflicting-${kind}-chain`, `Strip "${run.name}" mixes a ${kind} chain input with direct ${kind} settings.`, 'Use either the upstream strip or direct settings, not both.', { runId: run.id }));
       } else if (key === 'powerFromRunId') {
@@ -229,11 +231,14 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       if (!summary) continue;
       const first = members[0].run;
       const last = members[members.length - 1].run;
-      const passedAmps = members[1].power.circuit?.input.amps;
+      const children = members.filter(({ run }) => run.powerFromRunId === first.id);
+      const passedAmps = children.every(({ power }) => power.circuit)
+        ? children.reduce((sum, { power }) => sum + power.circuit!.input.amps, 0) : undefined;
+      const label = summary.branched ? `Branched power feed from "${first.name}" (${summary.stripCount} strips)` : `Power chain "${first.name}" to "${last.name}"`;
       const estimate = passedAmps === undefined ? ''
-        : ` First strip estimate: ${summary.inputAmps.toFixed(2)} A in, ${Math.abs(passedAmps).toFixed(2)} A ${passedAmps < 0 ? 'flowing back from the next strip' : 'passed on'}.`;
+        : ` First strip estimate: ${summary.inputAmps.toFixed(2)} A in, ${Math.abs(passedAmps).toFixed(2)} A ${passedAmps < 0 ? 'flowing back from the next strip' : 'passed on'}${children.length > 1 ? ` (net across ${children.length} cables)` : ''}.`;
       issues.push(issue('warning', 'power-chain-pass-through-unrated',
-        `Power chain "${first.name}" to "${last.name}": wire gauge and length do not verify the current limits of the strips' copper traces or connectors.${estimate}`,
+        `${label}: wire gauge and length do not verify the current limits of the strips' copper traces or connectors.${estimate}`,
         summary.multiFeed
           ? 'Check strip and connector ratings. Verify protection at both ends of jumpers that can be energized from either direction.'
           : 'Check each strip and connector with the supplier for the current it must carry, or use separate fused feeds.',
@@ -344,12 +349,15 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       const claimedPorts = new Map<number, string>();
       for (const board of boards) {
         const receiverProduct = libraries.receivers.find((candidate) => candidate.id === board.receiverProductId);
+        const partial = partialPixLitePairing(product, Boolean(product.supportsExpandedMode && instance.expandedMode), board.receiverProductId);
         if (!receiverProduct) {
           issues.push(issue('error', 'receiver-missing-product', `Receiver "${board.label}" on "${instance.label}" references missing library product ${board.receiverProductId}.`, 'Select a valid receiver product for this board.', { controllerId: instance.id }));
         } else if (!compatibleIds.has(board.receiverProductId)) {
           issues.push(issue('error', 'receiver-incompatible', `Receiver "${board.label}" (${receiverProduct.name}) is not compatible with "${instance.label}" in its current mode.`, 'Choose a compatible receiver model or change the sender mode.', { controllerId: instance.id }));
-        } else if (usesT8LimitedPinout(product, instance, board.receiverProductId)) {
-          issues.push(issue('warning', 'receiver-limited-pinout', `Receiver "${board.label}" (R1F-S) on "${instance.label}" uses the limited pinout: 2 data-only outputs, no clock.`, 'Two data-only strips only. Use the expanded pinout with sender Expanded Mode OFF.', { controllerId: instance.id }));
+        } else if (partial === 'limited-pinout') {
+          issues.push(issue('warning', 'receiver-limited-pinout', `Receiver "${board.label}" (R1F-S) on "${instance.label}" has partial support: 2 data-only runs share one 10 A connector, no clock.`, 'Use the expanded wiring layout with sender Expanded Mode OFF. Use the T16X-S Mk3 for data + clock.', { controllerId: instance.id }));
+        } else if (partial === 'shared-connectors') {
+          issues.push(issue('warning', 'receiver-partial-use', `Receiver "${board.label}" is an R2F-S on a T8-S Mk3 expanded output: 4 data-only outputs are spread across its 2 power connectors — partial use, not recommended by Advatek.`, 'Prefer the R4D-S for expanded mode, or verify wiring against the Advatek pairing guide.', { controllerId: instance.id }));
         }
         if (board.senderPort !== undefined) {
           const senderPorts = senderPortNumbers(product, instance);
@@ -477,7 +485,6 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   // needs a local DC input, and powered runs must match the board supply exactly.
   const receiverOwnerById = new Map(project.controllers.flatMap((controller) => (controller.receivers ?? []).map((receiver) => [receiver.id, controller])));
   for (const instance of project.controllers) {
-    const controllerProduct = libraries.controllers.find((candidate) => candidate.id === instance.controllerLibraryId);
     for (const board of instance.receivers ?? []) {
       const spec = receiverPowerSpec(board.receiverProductId);
       const receiverPlan = plan.powerPlan.receiverPlans.find((candidate) => candidate.receiver.id === board.id);
@@ -522,14 +529,12 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
           issues.push(issue('error', 'receiver-power-output-overload', `Receiver "${board.label}" output P${worst.output} draws ${worst.amps.toFixed(1)}A, above its ${spec.maxAmpsPerOutput}A continuous rating.`, 'Move strips to other outputs or supplies, or reduce brightness/length.', { controllerId: instance.id }));
         }
         if (receiverPlan.overloaded) {
-          issues.push(issue('error', 'receiver-power-overload', `Receiver "${board.label}" draws ${receiverPlan.totalAmps.toFixed(1)}A in total, above its ${spec.maxAmps}A continuous board rating.`, 'Split the load across more receivers or supplies.', { controllerId: instance.id }));
+          const { amps, logicAmps } = receiverPlan.input;
+          issues.push(issue('error', 'receiver-power-overload', `Receiver "${board.label}" draws ${amps.toFixed(1)}A in total${logicAmps ? ` (including ${logicAmps}A board logic)` : ''}, above its ${spec.maxAmps}A continuous board rating.`, 'Split the load across more receivers or supplies.', { controllerId: instance.id }));
         }
-        if (board.receiverProductId === 'rcvr-advatek-pixlite-mk2-long-range-receiver' && supplyVoltage !== undefined && supplyVoltage > 12) {
-          issues.push(issue('warning', 'receiver-power-mk2-cooling', `Receiver "${board.label}" above 12V input may require extra cooling per the Mk2 receiver manual.`, 'Verify thermal conditions or prefer 12V or lower.', { controllerId: instance.id }));
+        if (spec.coolingAboveVolts !== undefined && supplyVoltage !== undefined && supplyVoltage > spec.coolingAboveVolts) {
+          issues.push(issue('warning', 'receiver-power-mk2-cooling', `Receiver "${board.label}" above ${spec.coolingAboveVolts}V input may require extra cooling per the Mk2 receiver manual.`, 'Check cooling at 24V. The manual recommends 5-12V.', { controllerId: instance.id }));
         }
-      }
-      if (controllerProduct?.id === 'ctrl-advatek-pixlite-t8-s-mk3' && instance.expandedMode && board.receiverProductId === 'rcvr-advatek-pixlite-r2f-s') {
-        issues.push(issue('warning', 'receiver-partial-use', `Receiver "${board.label}" is an R2F-S on a T8-S Mk3 expanded output: 4 data-only outputs are spread across its 2 power connectors — partial use, not recommended by Advatek.`, 'Prefer the R4D-S for expanded mode, or verify wiring against the Advatek pairing guide.', { controllerId: instance.id }));
       }
     }
   }
@@ -587,6 +592,16 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
   }
 
+  for (const cables of plan.dataPlan.splitOutputs) {
+    const { sourceKind, sourceId, output, controllerId, port } = cables[0];
+    const controller = controllerId ? effectiveControllerById.get(controllerId) : undefined;
+    const socket = sourceKind === 'run' ? `${project.runs.find(run => run.id === sourceId)?.name ?? sourceId} DOUT`
+      : sourceKind === 'receiver' ? `${controller?.receivers?.find(board => board.id === sourceId)?.label ?? sourceId} D${output}`
+      : `${controller?.label ?? sourceId} DATA ${output}`;
+    issues.push(issue('warning', 'split-data-output', `${socket} feeds ${cables.length} cables. ${SPLIT_DATA_WARNING}`,
+      'Use separate outputs for independent control or a buffered pixel splitter for mirrored strips.',
+      { controllerId, port, runId: sourceKind === 'run' ? sourceId : undefined }));
+  }
   for (const port of plan.dataPlan.portUsage) {
     if (port.overloaded) {
       issues.push(issue('error', 'port-overload', `Controller port ${port.port} has ${port.pixelCount} pixels, above its ${port.maxPixelsPerPort}-pixel limit.`, 'Move strips to another port or use a higher-capacity controller.', { controllerId: port.controllerId, port: port.port }));
@@ -697,7 +712,7 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
       issues.push(issue('error', 'distro-output-count-exceeded', isBusBar(distro.distroLibraryId) ? `${label} exceeds its ${bar.terminals - 1} branch terminals.` : `Power distro "${label}" needs ${distroPlan.outputCountRequired} fused feed output(s), above its ${distroPlan.product.outputCount}-output capacity.`, 'Reduce injection feeds, move strips to another distro, or use a board with more outputs.', { distroId: distro.id }));
     }
     if (distroPlan.outputOverloaded) {
-      issues.push(issue('error', 'distro-output-overload', `Power distro "${label}" has an estimated ${distroPlan.maxEstimatedOutputAmps.toFixed(2)}A feed, above its ${distroPlan.product.outputMaxAmps}A per-output rating.`, 'Split the load across more injection outputs or reduce the strip current.', { distroId: distro.id }));
+      issues.push(issue('error', 'distro-output-overload', `Power distro "${label}" has a combined load of ${distroPlan.maxEstimatedOutputAmps.toFixed(2)}A on one output, above its ${distroPlan.product.outputMaxAmps}A per-output rating.`, 'Move cables to separate fused outputs or reduce the strip current.', { distroId: distro.id }));
     }
     if (distroPlan.powerSupply && distroPlan.psuOverloaded) {
       issues.push(issue('error', 'distro-psu-overload', `${distroPlan.powerSupply.name} feeding distro "${label}" is at ${distroPlan.psuLoadPercent.toFixed(1)}% of rated capacity.`, 'Use a higher-wattage PSU or move load to another PSU/distro pair.', { distroId: distro.id, psuId: distroPlan.powerSupply.id }));

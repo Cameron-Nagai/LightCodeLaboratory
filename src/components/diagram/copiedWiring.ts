@@ -1,4 +1,4 @@
-import { barSourceFields, controllerGroundKey } from '../../engine/busBar';
+import { barSourceFields, pixelGroundKey } from '../../engine/busBar';
 import { dcGroundPair } from '../../engine/dcGround';
 import { groundLinkId } from '../../engine/groundLinks';
 import { setMainSource } from '../../engine/mains';
@@ -76,7 +76,8 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
     const receiver = boards.get(target.key);
     const groundPort = edge.data.controllerGroundPort;
     const jumper = edge.data.groundLink && { ...edge.data.groundLink, source: source.id, target: target.id };
-    const cableId = jumper ? groundLinkId(jumper) : JSON.stringify([source.id, target.id, kind, groundPort ? `gnd:${groundPort}` : signalInput ?? injectionKey ?? null]);
+    const terminal = groundPort ? `gnd:${groundPort}` : edge.data.pixelSignalGround ? 'pixel-signal-ground' : signalInput ?? injectionKey ?? null;
+    const cableId = jumper ? groundLinkId(jumper) : JSON.stringify([source.id, target.id, kind, terminal]);
     const length = saved.cableLengthsMeters?.[edge.id];
     const gauge = saved.cableGauges?.[edge.id];
     if (length !== undefined) (patch.cableLengthsMeters ??= { ...project.cableLengthsMeters })[cableId] = length;
@@ -97,6 +98,7 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
         run.controllerInstanceId = hosts.get(source.key);
         run.controllerPort = port;
       }
+      if (source.kind !== 'run') run.dataDirect = true;
       run.dataDisconnected = undefined;
     } else if (kind === 'negative') {
       if (jumper) {
@@ -106,14 +108,19 @@ export function copiedWiring(original: DiagramProps, project: Project, copies: M
         const copy = distros.get(pin ? source.key : target.key);
         const bar = copy?.busBar && (copy.busBar = { ...copy.busBar });
         if (bar && !pin) Object.assign(bar, barSourceFields(source.id));
-        if (bar && pin) bar.returns = { ...bar.returns, [pin]: groundPort ? controllerGroundKey(target.key, groundPort) : returnKey(target.id, injectionKey) };
-      } else if (groundPort && controller) {
-        controller.distroGrounds = { ...controller.distroGrounds, [groundPort]: { distroId: source.key, output: output || undefined } };
+        if (bar && pin) {
+          const key = groundPort && (target.kind === 'controller' || target.kind === 'receiver')
+            ? pixelGroundKey(target.kind, target.key, groundPort) : returnKey(target.id, injectionKey);
+          bar.returns = { ...bar.returns, [pin]: key };
+        }
+      } else if (groundPort) {
+        const board = target.kind === 'receiver' ? receiver : controller;
+        if (board) board.distroGrounds = { ...board.distroGrounds, [groundPort]: { distroId: source.key, output: output || undefined } };
       } else if (edge.data.groundControllerId) {
         const owner = controllers.get(source.key);
         if (owner) owner.signalGround = target.id;
       } else if (edge.data.pixelSignalGround && run) {
-        run.pixelSignalGround = { controllerId: source.key, port: output };
+        run.pixelSignalGround = source.kind === 'receiver' ? { receiverId: source.key, port: output } : { controllerId: source.key, port: output };
       } else if (edge.data.dcGroundBond && !edge.data.dcGroundBond.automatic) {
         (patch.dcGroundBonds ??= [...(project.dcGroundBonds ?? [])]).push(dcGroundPair(source.id as DcGroundNodeId, target.id as DcGroundNodeId));
       }

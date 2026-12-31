@@ -87,7 +87,7 @@ function ChainTotalRow({ summary, totalLengthMeters, length, lengthUnit }: { sum
   const worstPosition = summary.worstPositionMeters;
   return (
     <tr className="border-t-2 border-slate-300 bg-slate-50 align-top text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
-      <td className="px-3 py-2 pl-6 font-medium">Chain total <span className="text-xs font-normal text-slate-500">({summary.stripCount} strips)</span></td>
+      <td className="px-3 py-2 pl-6 font-medium">{summary.branched ? 'Branched feed total' : 'Chain total'} <span className="text-xs font-normal text-slate-500">({summary.stripCount} strips)</span></td>
       <td className="px-3 py-2">{Number(length(totalLengthMeters).toFixed(2))} {lengthUnit}</td>
       <td className="px-3 py-2">{summary.voltage}V</td>
       <td className="px-3 py-2">{summary.watts.toFixed(1)} W</td>
@@ -263,6 +263,9 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                         onClick={(event) => event.stopPropagation()}
                         onChange={(event) => updateRun(project.id, run.id, { name: event.target.value })}
                       />
+                      {group.summary?.branched && run.powerFromRunId && <div className="text-xs text-slate-500">
+                        From {project.runs.find(parent => parent.id === run.powerFromRunId)?.name}
+                      </div>}
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap">
                       <div className="flex items-center gap-1">
@@ -441,7 +444,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
       {plan.powerPlan.receiverPlans.length > 0 && (
         <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" data-testid="receiver-power-plans">
           <h2 className="font-semibold">Receiver Board Power</h2>
-          <p className="mt-1 text-xs text-slate-500">Connector load is the full strip current — suggested power injection does not reduce it unless an external supply is explicitly modeled. Board logic draw is not estimated; verify extra headroom.</p>
+          <p className="mt-1 text-xs text-slate-500">Connector load is the full strip current — suggested power injection does not reduce it unless an external supply is explicitly modeled. Input totals include board logic only where rated at the supply voltage.</p>
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
             {plan.powerPlan.receiverPlans.map((receiverPlan) => (
               <article key={receiverPlan.receiver.id} className={`rounded-lg border p-3 ${receiverPlan.overloaded || receiverPlan.outputOverloaded ? 'border-red-300 dark:border-red-800' : 'border-slate-200 dark:border-slate-800'}`}>
@@ -451,7 +454,10 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
                     <p className="text-xs text-slate-500">{receiverPlan.controllerLabel} · {receiverPlan.spec.voltages.join(' / ')} V · max {receiverPlan.spec.maxAmpsPerOutput} A/output · {receiverPlan.spec.maxAmps} A total</p>
                   </div>
                   <div className="text-right text-xs tabular-nums">
-                    <div>{receiverPlan.totalWatts.toFixed(1)} W · {receiverPlan.totalAmps.toFixed(2)} A<span className="text-slate-400"> + board logic</span></div>
+                    <div>{receiverPlan.input.watts.toFixed(1)} W · {receiverPlan.input.amps.toFixed(2)} A</div>
+                    <div className="text-slate-500">{receiverPlan.input.logicAmps
+                      ? `Includes ${receiverPlan.input.logicAmps} A board logic`
+                      : 'Allow extra for board logic'}</div>
                     <div className={receiverPlan.powered ? 'text-slate-500' : 'font-semibold text-amber-600 dark:text-amber-300'}>{receiverPlan.powered ? 'Local DC input configured' : 'No local DC input'}</div>
                   </div>
                 </div>

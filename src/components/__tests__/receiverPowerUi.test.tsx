@@ -97,13 +97,34 @@ describe('ReceiverSettings DC power section', () => {
     expect(html).toContain('5 / 12 / 24 V');
     expect(html).toContain('6 A per output');
     expect(html).toContain('24 A total');
+    expect(html).toContain('7.5 A mini-blade fuse per output (protection only)');
+    expect(html).toContain('Rev 1.3 manual');
     // four physical outputs P1…P4 with data mapping
     for (const pin of ['P1', 'P2', 'P3', 'P4']) expect(html).toContain(pin);
+    expect(html.match(/GND \d/g)).toEqual(['GND 1', 'GND 2', 'GND 3', 'GND 4']);
     // wired run listed on P1 with a remove control
     expect(html).toContain('Run 1');
     expect(html).toContain('remove');
     // expanded mode R4D outputs are data-only
     expect(html).toContain('data-only');
+  });
+
+  it('offers exactly two fused Mk2 isolated power outputs in both data modes', () => {
+    const project = fixtureProject();
+    const controller = project.controllers[0];
+    controller.controllerLibraryId = 'ctrl-sheet-advatek-pixlite-16-long-range-mk2';
+    controller.receivers![0].receiverProductId = 'rcvr-advatek-pixlite-mk2-isolated-receiver';
+    for (const expandedMode of [false, true]) {
+      controller.expandedMode = expandedMode;
+      const html = renderToStaticMarkup(<ReceiverSettings project={project} libraries={libraries} controller={controller} />);
+      expect(html).toContain('7.5 A per output');
+      expect(html).toContain('15 A total');
+      expect(html).toContain('0.1 A at 5 V');
+      expect(html).toContain(expandedMode ? 'D3–D4' : 'D2');
+      expect(html.match(/GND \d/g)).toEqual(['GND 1', 'GND 2']);
+      expect(html.match(/Assign strip to Receiver 1 P\d/g)).toHaveLength(2);
+      expect(html).not.toContain('Rev undefined');
+    }
   });
 
   it('warns when the board has no local DC input', () => {
@@ -181,6 +202,19 @@ describe('PowerPlanView receiver totals', () => {
 });
 
 describe('WiringDiagramSvg receiver power routes', () => {
+  it('shows two data runs but only one 10 A budget for the partial T8-S pairing, and no runs with expanded mode on', () => {
+    const project = fixtureProject();
+    const sender = project.controllers[0];
+    sender.receivers![0].receiverProductId = 'rcvr-advatek-pixlite-r1f-s';
+    const render = () => renderToStaticMarkup(<WiringDiagramSvg project={project} plan={calculateProjectPlan(project, libraries)} libraries={libraries} unitSystem="metric" />);
+    sender.expandedMode = false;
+    const paired = render();
+    expect(paired).toContain('2 runs · 1020 RGB / 768 RGBW');
+    expect(paired).toContain('10A total');
+    sender.expandedMode = true;
+    expect(render()).toContain('No active outputs');
+  });
+
   it('draws power input routes, physical output pins, and run power lines with capacity labels', () => {
     const project = fixtureProject();
     const plan = calculateProjectPlan(project, libraries);
@@ -254,5 +288,7 @@ describe('PowerPlanView distro assignment labels', () => {
       controller: store2.getState().projects[0].controllers[0],
     }));
     expect(html2).toContain('Four data-only strips share two power connectors. Advatek recommends the R4D-S.');
+    expect(html2).toContain('12 A total');
+    expect(html2).toContain('Rev 1.0 manual');
   });
 });

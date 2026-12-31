@@ -181,7 +181,7 @@ describe('single-polarity bus bars', () => {
     const supply = libraries.powerSupplies.find(p => p.voltage === 12)!;
     store.getState().updateProject(current().id, {
       psus: [{ id: 's', label: 'PSU', psuProductId: supply.id }],
-      controllers: [{ ...testProject().controllers[0], controllerLibraryId: 'ctrl-advatek-pixlite-t8-s-mk3',
+      controllers: [{ ...testProject().controllers[0], controllerLibraryId: 'ctrl-advatek-pixlite-t8-s-mk3', expandedMode: true,
         receivers: [{ id: 'rx', label: 'Receiver', receiverProductId: 'rcvr-advatek-pixlite-r4d-s', senderPort: 1, powerPsuInstanceId: 's' }] }],
       runs: [],
       lightingModules: [

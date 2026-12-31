@@ -4,7 +4,6 @@ export type LinkKey = 'powerFromRunId' | 'dataFromRunId';
 
 export function canLink(runs: Run[], source: string, target: string, key: LinkKey): boolean {
   const seen = new Set([target]);
-  if (runs.some((run) => run.id !== target && run[key] === source)) return false;
   let id: string | undefined = source;
   while (id) {
     if (seen.has(id)) return false;
@@ -18,8 +17,8 @@ export function canLink(runs: Run[], source: string, target: string, key: LinkKe
 
 export function linkPatch(key: LinkKey, source?: string): Partial<Run> {
   return key === 'powerFromRunId'
-    ? { powerFromRunId: source, psuInstanceId: undefined, distroInstanceId: undefined, distroOutput: undefined, powerReceiverId: undefined, receiverPowerOutput: undefined, powerControllerId: undefined, controllerPowerOutput: undefined, powerStepDownId: undefined, powerDisconnected: undefined }
-    : { dataFromRunId: source, controllerInstanceId: undefined, controllerPort: undefined, dataDisconnected: undefined };
+    ? { powerFromRunId: source, psuInstanceId: undefined, psuOutput: undefined, distroInstanceId: undefined, distroOutput: undefined, powerReceiverId: undefined, receiverPowerOutput: undefined, powerControllerId: undefined, controllerPowerOutput: undefined, powerStepDownId: undefined, powerDisconnected: undefined }
+    : { dataFromRunId: source, controllerInstanceId: undefined, controllerPort: undefined, dataDirect: undefined, dataDisconnected: undefined };
 }
 
 function conflictsWithLink(run: Run, key: LinkKey): boolean {
@@ -28,7 +27,7 @@ function conflictsWithLink(run: Run, key: LinkKey): boolean {
     : Boolean(run.dataDisconnected || run.controllerInstanceId);
 }
 
-/** Structural upstream for an acyclic single-output link already present on a run. */
+/** Each input has one upstream cable; an output may have multiple children. */
 export function structuralUpstreamId(runs: Run[], run: Run, key: LinkKey): string | undefined {
   const source = run[key];
   if (!source || !canLink(runs, source, run.id, key)) return undefined;
@@ -38,10 +37,6 @@ export function structuralUpstreamId(runs: Run[], run: Run, key: LinkKey): strin
 /** Structural upstream when the run has no conflicting direct wiring settings. */
 export function validUpstreamId(runs: Run[], run: Run, key: LinkKey): string | undefined {
   return conflictsWithLink(run, key) ? undefined : structuralUpstreamId(runs, run, key);
-}
-
-export function validDownstreamRun(runs: Run[], sourceId: string, key: LinkKey): Run | undefined {
-  return runs.find((run) => run[key] === sourceId && validUpstreamId(runs, run, key) === sourceId);
 }
 
 export function chainRoot(runs: Run[], runId: string, key: LinkKey): Run | undefined {
@@ -56,20 +51,34 @@ export function chainRoot(runs: Run[], runId: string, key: LinkKey): Run | undef
   return undefined;
 }
 
-/** Returns a chain in upstream-to-downstream order. Invalid or cyclic links terminate the chain. */
-export function chainMembers(runs: Run[], rootId: string, key: LinkKey): Run[] {
-  const members: Run[] = [];
-  const seen = new Set<string>();
-  let current = runs.find((run) => run.id === rootId);
-  while (current && !seen.has(current.id)) {
-    members.push(current);
-    seen.add(current.id);
-    current = validDownstreamRun(runs, current.id, key);
+/** Upstream first, preserving project order among siblings. Adjacent members need not be connected. */
+export function linkedRunGroups(runs: Run[], key: LinkKey, compatible?: (source: string, target: string) => boolean): Run[][] {
+  const children = new Map<string, Run[]>();
+  const roots: Run[] = [];
+  for (const run of runs) {
+    const parent = validUpstreamId(runs, run, key);
+    if (!parent || (compatible && !compatible(parent, run.id))) {
+      roots.push(run);
+      continue;
+    }
+    const list = children.get(parent) ?? [];
+    list.push(run);
+    children.set(parent, list);
   }
-  return members;
+  return roots.map(root => {
+    const members: Run[] = [];
+    const pending = [root];
+    while (pending.length) {
+      const run = pending.pop()!;
+      members.push(run);
+      const next = children.get(run.id);
+      if (next) for (let i = next.length - 1; i >= 0; i--) pending.push(next[i]);
+    }
+    return members;
+  });
 }
 
-/** Removes links that are missing, cyclic, duplicated, electrically conflicting, or voltage-mismatched. */
+/** Removes links that are missing, cyclic, electrically conflicting, or voltage-mismatched. */
 export function sanitizeRunLinks(runs: Run[], voltageForRun: (run: Run) => Voltage | undefined = () => undefined): Run[] {
   return runs.map((run) => {
     const next = { ...run };

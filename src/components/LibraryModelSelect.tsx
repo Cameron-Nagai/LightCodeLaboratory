@@ -15,9 +15,9 @@ interface Props {
   onPick: (value: string, label?: string) => void;
 }
 
-export function ControllerModelSelect({ controllers, receivers, receiversDisabled, showPrice, 'aria-label': ariaLabel, onPick, ...props }: Props & ControllerChoices) {
-  const groups = useMemo(() => controllerPickerGroups({ controllers, receivers, receiversDisabled, showPrice }),
-    [controllers, receivers, receiversDisabled, showPrice]);
+export function ControllerModelSelect({ controllers, receivers, receiverOptions, showPrice, 'aria-label': ariaLabel, onPick, ...props }: Props & ControllerChoices) {
+  const groups = useMemo(() => controllerPickerGroups({ controllers, receivers, receiverOptions, showPrice }),
+    [controllers, receivers, receiverOptions, showPrice]);
   return <ProductPicker missingLabel="Missing product" {...props} kind="controller" ariaLabel={ariaLabel} groups={groups} onChange={onPick} />;
 }
 

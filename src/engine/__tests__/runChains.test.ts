@@ -24,12 +24,12 @@ function chainedDataProject(reverseOrder = false) {
 }
 
 describe('run chain topology', () => {
-  it('accepts linear links and rejects self-links, cycles, and occupied outputs', () => {
+  it('allows more than one child but rejects self-links and cycles', () => {
     const runs = chainedDataProject().runs;
     expect(canLink(runs, 'run-a', 'run-c', 'powerFromRunId')).toBe(true);
     expect(canLink(runs, 'run-a', 'run-a', 'powerFromRunId')).toBe(false);
     expect(canLink(runs, 'run-c', 'run-a', 'dataFromRunId')).toBe(false);
-    expect(canLink(runs, 'run-a', 'run-c', 'dataFromRunId')).toBe(false);
+    expect(canLink(runs, 'run-a', 'run-c', 'dataFromRunId')).toBe(true);
   });
 
   it('linkPatch clears the conflicting direct settings for each chain kind', () => {
@@ -65,6 +65,20 @@ describe('explicit data chains', () => {
     ]);
     expect(plan.portUsage).toHaveLength(1);
     expect(plan.portUsage[0]).toMatchObject({ port: 1, runIds: ['run-a', 'run-b', 'run-c'], pixelCount: 225 });
+    expect(plan.splitOutputs).toEqual([]);
+  });
+
+  it('fits a split after a strip using the longest path, starting both branches after the parent', () => {
+    const project = chainedDataProject(true);
+    project.runs[0].dataFromRunId = 'run-a';
+    Object.assign(project.runs[2], { controllerInstanceId: undefined, controllerPort: undefined });
+    const libraries = testLibraries({ controllers: [controllerProduct({ ports: 1, maxPixelsPerPort: 175, maxPixelsTotal: 175 })] });
+    const { dataPlan } = calculateProjectPlan(project, libraries);
+    expect(dataPlan.unassignedRunIds).toEqual([]);
+    expect(dataPlan.portUsage[0]).toMatchObject({ pixelCount: 175, channels: 525, branched: true, overloaded: false });
+    expect(dataPlan.patchTable.map(p => [p.runId, p.pixelStart, p.pixelEnd, p.startChannel])).toEqual([
+      ['run-a', 1, 100, 1], ['run-c', 101, 150, 301], ['run-b', 101, 175, 301],
+    ]);
   });
 
   it('does not bridge a chain when a middle run is missing its load calculation', () => {
@@ -135,6 +149,21 @@ describe('explicit power chains', () => {
     expect(distro.outputAssignments.filter((output) => output.kind === 'primary')).toHaveLength(1);
     expect(distro.outputAssignments.find((output) => output.kind === 'primary')).toMatchObject({ runId: 'run-a', amps: 10.8 });
     expect(distro.outputAssignments).toHaveLength(1);
+  });
+
+  it('sums both branches at the upstream strip without routing current or voltage drop through a sibling', () => {
+    const { project, libraries } = chainedPowerProject();
+    project.runs[2].powerFromRunId = 'run-a';
+    const { powerPlan, validationIssues } = calculateProjectPlan(project, libraries);
+    const [head, left, right] = powerPlan.runPowerPlans;
+    expect(head.circuit?.input.amps).toBeCloseTo(10.8);
+    expect(left.circuit?.input.amps).toBeCloseTo(3.6);
+    expect(right.circuit?.input.amps).toBeCloseTo(3.6);
+    expect(left.voltageDrop.totalDropVolts).toBeCloseTo(right.voltageDrop.totalDropVolts, 8);
+    expect(powerPlan.distroPlans[0].outputAssignments).toHaveLength(1);
+    expect(powerPlan.distroPlans[0].maxEstimatedOutputAmps).toBeCloseTo(10.8);
+    expect(validationIssues.find(i => i.code === 'power-chain-pass-through-unrated')?.message).toContain('7.20 A passed on');
+    expect(validationIssues.some(i => i.code === 'split-data-output')).toBe(false);
   });
 
   it('retains injection outputs on chained downstream runs while suppressing only their primary outputs', () => {

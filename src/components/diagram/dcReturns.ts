@@ -1,5 +1,5 @@
 import type { Connection } from '@xyflow/react';
-import { controllerGroundKey } from '../../engine/busBar';
+import { pixelGroundKey } from '../../engine/busBar';
 import { groundPin, linkedGroundPins } from '../../engine/groundLinks';
 import type { GroundLink, Project } from '../../types/models';
 import type { HardwareNode, Kind } from './editorGraph';
@@ -22,6 +22,11 @@ export const bondTargetKinds: Kind[] = ['psu', 'group', 'dedicated', 'distro', '
 
 type Device = HardwareNode['data'];
 
+export function pixelGroundBoard(project: Project, data: Device) {
+  if (data.kind === 'controller') return project.controllers.find(c => c.id === data.key);
+  if (data.kind === 'receiver') return project.controllers.find(c => c.id === data.senderId)?.receivers?.find(r => r.id === data.key);
+}
+
 export function groundSocket(data: Device, handle: string) {
   if (data.barPolarity === 'positive') return false;
   if (handle === RUN_GROUND_INPUT) return data.kind === 'run';
@@ -34,7 +39,7 @@ export function groundSocket(data: Device, handle: string) {
   const pin = groundPin(handle);
   if (!pin) return false;
   if (data.kind === 'distro') return pin <= (data.injectionOutputLimit ?? 0);
-  return data.kind === 'controller' && pin <= (data.pixelGroundPortCount ?? 0);
+  return pin <= (data.pixelGroundPortCount ?? 0);
 }
 
 export function groundPinTaken(project: Project, node: string, data: Device, handle: string) {
@@ -42,11 +47,11 @@ export function groundPinTaken(project: Project, node: string, data: Device, han
   if (!pin) return false;
   if (linkedGroundPins(project, node).has(pin)) return true;
   if (data.barPolarity === 'negative') return Boolean(project.distros.find(d => d.id === data.key)?.busBar?.returns?.[pin]);
-  if (data.kind === 'distro') return project.controllers.some(c =>
-    Object.values(c.distroGrounds ?? {}).some(g => g.distroId === data.key && g.output === pin));
-  if (data.kind === 'controller') {
-    const key = controllerGroundKey(data.key, pin);
-    return Boolean(project.controllers.find(c => c.id === data.key)?.distroGrounds?.[pin])
+  if (data.kind === 'distro') return project.controllers.some(c => [c, ...c.receivers ?? []].some(board =>
+    Object.values(board.distroGrounds ?? {}).some(g => g.distroId === data.key && g.output === pin)));
+  if (data.kind === 'controller' || data.kind === 'receiver') {
+    const key = pixelGroundKey(data.kind, data.key, pin);
+    return Boolean(pixelGroundBoard(project, data)?.distroGrounds?.[pin])
       || project.distros.some(d => Object.values(d.busBar?.returns ?? {}).includes(key));
   }
   return false;
@@ -71,7 +76,7 @@ export function groundJumper(connection: Connection, from: Device, to: Device): 
   if (first > second || (first === second && source > target)) {
     return groundJumper({ source: target, sourceHandle: b, target: source, targetHandle: a }, to, from);
   }
-  if (from.kind === 'distro' && to.kind === 'controller' && groundPin(b)) return;
+  if (from.kind === 'distro' && to.pixelGroundPortCount && groundPin(b)) return;
   if (from.barPolarity === 'negative') {
     const key = b === 'gnd' || b === RUN_GROUND_INPUT ? to.returnKeys?.power ?? to.returnKeys?.['injection:primary'] : undefined;
     // A matching load return is rated as before. Bridging another distro's common
@@ -81,7 +86,7 @@ export function groundJumper(connection: Connection, from: Device, to: Device): 
   } else {
     if (from.dcGroundNode && to.dcGroundNode && a === 'gnd' && b === 'gnd') return;
     if ((from.kind === 'controller' && a === 'gnd') || (to.kind === 'controller' && b === 'gnd' && !groundPin(a))) return;
-    if (from.kind === 'controller' && to.kind === 'run') return;
+    if (to.kind === 'run' && (from.kind === 'controller' || (from.kind === 'receiver' && groundPin(a)))) return;
   }
   return { source, sourceHandle: a, target, targetHandle: b };
 }

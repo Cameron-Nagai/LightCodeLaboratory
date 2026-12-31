@@ -4,15 +4,16 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
-import { controllerMaxPixelsPerPort, controllerPortCount } from '../../engine/dataPlan';
+import { controllerPixelBudget, controllerPortCount } from '../../engine/dataPlan';
 import { controllerOutputs } from '../../engine/receivers';
+import { DataPortOptions, dataPortOptions } from '../controllers/DataPortOptions';
 import { ReceiverSettings } from '../controllers/ReceiverSettings';
 import { FalconF16v4Settings } from '../controllers/FalconF16v4Settings';
 import type { ArtNetIndexing, Libraries, Project, ProtocolType } from '../../types/models';
 import { useAppStore } from '../../store/useAppStore';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
 import { AutoControllerPreferences } from '../controllers/AutoControllerPreferences';
-import { confirmAndConvertControllerToReceiver, conversionHosts, defaultSenderForReceiver, isReceiverPick, longRangeSenders, receiverPickId, senderBoardCapacityFull, senderSupportsReceiver } from '../controllers/receiverPick';
+import { confirmAndConvertControllerToReceiver, isReceiverPick, receiverHostLabel, receiverPickId, receiverPickOptions } from '../controllers/receiverPick';
 
 const inputClass = 'rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -36,18 +37,15 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
   const toggleController = (id: string) => setCollapsedIds((current) => ({ ...current, [id]: !current[id] }));
 
   // Receiver boards can be picked in the same dropdown; they are added to a long-range sender.
-  const receiverPicked = isReceiverPick(selectedLibraryId);
-  const receiverProductId = receiverPicked ? receiverPickId(selectedLibraryId) : undefined;
-  const senders = receiverPicked ? longRangeSenders(project, libraries) : [];
-  const chosenSender = receiverProductId
-    ? senders.find((sender) => sender.instance.id === receiverSenderId) ?? defaultSenderForReceiver(senders, receiverProductId, libraries)
-    : undefined;
-  const senderFull = chosenSender ? senderBoardCapacityFull(chosenSender) : false;
+  const receiverOptions = receiverPickOptions(project, libraries);
+  const receiverProductId = isReceiverPick(selectedLibraryId) ? receiverPickId(selectedLibraryId) : undefined;
+  const senders = receiverProductId ? receiverOptions.get(receiverProductId)?.hosts ?? [] : [];
+  const chosenSender = senders.find(sender => sender.instance.id === receiverSenderId) ?? senders[0];
 
   const addController = () => {
     if (!selectedLibraryId) return;
-    if (receiverPicked && receiverProductId) {
-      if (!chosenSender || senderFull) return;
+    if (receiverProductId) {
+      if (!chosenSender) return;
       addReceiver(project.id, chosenSender.instance.id, { receiverProductId });
       return;
     }
@@ -63,26 +61,25 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
       <section className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <label className="w-96 max-w-full text-xs font-medium text-slate-500">Library controller or receiver
           <ControllerModelSelect aria-label="Library controller or receiver" className="mt-1" value={selectedLibraryId}
-            controllers={libraries.controllers} receivers={libraries.receivers} showPrice onPick={setSelectedLibraryId} />
+            controllers={libraries.controllers} receivers={libraries.receivers} receiverOptions={receiverOptions} showPrice
+            onPick={id => { setSelectedLibraryId(id); setReceiverSenderId(''); }} />
         </label>
-        {receiverPicked && senders.length === 0 && (
-          <p className="max-w-xs pb-2 text-xs font-medium text-amber-700 dark:text-amber-300">Receiver boards require a long-range sender — add a PixLite T8-S, T16X-S, or Mk2 controller first.</p>
+        {receiverProductId && !chosenSender && (
+          <p className="max-w-xs pb-2 text-xs font-medium text-amber-700 dark:text-amber-300">{receiverOptions.get(receiverProductId)?.disabledReason ?? 'Receiver unavailable'}</p>
         )}
-        {receiverPicked && senders.length === 1 && chosenSender && (
-          <span className="pb-2 text-xs text-slate-500 dark:text-slate-400">→ {chosenSender.instance.label}{senderFull ? ' (full)' : ''}</span>
+        {receiverProductId && senders.length === 1 && (
+          <span className="pb-2 text-xs text-slate-500 dark:text-slate-400">→ {receiverHostLabel(chosenSender, receiverProductId)}</span>
         )}
-        {receiverPicked && senders.length > 1 && (
+        {receiverProductId && senders.length > 1 && (
           <label className="text-xs font-medium text-slate-500">Sender
             <select aria-label="Sender for new receiver" className={`${inputClass} mt-1 block w-52`} value={chosenSender?.instance.id ?? ''} onChange={(event) => setReceiverSenderId(event.target.value)}>
               {senders.map((sender) => (
-                <option key={sender.instance.id} value={sender.instance.id} disabled={senderBoardCapacityFull(sender, libraries)}>
-                  {sender.instance.label}{senderSupportsReceiver(sender.product, receiverProductId ?? '') ? '' : ' (wrong mode)'}{senderBoardCapacityFull(sender, libraries) ? ' (full)' : ''}
-                </option>
+                <option key={sender.instance.id} value={sender.instance.id}>{receiverHostLabel(sender, receiverProductId)}</option>
               ))}
             </select>
           </label>
         )}
-        <button type="button" disabled={receiverPicked && (!chosenSender || senderFull)} title={senderFull ? `${chosenSender?.instance.label} already has the maximum number of receiver boards` : undefined} className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50" onClick={addController}><Plus size={15} />{receiverPicked ? 'Add Receiver' : 'Add Controller'}</button>
+        <button type="button" disabled={Boolean(receiverProductId && !chosenSender)} className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50" onClick={addController}><Plus size={15} />{receiverProductId ? 'Add Receiver' : 'Add Controller'}</button>
       </section>
 
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
@@ -171,7 +168,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                     <td className="py-2 pr-3">
                       <select aria-label={`Port for ${run.name}`} className={`${inputClass} w-32`} disabled={!run.controllerInstanceId || chainChild} value={run.controllerPort?.toString() ?? 'auto'} onChange={(event) => updateRun(project.id, run.id, { controllerPort: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
                         <option value="auto">{autoOff ? 'Choose port' : 'Auto'}</option>
-                        {(selectedController ? controllerOutputs(selectedController, libraries) : []).map((output) => <option key={output.port} value={output.port}>{output.receiver ? `Port ${output.port} · ${output.label}` : `Port ${output.port}`}</option>)}
+                        {selectedController && <DataPortOptions options={dataPortOptions(selectedController, libraries, led?.protocol === 'spi')} />}
                       </select>
                     </td>
                     <td className="py-2">
@@ -195,7 +192,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
           const product = libraries.controllers.find((controller) => controller.id === instance.controllerLibraryId);
           const ports = plan.dataPlan.portUsage.filter((port) => port.controllerId === instance.id);
           const usedPixels = ports.reduce((sum, port) => sum + port.pixelCount, 0);
-          const maxPixels = product?.maxPixelsTotal ?? 0;
+          const { total: maxPixels, idle } = controllerPixelBudget(product, instance, ports);
           const totalPercent = maxPixels > 0 ? Math.min(100, (usedPixels / maxPixels) * 100) : 0;
           const overloaded = maxPixels > 0 && usedPixels > maxPixels;
           const universes = ports.reduce((sum, port) => sum + port.universesUsed, 0);
@@ -224,7 +221,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                   <label className="text-xs font-medium text-slate-500">Label<input className={`${inputClass} mt-1 w-full`} value={instance.label} onChange={(event) => updateProjectController(project.id, instance.id, { label: event.target.value })} /></label>
                   <label className="text-xs font-medium text-slate-500">Library model
                   <ControllerModelSelect aria-label={`Model for ${instance.label}`} className="mt-1" controllers={libraries.controllers}
-                    receivers={libraries.receivers} receiversDisabled={!conversionHosts(project, libraries, instance.id).length}
+                    receivers={libraries.receivers} receiverOptions={receiverPickOptions(project, libraries, instance.id)}
                     value={instance.controllerLibraryId} onPick={picked => {
                     if (isReceiverPick(picked)) {
                       confirmAndConvertControllerToReceiver({ project, libraries, controller: instance, receiverProductId: receiverPickId(picked), convertControllerToReceiver });
@@ -262,7 +259,7 @@ export function ControllerPlanView({ project, plan, libraries }: ControllerPlanV
                   const portNumber = output.port;
                   const usage = ports.find((port) => port.port === portNumber);
                   const pixels = usage?.pixelCount ?? 0;
-                  const maxPerPort = output.maxPixelsPerPort || controllerMaxPixelsPerPort(product, instance) || 1;
+                  const maxPerPort = usage?.maxPixelsPerPort ?? Math.min(output.maxPixelsPerPort, idle);
                   const percent = Math.min(100, (pixels / maxPerPort) * 100);
                   const names = usage?.runIds.map((runId) => project.runs.find((run) => run.id === runId)?.name ?? runId).join(', ') || 'No assigned strips';
                   return (

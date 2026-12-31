@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
-import { controllerOutputs } from '../../engine/receivers';
+import { DataPortOptions, dataPortOptions } from '../controllers/DataPortOptions';
 import type { FeedPosition, Libraries, Project, Run, UnitSystem, WattageMode } from '../../types/models';
 import { calculateRunLoad } from '../../engine/load';
 import { manualInjectionPixel } from '../../engine/powerPlan';
@@ -82,6 +82,10 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
 
   if (!open) return null;
 
+  const requiresClock = project.runs.some(run => selectedIds.has(run.id)
+    && libraries.leds.find(led => led.id === (ledEnabled ? ledProductId : run.ledProductId))?.protocol === 'spi');
+  const ports = dataPortOptions(project.controllers, libraries, requiresClock);
+
   const toggle = (runId: string) => {
     setSelectedIds((current) => {
       const next = new Set(current);
@@ -92,6 +96,7 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
   };
 
   const apply = () => {
+    if (ports.some(port => port.value === controllerMode && port.disabled)) return setError('Choose a data + clock output for SPI strips.');
     const updates: Partial<Run> = { ...extra };
     if (points !== undefined) {
       const positions = points.trim() ? points.split(',').map(value => unitSystem === 'imperial' ? feetToMeters(Number(value)) : Number(value)) : [];
@@ -258,7 +263,7 @@ export function BulkEditModal({ open, onClose, project, libraries, unitSystem, i
                 <option value="off">Disconnect data</option>
                 {project.controllers.map(controller => <option key={controller.id} value={`${controller.id}:0`}>{controller.label} - Auto port</option>)}
                 <option value="auto" disabled={project.assumptions.autoControllerEnabled === false}>{project.assumptions.autoControllerEnabled === false ? 'Reset to Auto-assign (automatic off)' : 'Reset to Auto-assign'}</option>
-                {project.controllers.flatMap((controller) => controllerOutputs(controller, libraries).map((output) => <option key={`${controller.id}:${output.port}`} value={`${controller.id}:${output.port}`}>{controller.label} — Port {output.port}{output.receiver ? ` · ${output.label}` : ''}</option>))}
+                <DataPortOptions options={ports} />
               </select>
             </label>
             <BulkRunFields project={project} libraries={libraries} unitSystem={unitSystem} updates={extra} setUpdates={setExtra}

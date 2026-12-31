@@ -46,7 +46,7 @@ export function buildCableSchedule(props: DiagramProps) {
   }
   for (const board of [...power.controllerPlans, ...power.receiverPlans]) {
     const id = 'receiver' in board ? nodeId('receiver', board.receiver.id) : nodeId('controller', board.controller.id);
-    inputs.set(id, { voltage: board.voltage, amps: board.totalAmps, mixedVoltage: board.mixedVoltage, powered: board.powered });
+    inputs.set(id, { voltage: board.voltage, amps: 'receiver' in board ? board.input.amps : board.totalAmps, mixedVoltage: board.mixedVoltage, powered: board.powered });
     outputs.set(id, board.inputVoltage);
   }
   const circuits = new Map(power.mains.circuits.map(c => [c.id, c.voltage]));
@@ -71,7 +71,9 @@ export function buildCableSchedule(props: DiagramProps) {
     let warning = wire?.warning ?? data.feedWarning;
     let note: string | undefined;
     if (data.controllerGroundPort) {
-      note = 'Controller output ground only';
+      note = target?.kind === 'receiver' ? 'Receiver output ground only' : 'Controller output ground only';
+    } else if (data.pixelSignalGround) {
+      note = 'Pixel signal reference only';
     } else if (data.barReturn) {
       amps = data.barReturn.amps;
       note = 'Negative bus bar';
@@ -107,7 +109,7 @@ export function buildCableSchedule(props: DiagramProps) {
       if (!amps) note = 'No modeled load';
     } else if (data.kind === 'data' && target) {
       const issue = dataIssues.get(target.key);
-      if (issue) warning = issue.severity === 'error' ? 'Data length exceeded' : 'Long data cable';
+      if (issue) warning = [issue.severity === 'error' ? 'Data length exceeded' : 'Long data cable', warning].filter(Boolean).join('. ');
     }
     const spec = wireSpec(gauge);
     const drop = data.openReturn || separateReturn || amps === undefined ? undefined : data.kind === 'pwm' ? wire?.drop : estimate?.wire.feedDropVolts ?? wire?.drop
@@ -122,6 +124,7 @@ export function buildCableSchedule(props: DiagramProps) {
     if (percent !== undefined && limit !== undefined && percent > limit + 1e-8) warning ??= 'Over drop limit';
     const port = data.groundLink ? `${groundLabel(data.groundLink.sourceHandle)} to ${groundLabel(data.groundLink.targetHandle)}`
       : data.controllerGroundPort ? `${data.output ? `Negative ${data.output}` : 'Common GND'} to GND ${data.controllerGroundPort}`
+      : data.pixelSignalGround ? `GND ${data.output} to strip GND`
       : data.barReturn ? data.barReturn.pin ? `Negative ${data.barReturn.pin}` : 'PSU negative' : data.kind === 'negative'
       ? data.pairedSource ? 'Custom return' : data.dcGroundBond ? 'DC bond' : 'Signal ground'
       : data.kind === 'rj45' || data.signalInput ? String(edge.label) : `${data.kind === 'data' ? 'Port' : 'Out'} ${data.output}`;

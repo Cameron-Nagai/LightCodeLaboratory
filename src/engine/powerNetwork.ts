@@ -78,8 +78,10 @@ function network(members: NetworkStrip[], standard?: WireStandard) {
   const nodes = new Set<Junction>();
   const cables: Cable[] = [];
   const junction = (): Junction => ({ index: -1, load: 0 });
-  let previous: Junction | undefined;
+  const outputs = new Map<string, { terminal: Junction; input: Cable }>();
   const strips = members.map(({ run, power, lengthMeters: length, ohmsPerMeter, includeTaps, unavailableTaps }) => {
+    const parent = run.powerFromRunId ? outputs.get(run.powerFromRunId) : undefined;
+    const previous = parent?.terminal;
     const reversed = run.feedPosition === 'end';
     const inputPosition = reversed ? length : run.feedPosition === 'center' ? length / 2 : 0;
     const points = includeTaps ? power.injection.pointKeys.flatMap((key, index) => {
@@ -96,8 +98,6 @@ function network(members: NetworkStrip[], standard?: WireStandard) {
       const node = ohmsPerMeter === 0 || x === inputPosition || (run.feedPosition === 'both' && x === length)
         ? inputNode : junction();
       at.set(x, node);
-      // Eliminate shared terminals last, after their incident strip spans.
-      nodes.delete(node);
       nodes.add(node);
     }
     const spans: Span[] = [];
@@ -122,10 +122,12 @@ function network(members: NetworkStrip[], standard?: WireStandard) {
     const input = lead(inputNode, run.feedWireLengthMeters, run.feedWireGaugeAwg, undefined, previous);
     const taps = points.map(({ key, position }) =>
       lead(at.get(position)!, run.injectionLengthsMeters?.[key] ?? run.feedWireLengthMeters, injectionGauge(run, key), key));
-    previous = at.get(reversed ? 0 : length);
-    return { power, spans, input, taps };
+    outputs.set(run.id, { terminal: at.get(reversed ? 0 : length)!, input });
+    return { power, spans, input, taps, upstream: parent?.input };
   });
-  const vertices = [...nodes];
+  // Eliminate the branches before their common junction, avoiding a dense
+  // matrix of connections between otherwise independent outgoing cables.
+  const vertices = [...nodes].reverse();
   vertices.forEach((node, index) => { node.index = index; });
   return { vertices, strips, cables };
 }
@@ -134,7 +136,7 @@ type Network = ReturnType<typeof network>;
 
 /**
  * Solve for voltage lost from the source. Each junction has a load, a conductance
- * to the supply and at most two later neighbors (including a both-ends loop).
+ * to the supply and connections to its remaining neighbors.
  * Star elimination keeps the sums positive and the solve linear in spans, not pixels.
  */
 function solve({ vertices, strips, cables }: Network) {
@@ -183,10 +185,9 @@ function solve({ vertices, strips, cables }: Network) {
   }
   const currents = new Float64Array(cables.length);
   // Recover signed jumper currents by KCL, including zero-length jumpers.
-  let downstream = 0;
   for (let i = strips.length - 1; i >= 0; i--) {
-    const { power, input, taps } = strips[i];
-    downstream += power.amps;
+    const { power, input, taps, upstream } = strips[i];
+    let downstream = currents[input.index] + power.amps;
     for (const tap of taps) {
       const ohms = resistance(tap);
       const amps = ohms ? drops[tap.to.index] / ohms : ideal[tap.to.index];
@@ -194,6 +195,7 @@ function solve({ vertices, strips, cables }: Network) {
       downstream -= amps;
     }
     currents[input.index] = Math.abs(downstream) < 1e-10 ? 0 : downstream;
+    if (upstream) currents[upstream.index] += currents[input.index];
   }
   return { drops, currents, coincidentIdealFeeds: rows.some(row => row.fixed > 1) };
 }

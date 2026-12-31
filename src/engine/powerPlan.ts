@@ -12,9 +12,9 @@ import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './lo
 import { chainRoot, structuralUpstreamId } from './runChains';
 import { powerChainMembers } from './powerChainSummary';
 import { sizePowerNetwork, type RunCircuit, type NetworkStrip } from './powerNetwork';
-import { allocateAutoPsuCircuits, distroInputLimitAmps, distroRunFeeds, explicitPowerNodes, packAutoDistros, planAutoDistroLoads, POWER_CAPACITY_EPSILON, usesAutomaticDistros, type AutoDistroFallback } from './autoPowerAllocation';
+import { allocateAutoPsuCircuits, distroInputLimitAmps, distroOutputLoads, distroRunFeeds, explicitPowerNodes, packAutoDistros, planAutoDistroLoads, POWER_CAPACITY_EPSILON, usesAutomaticDistros, type AutoDistroFallback } from './autoPowerAllocation';
 import { autoPsuScope, parsePreferredGroupKey, preferredGroupKey, selectedPsuSeries } from './autoPsu';
-import type { ReceiverPowerPlan } from './receiverPower';
+import { receiverInputLoad, type ReceiverPowerPlan } from './receiverPower';
 import { localOutputCount } from './receivers';
 import type { ControllerPowerPlan } from './controllerPower';
 import type { StepDownPlan } from './stepDown';
@@ -533,10 +533,12 @@ export function applyPowerChainSizing(
       ? 'Open or custom negative return: paired-rail sharing cannot be verified.'
       : 'Unknown cable gauge, length or strip resistance: current sharing cannot be verified.';
     const fallback = sizePowerNetwork(members.map((member) => ({ ...member, includeTaps: false })), budget, fuseFor);
-    let amps = 0;
+    const downstream = new Map<string, number>();
     for (let i = members.length - 1; i >= 0; i--) {
       const { run, power } = members[i];
-      amps += power.amps;
+      const amps = power.amps + (downstream.get(run.id) ?? 0);
+      const parent = run.powerFromRunId;
+      if (parent) downstream.set(parent, (downstream.get(parent) ?? 0) + amps);
       const { recommended, fuse } = sizeRunFeed(run, amps, power.voltage, assumptions);
       const conservative = fallback?.[i] ?? { ...power, chainInputAmps: amps, primaryAmps: power.amps, recommendedWire: recommended, fuse };
       replacements.set(run.id, { ...conservative, circuit: undefined, circuitWarning });
@@ -546,8 +548,7 @@ export function applyPowerChainSizing(
 }
 
 /**
- * Calculates loading for physical power-distribution board instances. Each primary
- * feed and each injection feed is allocated one fused output in project run order.
+ * Each feed gets its own output unless strip primaries explicitly share a fuse.
  */
 export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Project, libraries: Libraries, receiverPlans: ReceiverPowerPlan[] = [], controllerPlans: ControllerPowerPlan[] = []): DistroPlan[] {
   const powerByRun = new Map(runPowerPlans.map((plan) => [plan.runId, plan]));
@@ -582,8 +583,12 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
     const voltage = distro.distroLibraryId === negativeBar
       ? powerSupplies.get(project.psus.find(p => p.id === distro.busBar?.returnPsuId)?.psuProductId ?? '')?.voltage
       : mixedVoltage ? undefined : [...voltages][0];
-    const totalWatts = plans.reduce((sum, plan) => sum + plan.watts, 0) + fedReceiverPlans.reduce((sum, plan) => sum + plan.totalWatts, 0) + fedControllerPlans.reduce((sum, plan) => sum + plan.totalWatts, 0);
-    const totalAmps = plans.reduce((sum, plan) => sum + plan.amps, 0) + fedReceiverPlans.reduce((sum, plan) => sum + plan.totalAmps, 0) + fedControllerPlans.reduce((sum, plan) => sum + plan.totalAmps, 0);
+    const receiverInputs = fedReceiverPlans.map(plan => ({
+      id: plan.receiver.id,
+      ...receiverInputLoad(plan, powerSupply?.voltage ?? distro.autoSupply?.voltage ?? voltage),
+    }));
+    const totalWatts = plans.reduce((sum, plan) => sum + plan.watts, 0) + receiverInputs.reduce((sum, input) => sum + input.watts, 0) + fedControllerPlans.reduce((sum, plan) => sum + plan.totalWatts, 0);
+    const totalAmps = plans.reduce((sum, plan) => sum + plan.amps, 0) + receiverInputs.reduce((sum, input) => sum + input.amps, 0) + fedControllerPlans.reduce((sum, plan) => sum + plan.totalAmps, 0);
     const outputAssignments: DistroOutputAssignment[] = [];
 
     for (const plan of plans) {
@@ -606,28 +611,31 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
         amps: fedControllerPlans.find((candidate) => candidate.controller.id === controllerId)?.totalAmps ?? 0,
       });
     }
-    for (const receiverPlan of fedReceiverPlans) {
+    for (const input of receiverInputs) {
       outputAssignments.push({
         output: outputAssignments.length + 1,
-        receiverId: receiverPlan.receiver.id,
+        receiverId: input.id,
         feedIndex: 0,
         kind: 'receiver',
-        amps: receiverPlan.totalAmps,
+        amps: input.amps,
       });
     }
 
     // Reserve explicitly wired outputs first, then matching injection bindings, then fill
     // unused sockets in the original feed order.
     const reserved = new Set<number>();
+    const stripPins = new Set<number>();
     const fixed = new Set<DistroOutputAssignment>();
     for (const assignment of outputAssignments) {
       const pin = assignment.kind === 'primary' ? assignedRuns.find(r => r.id === assignment.runId)?.distroOutput
         : assignment.kind === 'controller' ? project.controllers.find(c => c.id === assignment.controllerId)?.distroOutput
         : assignment.kind === 'receiver' ? fedReceiverPlans.find((rp) => rp.receiver.id === assignment.receiverId)?.receiver.distroOutput
         : undefined;
-      if (pin && product && pin <= product.outputCount && !reserved.has(pin)) {
+      const strip = assignment.kind === 'primary' && !isBusBar(distro.distroLibraryId);
+      if (pin && product && pin <= product.outputCount && (!reserved.has(pin) || (strip && stripPins.has(pin)))) {
         assignment.output = pin;
         reserved.add(pin);
+        if (strip) stripPins.add(pin);
         fixed.add(assignment);
       }
     }
@@ -652,7 +660,8 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
 
     const inputLimitAmps = product ? distroInputLimitAmps(product) : 0;
     const inputLoadPercent = inputLimitAmps > 0 ? (totalAmps / inputLimitAmps) * 100 : 0;
-    const maxEstimatedOutputAmps = outputAssignments.reduce((max, output) => Math.max(max, output.amps), 0);
+    const outputLoads = distroOutputLoads(outputAssignments);
+    const maxEstimatedOutputAmps = Math.max(0, ...outputLoads.values());
     const psuLoadPercent = powerSupply ? (totalWatts / powerSupply.wattage) * 100 : 0;
 
     return {
@@ -665,12 +674,12 @@ export function calculateDistroPlans(runPowerPlans: RunPowerPlan[], project: Pro
       totalAmps,
       outputAssignments,
       poweredControllerIds,
-      outputCountRequired: outputAssignments.length,
+      outputCountRequired: outputLoads.size,
       maxEstimatedOutputAmps,
       inputLimitAmps,
       inputLoadPercent,
       inputOverloaded: product ? totalAmps > inputLimitAmps + POWER_CAPACITY_EPSILON : false,
-      outputCountExceeded: product ? outputAssignments.length > product.outputCount : false,
+      outputCountExceeded: product ? outputLoads.size > product.outputCount : false,
       outputOverloaded: product ? maxEstimatedOutputAmps > product.outputMaxAmps + POWER_CAPACITY_EPSILON : false,
       psuLoadPercent,
       psuOverloaded: powerSupply ? psuLoadPercent > project.assumptions.psuMaxLoadFactor * 100 : false,
@@ -713,8 +722,9 @@ export function calculatePsuInstancePlans(runPowerPlans: RunPowerPlan[], distroP
       .map((controller) => controller.id);
     // Direct-fed receiver boards add their full connector load here (never in directRunIds).
     const fedReceivers = receiverPlans.filter((plan) => plan.receiver.powerPsuInstanceId === psu.id);
-    const receiverWatts = fedReceivers.reduce((sum, plan) => sum + plan.totalWatts, 0);
-    const receiverAmps = fedReceivers.reduce((sum, plan) => sum + plan.totalAmps, 0);
+    const receiverInputs = fedReceivers.map(plan => receiverInputLoad(plan, product?.voltage));
+    const receiverWatts = receiverInputs.reduce((sum, input) => sum + input.watts, 0);
+    const receiverAmps = receiverInputs.reduce((sum, input) => sum + input.amps, 0);
     const fedControllers = controllerPlans.filter((plan) => plan.controller.powerPsuInstanceId === psu.id && !plan.controller.powerDisconnected && !(plan.controller.powerDistroInstanceId && distroIds.has(plan.controller.powerDistroInstanceId)) && !controllerProducts.get(plan.controller.controllerLibraryId)?.acInput);
     const controllerWatts = fedControllers.reduce((sum, plan) => sum + plan.totalWatts, 0);
     const controllerAmps = fedControllers.reduce((sum, plan) => sum + plan.totalAmps, 0);
@@ -1171,7 +1181,7 @@ export function planAutomaticPower(
             distroId: load.board.distro.id,
             runIds: boardPlan.runIds,
             product: boardPlan.product,
-            usedOutputs: boardPlan.outputAssignments.length,
+            usedOutputs: boardPlan.outputCountRequired,
             amps: boardPlan.totalAmps,
             inputLimitAmps: boardPlan.inputLimitAmps,
             voltage: boardPlan.voltage,

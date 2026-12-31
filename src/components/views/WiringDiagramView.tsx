@@ -16,6 +16,7 @@ import { PhoneCablePicker } from '../diagram/PhoneCablePicker';
 import { useEditorPinch } from '../diagram/useEditorPinch';
 import { BulkModuleEdit } from '../diagram/BulkModuleEdit';
 import { lightingPorts, signalNames } from '../../engine/lighting';
+import { SPLIT_DATA_WARNING } from '../../engine/dataPlan';
 import { AutoSettingsInspector } from '../diagram/AutoSupplyInspector';
 import { RecalculateAutoPower } from '../diagram/RecalculateAutoPower';
 import { DiagramDownloads } from '../diagram/DiagramDownloads';
@@ -233,7 +234,10 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
   const outputs = data.outputCount ?? 0;
   const distroPins = kind === 'distro' && !data.barPolarity ? data.injectionOutputLimit ?? 0 : 0;
   const horizontal = kind === 'mains' && !data.verticalAc;
-  const bottomSockets = outputs + (kind === 'receiver' ? (data.receiverPowerCount ?? 0) + (data.chainOut ? 1 : 0) : 0) + (kind === 'controller' ? (data.controllerPowerCount ?? 0) + (data.pixelGroundPortCount ?? 0) : 0);
+  const powerCount = data.receiverPowerCount ?? data.controllerPowerCount ?? 0;
+  const groundCount = data.pixelGroundPortCount ?? 0;
+  const pixelSockets = kind === 'receiver' || (kind === 'controller' && (powerCount > 0 || groundCount > 0 || data.controllerLocalPorts !== undefined));
+  const bottomSockets = outputs + powerCount + groundCount + (data.chainOut ? 1 : 0);
   const addInjectionDragBlocked = !data.newInjection || data.newInjection.spareOutput === false;
   const addInjectionHint = !data.newInjection
     ? 'Drag unavailable'
@@ -257,45 +261,35 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
     <h3 title={label} className="mt-1.5 truncate text-base font-semibold tracking-tight">{label || 'Untitled'}</h3>
     {caption && <p title={caption} className="text-xs text-slate-500 dark:text-slate-400">{caption}</p>}
     {stats && <div className="mt-2.5 border-t border-slate-200 pt-2 font-mono text-[11px] font-medium dark:border-slate-700">{stats}</div>}
-    {Array.from({ length: kind === 'run' || kind === 'receiver' || kind === 'stepDown' || (kind === 'controller' && ((data.controllerPowerCount ?? 0) > 0 || (data.pixelGroundPortCount ?? 0) > 0 || data.controllerLocalPorts !== undefined)) ? 0 : outputs }, (_, i) => {
+    {Array.from({ length: kind === 'run' || kind === 'stepDown' || pixelSockets ? 0 : outputs }, (_, i) => {
       const used = data.usedOutputs?.includes(i + 1);
       // Hybrid chain senders socket their direct local outputs first (plain data), then
       // the RJ45 chain ports — matching the logical address space the data plan uses.
       const socketRole = data.chainSender && (data.localOutputCount ?? 0) > 0 && i < (data.localOutputCount ?? 0) ? 'data' : role;
       return <Socket key={i} id={`${socketRole}:${i + 1}`} type="source" side={horizontal ? Position.Right : Position.Bottom}
         label={data.barPolarity ? `${role === 'gnd' ? '-' : '+'}${i + 1}` : undefined}
-        title={role === 'gnd' ? `Negative ${i + 1} - connect a controller output GND or a load return from the same source` : undefined}
+        title={role === 'gnd' ? `Negative ${i + 1} - connect a pixel output GND or a load return from the same source` : undefined}
         index={horizontal || !data.showPorts || data.barPolarity ? undefined : i + 1} unused={!used}
         left={horizontal ? undefined : distroPins ? `${(i + 0.28) * 90 / outputs + 7}%` : `${(i + 0.5) * 92 / outputs + 4}%`}
         fixed={kind === 'dedicated'} />;
     })}
     {Array.from({ length: distroPins }, (_, i) => (
       <Socket key={`gnd:${i + 1}`} id={`gnd:${i + 1}`} type="source" side={Position.Bottom}
-        title={`Output ${i + 1} negative - connect a controller GND without routing power`}
+        title={`Output ${i + 1} negative - connect a pixel GND without routing power`}
         label={data.showPorts ? `-${i + 1}` : undefined} left={`${(i + 0.72) * 90 / outputs + 7}%`}
         unused={!data.usedPixelGroundOutputs?.includes(i + 1)} />
     ))}
-    {kind === 'controller' && ((data.controllerPowerCount ?? 0) > 0 || (data.pixelGroundPortCount ?? 0) > 0 || data.controllerLocalPorts !== undefined) && (() => {
-      // Powered controllers interleave physical fused PWR connectors with the DATA
-      // outputs they feed. Expanded DATA mode increases only DATA slots; RJ45 chain
-      // sockets on hybrid controllers remain after the local slot block.
+    {pixelSockets && (() => {
       // F16v4 boards keep the first 16 onboard data ports paired with the fused PWR
       // rows, then render any active expansion locals by their sparse firmware port
       // numbers and the active SmartReceiver jacks with their physical short labels.
-      const powerCount = data.controllerPowerCount ?? 0;
-      const groundCount = data.pixelGroundPortCount ?? 0;
       const f16 = data.controllerLocalPorts !== undefined;
-      const localDataCount = f16 ? 0 : data.chainSender ? (data.localOutputCount ?? 0) : outputs - (data.isSender ? (data.outputCount ?? 0) - (data.localOutputCount ?? 0) : 0);
-      const slots = receiverSocketSlots(f16 ? 16 : localDataCount, groundCount || powerCount).flatMap((slot) => slot.role === 'power'
-          ? [
-            ...(powerCount > 0 ? [{ role: 'power' as const, n: slot.n }] : []),
-            ...(groundCount > 0 ? [{ role: 'gnd' as const, n: slot.n }] : []),
-          ]
-          : [slot]);
+      const localDataCount = data.isSender ? data.localOutputCount ?? 0 : outputs;
+      const slots = receiverSocketSlots(f16 ? 16 : localDataCount, powerCount, groundCount);
       for (const port of data.controllerLocalPorts ?? []) {
         if (port > 16) slots.push({ role: 'data', n: port });
       }
-      const chainSockets = data.controllerChainSockets
+      const chainSockets = data.chainOut ? [{ pin: 1, label: 'CHAIN' }] : data.controllerChainSockets
         ?? Array.from({ length: data.chainSender ? (data.outputCount ?? 0) - (data.localOutputCount ?? 0) : 0 }, (_, index) => ({
           pin: (data.localOutputCount ?? 0) + index + 1,
           label: `RJ45 ${index + 1}`,
@@ -313,37 +307,11 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
             left={`${(index + 0.5) * 92 / total + 4}%`} />;
         })}
         {chainSockets.map((socket, index) => {
-          const used = data.usedOutputs?.includes(socket.pin);
+          const used = data.chainOut ? data.usedChainOut : data.usedOutputs?.includes(socket.pin);
           return <Socket key={`rj45${socket.pin}`} id={`rj45:${socket.pin}`} type="source" side={Position.Bottom}
             label={socket.label} unused={!used}
             left={`${(slots.length + index + 0.5) * 92 / total + 4}%`} />;
         })}
-      </>;
-    })()}
-    {kind === 'receiver' && (() => {
-      // Receiver bottom row interleaves each physical power connector with the data
-      // outputs it feeds — PWR n then its DATA outputs — matching the contiguous
-      // connector blocks documented for each board (e.g. R2F-S expanded: PWR 1 feeds
-      // DATA 1+2, PWR 2 feeds DATA 3+4).
-      const powerCount = data.receiverPowerCount ?? 0;
-      const slots = receiverSocketSlots(outputs, powerCount);
-      const chainOut = Boolean(data.chainOut);
-      const total = slots.length + (chainOut ? 1 : 0) || 1;
-      return <>
-        {slots.map((slot, index) => {
-          const used = slot.role === 'data' ? data.usedOutputs?.includes(slot.n) : data.usedPowerOutputs?.includes(slot.n);
-          return <Socket key={`${slot.role}${slot.n}`} id={`${slot.role}:${slot.n}`} type="source" side={Position.Bottom}
-            label={`${slot.role === 'data' ? 'DATA' : 'PWR'} ${slot.n}`} unused={!used}
-            left={`${(index + 0.5) * 92 / total + 4}%`} />;
-        })}
-        {chainOut && (() => {
-          // Chain pass-through output: physically the second RJ45 jack on the smart
-          // receiver, daisy-chaining the next board downstream on the same chain.
-          const used = data.usedChainOut ?? false;
-          return <Socket key="chain-out" id="rj45:1" type="source" side={Position.Bottom}
-            label="CHAIN" unused={!used}
-            left={`${(slots.length + 0.5) * 92 / total + 4}%`} />;
-        })()}
       </>;
     })()}
     {kind === 'stepDown' && <>
@@ -456,6 +424,7 @@ function Editor(props: DiagramProps) {
   const [printing, setPrinting] = useState(false);
   const [confirmPrint, setConfirmPrint] = useState(false);
   const draft = useMemo(() => designDraft(props.plan), [props.plan]);
+  const splitWarnings = props.plan.validationIssues.filter(issue => issue.code === 'split-data-output');
   const notice = exportNotice(props.plan);
   const simplified = fastEdit && !exporting && !printing;
   const workspaceStore = useWorkspaceStore();
@@ -1132,6 +1101,11 @@ function Editor(props: DiagramProps) {
         </div>)}
       </div>}
     </div>
+    {splitWarnings.length > 0 && <div role="status" className="flex shrink-0 items-start gap-2 border-b border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+      <AlertTriangle size={15} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-words">{splitWarnings.length === 1 ? splitWarnings[0].message
+        : `${splitWarnings.length} split outputs. ${SPLIT_DATA_WARNING}`}</span>
+    </div>}
     {preview ? <SchematicPreview {...props} svgRef={schematic} /> : <>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row"
         onPointerDownCapture={() => { if (phone && tray && tray !== 'select') setTray(undefined); }}>
@@ -1346,7 +1320,7 @@ function Editor(props: DiagramProps) {
             ? 'Drag the source to a free output to move, or an occupied output to swap.'
             : 'Drag either end grip of the selected cable to a compatible socket.'}
         </span>}
-        <span>Connect matching dots · drag a connected dot to move its cable</span>
+        <span>{phone ? 'Choose an in-use output to branch to another strip.' : 'Drag from the same power or data output to another strip to add a branch. Select a cable to move it.'}</span>
         <span className="flex flex-wrap items-center gap-2">
           {Object.entries({
             'DC +': wireColors.power, Data: wireColors.data, 'DC −': wireColors.negative,

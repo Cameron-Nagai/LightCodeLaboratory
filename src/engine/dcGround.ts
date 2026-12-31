@@ -1,7 +1,7 @@
-import { barSettings, barSource, isBusBar, negativeBar, positiveBar } from './busBar';
+import { barSettings, barSource, isBusBar, negativeBar, positiveBar, trimPixelGrounds } from './busBar';
 import { pixelGroundPortCount } from './controllerPower';
-import { groundPin } from './groundLinks';
-import type { DcGroundNodeId, DcGroundPair, DcGroundTopology, Libraries, Project } from '../types/models';
+import { groundPin, pixelSignalSource } from './groundLinks';
+import type { DcGroundNodeId, DcGroundPair, DcGroundTopology, Libraries, Project, ProjectController, ProjectReceiver } from '../types/models';
 import type { CommonGroundGroup, DistroPlan, PsuGroupPlan, PsuInstancePlan } from './powerPlan';
 
 interface GroundDevices {
@@ -30,8 +30,10 @@ export function withoutDcGroundBonds(project: Project, ...removed: DcGroundNodeI
 
 /** Keep virtual supplies and boards, but release sockets when their hardware is removed. */
 export function pruneGroundLinks(before: Project, next: Project, libraries: Libraries): Project {
-  if (!next.groundLinks?.length) return next;
-  const survives = (node: string, handle: string) => {
+  const boardsChanged = before.controllers !== next.controllers;
+  const distrosChanged = before.distros !== next.distros;
+  if (!boardsChanged && !distrosChanged && !next.groundLinks?.length) return next;
+  const survives = (node: string, handle: string): boolean => {
     const id = node.slice(node.indexOf(':') + 1);
     const pin = groundPin(handle);
     switch (node.split(':')[0]) {
@@ -45,17 +47,46 @@ export function pruneGroundLinks(before: Project, next: Project, libraries: Libr
       }
       case 'controller': {
         const controller = next.controllers.find(c => c.id === id);
-        return controller && pin <= pixelGroundPortCount(libraries.controllers.find(p => p.id === controller.controllerLibraryId));
+        return !!controller && pin <= pixelGroundPortCount(libraries.controllers.find(p => p.id === controller.controllerLibraryId));
       }
       case 'dedicated': return next.distros.some(d => d.id === id && d.psuProductId && !d.psuInstanceId);
       case 'psu': return !before.psus.some(p => p.id === id) || next.psus.some(p => p.id === id);
-      case 'stepDown': return !before.stepDowns?.some(s => s.id === id) || next.stepDowns?.some(s => s.id === id);
+      case 'stepDown': return !before.stepDowns?.some(s => s.id === id) || !!next.stepDowns?.some(s => s.id === id);
       case 'run': return next.runs.some(r => r.id === id);
-      case 'receiver': return next.controllers.some(c => c.receivers?.some(r => r.id === id));
-      case 'decoder': return next.lightingModules?.some(m => m.id === id && m.kind === 'decoder');
+      case 'receiver': return next.controllers.some(c => c.receivers?.some(r =>
+        r.id === id && pin <= pixelGroundPortCount(libraries.receivers.find(p => p.id === r.receiverProductId))));
+      case 'decoder': return !!next.lightingModules?.some(m => m.id === id && m.kind === 'decoder');
       default: return true;
     }
   };
+  // A model or mode change can replace a receiver without changing its id.
+  // Keep leads on surviving physical pins, including when moving between senders.
+  if (boardsChanged) {
+    if (next.runs.some(r => r.pixelSignalGround)) {
+      next = { ...next, runs: next.runs.map(run => {
+        const ground = run.pixelSignalGround;
+        return ground && !survives(pixelSignalSource(ground), `gnd:${ground.port}`) ? { ...run, pixelSignalGround: undefined } : run;
+      }) };
+    }
+    if (next.distros.some(d => d.busBar?.returns)) {
+      next = { ...next, distros: next.distros.map(d => trimPixelGrounds(d, survives)) };
+    }
+  }
+  if ((boardsChanged || distrosChanged) && next.controllers.some(c => c.distroGrounds || c.receivers?.some(r => r.distroGrounds))) {
+    const trim = <T extends ProjectController | ProjectReceiver>(board: T): T => {
+      if (!board.distroGrounds) return board;
+      const node = `${'receiverProductId' in board ? 'receiver' : 'controller'}:${board.id}`;
+      const entries = Object.entries(board.distroGrounds);
+      const kept = entries.filter(([port, { distroId, output }]) => survives(node, `gnd:${port}`)
+        && survives(`distro:${distroId}`, output ? `gnd:${output}` : 'gnd'));
+      return kept.length === entries.length ? board : { ...board, distroGrounds: kept.length ? Object.fromEntries(kept) : undefined };
+    };
+    next = { ...next, controllers: next.controllers.map(c => {
+      const controller = trim(c);
+      return c.receivers?.some(r => r.distroGrounds) ? { ...controller, receivers: c.receivers.map(trim) } : controller;
+    }) };
+  }
+  if (!next.groundLinks?.length) return next;
   const links = next.groundLinks.filter(l => survives(l.source, l.sourceHandle) && survives(l.target, l.targetHandle));
   return links.length === next.groundLinks.length ? next : { ...next, groundLinks: links.length ? links : undefined };
 }

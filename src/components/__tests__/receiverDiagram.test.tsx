@@ -5,6 +5,7 @@ import { createSeedLibraries } from '../../data/seedLibraries';
 import { DEFAULT_ASSUMPTIONS } from '../../engine/constants';
 import { createAppStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
+import { cableChoices } from '../diagram/cableChoices';
 import { connectionAction, disconnectCable, editorGraph, nodeId } from '../diagram/editorGraph';
 import { WiringDiagramSvg } from '../diagram/WiringDiagramSvg';
 import { addDiagramHardware } from '../diagram/addHardware';
@@ -12,7 +13,13 @@ import { duplicateDiagramHardware, duplicateDiagramSelection } from '../diagram/
 
 const libraries = createSeedLibraries();
 const T8 = 'ctrl-advatek-pixlite-t8-s-mk3';
+const T16X = 'ctrl-advatek-pixlite-t16x-s-mk3';
+const MK2 = 'ctrl-sheet-advatek-pixlite-16-long-range-mk2';
+const MK2_RX = 'rcvr-advatek-pixlite-mk2-long-range-receiver';
+const ISOLATED = 'rcvr-advatek-pixlite-mk2-isolated-receiver';
+const R1F = 'rcvr-advatek-pixlite-r1f-s';
 const R2F = 'rcvr-advatek-pixlite-r2f-s';
+const R4D = 'rcvr-advatek-pixlite-r4d-s';
 
 function senderProject(receivers?: ProjectController['receivers']): Project {
   const controller: ProjectController = {
@@ -40,6 +47,47 @@ function graph(project: Project) {
 }
 
 describe('editorGraph long-range receivers', () => {
+  it.each([
+    [T8, false, [R2F, R1F]],
+    [T8, true, [R4D, R2F]],
+    [T16X, false, [R1F]],
+    [T16X, true, [R1F, R2F]],
+    [MK2, false, [MK2_RX, ISOLATED]],
+    [MK2, true, [MK2_RX, ISOLATED]],
+  ] as const)('agrees on saved cables, validation, drops and phone options for %s (expanded: %s)', (controllerLibraryId, expandedMode, allowed) => {
+    // A stale import can contain any of the five models on this sender.
+    const boards = [R1F, R2F, R4D, MK2_RX, ISOLATED].map((receiverProductId, index) => ({
+      id: `board-${index}`, label: `Board ${index}`, receiverProductId, senderPort: index + 1,
+    }));
+    const project = senderProject(boards);
+    Object.assign(project.controllers[0], { controllerLibraryId, expandedMode });
+    const plan = calculateProjectPlan(project, libraries);
+    const { nodes, edges } = editorGraph({ project, plan, libraries, unitSystem: 'metric' });
+    const sender = nodes.find(n => n.id === 'controller:ctrl-1')!;
+    for (const board of boards) {
+      const receiver = nodes.find(n => n.id === nodeId('receiver', board.id))!;
+      const supported = allowed.some(id => id === board.receiverProductId);
+      expect(edges.some(edge => edge.target === receiver.id && edge.data.kind === 'rj45')).toBe(supported);
+      expect(plan.validationIssues.some(issue => issue.code === 'receiver-incompatible' && issue.message.includes(board.label))).toBe(!supported);
+      const connection = { source: sender.id, sourceHandle: 'rj45:6', target: receiver.id, targetHandle: 'rj45' };
+      expect(Boolean(connectionAction(project, nodes, connection))).toBe(supported);
+      const choices = cableChoices(project, nodes, edges, plan.powerPlan.mains.feeds,
+        { node: sender, inputs: [], outputs: ['rj45:1', 'rj45:6'] },
+        { node: receiver, inputs: ['rj45'], outputs: [] });
+      expect(choices.map(choice => choice.sourceHandle)).toEqual(supported ? ['rj45:6'] : []);
+    }
+  });
+
+  it('does not allow a PixLite receiver to act as a chain pass-through', () => {
+    const project = senderProject([
+      { id: 'a', label: 'First', receiverProductId: R2F, senderPort: 1 },
+      { id: 'b', label: 'Second', receiverProductId: R1F },
+    ]);
+    expect(connectionAction(project, graph(project).nodes, {
+      source: 'receiver:a', sourceHandle: 'rj45:1', target: 'receiver:b', targetHandle: 'rj45',
+    })).toBeUndefined();
+  });
+
   it('keeps sender LAN and differential receiver jacks independent', () => {
     const project = senderProject();
     project.lightingModules = [{ id: 'pc', label: 'Show PC', kind: 'showPc', artnetIn: 0, artnetOut: 1, inputs: [] }];
@@ -56,9 +104,11 @@ describe('editorGraph long-range receivers', () => {
     ]));
   });
 
-  it('rebuilds RJ45, pixel data and local receiver power on the copied sender', () => {
+  it('rebuilds RJ45, data, local power and signal ground on the copied receiver', () => {
     const project = senderProject();
-    Object.assign(project.runs[0], { powerReceiverId: 'board-1', receiverPowerOutput: 2 });
+    Object.assign(project.runs[0], {
+      powerReceiverId: 'board-1', receiverPowerOutput: 2, pixelSignalGround: { receiverId: 'board-1', port: 1 },
+    });
     const store = createAppStore();
     const id = store.getState().createProject(project);
     const props = () => {
@@ -73,6 +123,9 @@ describe('editorGraph long-range receivers', () => {
     expect(edges.every(e => ids.includes(e.source) && ids.includes(e.target))).toBe(true);
     expect(edges.map(e => e.data.kind)).toEqual(expect.arrayContaining(['rj45', 'data', 'power']));
     expect(edges.find(e => e.data.kind === 'power')?.sourceHandle).toBe('power:2');
+    expect(edges.find(e => e.data.pixelSignalGround)).toMatchObject({
+      source: ids.find(id => id.startsWith('receiver:')), sourceHandle: 'gnd:1', target: ids.find(id => id.startsWith('run:')),
+    });
   });
 
   it('keeps a dropped AC sender and a copied receiver off mains, RJ45 and automatic converter feeds when off', () => {

@@ -77,6 +77,9 @@ export function generatePatchTableCsv(_project: Project, plan: ProjectPlan): str
       patch.artNet.universe,
     ]);
   }
+  for (const issue of plan.validationIssues) {
+    if (issue.code === 'split-data-output') rows.push(['Warning', issue.message]);
+  }
   rows.push([], ['Notice', exportNotice(plan)]);
   return toCsv(rows);
 }

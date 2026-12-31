@@ -1,5 +1,5 @@
 import type { ProjectPlan } from '../engine';
-import { controllerPortCount } from '../engine/dataPlan';
+import { controllerPortCount, SPLIT_DATA_WARNING } from '../engine/dataPlan';
 import { controllerOutputs } from '../engine/receivers';
 import { falconF16v4Layout } from '../engine/falconF16v4';
 import type { Libraries, Project } from '../types/models';
@@ -25,7 +25,8 @@ export function generateWledJsonConfig(project: Project, plan: ProjectPlan, libr
 
   const ins: unknown[] = [];
   const segments: WledSegment[] = [];
-  let segmentId = 0;
+  const runById = new Map(project.runs.map(run => [run.id, run]));
+  const splitPorts = new Set(plan.dataPlan.portUsage.filter(p => p.branched).map(p => `${p.controllerId}:${p.port}`));
 
   for (const controller of project.controllers) {
     const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
@@ -37,8 +38,10 @@ export function generateWledJsonConfig(project: Project, plan: ProjectPlan, libr
       ? controllerOutputs(controller, libraries).map(({ port }) => port)
       : Array.from({ length: portCount }, (_, index) => index + 1);
     for (const port of ports) {
-      const patches = portMap.get(`${controller.id}:${port}`) ?? [];
-      const firstRun = patches.length > 0 ? project.runs.find((run) => run.id === patches[0].runId) : undefined;
+      const key = `${controller.id}:${port}`;
+      const patches = portMap.get(key) ?? [];
+      const split = splitPorts.has(key);
+      const firstRun = patches.length > 0 ? runById.get(patches[0].runId) : undefined;
       const led = firstRun ? libraries.leds.find((candidate) => candidate.id === firstRun.ledProductId) : undefined;
       const portPixels = patches.reduce((max, patch) => Math.max(max, patch.pixelEnd), 0);
       ins.push({
@@ -52,18 +55,22 @@ export function generateWledJsonConfig(project: Project, plan: ProjectPlan, libr
         skip: 0,
         _controller: controller.label,
         _port: port,
-        _note: 'GPIO/pin is intentionally blank; verify controller output wiring before use.',
+        _note: 'GPIO/pin is intentionally blank; verify controller output wiring before use.' + (split ? ` ${SPLIT_DATA_WARNING}` : ''),
       });
-      for (const patch of patches) {
-        const run = project.runs.find((candidate) => candidate.id === patch.runId);
+      // Mirrored pixels cannot have independent segments. Split at strip ends
+      // and use the lowest brightness cap for each shared address range.
+      const ends = patches.map(patch => patch.pixelEnd);
+      const stops = split ? [...new Set(ends)].sort((a, b) => a - b) : ends;
+      for (const [i, stop] of stops.entries()) {
+        const active = split ? patches.filter(p => p.pixelStart <= stop && p.pixelEnd >= stop) : [patches[i]];
+        const cap = Math.min(...active.map(p => runById.get(p.runId)?.brightnessCapPercent ?? 100));
         segments.push({
-          id: segmentId,
-          n: patch.runName,
-          start: Math.max(0, patch.pixelStart - 1),
-          stop: patch.pixelEnd,
-          bri: Math.round(((run?.brightnessCapPercent ?? 100) / 100) * 255),
+          id: segments.length,
+          n: active.map(p => p.runName).join(' + '),
+          start: stops[i - 1] ?? 0,
+          stop,
+          bri: Math.round((cap / 100) * 255),
         });
-        segmentId += 1;
       }
     }
   }
@@ -134,6 +141,9 @@ export function generatePlainTextPatchList(project: Project, plan: ProjectPlan, 
       lines.push(`  ! ${project.runs.find((run) => run.id === runId)?.name ?? runId}`);
     }
     lines.push('');
+  }
+  for (const issue of plan.validationIssues) {
+    if (issue.code === 'split-data-output') lines.push(`WARNING: ${issue.message}`);
   }
   lines.push(exportNotice(plan));
   return lines.join('\n');

@@ -1,4 +1,4 @@
-import type { ControllerPixelPowerSpec, ControllerProduct, Libraries, Project, ProjectController, Voltage } from '../types/models';
+import type { ControllerPixelPowerSpec, ControllerProduct, Libraries, Project, ProjectController, ReceiverProduct, Voltage } from '../types/models';
 import type { RunPowerPlan } from './powerPlan';
 
 const pixelSignalGroundModels = new Set([
@@ -8,8 +8,10 @@ const pixelSignalGroundModels = new Set([
 ]);
 
 /** Physical GND pins include signal-only boards and never double in expanded DATA mode. */
-export function pixelGroundPortCount(product: ControllerProduct | undefined): number {
-  return product?.pixelPower?.outputs || (product && pixelSignalGroundModels.has(product.id) ? product.ports : 0);
+export function pixelGroundPortCount(product: ControllerProduct | ReceiverProduct | undefined): number {
+  if (!product) return 0;
+  if ('maxPixelsPerOutput' in product) return product.pixelGroundPorts ?? 0;
+  return product.pixelPower?.outputs || (pixelSignalGroundModels.has(product.id) ? product.ports : 0);
 }
 
 export interface ControllerPowerOutputPlan {

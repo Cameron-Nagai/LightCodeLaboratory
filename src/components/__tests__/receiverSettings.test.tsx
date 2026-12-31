@@ -37,37 +37,38 @@ function render(controller: ProjectController, receiverId?: string): string {
 }
 
 describe('ReceiverSettings model options', () => {
-  it('T8 normal mode lists the union of both modes with mode/limit annotations and no duplicates', () => {
+  it.each([
+    [T8, false, [R2F, R1F]],
+    [T8, true, [R4D, R2F]],
+    [T16X, false, [R1F]],
+    [T16X, true, [R1F, R2F]],
+  ] as const)('offers only active models on %s (expanded: %s) in the planner and diagram inspector', (model, expandedMode, allowed) => {
+    const controller = sender(model, {
+      expandedMode, receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: allowed[0], senderPort: 1 }],
+    });
+    for (const html of [render(controller), render(controller, 'b1')]) {
+      const options = html.match(/<select aria-label="Model for Receiver 1"[^>]*>(.*?)<\/select>/)?.[1] ?? '';
+      expect([...options.matchAll(/<option value="([^"]*)"/g)].map(m => m[1])).toEqual(allowed);
+    }
+  });
+
+  it('distinguishes the T8-S limited wiring from switching the whole sender to expanded mode', () => {
     const html = render(sender(T8, {
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R2F, senderPort: 1 }],
     }));
-    // union: normal [R2F, R1F] + expanded [R4D], deduped
-    expect(html).toContain('R2F-S');
-    expect(html).toContain('R1F-S');
-    expect(html).toContain('R4D-S');
-    // expanded-only model annotated
-    expect(html).toMatch(/R4D-S Receiver \(requires Expanded Mode\)/);
-    // limited pinout annotation on the T8 R1F pairing
-    expect(html).toMatch(/R1F-S Receiver \(limited, data-only\)/);
-    // each model appears exactly once as an option (no duplicates)
-    expect(html.match(/<option[^>]*>R4D-S Receiver/g)).toHaveLength(1);
-    expect(html.match(/<option[^>]*>R1F-S Receiver/g)).toHaveLength(1);
-    // concise per-sender guidance, not the stale boilerplate
-    expect(html).toContain('Normal Mode:');
-    expect(html).toContain('Expanded Mode:');
-    expect(html).not.toContain('e.g. T8-S R2F-S ↔ R4D-S');
+    expect(html).toContain('R1F-S Receiver (partial, data-only, Expanded Mode OFF)');
+    expect(html).toContain('Normal Mode: R2F-S Receiver');
+    expect(html).toContain('Expanded Mode: R4D-S Receiver, R2F-S Receiver (partial, data-only, R4D-S recommended)');
   });
 
-  it('T16X expanded lists R1F-S unannotated and R2F-S without a mode requirement', () => {
+  it('T16X expanded supports both receivers fully and shares the R1F-S connector', () => {
     const html = render(sender(T16X, {
       expandedMode: true,
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R1F, senderPort: 1 }],
     }));
-    // R1F-S is valid in both modes on the T16X: no mode annotation
-    expect(html).not.toMatch(/R1F-S Receiver \(requires/);
-    // R2F-S is expanded-only on the T16X and annotated accordingly
-    expect(html).toMatch(/R2F-S Receiver \(requires Expanded Mode\)/);
-    // expanded R1F-S shares one connector across both data-only strips
+    expect(html).not.toContain('partial');
+    expect(html).toContain('2 data runs');
+    expect(html).toContain('510 RGB or 384 RGBW');
     expect(html).toContain('10 A total, not per strip');
   });
 
@@ -80,18 +81,18 @@ describe('ReceiverSettings model options', () => {
     const normalR1f = render(sender(T16X, {
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R1F, senderPort: 1 }],
     }));
+    expect(normalR1f).toContain('1 data run');
+    expect(normalR1f).toContain('1020 RGB or 768 RGBW');
+    expect(normalR1f).toContain('data + clock');
     expect(normalR1f).not.toContain('10 A total, not per strip');
   });
 
-  it('wrong-mode board in the union shows explicit warning and a mode-switch button without duplicate options', () => {
+  it('disables a saved wrong-mode board and its jacks until the sender is switched or the board replaced', () => {
     const html = render(sender(T8, {
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R4D, senderPort: 1 }],
     }));
-    // R4D-S appears once (the union option), not duplicated as a separate incompatible entry
-    expect(html.match(/<option[^>]*>R4D-S Receiver/g)).toHaveLength(1);
-    expect(html).not.toContain('(incompatible)');
-    // explicit warning + switch button
-    expect(html).toContain('requires Expanded Mode');
+    expect(html).toMatch(/<option[^>]*disabled[^>]*>R4D-S Receiver \(requires Expanded Mode\)/);
+    expect(html.match(/<option[^>]*disabled[^>]*>RJ45 /g)).toHaveLength(8);
     expect(html).toContain('it cannot drive outputs while the sender is in Normal Mode');
     expect(html).toContain('Switch sender to Expanded Mode');
   });
@@ -101,14 +102,13 @@ describe('ReceiverSettings model options', () => {
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R1F, senderPort: 1 }],
     });
     for (const html of [render(controller), render(controller, 'b1')]) {
-      expect(html).toContain('Limited pinout: 2 data-only outputs, no clock');
+      expect(html).toContain('Partial support: use the expanded wiring layout');
       expect(html).toContain('sender Expanded Mode OFF');
-      expect(html).toContain('data-only');
+      expect(html).toContain('Both data-only strips share one connector: 10 A total, not per strip');
+      expect(html).toContain('Advatek pairing guide');
+      expect(html).toContain('2 data runs');
+      expect(html).toContain('1020 RGB or 768 RGBW');
     }
-    // capacity reflects the limited pinout: 2 outputs at full pixel capacity
-    const html = render(controller);
-    expect(html).toContain('2 outputs');
-    expect(html).toContain('1020 px/output');
   });
 
   it('shows the RJ45 differential pair wiring for pair-defined senders', () => {
@@ -129,17 +129,18 @@ describe('ReceiverSettings model options', () => {
       expandedMode: true,
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R4D, senderPort: 1 }],
     }));
-    expect(html).toContain('4 outputs');
-    expect(html).toContain('510 px/output');
+    expect(html).toContain('4 data runs');
+    expect(html).toContain('510 RGB or 384 RGBW');
     expect(html).toContain('data-only');
-    expect(html).not.toContain('Limited pinout');
+    expect(html).not.toContain('Partial support: use the expanded wiring layout');
   });
 
-  it('truly incompatible model (outside the union) still shows the incompatible option', () => {
+  it('marks a saved unsupported model as incompatible and offers no mode change', () => {
     const html = render(sender(T16X, {
       receivers: [{ id: 'b1', label: 'Receiver 1', receiverProductId: R4D, senderPort: 1 }],
     }));
-    expect(html).toContain('(incompatible)');
+    expect(html).toMatch(/<option[^>]*disabled[^>]*>R4D-S Receiver \(incompatible\)/);
+    expect(html).not.toContain('Switch sender to');
   });
 });
 

@@ -1,4 +1,4 @@
-import { barBranches, barFeeds, barModels, barSettings, barSource, barSourceFields, groundOnlyReturns, isBusBar, isControllerGround, negativeBar, returnPatch, suppliesPower } from '../../engine/busBar';
+import { barBranches, barFeeds, barModels, barSettings, barSource, barSourceFields, groundOnlyReturns, isBusBar, isPixelGround, negativeBar, returnPatch, suppliesPower } from '../../engine/busBar';
 import type { DistroPlan, PowerPlan } from '../../engine';
 import { groundLabel, linkedGroundPins, withoutGroundLink } from '../../engine/groundLinks';
 import { useWorkspaceStore } from '../../store/useAppStore';
@@ -63,7 +63,7 @@ export function BusBarSettings({ project, plan, power }: { project: Project; pla
     {!negative ? <p>Use external fuses. Negative leads return to the supply unless routed through a negative bar.</p> : <>
       <label className="block">Return PSU or distribution board (-)
         <select className={field} value={source ?? ''} onChange={e => {
-          if (Object.values(bar.returns ?? {}).some(key => !isControllerGround(key)) && !window.confirm('Changing the source resets branch returns to their original supply. Continue?')) return;
+          if (Object.values(bar.returns ?? {}).some(key => !isPixelGround(key)) && !window.confirm('Changing the source resets branch returns to their original supply. Continue?')) return;
           update({ ...barSourceFields(e.target.value || undefined), returns: groundOnlyReturns(bar) });
         }}>
           <option value="">Not connected</option>

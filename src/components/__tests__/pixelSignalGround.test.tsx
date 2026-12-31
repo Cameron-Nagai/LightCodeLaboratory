@@ -22,6 +22,10 @@ const E16 = 'ctrl-advatek-pixlite-e16-s-mk3';
 const A4 = 'ctrl-advatek-pixlite-a4-s-mk3';
 const T8 = 'ctrl-advatek-pixlite-t8-s-mk3';
 const T16X = 'ctrl-advatek-pixlite-t16x-s-mk3';
+const MK2 = 'ctrl-sheet-advatek-pixlite-16-long-range-mk2';
+const R1F = 'rcvr-advatek-pixlite-r1f-s';
+const R2F = 'rcvr-advatek-pixlite-r2f-s';
+const R4D = 'rcvr-advatek-pixlite-r4d-s';
 
 function product(id: string) {
   return libraries.controllers.find((candidate) => candidate.id === id);
@@ -63,6 +67,13 @@ function project(productId = E4, overrides: Partial<Project> = {}): Project {
 
 function graph(current: Project) {
   return editorGraph({ project: current, plan: calculateProjectPlan(current, libraries), libraries, unitSystem: 'metric' });
+}
+
+function receiverProject(sender: string, receiverProductId: string, expandedMode: boolean) {
+  const current = project(sender);
+  current.controllers[0].expandedMode = expandedMode;
+  current.controllers[0].receivers = [{ id: 'rx', label: 'Garden Rx', receiverProductId, senderPort: 1, powerPsuInstanceId: 'psu-1' }];
+  return current;
 }
 
 function boundProject(port = 2) {
@@ -175,12 +186,13 @@ describe('pixel signal ground', () => {
     const saved = projectSchema.parse(JSON.parse(JSON.stringify(current)));
     expect(runSchema.parse(JSON.parse(JSON.stringify(current.runs[0]))).pixelSignalGround).toEqual({ controllerId: 'ctrl-1', port: 3 });
     expect(saved.runs[0].pixelSignalGround).toEqual({ controllerId: 'ctrl-1', port: 3 });
-    expect(resolvePixelSignalGround(saved.runs[0], saved.controllers, libraries.controllers)).toEqual({ controllerId: 'ctrl-1', port: 3 });
+    const { powerPlan } = calculateProjectPlan(saved, libraries);
+    expect(resolvePixelSignalGround(saved.runs[0], powerPlan)).toEqual({ controllerId: 'ctrl-1', port: 3 });
 
     saved.runs[0].pixelSignalGround = { controllerId: 'ctrl-1', port: 5 };
-    expect(resolvePixelSignalGround(saved.runs[0], saved.controllers, libraries.controllers)).toBeUndefined();
+    expect(resolvePixelSignalGround(saved.runs[0], powerPlan)).toBeUndefined();
     saved.runs[0].pixelSignalGround = { controllerId: 'missing', port: 1 };
-    expect(resolvePixelSignalGround(saved.runs[0], saved.controllers, libraries.controllers)).toBeUndefined();
+    expect(resolvePixelSignalGround(saved.runs[0], powerPlan)).toBeUndefined();
     expect(graph(saved).edges.some((edge) => edge.data.pixelSignalGround)).toBe(false);
   });
 
@@ -290,5 +302,107 @@ describe('pixel signal ground', () => {
     expect(markup).toContain('SIG GND');
     expect(markup).toContain('PixLite GND 2');
     expect(markup).toContain('reference only');
+  });
+});
+
+describe('local receiver pixel grounds', () => {
+  it.each([
+    [MK2, 'rcvr-advatek-pixlite-mk2-isolated-receiver', true, 4, 2],
+    [MK2, 'rcvr-advatek-pixlite-mk2-long-range-receiver', true, 4, 2],
+    [T16X, R1F, false, 1, 1],
+    [T16X, R1F, true, 2, 1],
+    [T8, R1F, false, 2, 1],
+    [T8, R2F, false, 2, 2],
+    [T8, R2F, true, 4, 2],
+    [T8, R4D, true, 4, 4],
+  ] as const)('%s with %s expanded=%s: %i data lines, %i local grounds', (sender, model, expanded, data, grounds) => {
+    const current = receiverProject(sender, model, expanded);
+    const { nodes } = graph(current);
+    const rx = nodes.find(n => n.id === 'receiver:rx')!;
+    expect(rx.data).toMatchObject({ pixelGroundPortCount: grounds, outputCount: data, receiverPowerCount: grounds });
+    expect(nodes.find(n => n.id === 'controller:ctrl-1')?.data.pixelGroundPortCount).toBeUndefined();
+    const lead = { source: rx.id, sourceHandle: `gnd:${grounds}`, target: 'run:run-1', targetHandle: RUN_GROUND_INPUT };
+    expect(connectionAction(current, nodes, lead)).toBeDefined();
+    expect(connectionAction(current, nodes, { ...lead, sourceHandle: `gnd:${grounds + 1}` })).toBeUndefined();
+    expect(connectionAction(current, nodes, { ...lead, targetHandle: 'power' })).toBeUndefined();
+    expect(connectionAction(current, nodes, { ...lead, targetHandle: 'data' })).toBeUndefined();
+    current.runs[0].pixelSignalGround = { receiverId: 'rx', port: grounds + 1 };
+    current.runs[1].pixelSignalGround = { receiverId: 'removed', port: 1 };
+    expect(graph(current).edges.some(e => e.data.pixelSignalGround)).toBe(false);
+  });
+
+  it('round-trips a receiver reference, re-plugs it and removes it without touching strip power or data', () => {
+    const original = receiverProject(T8, R2F, true);
+    Object.assign(original.runs[0], { controllerInstanceId: 'ctrl-1', controllerPort: 4 });
+    const store = createAppStore();
+    store.getState().createProject(original);
+    const { nodes, edges } = graph(original);
+    const choices = cableChoices(original, nodes, edges, calculateProjectPlan(original, libraries).powerPlan.mains.feeds,
+      { node: nodes.find(n => n.id === 'receiver:rx')!, outputs: ['gnd:1', 'gnd:2'], inputs: ['power', 'gnd', 'rj45'] },
+      { node: nodes.find(n => n.id === 'run:run-1')!, outputs: [], inputs: [RUN_GROUND_INPUT] });
+    expect(choices.map(c => c.output)).toEqual(['GND 1', 'GND 2']);
+    connectionAction(original, nodes, choices[1])!(store.getState());
+    const restored = createAppStore();
+    expect(restored.getState().importProjectJson(store.getState().exportProjectJson(original.id)!, true).success).toBe(true);
+    const saved = restored.getState().projects[0];
+    expect(saved.runs[0].pixelSignalGround).toEqual({ receiverId: 'rx', port: 2 });
+    const edge = signalEdge(saved);
+    expect(edge).toMatchObject({ source: 'receiver:rx', sourceHandle: 'gnd:2', target: 'run:run-1', targetHandle: RUN_GROUND_INPUT });
+    const props = { project: saved, libraries, plan: calculateProjectPlan(saved, libraries), unitSystem: 'metric' as const };
+    expect(buildCableSchedule(props).find(row => row.edge.data.pixelSignalGround)).toMatchObject({
+      from: 'Garden Rx', detail: 'GND 2 to strip GND', amps: undefined,
+    });
+    const svg = renderToStaticMarkup(<WiringDiagramSvg {...props} />);
+    expect(svg.match(/data-receiver-ground="rx:/g)).toHaveLength(2);
+    expect(svg).toContain('reference only from Garden Rx GND 2');
+    const moved = reconnectCable(reconnectInput(saved, edge, {
+      source: 'receiver:rx', sourceHandle: 'gnd:1', target: edge.target, targetHandle: RUN_GROUND_INPUT,
+    }));
+    expect(moved?.patch.runs?.[0].pixelSignalGround).toEqual({ receiverId: 'rx', port: 1 });
+    disconnectCable(restored.getState(), saved, nodes.find(n => n.id === edge.target)!.data, edge.data);
+    const after = restored.getState().projects[0];
+    expect(after.runs[0].pixelSignalGround).toBeUndefined();
+    expect(after.runs[0]).toMatchObject({ controllerPort: 4, psuInstanceId: 'psu-1', psuOutput: 1 });
+    const stripCables = (cables: CableEdge[]) => cables.filter(e => e.target === edge.target).map(e => e.id).sort();
+    expect(stripCables(graph(after).edges)).toEqual(stripCables(edges));
+  });
+
+  it('keeps grounds local across an RJ45 move and releases only lost pins on a model change or deletion', () => {
+    const original = receiverProject(T8, R4D, true);
+    original.controllers.push({ ...original.controllers[0], id: 'ctrl-2', receivers: [] });
+    original.distros = [
+      { id: 'd', label: 'Distribution', distroLibraryId: libraries.distros[0].id, psuInstanceId: 'psu-1' },
+      { id: 'n', label: 'Negative', distroLibraryId: negativeBar, busBar: { ...barDefaults, returnPsuId: 'psu-1' } },
+    ];
+    const store = createAppStore();
+    const state = store.getState();
+    const id = state.createProject(original);
+    const current = () => store.getState().projects[0];
+    const wire = (pin: number, target: string, targetHandle: string) => {
+      const action = connectionAction(current(), graph(current()).nodes, {
+        source: 'receiver:rx', sourceHandle: `gnd:${pin}`, target, targetHandle,
+      });
+      action?.(state);
+      return !!action;
+    };
+    expect(wire(1, 'run:run-1', RUN_GROUND_INPUT)).toBe(true);
+    expect(wire(2, 'distro:d', 'gnd:2')).toBe(true);
+    expect(wire(3, 'distro:d', 'gnd:2')).toBe(false);
+    expect(wire(2, 'distro:n', 'gnd:1')).toBe(false);
+    expect(wire(3, 'distro:n', 'gnd:1')).toBe(true);
+    expect(wire(4, 'psu:psu-1', 'gnd')).toBe(true);
+    state.updateReceiver(id, 'ctrl-1', 'rx', {}, 'ctrl-2');
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.controllers[1].receivers?.[0].distroGrounds?.[2]).toEqual({ distroId: 'd', output: 2 });
+    expect(graph(saved).edges.filter(e => e.target === 'receiver:rx' && e.data.controllerGroundPort)).toHaveLength(2);
+    expect(calculateProjectPlan(saved, libraries).powerPlan.distroPlans[1]).toMatchObject({ totalAmps: 0, outputCountRequired: 1 });
+    state.updateReceiver(id, 'ctrl-2', 'rx', { receiverProductId: R2F });
+    expect(current().groundLinks).toBeUndefined();
+    expect(current().distros[1].busBar?.returns).toEqual({});
+    expect(signalEdge(current()).source).toBe('receiver:rx');
+    expect(graph(current()).edges.some(e => e.data.controllerGroundPort === 2)).toBe(true);
+    state.deleteProjectReceiver(id, 'ctrl-2', 'rx');
+    expect(current().runs[0].pixelSignalGround).toBeUndefined();
+    expect(current().runs[0].psuInstanceId).toBe('psu-1');
   });
 });

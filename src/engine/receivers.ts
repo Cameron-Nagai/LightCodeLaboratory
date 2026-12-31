@@ -1,5 +1,6 @@
 import type { ControllerProduct, Libraries, ProjectController, ProjectReceiver, ReceiverProduct } from '../types/models';
 import { falconF16v4ChainPorts, falconF16v4Layout, falconF16v4LocalPorts } from './falconF16v4';
+import { longRangeSpec, partialPixLitePairing } from './pixLite';
 
 export interface ControllerOutput {
   /** 1-based global logical port on the owning controller instance. */
@@ -7,6 +8,7 @@ export interface ControllerOutput {
   /** Human-readable label; includes receiver name, RJ45 and local output for long-range outputs. */
   label: string;
   maxPixelsPerPort: number;
+  maxRgbwPixelsPerPort?: number;
   /** Present when this output is a local output of a receiver board. */
   receiver?: ProjectReceiver;
   /** 1-based local output number on the receiver board (or the direct port number). */
@@ -19,6 +21,16 @@ export interface ControllerOutput {
   sharedPixelBudgetPort?: number;
   /** Numbered firmware port and physical RJ45 jack for F16v4 SmartReceivers. */
   hardwareAddress?: { pixelPort: string; senderJack: string };
+}
+
+/** Compact board label for the editor and printed wiring diagrams. */
+export function receiverDataLabel(outputs: ControllerOutput[]): string {
+  const first = outputs[0];
+  if (!first) return 'No active outputs';
+  const limit = first.maxRgbwPixelsPerPort
+    ? `${first.maxPixelsPerPort} RGB / ${first.maxRgbwPixelsPerPort} RGBW`
+    : `${first.maxPixelsPerPort} px`;
+  return `${outputs.length} ${outputs.length === 1 ? 'run' : 'runs'} · ${limit}`;
 }
 
 function productOf(controller: ProjectController, libraries: Libraries): ControllerProduct | undefined {
@@ -34,7 +46,7 @@ export const STRINGS_PER_CHAIN_SLOT = 4;
 
 /** True for Falcon-style senders whose receivers daisy-chain on shared ports. */
 export function isChainSender(product: ControllerProduct | undefined): boolean {
-  return Boolean(product?.longRange?.chainSlotsPerPort && product.longRange.chainSlotsPerPort > 1);
+  return (longRangeSpec(product)?.chainSlotsPerPort ?? 1) > 1;
 }
 
 /** Active sender RJ45 port IDs in the current configuration. Falcon F16v4 chain jacks are
@@ -43,7 +55,7 @@ export function isChainSender(product: ControllerProduct | undefined): boolean {
 export function senderPortNumbers(product: ControllerProduct, instance?: ProjectController): number[] {
   const layout = falconF16v4Layout(product, instance);
   if (layout) return falconF16v4ChainPorts(layout).map(({ port }) => port);
-  const spec = product.longRange;
+  const spec = longRangeSpec(product);
   return spec ? Array.from({ length: spec.chainPorts ?? spec.maxReceivers }, (_, index) => index + 1) : [];
 }
 
@@ -61,7 +73,7 @@ function chainAddressBase(product: ControllerProduct, instance?: ProjectControll
 
 /** Chain slots available on each port; 1 for point-to-point senders. */
 export function chainSlotCapacity(product: ControllerProduct): number {
-  return product.longRange?.chainSlotsPerPort ?? 1;
+  return longRangeSpec(product)?.chainSlotsPerPort ?? 1;
 }
 
 /** Chain slots a receiver board consumes on its chain; 1 for point-to-point boards. */
@@ -72,7 +84,7 @@ export function receiverChainSlots(receiver: ReceiverProduct | undefined): numbe
 /** Direct fused local outputs preceding the chain address space on hybrid controllers. */
 export function localOutputCount(product: ControllerProduct, instance?: ProjectController): number {
   const layout = falconF16v4Layout(product, instance);
-  return layout ? falconF16v4LocalPorts(layout).length : product.longRange?.localOutputs ?? 0;
+  return layout ? falconF16v4LocalPorts(layout).length : longRangeSpec(product)?.localOutputs ?? 0;
 }
 
 /**
@@ -126,7 +138,7 @@ export function senderTotalSlots(product: ControllerProduct, instance?: ProjectC
   return chainPortCount(product, instance) * chainSlotCapacity(product);
 }
 
-/** Output count; expanded mode doubles physical outputs. */
+/** Logical data output count; expanded mode does not add physical connectors. */
 export function controllerPortCount(product: ControllerProduct | undefined, instance?: ProjectController): number {
   if (!product) return 0;
   const layout = falconF16v4Layout(product, instance);
@@ -135,50 +147,61 @@ export function controllerPortCount(product: ControllerProduct | undefined, inst
 }
 
 /** Per-output pixel capacity; expanded mode halves it (hardware shares total pixel budget across more outputs). */
-export function controllerMaxPixelsPerPort(product: ControllerProduct | undefined, instance?: ProjectController): number {
+export function controllerMaxPixelsPerPort(product: ControllerProduct | undefined, instance?: ProjectController, channelsPerPixel = 3): number {
   if (!product) return 0;
+  const limit = channelsPerPixel === 4 && product.maxRgbwPixelsPerPort !== undefined
+    ? Math.min(product.maxPixelsPerPort, product.maxRgbwPixelsPerPort)
+    : product.maxPixelsPerPort;
   const layout = falconF16v4Layout(product, instance);
-  if (layout) return Math.min(product.maxPixelsPerPort, layout.maxPixelsPerPort);
-  return product.supportsExpandedMode && instance?.expandedMode ? Math.floor(product.maxPixelsPerPort / 2) : product.maxPixelsPerPort;
+  if (layout) return Math.min(limit, layout.maxPixelsPerPort);
+  return product.supportsExpandedMode && instance?.expandedMode ? Math.floor(limit / 2) : limit;
 }
 
 /** Per-RJ45 output stride for a long-range sender in its current mode. */
 export function senderWidth(product: ControllerProduct, ctrl: ProjectController): number {
-  if (!product.longRange) return 0;
+  const spec = longRangeSpec(product);
+  if (!spec) return 0;
   const expanded = Boolean(product.supportsExpandedMode && ctrl.expandedMode);
   // Senders with a defined differential-pair count stride strictly by wired pairs:
   // normal mode uses two pairs per output (data+clock), expanded mode one pair per output (data-only).
-  if (product.longRange.differentialPairsPerPort) return product.longRange.differentialPairsPerPort / (expanded ? 1 : 2);
-  return Math.floor((product.ports * (expanded ? 2 : 1)) / product.longRange.maxReceivers);
+  if (spec.differentialPairsPerPort) return spec.differentialPairsPerPort / (expanded ? 1 : 2);
+  return Math.floor((product.ports * (expanded ? 2 : 1)) / spec.maxReceivers);
 }
 
-/**
- * True for the special T8-S Mk3 + R1F-S pairing in normal mode: the slimline receiver
- * is driven with the expanded pinout while the sender's Expanded Mode is OFF, exposing
- * 2 data-only outputs (no clock) instead of its single output.
- */
-export function usesT8LimitedPinout(product: ControllerProduct, ctrl: ProjectController, receiverId: string): boolean {
-  return product.id === 'ctrl-advatek-pixlite-t8-s-mk3' && !ctrl.expandedMode && receiverId === 'rcvr-advatek-pixlite-r1f-s';
+/** The transmitter's active mode determines the allowed boards, not the receiver's wiring layout. */
+export function receiverIdsForMode(product: ControllerProduct, expanded: boolean): string[] {
+  const spec = longRangeSpec(product);
+  if (!spec) return [];
+  return expanded && product.supportsExpandedMode && spec.expandedReceiverProductIds?.length
+    ? spec.expandedReceiverProductIds
+    : spec.receiverProductIds;
 }
 
-/**
- * Sender-mode-dependent capacity of a receiver board. The per-RJ45 output stride is the
- * hardware capacity of the link: pair-defined senders expose the full stride on compatible
- * receivers, others cap at min(stride, receiver outputs) — except the T8-S Mk3 + R1F-S
- * limited pinout, which exposes 2 data-only outputs.
- */
-export function receiverCapacity(product: ControllerProduct, ctrl: ProjectController, receiver: ReceiverProduct): { outputs: number; maxPixelsPerOutput: number } {
-  // Chain senders expose every string on the board; the per-chain pixel budget is
-  // enforced at chain level since all boards on the chain share one controller port.
-  if (isChainSender(product)) {
-    return { outputs: receiver.outputs, maxPixelsPerOutput: Math.min(receiver.maxPixelsPerOutput, controllerMaxPixelsPerPort(product, ctrl)) };
+/** Ignore missing products without substituting a board from another mode. */
+export function compatibleReceivers(product: ControllerProduct, ctrl: Pick<ProjectController, 'expandedMode'>, libraries: Libraries): ReceiverProduct[] {
+  return receiverIdsForMode(product, Boolean(ctrl.expandedMode))
+    .map((id) => libraries.receivers.find((receiver) => receiver.id === id))
+    .filter((receiver): receiver is ReceiverProduct => Boolean(receiver));
+}
+
+/** A compatible PixLite receiver carries the whole RJ45 stride, even on shared connectors. */
+export function receiverCapacity(product: ControllerProduct, ctrl: ProjectController, receiver: ReceiverProduct) {
+  const expanded = Boolean(product.supportsExpandedMode && ctrl.expandedMode);
+  if (!receiverIdsForMode(product, expanded).includes(receiver.id)) {
+    return { outputs: 0, maxPixelsPerOutput: 0, maxRgbwPixelsPerOutput: 0, dataOnly: undefined };
   }
   const width = senderWidth(product, ctrl);
-  const outputs = usesT8LimitedPinout(product, ctrl, receiver.id) ? 2 : product.longRange?.differentialPairsPerPort ? width : Math.min(width, receiver.outputs);
-  return {
-    outputs,
-    maxPixelsPerOutput: Math.min(receiver.maxPixelsPerOutput, controllerMaxPixelsPerPort(product, ctrl)),
-  };
+  // Chain boards expose all their strings; their shared budget is enforced at chain level.
+  const chained = isChainSender(product);
+  const outputs = chained ? receiver.outputs
+    : longRangeSpec(product)?.differentialPairsPerPort ? width : Math.min(width, receiver.outputs);
+  const dataOnly = chained || product.clocklessOnly || expanded || partialPixLitePairing(product, expanded, receiver.id) === 'limited-pinout';
+  const maxPixelsPerOutput = Math.min(receiver.maxPixelsPerOutput, controllerMaxPixelsPerPort(product, ctrl));
+  // Only halve the sender budget. Expanded-only boards such as the R4D-S already quote the lower limit.
+  const maxRgbwPixelsPerOutput = product.maxRgbwPixelsPerPort || receiver.maxRgbwPixelsPerOutput
+    ? Math.min(maxPixelsPerOutput, receiver.maxRgbwPixelsPerOutput ?? maxPixelsPerOutput, controllerMaxPixelsPerPort(product, ctrl, 4))
+    : undefined;
+  return { outputs, maxPixelsPerOutput, maxRgbwPixelsPerOutput, dataOnly: dataOnly || undefined };
 }
 
 /**
@@ -200,39 +223,6 @@ export function chainOfLogicalPort(product: ControllerProduct, port: number, ins
 }
 
 /**
- * Receiver product ids compatible with a sender mode. Falls back to the normal list for
- * expanded-capable senders without a distinct expanded list, and extends stale saved T8-S
- * Mk3 expanded lists with the R2F-S at runtime (hardware matrix settled after those
- * libraries were saved) without mutating user library data.
- */
-export function receiverIdsForMode(product: ControllerProduct, expanded: boolean): string[] {
-  if (!product.longRange) return [];
-  const normal = product.longRange.receiverProductIds;
-  let ids = expanded && product.longRange.expandedReceiverProductIds?.length
-    ? product.longRange.expandedReceiverProductIds
-    : normal;
-  if (product.id === 'ctrl-advatek-pixlite-t8-s-mk3' && expanded) {
-    // Stale libraries without any expanded list must not fall through to the normal-mode
-    // list (R1F-first): the expanded hardware matrix is R4D-S first, then R2F-S.
-    if (!product.longRange.expandedReceiverProductIds?.length) {
-      ids = ['rcvr-advatek-pixlite-r4d-s', 'rcvr-advatek-pixlite-r2f-s'];
-    } else if (!ids.includes('rcvr-advatek-pixlite-r2f-s')) {
-      ids = [...ids, 'rcvr-advatek-pixlite-r2f-s'];
-    }
-  }
-  return ids;
-}
-
-/** Receiver library products compatible with this sender in its current (expanded or normal) mode. */
-export function compatibleReceivers(product: ControllerProduct, ctrl: Pick<ProjectController, 'expandedMode'>, libraries: Libraries): ReceiverProduct[] {
-  if (!product.longRange) return [];
-  const expanded = Boolean(product.supportsExpandedMode && ctrl.expandedMode);
-  return receiverIdsForMode(product, expanded)
-    .map((id) => libraries.receivers.find((receiver) => receiver.id === id))
-    .filter((receiver): receiver is ReceiverProduct => Boolean(receiver));
-}
-
-/**
  * Lists the selectable data outputs of a controller instance. Direct controllers expose
  * sequential ports; long-range senders expose only the local outputs of valid, connected,
  * compatible receiver boards, mapped to global logical ports by RJ45 position:
@@ -242,6 +232,7 @@ export function compatibleReceivers(product: ControllerProduct, ctrl: Pick<Proje
 export function controllerOutputs(ctrl: ProjectController, libraries: Libraries): ControllerOutput[] {
   const product = productOf(ctrl, libraries);
   if (!product) return [];
+  const maxRgbwPixelsPerPort = product.maxRgbwPixelsPerPort ? controllerMaxPixelsPerPort(product, ctrl, 4) : undefined;
   if (!product.longRange) {
     const count = controllerPortCount(product, ctrl);
     const maxPixelsPerPort = controllerMaxPixelsPerPort(product, ctrl);
@@ -249,6 +240,7 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
       port: index + 1,
       label: `Port ${index + 1}`,
       maxPixelsPerPort,
+      maxRgbwPixelsPerPort,
       output: index + 1,
       dataOnly: product.clocklessOnly || Boolean(product.supportsExpandedMode && ctrl.expandedMode) || undefined,
     }));
@@ -256,7 +248,6 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
 
   const width = senderWidth(product, ctrl);
   if (!isChainSender(product) && width < 1) return [];
-  const compatible = new Set(compatibleReceivers(product, ctrl, libraries).map((receiver) => receiver.id));
 
   if (isChainSender(product)) {
     // Hybrid controllers expose their direct fused local ports first, then chained
@@ -269,7 +260,7 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
     for (const port of locals) {
       // F16v4 ports above the mainboard 16 live on physical expansion boards.
       const label = layout && port > 16 ? `Port ${port} (Expansion ${Math.ceil(port / 16) - 1})` : `Port ${port} (local)`;
-      outputs.push({ port, label, maxPixelsPerPort, output: port, dataOnly: product.clocklessOnly || undefined });
+      outputs.push({ port, label, maxPixelsPerPort, maxRgbwPixelsPerPort, output: port, dataOnly: product.clocklessOnly || undefined });
     }
     const stride = chainPortStride(product);
     const base = chainAddressBase(product, ctrl);
@@ -278,10 +269,10 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
       const f16Chain = f16Chains.find((jack) => jack.port === chain);
       let offset = 0;
       for (const board of chainBoardsOn(ctrl, chain)) {
-        if (!compatible.has(board.receiverProductId)) continue;
         const receiverProduct = libraries.receivers.find((candidate) => candidate.id === board.receiverProductId);
         if (!receiverProduct) continue;
         const capacity = receiverCapacity(product, ctrl, receiverProduct);
+        if (!capacity.outputs) continue;
         const slotWidth = receiverChainSlots(receiverProduct) * STRINGS_PER_CHAIN_SLOT;
         // An invalid imported F16 chain assignment must not spill into the next logical block.
         if (layout && offset + slotWidth > stride) break;
@@ -298,6 +289,7 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
             port,
             label: f16Chain ? `${board.label} · ${f16Chain.label} · ${lane}${address}` : `${board.label} · Chain ${chain} · Out ${output}`,
             maxPixelsPerPort: capacity.maxPixelsPerOutput,
+            maxRgbwPixelsPerPort: capacity.maxRgbwPixelsPerOutput,
             receiver: board,
             output,
             dataOnly: true,
@@ -317,10 +309,10 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
 
   const outputs: ControllerOutput[] = [];
   const claimedPorts = new Set<number>();
+  const senderPorts = senderPortNumbers(product, ctrl);
   const boards = [...(ctrl.receivers ?? [])].sort((a, b) => (a.senderPort ?? 0) - (b.senderPort ?? 0));
   for (const board of boards) {
-    if (!board.senderPort || board.senderPort < 1 || board.senderPort > product.longRange.maxReceivers) continue;
-    if (!compatible.has(board.receiverProductId)) continue;
+    if (!board.senderPort || !senderPorts.includes(board.senderPort)) continue;
     const receiverProduct = libraries.receivers.find((candidate) => candidate.id === board.receiverProductId);
     if (!receiverProduct) continue;
     const capacity = receiverCapacity(product, ctrl, receiverProduct);
@@ -332,9 +324,10 @@ export function controllerOutputs(ctrl: ProjectController, libraries: Libraries)
         port,
         label: `${board.label} · RJ45 ${board.senderPort} · Out ${output}`,
         maxPixelsPerPort: capacity.maxPixelsPerOutput,
+        maxRgbwPixelsPerPort: capacity.maxRgbwPixelsPerOutput,
         receiver: board,
         output,
-        dataOnly: product.clocklessOnly || Boolean(product.supportsExpandedMode && ctrl.expandedMode) || usesT8LimitedPinout(product, ctrl, board.receiverProductId) || undefined,
+        dataOnly: capacity.dataOnly,
       });
     }
   }

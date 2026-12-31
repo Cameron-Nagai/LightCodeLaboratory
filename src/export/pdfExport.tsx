@@ -120,10 +120,11 @@ function patchMap(report: Report, { project, plan }: DiagramProps) {
   const rows = patchTable.map(patch => {
     const port = patch.hardwareAddress?.pixelPort ?? (patch.port ? `P${patch.port}` : '-');
     const usage = portUsage.find(u => u.controllerId === patch.controllerId && u.port === patch.port);
+    const output = patch.receiverLabel ? `${port}\n${patch.receiverLabel} ${patch.hardwareAddress?.senderJack ?? `RJ45 ${patch.senderPort}`} Out ${patch.receiverOutput}` : port;
     return [
       patch.runName,
       [patch.controllerLabel ?? 'Unassigned', patch.ipAddress, patch.protocol].filter(Boolean).join('\n'),
-      patch.receiverLabel ? `${port}\n${patch.receiverLabel} ${patch.hardwareAddress?.senderJack ?? `RJ45 ${patch.senderPort}`} Out ${patch.receiverOutput}` : port,
+      usage?.branched ? `${output}\nSplit data` : output,
       `U${patch.startUniverse} Ch${patch.startChannel} - U${patch.endUniverse} Ch${patch.endChannel}`,
       `${patch.pixelStart}-${patch.pixelEnd}`,
       `${patch.artNet.net}/${patch.artNet.subnet}/${patch.artNet.universe}`,

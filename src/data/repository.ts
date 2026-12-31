@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Libraries, Project, UnitSystem } from '../types/models';
+import type { ControllerProduct, Libraries, Project, ReceiverProduct, UnitSystem } from '../types/models';
 import { librariesSchema, projectSchema } from '../types/schemas';
 import { FALCON_F16V4_ID } from '../engine/falconF16v4';
 import { DEFAULT_STRIP_COPPER } from '../engine/stripCopper';
@@ -26,7 +26,7 @@ const PROJECTS_KEY = 'led-install-planner:projects';
 const LIBRARIES_KEY = 'led-install-planner:libraries';
 const LIBRARY_MIGRATION_VERSION_KEY = 'led-install-planner:library-migration-version';
 const UI_PREFS_KEY = 'led-install-planner:ui-prefs';
-const CURRENT_LIBRARY_MIGRATION_VERSION = 18;
+const CURRENT_LIBRARY_MIGRATION_VERSION = 22;
 
 const uiPrefsSchema = z.object({
   theme: z.enum(['dark', 'light']),
@@ -128,15 +128,24 @@ const OLD_F16V4_V11_NOTES = '16 local fused pixel outputs (local powered DATA/CL
 const AUDITED_CAPABILITY_KEYS = ['ports', 'maxPixelsPerPort', 'maxPixelsTotal', 'outputVoltages', 'longRange', 'supportsExpandedMode', 'pixelPower', 'acInput', 'clocklessOnly'] as const;
 
 const OLD_AUDITED_NOTES: Record<string, string[]> = {
-  'ctrl-advatek-pixlite-4-rugged': ['Verify against datasheet'],
+  'ctrl-advatek-pixlite-4-rugged': [
+    'Verify against datasheet',
+    '4 powered fused pixel outputs, 680 px each (2720 total); expanded mode doubles DATA outputs to 8 at 340 px each but physical power outputs do not increase (four total). Stock 5A fuse planning limit per output, 30A total; hardware supports 7.5A/output only with correctly sized fuses and wiring per the manual. 5V/12V operation. Manuals: https://www.advateklighting.com/downloads/user-manuals',
+  ],
   'ctrl-advatek-pixlite-16-mkii': ['Verify against datasheet'],
-  'ctrl-advatek-pixlite-a4-s-mk3': ['24 universes; expanded mode doubles to 8 outputs at 510 px each; powered pixel outputs with smart electronic fusing; 5-24V DC input; verify against datasheet'],
+  'ctrl-advatek-pixlite-a4-s-mk3': [
+    '24 universes; expanded mode doubles to 8 outputs at 510 px each; powered pixel outputs with smart electronic fusing; 5-24V DC input; verify against datasheet',
+    '24 universes; expanded mode doubles DATA outputs to 8 at 510 px each but physical power outputs do not increase (four total). Powered pixel outputs use smart electronic fusing; planning limit 7A/output and 28A total; 5-24V DC input. Verify against datasheet',
+  ],
   'ctrl-advatek-pixlite-e4-s-mk3': ['24 universes; expanded mode doubles to 8 outputs at 510 px each; non-powered outputs — pixel power not routed through controller; verify against datasheet'],
   'ctrl-advatek-pixlite-e16-s-mk3': ['96 universes; expanded mode doubles to 32 outputs at 510 px each; non-powered outputs — pixel power not routed through controller; verify against datasheet'],
   'ctrl-sheet-falcon-f4v3': ['Specs estimated from community controller database (per-port = total pixels / outputs); verify against manufacturer datasheet'],
   'ctrl-sheet-falcon-f48': ['Specs estimated from community controller database (per-port = total pixels / outputs); verify against manufacturer datasheet'],
   'ctrl-sheet-advatek-pixlite-4-mk2': ['Specs estimated from community controller database (per-port = total pixels / outputs); verify against manufacturer datasheet. Sheet notes: new firmware has a pixel counting test pattern, great for mapping'],
-  'ctrl-sheet-advatek-pixlite-16-plug-and-play-mk2': ['network protocols inferred from product type; Specs estimated from community controller database (per-port = total pixels / outputs); verify against manufacturer datasheet. Sheet notes: 5V or 12V available. Multiple power plug versions available.'],
+  'ctrl-sheet-advatek-pixlite-16-plug-and-play-mk2': [
+    'network protocols inferred from product type; Specs estimated from community controller database (per-port = total pixels / outputs); verify against manufacturer datasheet. Sheet notes: 5V or 12V available. Multiple power plug versions available.',
+    'AC-powered plug-and-play controller with factory-selected 5V or 12V internal supply version. 16 powered pixel outputs, 1020 px each (16320 total); expanded mode doubles DATA outputs to 32 at 510 px each but physical power outputs do not increase. Built-in capacity: 18.75W/output and 300W total at 5V; 20W/output and 320.4W total at 12V. outputVoltages lists built-in output choices, not an external DC input.',
+  ],
   'ctrl-falcon-f16v5': [
     'Verify against datasheet',
     '16 local fused pixel outputs plus 4 dedicated SmartReceiver ports; each SmartReceiver port drives one daisy-chained receiver chain of up to 6 chain slots (SRx1=1 slot, SRx2=2, SRx4=4) sharing the 1024-pixel port budget; rated 32 outputs with SmartReceivers; v5 receivers report voltage, current, fuse status and firmware over the data wire; chains up to ~250 ft with termination enabled on the last receiver only; verify against datasheet',
@@ -147,21 +156,80 @@ const OLD_AUDITED_NOTES: Record<string, string[]> = {
   ],
   'ctrl-falcon-f48v5': ['48 differential outputs across 12 SmartReceiver chain ports (up to 6 slots per chain, sharing the 704-pixel-per-port budget in 48-port mode); embedded local SRx1 v5 SmartReceiver — ports 1-4A are the local receiver ports; up to 32768 pixels; bi-directional v5 receiver telemetry (voltage, port current, firmware, pixel counts); price unknown — confirm before ordering; verify against datasheet'],
   'ctrl-falcon-f48v4-ns': ['Differential-only controller: up to 32768 pixels; 12 SmartReceiver chains with a built-in local SmartReceiver (ports 1-4A local); superseded by the F48V5; price unknown — confirm before ordering; verify against datasheet'],
-  'ctrl-advatek-pixlite-t8-s-mk3': ['96 universes; long-range transmitter: 8 RJ45 outputs, 4 differential pairs each (all 8 pins), feed receivers up to 300m away; receivers required and powered locally. Normal mode (16 x 1020 px): R2F-S (2 data+clock outputs per RJ45) or R1F-S in its limited pinout (2 data-only outputs, no clock). Expanded mode (32 x 510 px): R4D-S (4 data-only outputs per RJ45, recommended) or R2F-S (4 data-only outputs across its 2 power connectors — partial use, not recommended); verify against datasheet'],
+  'ctrl-advatek-pixlite-t8-s-mk3': [
+    '96 universes; long-range transmitter: 8 RJ45 outputs, 4 differential pairs each (all 8 pins), feed receivers up to 300m away; receivers required and powered locally. Normal mode (16 x 1020 px): R2F-S (2 data+clock outputs per RJ45) or R1F-S in its limited pinout (2 data-only outputs, no clock). Expanded mode (32 x 510 px): R4D-S (4 data-only outputs per RJ45, recommended) or R2F-S (4 data-only outputs across its 2 power connectors — partial use, not recommended); verify against datasheet',
+    '96 universes; long-range transmitter: 8 RJ45 outputs, 4 differential pairs each (all 8 pins), feed receivers up to 300m away; receivers required and powered locally. Normal mode (16 x 1020 px): R2F-S (2 data+clock outputs per RJ45) or R1F-S in its limited pinout (2 data-only outputs, no clock). Expanded mode (32 x 510 px): R4D-S (4 data-only outputs per RJ45, recommended) or R2F-S (4 data-only outputs across its 2 power connectors — partial use, not recommended). AC mains powered transmitter logic (50 W planning estimate); no pixel power is routed through the transmitter.',
+  ],
   'ctrl-advatek-pixlite-t16x-s-mk3': ['96 universes; long-range transmitter: 16 RJ45 outputs, 2 differential pairs each (4 of 8 pins), feed receivers up to 300m away; receivers required and powered locally. Normal mode: R1F-S only, 1 data+clock output per RJ45 (16 x 1020 px). Expanded mode (32 x 510 px, data-only outputs): R1F-S or R2F-S, 2 outputs per RJ45 — the two R1F-S outputs share its single 10A connector; verify against datasheet'],
   'ctrl-sheet-advatek-pixlite-16-long-range-mk2': ['Transmitter-only controller: 8 RJ45 outputs feed Mk2 Long Range or Mk2 Isolated receivers (sold separately, receivers required and powered locally); 16 x 1020 px in normal mode, 32 x 510 px in expanded mode; no direct pixel outputs. Superseded by the PixLite Mk3 long-range series. Specs estimated from community controller database; verify against manufacturer datasheet'],
+  'rcvr-advatek-pixlite-mk2-long-range-receiver': [
+    'Receiver for the PixLite 16 Long Range Mk2 transmitter with 2 power connectors (7.5 A each, 15 A total); caution above 12 V — extra cooling may be required; 1020 px per output in normal mode, 510 px per output in expanded mode; price unknown — confirm current pricing before ordering; verify against datasheet',
+  ],
+  'rcvr-advatek-pixlite-mk2-isolated-receiver': [
+    'Isolated receiver for the PixLite 16 Long Range Mk2 transmitter; 1020 px per output in normal mode, 510 px per output in expanded mode; price unknown — confirm current pricing before ordering; verify against datasheet',
+  ],
+  'rcvr-advatek-pixlite-r1f-s': [
+    'Slimline receiver; 5-48V input, single 10 A output connector shared by all strips. On T16X-S Mk3: 1 output in normal mode; 2 data-only outputs in expanded mode sharing the single 10A output connector. On T8-S Mk3 normal mode: limited pinout — 2 data-only outputs (no clock) using the expanded pinout with sender Expanded Mode OFF; verify against datasheet',
+  ],
+  'rcvr-advatek-pixlite-r2f-s': [
+    'Two-output receiver with 2 power connectors (6 A continuous each, 12 A total — the 7.5 A fuse is not a continuous rating). Pairs with T8-S Mk3 normal mode (2 data+clock outputs), T8-S Mk3 expanded mode (4 data-only outputs across both power connectors — partial use, not recommended) and T16X-S Mk3 expanded mode (2 data-only outputs, 510 px each); verify against datasheet',
+    'Hardware rev 1.0: 2 power connectors, maximum 6 A per output and 12 A total. The replaceable 7.5 A mini-blade fuse on each output protects against faults; it is not the load limit. Pairs with T8-S Mk3 normal mode (2 data+clock outputs), T8-S Mk3 expanded mode (4 data-only outputs across both power connectors — partial use, not recommended) and T16X-S Mk3 expanded mode (2 data-only outputs, 510 px each); verify against datasheet',
+  ],
+  'rcvr-advatek-pixlite-r4d-s': [
+    'Four-output data-only differential receiver with 4 powered connectors (6 A continuous each, 24 A total), 510 RGB pixels per output; compatible with T8-S Mk3 expanded mode only (requires full-width transmitter output); verify against datasheet',
+    'Hardware rev 1.3: 4 power connectors, maximum 6 A per output and 24 A total. The manual specifies a replaceable 7.5 A mini-blade fuse per output. Check the board revision before servicing. Four data-only outputs, 510 RGB pixels each; compatible with T8-S Mk3 expanded mode only (requires full-width transmitter output); verify against datasheet',
+  ],
 };
 
-function auditedNotes<T extends { id: string; notes?: string }>(item: T, seed: T): T {
-  if (item.notes !== undefined && !(OLD_AUDITED_NOTES[item.id] ?? []).includes(item.notes)) return item;
-  return { ...item, notes: seed.notes };
+const OLD_ADVATEK_PRICES: Record<string, number> = {
+  'ctrl-advatek-pixlite-4-rugged': 145,
+  'ctrl-advatek-pixlite-a4-s-mk3': 649,
+  'ctrl-sheet-advatek-pixlite-16-plug-and-play-mk2': 500,
+};
+
+function auditedDefaults<T extends ControllerProduct | ReceiverProduct>(item: T, seed: T): T {
+  // The old notes also identify unmigrated cloud snapshots. A later edit back to the
+  // standard A4-S price must survive reloading or importing the workspace.
+  if (item.isCustom || (item.notes !== undefined && !OLD_AUDITED_NOTES[item.id]?.includes(item.notes))) return item;
+  return { ...item, notes: seed.notes, price: item.price === OLD_ADVATEK_PRICES[item.id] ? seed.price : item.price };
+}
+
+function withAdvatekDefaults(libraries: Libraries): Libraries {
+  let changed = false;
+  function refresh<T extends ControllerProduct | ReceiverProduct>(items: T[], seeds: T[], rgbwKey: keyof T): T[] {
+    const byId = new Map(seeds.filter(seed => seed[rgbwKey] !== undefined).map(seed => [seed.id, seed]));
+    return items.map((item) => {
+      const seed = byId.get(item.id);
+      if (!seed || item.isCustom) return item;
+      const defaults = auditedDefaults(item, seed);
+      const next = item.id.startsWith('rcvr-advatek-pixlite-mk2-')
+        && item.supplierLink === 'https://www.advateklights.com/pixlite-16-mk2-long-range-control-board'
+        ? { ...defaults, supplierLink: seed.supplierLink } : defaults;
+      if (next === item && item[rgbwKey] !== undefined) return item;
+      changed = true;
+      return { ...next, [rgbwKey]: item[rgbwKey] ?? seed[rgbwKey] };
+    });
+  }
+  const controllers = refresh(libraries.controllers, SEED_CONTROLLERS, 'maxRgbwPixelsPerPort');
+  const receivers = refresh(libraries.receivers ?? [], SEED_RECEIVERS, 'maxRgbwPixelsPerOutput');
+  return changed ? { ...libraries, controllers, receivers } : libraries;
+}
+
+function withReceiverGroundPorts(libraries: Libraries): Libraries {
+  let changed = false;
+  const receivers = libraries.receivers.map(receiver => {
+    if (receiver.isCustom || receiver.pixelGroundPorts !== undefined) return receiver;
+    const ports = SEED_RECEIVERS.find(seed => seed.id === receiver.id)?.pixelGroundPorts;
+    if (ports === undefined) return receiver;
+    changed = true;
+    return { ...receiver, pixelGroundPorts: ports };
+  });
+  return changed ? { ...libraries, receivers } : libraries;
 }
 
 /**
- * One-time hardware audit refresh for built-in controller records. Only seed-owned
- * capability fields are replaced; custom records, deleted records, prices, unrelated
- * fields, user names, and user-written notes survive. The pixelPower marker prevents
- * repeated application and lets users deliberately adjust capabilities afterward.
+ * Refresh built-in capabilities and outdated defaults without replacing user edits.
+ * The pixelPower marker lets users adjust capabilities after the one-time audit.
  */
 export function refreshAuditedControllerSpecs(libraries: Libraries): Libraries {
   const seedById = new Map(SEED_CONTROLLERS.filter((seed) => seed.pixelPower !== undefined).map((seed) => [seed.id, seed]));
@@ -175,7 +243,7 @@ export function refreshAuditedControllerSpecs(libraries: Libraries): Libraries {
       else (next as unknown as Record<string, unknown>)[key] = seed[key];
     }
     if (controller.id === 'ctrl-advatek-pixlite-4-rugged' && (!controller.name || controller.name === 'Advatek PixLite 4 Rugged')) next.name = seed.name;
-    next = auditedNotes(next, seed);
+    next = auditedDefaults(next, seed);
     changed = true;
     return next;
   });
@@ -240,6 +308,7 @@ function withStripCopperDefaults(libraries: Libraries): Libraries {
 }
 
 export function withStockCatalogAdditions(libraries: Libraries): Libraries {
+  libraries = withReceiverGroundPorts(withAdvatekDefaults(libraries));
   const updated = withStripCopperDefaults(withDrj24(withHlg48(withSk6809(libraries))));
   const legacy = updated.leds.find((led) => led.id === 'led-lc8823-5v-60-spi-strip' && !led.isCustom
     && led.wattagePresetId === 'ws2816-5v-std' && led.pixelsPerUnit === 60 && led.maxWattsPerUnit === 15.3);
@@ -410,6 +479,9 @@ function migrateLibraries(libraries: Libraries, fromVersion: number): Libraries 
   if (fromVersion < 16) migrated = withHlg48(migrated);
   if (fromVersion < 17) migrated = withDrj24(migrated);
   if (fromVersion < 18) migrated = withStripCopperDefaults(migrated);
+  // Includes v19 pricing and fusing, v20 RGBW limits, and v21 Mk2 receiver ratings.
+  if (fromVersion < 21) migrated = withAdvatekDefaults(migrated);
+  if (fromVersion < 22) migrated = withReceiverGroundPorts(migrated);
   return migrated;
 }
 
@@ -421,7 +493,7 @@ export function patchLongRangeCapabilities(controllers: Libraries['controllers']
   const seedById = new Map(SEED_CONTROLLERS.map((seed) => [seed.id, seed]));
   return controllers.map((controller) => {
     const seed = seedById.get(controller.id);
-    if (!seed?.longRange) return controller;
+    if (!seed?.longRange || controller.isCustom) return controller;
     const next = { ...controller };
     for (const key of LONG_RANGE_CAPABILITY_KEYS) {
       if (seed[key] === undefined) delete next[key];
@@ -449,7 +521,8 @@ const OUTDATED_V6_NOTES = new Set([
 ]);
 
 /** Refreshes notes on seed-matching products only when absent or still at a known outdated seed default. */
-function patchOutdatedNotes<T extends { id: string; notes?: string }>(item: T, seeds: T[]): T {
+function patchOutdatedNotes<T extends { id: string; notes?: string; isCustom: boolean }>(item: T, seeds: T[]): T {
+  if (item.isCustom) return item;
   const seed = seeds.find((candidate) => candidate.id === item.id);
   if (!seed?.notes) return item;
   if (item.notes === seed.notes) return item;
@@ -457,14 +530,17 @@ function patchOutdatedNotes<T extends { id: string; notes?: string }>(item: T, s
   return { ...item, notes: seed.notes };
 }
 
-/** Normalizes libraries imported from older backups: merges missing seed receivers and patches built-in long-range capability fields. */
+/** Only pre-audit backups need missing stock receivers. Newer lists can contain deliberate deletions. */
 export function normalizeImportedLibraries(libraries: Libraries): Libraries {
+  const legacySenders = libraries.controllers.some(controller => !controller.isCustom && controller.pixelPower === undefined
+    && SEED_CONTROLLERS.some(seed => seed.id === controller.id && seed.longRange && seed.pixelPower !== undefined));
   libraries = withStockCatalogAdditions(withDinRailReplacementFuseRating(withDinRailFusedDistros(refreshAuditedControllerSpecs(libraries))));
   const patchedLongRange = patchLongRangeCapabilities(libraries.controllers);
+  const receivers = legacySenders ? mergeMissingSeedItems(libraries.receivers ?? [], SEED_RECEIVERS) : libraries.receivers ?? [];
   return {
     ...libraries,
     controllers: libraries.controllers.map((item, index) => patchOutdatedNotes(item.pixelPower !== undefined ? item : patchedLongRange[index], SEED_CONTROLLERS)),
-    receivers: mergeMissingSeedItems(libraries.receivers ?? [], SEED_RECEIVERS).map((receiver) => patchOutdatedNotes(receiver, SEED_RECEIVERS)),
+    receivers: receivers.map((receiver) => patchOutdatedNotes(receiver, SEED_RECEIVERS)),
   };
 }
 

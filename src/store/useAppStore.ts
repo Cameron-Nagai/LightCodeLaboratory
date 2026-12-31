@@ -5,15 +5,14 @@ import type { RecordUsage, Usage } from '../analytics/schema';
 import { usage } from '../analytics/usage';
 import { nextDuplicateName } from './nextDuplicateName';
 import { DEFAULT_ASSUMPTIONS } from '../engine/constants';
-import { groundOnlyReturns, trimControllerGrounds } from '../engine/busBar';
-import { pixelGroundPortCount } from '../engine/controllerPower';
+import { groundOnlyReturns } from '../engine/busBar';
 import { DEFAULT_AUTO_STEP_DOWN } from '../engine/stepDown';
 import { hasControllerEthernet, lostEthernetInputs } from '../engine/controllerEthernet';
 import { pruneGroundLinks, withoutDcGroundBonds } from '../engine/dcGround';
 import { calculateRunLoad, resolveEffectiveLedProduct } from '../engine/load';
 import { withDecoderVoltages } from '../engine/lighting';
 import { receiverPowerSpec } from '../engine/receiverPower';
-import { boardFitsOnPort, chainPortCount, compatibleReceivers, controllerOutputs, firstChainPortWithCapacity, isChainSender, localOutputCount, senderHasCapacityFor, senderPortNumbers, senderWidth } from '../engine/receivers';
+import { boardFitsOnPort, compatibleReceivers, controllerOutputs, firstChainPortWithCapacity, isChainSender, localOutputCount, senderPortNumbers, senderWidth } from '../engine/receivers';
 import { FALCON_F16V4_ID, falconF16v4Layout } from '../engine/falconF16v4';
 import { conversionHostFor } from '../components/controllers/receiverPick';
 import { autoPsuScope, preferredGroupKey } from '../engine/autoPsu';
@@ -247,6 +246,7 @@ function patchRun(run: Run, updates: Partial<Run>, project: Project, libraries: 
   if (updates.controllerInstanceId || updates.dataDisconnected) next.dataFromRunId = undefined;
   if (updates.powerFromRunId) {
     next.psuInstanceId = undefined;
+    next.psuOutput = undefined;
     next.distroInstanceId = undefined;
     next.distroOutput = undefined;
     next.powerReceiverId = undefined;
@@ -287,6 +287,10 @@ function patchRun(run: Run, updates: Partial<Run>, project: Project, libraries: 
     next.controllerInstanceId = undefined;
     next.controllerPort = undefined;
     next.dataDisconnected = undefined;
+  }
+  if (!next.controllerInstanceId || !next.controllerPort || next.dataDisconnected) delete next.dataDirect;
+  else if (next.controllerInstanceId !== run.controllerInstanceId || next.controllerPort !== run.controllerPort) {
+    next.dataDirect = updates.dataDirect;
   }
   if (next.psuInstanceId || next.distroInstanceId) delete next.powerDisconnected;
   if (next.controllerInstanceId || ('controllerInstanceId' in updates && !updates.dataDisconnected)) delete next.dataDisconnected;
@@ -434,13 +438,6 @@ function distroPowerChanged(before: ProjectDistro, after: ProjectDistro): boolea
     || before.autoSupply?.groupId !== after.autoSupply?.groupId;
 }
 
-function trimDistroGrounds(controller: ProjectController, distroId: string, outputs?: number): ProjectController {
-  if (!controller.distroGrounds) return controller;
-  const kept = Object.entries(controller.distroGrounds).filter(([, ground]) =>
-    ground.distroId !== distroId || (outputs !== undefined && (ground.output ?? 0) <= outputs));
-  return { ...controller, distroGrounds: kept.length ? Object.fromEntries(kept) : undefined };
-}
-
 function sanitizeProjectRuns(runs: Run[], libraries: Libraries): Run[] {
   return sanitizeRunLinks(runs, (run) => {
     const led = libraries.leds.find((product) => product.id === run.ledProductId);
@@ -451,6 +448,35 @@ function sanitizeProjectRuns(runs: Run[], libraries: Libraries): Run[] {
 function longRangeProductOf(controller: ProjectController, libraries: Libraries): ControllerProduct | undefined {
   const product = libraries.controllers.find((candidate) => candidate.id === controller.controllerLibraryId);
   return product?.longRange ? product : undefined;
+}
+
+/** Whole-controller patches may repair or unplug a legacy board, but must not create an unsupported link. */
+function invalidReceiverEdit(before: ProjectController | undefined, after: ProjectController, libraries: Libraries) {
+  if (!after.receivers?.length || before === after) return false;
+  const sameSender = before?.controllerLibraryId === after.controllerLibraryId && Boolean(before.expandedMode) === Boolean(after.expandedMode);
+  if (sameSender && before.receivers === after.receivers) return false;
+  const product = longRangeProductOf(after, libraries);
+  const compatible = product ? compatibleReceivers(product, after, libraries) : [];
+  return after.receivers.some(board => {
+    const previous = sameSender ? before.receivers?.find(old => old.id === board.id) : undefined;
+    if (previous?.receiverProductId === board.receiverProductId
+      && (board.senderPort === undefined || previous.senderPort === board.senderPort)) return false;
+    const receiver = compatible.find(candidate => candidate.id === board.receiverProductId);
+    return !product || !receiver || (board.senderPort !== undefined
+      && !boardFitsOnPort(after, product, board.senderPort, receiver, libraries, board.id));
+  });
+}
+
+/** Keep the first board on each point-to-point jack when changing from a daisy-chain sender. */
+function retainActiveJacks(controller: ProjectController, product: ControllerProduct, boards: ProjectReceiver[]) {
+  const ports = new Set(senderPortNumbers(product, controller));
+  const chained = isChainSender(product);
+  return boards.map(board => {
+    if (board.senderPort === undefined) return board;
+    if (!ports.has(board.senderPort)) return { ...board, senderPort: undefined };
+    if (!chained) ports.delete(board.senderPort);
+    return board;
+  });
 }
 
 function receiverLabels(project: Project): Set<string> {
@@ -483,10 +509,11 @@ function createInitialReceivers(controller: ProjectController, product: Controll
   // Chain senders have no fixed output-per-port stride, so manual ports cannot be mapped
   // back to a chain position — a single starter board on chain 1 is always enough.
   if (project && !isChainSender(product)) {
+    const ports = senderPortNumbers(product, controller);
     for (const run of project.runs) {
       if (run.controllerInstanceId !== controller.id || run.controllerPort === undefined) continue;
       const senderPort = Math.ceil(run.controllerPort / width);
-      if (senderPort >= 1 && senderPort <= product.longRange.maxReceivers) needed.add(senderPort);
+      if (ports.includes(senderPort)) needed.add(senderPort);
     }
   }
   if (needed.size === 0) needed.add(1);
@@ -979,6 +1006,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
 
       updateProject: (projectId, updates) => {
         mutateProject(projectId, (project) => {
+          if (updates.controllers?.some(next => invalidReceiverEdit(project.controllers.find(c => c.id === next.id), next, get().libraries))) return project;
           const merged = { ...project, ...updates };
           if (updates.name !== undefined && updates.name !== project.name && isExampleProject(project)) merged.isExample = false;
           if (updates.lightingModules) {
@@ -1140,6 +1168,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             powerInputAtInjection: undefined,
             powerFromRunId: undefined,
             dataFromRunId: undefined,
+            dataDirect: undefined,
             pixelSignalGround: undefined,
             // One-strip-per-output mode: the copy must not inherit the source's manual
             // pin or disconnect, or it would silently share/bypass the port allocator.
@@ -1223,6 +1252,10 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           if (product && instance.receivers === undefined) {
             const receivers = createInitialReceivers(instance, product, get().libraries, receiverLabels(project), project, project.assumptions.preferredReceiverBySender?.[product.id]);
             if (receivers.length > 0) instance.receivers = receivers;
+          } else if (instance.receivers?.length) {
+            const compatible = product ? compatibleReceivers(product, instance, get().libraries) : [];
+            const boards = instance.receivers.filter(board => compatible.some(receiver => receiver.id === board.receiverProductId));
+            instance.receivers = product ? retainActiveJacks(instance, product, boards) : [];
           }
           // Manual diagram additions must not claim orphan automatic data roots; explicitly assigned runs are untouched.
           const runs = keepUnassignedRunIds?.length
@@ -1281,41 +1314,26 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
               const product = longRangeProductOf(next, libraries);
               if (product?.longRange && next.receivers?.length) {
                 const compatible = compatibleReceivers(product, next, libraries);
-                next = {
-                  ...next,
-                  receivers: next.receivers.map((board) => {
-                    let patched = board;
-                    // Swap receiver models that are incompatible in the new mode/model
-                    // to the first compatible model (e.g. T8-S R2F-S <-> R4D-S). An F16
-                    // layout-only change never substitutes models: its receiver matrix
-                    // is constant across board configurations.
-                    if ((modeChanged || modelChanged) && !compatible.some((receiver) => receiver.id === patched.receiverProductId) && compatible.length > 0) {
-                      patched = { ...patched, receiverProductId: compatible[0].id };
-                    }
-                    // Never leave boards connected to sockets inactive in the new configuration.
-                    // Board id, DC feed and chain order are retained for reconnection.
-                    if (patched.senderPort !== undefined && !senderPortNumbers(product, next).includes(patched.senderPort)) {
-                      patched = { ...patched, senderPort: undefined };
-                    }
-                    return patched;
-                  }),
-                };
+                // Only reconcile inherited hardware. Never substitute a different model
+                // for an explicit, unsupported choice made alongside a mode change.
+                const boards = next.receivers.map(board => {
+                  if (!(modeChanged || modelChanged) || !compatible.length
+                    || compatible.some(receiver => receiver.id === board.receiverProductId)) return board;
+                  const old = controller.receivers?.find(previous => previous.id === board.id);
+                  return old?.receiverProductId === board.receiverProductId ? { ...board, receiverProductId: compatible[0].id } : board;
+                });
+                next = { ...next, receivers: retainActiveJacks(next, product, boards) };
               }
             }
-            return next;
+            return invalidReceiverEdit(controller, next, libraries) ? controller : next;
           };
           // Compute the patched controller once so generated receiver ids are stable.
           const before = project.controllers.find((controller) => controller.id === controllerId);
           const patchedById = new Map(project.controllers.map((controller) => [controller.id, patchOne(controller)]));
           const after = before ? patchedById.get(before.id) : undefined;
-          const modelChanged = before && after && before.controllerLibraryId !== after.controllerLibraryId;
-          const outputs = modelChanged ? pixelGroundPortCount(libraries.controllers.find(p => p.id === after.controllerLibraryId)) : 0;
-          if (modelChanged && after.distroGrounds) {
-            after.distroGrounds = Object.fromEntries(Object.entries(after.distroGrounds).filter(([port]) => +port <= outputs));
-          }
+          if (after === before) return project;
           const nextProject = {
             ...project,
-            ...(modelChanged && { distros: project.distros.map(d => trimControllerGrounds(d, controllerId, outputs)) }),
             controllers: project.controllers.map((controller) => patchedById.get(controller.id) ?? controller),
             ...(before && after && controllerPowerChanged(before, after) ? withoutAutoSupplyPins(project, [`controller:${controllerId}`]) : {}),
           };
@@ -1330,15 +1348,12 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             ...project,
             ...withoutAutoSupplyPins(project, [`controller:${controllerId}`]),
             controllers: project.controllers.filter((controller) => controller.id !== controllerId),
-            distros: project.distros.map(distro => trimControllerGrounds(
-              distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro, controllerId, 0,
-            )),
+            distros: project.distros.map(distro => distro.controllerInstanceId === controllerId ? { ...distro, controllerInstanceId: undefined } : distro),
             runs: project.runs.map((run) => {
               let next = run;
               if (next.controllerInstanceId === controllerId) next = { ...next, controllerInstanceId: undefined, controllerPort: undefined };
               if (next.powerReceiverId && receiverIds.has(next.powerReceiverId)) next = { ...next, powerReceiverId: undefined, receiverPowerOutput: undefined, powerDisconnected: true };
               if (next.powerControllerId === controllerId) next = { ...next, powerControllerId: undefined, controllerPowerOutput: undefined, powerDisconnected: true };
-              if (next.pixelSignalGround?.controllerId === controllerId) next = { ...next, pixelSignalGround: undefined };
               return next;
             }),
           };
@@ -1351,15 +1366,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const controller = project?.controllers.find((candidate) => candidate.id === controllerId);
         const product = controller ? longRangeProductOf(controller, state.libraries) : undefined;
         if (!project || !controller || !product?.longRange) return undefined;
-        // An explicitly requested model is honored even when incompatible in the sender's
-        // current mode — receiver settings surface the wrong-mode warning and mode-switch
-        // flow. A requested model missing from the library is never silently substituted.
-        let receiverProduct: ReceiverProduct | undefined;
-        if (options?.receiverProductId) {
-          receiverProduct = state.libraries.receivers.find((receiver) => receiver.id === options.receiverProductId);
-        } else {
-          receiverProduct = compatibleReceivers(product, controller, state.libraries)[0];
-        }
+        const compatible = compatibleReceivers(product, controller, state.libraries);
+        const receiverProduct = options?.receiverProductId === undefined
+          ? compatible[0] : compatible.find(receiver => receiver.id === options.receiverProductId);
         if (!receiverProduct) return undefined;
         // Chain-aware capacity: point-to-point senders need a completely free RJ45 port,
         // chain senders need a chain with enough free slots for the board.
@@ -1391,11 +1400,11 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
         const controller = project?.controllers.find((candidate) => candidate.id === controllerId);
         const receiverProduct = state.libraries.receivers.find((candidate) => candidate.id === receiverProductId);
         if (!project || !controller || !receiverProduct) return undefined;
-        // The host must be a different long-range sender with a free board slot —
-        // the converted controller ceases to exist, so it can never host the board
-        // on itself. Senders supporting the model in either mode are preferred.
+        // Resolve a compatible jack before removing the controller or changing its wiring.
         const host = conversionHostFor(project, state.libraries, controllerId, receiverProductId);
         if (!host) return undefined;
+        const senderPort = firstChainPortWithCapacity(host.instance, host.product, receiverProduct, state.libraries);
+        if (senderPort === undefined) return undefined;
         const receiverId = id();
         mutateProject(projectId, (current) => {
           const nestedBoardIds = new Set((current.controllers.find((candidate) => candidate.id === controllerId)?.receivers ?? []).map((receiver) => receiver.id));
@@ -1413,7 +1422,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
                     id: receiverId,
                     label: nextReceiverLabel(receiverLabels(current)),
                     receiverProductId,
-                    senderPort: firstChainPortWithCapacity(candidate, host.product, receiverProduct, state.libraries),
+                    senderPort,
                     // The receiver inherits the removed controller's DC power feed —
                     // receiver boards need local power and this is almost always the
                     // supply the user already wired for the hardware at this spot.
@@ -1449,50 +1458,25 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           if (!target || !targetProduct?.longRange) return project;
 
           const crossOwner = targetId !== controllerId;
-          const movedProduct = libraries.receivers.find((candidate) => candidate.id === (updates.receiverProductId ?? board.receiverProductId));
-          // Reject cross-owner moves onto a sender without chain capacity for the board.
-          if (crossOwner && !senderHasCapacityFor(target, targetProduct, movedProduct, libraries)) return project;
           const nextBoard: ProjectReceiver = { ...board, ...updates, id: board.id };
+          const pairingChanged = crossOwner || 'receiverProductId' in updates || updates.senderPort !== undefined;
+          if (pairingChanged) {
+            const receiver = compatibleReceivers(targetProduct, target, libraries).find(candidate => candidate.id === nextBoard.receiverProductId);
+            if (!receiver) return project;
+            // A sender dropdown can choose a free jack; an explicit cable drop must
+            // succeed on that exact jack or leave the original wiring untouched.
+            if (crossOwner && !('senderPort' in updates)) {
+              nextBoard.senderPort = firstChainPortWithCapacity(target, targetProduct, receiver, libraries);
+            }
+            if (crossOwner && nextBoard.senderPort === undefined) return project;
+            if (nextBoard.senderPort !== undefined && !boardFitsOnPort(target, targetProduct, nextBoard.senderPort, receiver, libraries, receiverId)) return project;
+          }
           if (updates.powerStepDownId) {
             nextBoard.powerPsuInstanceId = nextBoard.powerDistroInstanceId = undefined;
             nextBoard.psuOutput = nextBoard.distroOutput = undefined;
           } else if ('powerPsuInstanceId' in updates || 'powerDistroInstanceId' in updates) {
             nextBoard.powerStepDownId = undefined;
           }
-          // Enforce a compatible target: the board model must be compatible with the owning sender.
-          if (!compatibleReceivers(targetProduct, target, libraries).some((receiver) => receiver.id === nextBoard.receiverProductId)) {
-            if (crossOwner) return project;
-            if (updates.receiverProductId) nextBoard.receiverProductId = board.receiverProductId;
-          }
-          const nextProduct = libraries.receivers.find((candidate) => candidate.id === nextBoard.receiverProductId);
-          // Moves through the sender dropdown carry no explicit RJ45 port: pick the first one with capacity.
-          if (crossOwner && !('senderPort' in updates)) {
-            nextBoard.senderPort = firstChainPortWithCapacity(target, targetProduct, nextProduct, libraries);
-          }
-          // F16v4: an explicitly targeted RJ45 jack that cannot host the board rejects the
-          // move outright — silently falling back to another jack or the old position would
-          // re-cable hardware the user did not choose. Same-owner model swaps onto a chain
-          // the larger board no longer fits are reverted the same way.
-          const f16Target = falconF16v4Layout(targetProduct, target) !== undefined;
-          // Enforce the RJ45/chain assignment. Point-to-point senders require unique ports;
-          // chain senders allow sharing within the chain slot capacity.
-          if (nextBoard.senderPort !== undefined) {
-            const valid = isChainSender(targetProduct)
-              ? boardFitsOnPort(target, targetProduct, nextBoard.senderPort, nextProduct, libraries, receiverId)
-              : (() => {
-                  const max = chainPortCount(targetProduct);
-                  const occupied = (target.receivers ?? []).some((candidate) => candidate.id !== receiverId && candidate.senderPort === nextBoard.senderPort);
-                  return Number.isInteger(nextBoard.senderPort) && nextBoard.senderPort >= 1 && nextBoard.senderPort <= max && !occupied;
-                })();
-            if (!valid) {
-              // F16v4: never silently re-cable onto a jack the user did not choose or apply a
-              // model change the chain cannot host. Power-only edits on an existing invalid
-              // imported board carry neither field and still fall through to the fallback.
-              if (f16Target && (updates.senderPort !== undefined || updates.receiverProductId !== undefined)) return project;
-              nextBoard.senderPort = crossOwner ? firstChainPortWithCapacity(target, targetProduct, nextProduct, libraries, receiverId) : board.senderPort;
-            }
-          }
-
           const controllers = project.controllers.flatMap((candidate) => {
             if (candidate.id === controllerId && targetId !== controllerId) {
               return [{ ...candidate, receivers: (candidate.receivers ?? []).filter((receiver) => receiver.id !== receiverId) }];
@@ -1522,7 +1506,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           if (upstreamOwner.id !== boardOwner.id) return project;
           const product = longRangeProductOf(upstreamOwner, libraries);
           if (!product || !isChainSender(product)) return project;
-          const receiverProduct = libraries.receivers.find((candidate) => candidate.id === board.receiverProductId);
+          const compatible = compatibleReceivers(product, upstreamOwner, libraries);
+          const receiverProduct = compatible.find(candidate => candidate.id === board.receiverProductId);
+          if (!receiverProduct || !compatible.some(candidate => candidate.id === upstream.receiverProductId)) return project;
           // The chain must have room for the board beyond the upstream position — physically
           // slots are positional across the whole chain, so check total chain capacity.
           if (!boardFitsOnPort(upstreamOwner, product, upstream.senderPort, receiverProduct, libraries, receiverId)) return project;
@@ -1718,12 +1704,9 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
             const before = project.distros.find((distro) => distro.id === distroId);
             if (!before) return {};
             const afterBase = { ...before, ...updates, id: before.id };
-            const modelChanged = afterBase.distroLibraryId !== before.distroLibraryId;
-            const outputs = modelChanged ? get().libraries.distros.find(d => d.id === afterBase.distroLibraryId)?.outputCount : undefined;
-            const grounds = modelChanged ? { controllers: project.controllers.map(c => trimDistroGrounds(c, distroId, outputs)) } : {};
-            if (!distroPowerChanged(before, afterBase)) return grounds;
+            if (!distroPowerChanged(before, afterBase)) return {};
             const unpluggedDefault = project.autoAssignDistroId === distroId && !afterBase.psuInstanceId && !afterBase.psuProductId && !afterBase.autoSupply;
-            return { ...grounds, ...withoutAutoSupplyPins(project, [`distro:${distroId}`]), ...(unpluggedDefault ? { autoAssignDistroId: undefined } : {}) };
+            return { ...withoutAutoSupplyPins(project, [`distro:${distroId}`]), ...(unpluggedDefault ? { autoAssignDistroId: undefined } : {}) };
           })(),
         }));
       },
@@ -1747,7 +1730,7 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
           }),
           runs: project.runs.map((run) => run.distroInstanceId === distroId ? { ...run, distroInstanceId: undefined, distroOutput: undefined, powerInputAtInjection: undefined } : run),
           controllers: project.controllers.map((controller) => ({
-            ...trimDistroGrounds(controller, distroId),
+            ...controller,
             ...(controller.powerDistroInstanceId === distroId && { powerDistroInstanceId: undefined, distroOutput: undefined }),
             receivers: controller.receivers?.map((receiver) => receiver.powerDistroInstanceId === distroId ? { ...receiver, powerDistroInstanceId: undefined, distroOutput: undefined } : receiver),
           })),

@@ -333,9 +333,8 @@ describe('reconnectCable power moves', () => {
     expect(graph(next).edges.find(candidate => candidate.id === result!.edgeId)?.targetHandle).toBe('injection:primary');
   });
 
-  it('rejects occupied or incompatible drops as no-ops', () => {
+  it('can join a used PSU output and move one branch without stealing the other strip feed', () => {
     const project = powerProject();
-    const before = project.runs;
     const edge = powerEdge(project);
     const occupied = inputFor(project, edge, {
       source: nodeId('psu', 'psu-b'),
@@ -343,8 +342,24 @@ describe('reconnectCable power moves', () => {
       sourceHandle: 'power:1',
       targetHandle: edge.targetHandle,
     });
-    expect(validateCableReconnect(occupied)).toBe(false);
-    expect(reconnectCable(occupied)).toBeUndefined();
+    expect(validateCableReconnect(occupied)).toBe(true);
+    const split = patched(project, reconnectCable(occupied)!.patch);
+    for (const id of ['run-a', 'run-c']) {
+      expect(powerEdge(split, id)).toMatchObject({ source: 'psu:psu-b', sourceHandle: 'power:1' });
+    }
+    expect(cableGrabAtSocket(graph(split).edges, 'psu:psu-b', 'power:1', 'source')).toBeUndefined();
+    const branch = powerEdge(split);
+    const result = reconnectCable(inputFor(split, branch, { ...branch, target: 'run:run-b' }))!;
+    const moved = patched(split, result.patch);
+    expect(moved.runs[0].powerDisconnected).toBe(true);
+    expect(powerEdge(moved, 'run-b')).toMatchObject({ source: 'psu:psu-b', sourceHandle: 'power:1' });
+    expect(powerEdge(moved, 'run-c')).toMatchObject({ source: 'psu:psu-b', sourceHandle: 'power:1' });
+  });
+
+  it('rejects incompatible and unchanged drops as no-ops', () => {
+    const project = powerProject();
+    const before = project.runs;
+    const edge = powerEdge(project);
     const incompatible = inputFor(project, edge, {
       source: edge.source,
       target: edge.target,
@@ -636,6 +651,32 @@ describe('reconnectCable AC mains moves', () => {
 });
 
 describe('reconnectCable data, RJ45, and negative returns', () => {
+  it('moves a controller lead onto a used data socket, moves one target, then separates the outputs again', () => {
+    const project = powerProject();
+    const lead = (p: Project, id: string) => graph(p).edges.find(e => e.data.kind === 'data' && e.target === `run:${id}`)!;
+    const a = lead(project, 'run-a');
+    const c = lead(project, 'run-c');
+    const grab = cableGrabAtSocket(graph(project).edges, a.source, 'data:1', 'source')!;
+    expect(connectionForCableSocketGrab(graph(project).edges, grab, {
+      source: a.source, sourceHandle: 'data:1', target: 'run:run-b', targetHandle: 'data',
+    })).toBeUndefined();
+    const split = patched(project, reconnectCable(inputFor(project, c, { ...c, sourceHandle: 'data:1' }))!.patch);
+    expect(lead(split, 'run-a').id).toBe(a.id);
+    expect(lead(split, 'run-c').sourceHandle).toBe('data:1');
+    expect(cableGrabAtSocket(graph(split).edges, a.source, 'data:1', 'source')).toBeUndefined();
+    const branch = lead(split, 'run-c');
+    const moved = patched(split, reconnectCable(inputFor(split, branch, { ...branch, target: 'run:run-b' }))!.patch);
+    expect(moved.runs[2].dataDisconnected).toBe(true);
+    expect(moved.runs[2].dataDirect).toBeUndefined();
+    expect(lead(moved, 'run-a').data.feedWarning).toContain('noise');
+    const b = lead(moved, 'run-b');
+    expect(b).toMatchObject({ source: a.source, sourceHandle: 'data:1' });
+    const separate = patched(moved, reconnectCable(inputFor(moved, b, { ...b, sourceHandle: 'data:2' }))!.patch);
+    expect(lead(separate, 'run-a').id).toBe(a.id);
+    expect(lead(separate, 'run-b').sourceHandle).toBe('data:2');
+    expect(graph(separate).plan.validationIssues.some(i => i.code === 'split-data-output')).toBe(false);
+  });
+
   it('validates a chained data target move after freeing the moving cable output', () => {
     const project = powerProject({
       runs: [
@@ -792,6 +833,23 @@ describe('reconnectCable RJ45 and locked plan cables', () => {
     }, seed));
     expect(result).toBeDefined();
     expect(patched(project, result!.patch).controllers[0].receivers?.[0].senderPort).toBe(3);
+  });
+
+  it('keeps an R2F-S on its original T8-S when the target T16X-S is not in expanded mode', () => {
+    const project = senderProject();
+    project.controllers.push({ ...project.controllers[0], id: 'second', controllerLibraryId: 'ctrl-advatek-pixlite-t16x-s-mk3', receivers: [] });
+    const move = () => {
+      const edge = graph(project, seed).edges.find(candidate => candidate.data.kind === 'rj45')!;
+      return inputFor(project, edge, { source: 'controller:second', sourceHandle: 'rj45:16', target: edge.target, targetHandle: 'rj45' }, seed);
+    };
+    expect(validateCableReconnect(move())).toBe(false);
+    expect(reconnectCable(move())).toBeUndefined();
+    expect(project.controllers[0].receivers?.[0].senderPort).toBe(1);
+    project.controllers[1].expandedMode = true;
+    expect(validateCableReconnect(move())).toBe(true);
+    const moved = patched(project, reconnectCable(move())!.patch);
+    expect(moved.controllers[0].receivers).toEqual([]);
+    expect(moved.controllers[1].receivers).toMatchObject([{ id: 'board-1', receiverProductId: R2F, senderPort: 16 }]);
   });
 
   it('removes a manual DC ground bond before applying its moved pair', () => {

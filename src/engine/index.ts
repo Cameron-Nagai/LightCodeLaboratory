@@ -7,9 +7,9 @@ import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './lo
 import { withDecoderVoltages } from './lighting';
 import { calculateMainsPlan, type MainsPlan } from './mains';
 import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, distroInputSource, hasPairedReturn, planAutomaticPower, sizeDistroInputWire, type CommonGroundPlan, type DistroPlan, type InjectionPointKey, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
-import { POWER_CAPACITY_EPSILON, type AutoDistroFallback } from './autoPowerAllocation';
+import { distroOutputLoads, POWER_CAPACITY_EPSILON, type AutoDistroFallback } from './autoPowerAllocation';
 import { calculateControllerPowerPlans, pixelGroundPortCount, type ControllerPowerPlan } from './controllerPower';
-import { calculateReceiverPowerPlans, withReceiverFeeds, type ReceiverPowerPlan } from './receiverPower';
+import { calculateReceiverPowerPlans, receiverInputLoad, withReceiverFeeds, type ReceiverPowerPlan } from './receiverPower';
 import { validUpstreamId } from './runChains';
 import { automaticStepDowns, calculateStepDownPlans, sizeStepDownWire, type StepDownPlan } from './stepDown';
 import { validateProjectPlan } from './validation';
@@ -18,9 +18,10 @@ import { assignOutputs, heldPowerAllocation, outputKey } from './autoOutputPins'
 export interface PowerPlan {
   lightingModules: NonNullable<Project['lightingModules']>;
   runPowerPlans: RunPowerPlan[];
-  receiverPlans: ReceiverPowerPlan[];
+  receiverPlans: (ReceiverPowerPlan & { input: ReturnType<typeof receiverInputLoad> })[];
   controllerPlans: ControllerPowerPlan[];
   controllerGroundPorts: Record<string, number>;
+  receiverGroundPorts: Record<string, number>;
   psuGroups: PsuGroupPlan[];
   distroPlans: DistroPlan[];
   psuInstancePlans: PsuInstancePlan[];
@@ -242,11 +243,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const resolveReceiver = (plan: ReceiverPowerPlan): ReceiverPowerPlan => {
     const receiver = plan.receiver;
     const stage = stageByReceiver.get(receiver.id);
-    if (stage) return {
-      ...plan, inputVoltage: stage.outputVoltage, powered: stagePowered(stage), stepDownId: stage.stepDown.id,
-      stepDownWire: stagePowered(stage) ? sizeStepDownWire(project, `stepDown:${stage.stepDown.id}`, `receiver:${receiver.id}`,
-        stage.outputVoltage, plan.totalAmps) : undefined,
-    };
+    if (stage) return { ...plan, inputVoltage: stage.outputVoltage, powered: stagePowered(stage), stepDownId: stage.stepDown.id };
     if (receiver.powerPsuInstanceId) {
       const instance = project.psus.find((psu) => psu.id === receiver.powerPsuInstanceId);
       const product = instance ? libraries.powerSupplies.find((psuProduct) => psuProduct.id === instance.psuProductId) : undefined;
@@ -321,7 +318,14 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
       stage.sourceVoltage, stage.inputAmps);
   }
   const stagePowered = (stage: StepDownPlan) => stage.inputWire !== undefined;
-  const finalizedReceiverPlans = receiverPlans.map(resolveReceiver);
+  const finalizedReceiverPlans = receiverPlans.map(board => {
+    const plan = resolveReceiver(board);
+    const input = receiverInputLoad(plan);
+    const stepDownWire = plan.powered && plan.stepDownId && plan.inputVoltage
+      ? sizeStepDownWire(project, `stepDown:${plan.stepDownId}`, `receiver:${plan.receiver.id}`, plan.inputVoltage, input.amps)
+      : undefined;
+    return { ...plan, input, stepDownWire, overloaded: input.amps > plan.spec.maxAmps + POWER_CAPACITY_EPSILON };
+  });
   const finalizedControllerPlans = effectiveControllerPlans.map((plan) => {
     const controller = plan.controller;
     const product = controllerProducts.get(controller.controllerLibraryId);
@@ -392,13 +396,20 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
         output.unverified = !feed;
       }
     }
-    board.maxEstimatedOutputAmps = board.outputAssignments.reduce((max, output) => Math.max(max, output.amps), 0);
+    board.maxEstimatedOutputAmps = Math.max(0, ...distroOutputLoads(board.outputAssignments).values());
     board.outputOverloaded = !!board.product && board.maxEstimatedOutputAmps > board.product.outputMaxAmps + POWER_CAPACITY_EPSILON;
   }
   const controllerGroundPorts = Object.fromEntries(project.controllers.map(c => [
     c.id, pixelGroundPortCount(libraries.controllers.find(p => p.id === c.controllerLibraryId)),
   ]));
-  const powerPlan = { lightingModules: project.lightingModules ?? [], runPowerPlans: finalizedRuns, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, controllerGroundPorts, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks, skippedStepDownControllerIds: automatic.skipped };
+  const receiverGroundPorts = Object.fromEntries(project.controllers.flatMap(c => (c.receivers ?? []).map(board => [
+    board.id, pixelGroundPortCount(libraries.receivers.find(p => p.id === board.receiverProductId)),
+  ])));
+  const powerPlan = {
+    lightingModules: project.lightingModules ?? [], runPowerPlans: finalizedRuns, receiverPlans: finalizedReceiverPlans,
+    controllerPlans: finalizedControllerPlans, controllerGroundPorts, receiverGroundPorts, psuGroups, distroPlans,
+    psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks, skippedStepDownControllerIds: automatic.skipped,
+  };
   rateBusBars(project, powerPlan);
   const commonGround = calculateCommonGroundPlan(allocatedPowerProject, powerPlan, dataPlan, libraries);
   const preValidationPlan = {

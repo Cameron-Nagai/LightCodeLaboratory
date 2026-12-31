@@ -4,7 +4,7 @@ import { RotateCcw, X } from 'lucide-react';
 import { parseWireGauge, PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { RunGaugeOptions } from '../diagram/CableFields';
 import { calculateRunLoad, changeWattageMode, resolveEffectiveLedProduct } from '../../engine/load';
-import { controllerOutputs } from '../../engine/receivers';
+import { DataPortOptions, dataPortOptions } from '../controllers/DataPortOptions';
 import { stepDownDescription } from '../../engine/stepDown';
 import { RunControllerPreference } from '../controllers/AutoControllerPreferences';
 import { feetToMeters, metersToFeet } from '../../engine/units';
@@ -102,6 +102,8 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
   const hasSpecOverrides = Boolean(draft.ledTypeOverride || draft.voltageOverride || draft.pixelsPerMeterOverride || draft.ledsPerPixelOverride || draft.stripCopperOzOverride);
   const assignmentValue = draft.dataDisconnected ? 'off' : draft.controllerInstanceId && draft.controllerPort ? `${draft.controllerInstanceId}:${draft.controllerPort}` : draft.controllerInstanceId ? `manual:${draft.controllerInstanceId}` : 'auto';
   const autoControllersOff = project.assumptions.autoControllerEnabled === false;
+  const ports = dataPortOptions(project.controllers, libraries, led?.protocol === 'spi');
+  const clockConflict = ports.some(port => port.value === assignmentValue && port.disabled);
 
   const save = () => {
     const normalized = { ...draft };
@@ -297,10 +299,9 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
                 {draft.controllerInstanceId && !draft.controllerPort && (
                   <option value={`manual:${draft.controllerInstanceId}`}>{project.controllers.find((controller) => controller.id === draft.controllerInstanceId)?.label ?? 'Controller'} — manual instance (no port chosen)</option>
                 )}
-                {project.controllers.flatMap((controller) => controllerOutputs(controller, libraries).map((output) => (
-                  <option key={`${controller.id}:${output.port}`} value={`${controller.id}:${output.port}`}>{controller.label} — Port {output.port}{output.receiver ? ` · ${output.label}` : ''}</option>
-                )))}
+                <DataPortOptions options={ports} />
               </select>
+              {clockConflict && <span role="alert">Choose a data + clock output for this SPI strip.</span>}
             </Field>
             <Field label="Controller model preference" htmlFor="controller-preference">
               <RunControllerPreference id="controller-preference" project={project} libraries={libraries} run={draft} chained={Boolean(draft.dataFromRunId)} onChange={(preferredControllerId) => set('preferredControllerId', preferredControllerId)} />
@@ -357,7 +358,7 @@ export function RunFormModal({ open, onClose, project, libraries, unitSystem, ru
 
         <footer className="sticky bottom-0 flex justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
           <button type="button" className="rounded border border-slate-300 px-4 py-2 text-sm dark:border-slate-700" onClick={onClose}>Cancel</button>
-          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500" onClick={save}>{run ? 'Save Changes' : 'Add Strip'}</button>
+          <button type="button" className="rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50" disabled={clockConflict} onClick={save}>{run ? 'Save Changes' : 'Add Strip'}</button>
         </footer>
       </section>
     </div>

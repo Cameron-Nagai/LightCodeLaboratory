@@ -216,6 +216,7 @@ describe('WiringDiagramSvg', () => {
     expect(markup).toContain('DOUT→DIN');
     expect(markup).toContain('P1 #1/2');
     expect(markup).toContain('P1 #2/2');
+    expect(markup).not.toContain('noise or flicker');
 
     const reordered = { ...project, runs: [second, first] };
     const reorderedMarkup = renderDiagram(reordered).replace(/&gt;/g, '>');
@@ -223,6 +224,17 @@ describe('WiringDiagramSvg', () => {
     expect(reorderedMarkup).toContain(`data-controller-feed="${second.id}"`);
     expect(reorderedMarkup).not.toContain(`data-controller-feed="${first.id}"`);
     expect(reorderedMarkup).toContain(`data-chain-hop="${second.id}->${first.id}"`);
+  });
+
+  it('draws two direct leads, a shared power pin and the split-data warning instead of a jumper', () => {
+    const project = createPortChainProject([1, 1]);
+    project.runs.forEach(run => Object.assign(run, { dataDirect: true, distroInstanceId: project.distros[0].id, distroOutput: 1 }));
+    const markup = renderDiagram(project);
+    expect(markup.match(/data-controller-feed=/g)).toHaveLength(2);
+    expect(markup).not.toContain('data-chain-hop=');
+    expect(markup).toContain('P1 split');
+    expect(markup).toContain('noise or flicker');
+    expect(markup.split(`data-distro-output="${project.distros[0].id}:1"`)).toHaveLength(2);
   });
 
   it('routes a non-adjacent daisy-chain hop below the cards and expands the SVG height', () => {

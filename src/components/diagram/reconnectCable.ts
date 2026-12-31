@@ -76,15 +76,14 @@ export function prepareCableReconnect(edges: CableEdge[], edgeId: string, connec
       if (![sourceHandle, targetHandle].every(h => /^gnd(?::\d+|-in)?$/.test(h))) return;
     } else if (edge.data.controllerGroundPort) {
       if (!applyConnection.source.startsWith('distro:') || !/^gnd(?::\d+)?$/.test(sourceHandle)
-        || !applyConnection.target.startsWith('controller:') || !/^gnd:\d+$/.test(targetHandle)) return;
+        || !/^(controller|receiver):/.test(applyConnection.target) || !/^gnd:\d+$/.test(targetHandle)) return;
     } else if (edge.data.barReturn?.pin) {
       if (!/^gnd:\d+$/.test(sourceHandle) || !applyConnection.source.startsWith('distro:')) return;
       // A reference lead must not become a load return (or vice versa) on a move.
-      const outputGround = applyConnection.target.startsWith('controller:') && /^gnd:\d+$/.test(targetHandle);
+      const outputGround = /^(controller|receiver):/.test(applyConnection.target) && /^gnd:\d+$/.test(targetHandle);
       if (outputGround) return;
     } else if (edge.data.pixelSignalGround) {
-      // Pixel signal grounds move only between real numbered controller GND pins and run GND sockets.
-      if (!/^gnd:\d+$/.test(sourceHandle) || targetHandle !== RUN_GROUND_INPUT) return undefined;
+      if (!/^(controller|receiver):/.test(applyConnection.source) || !/^gnd:\d+$/.test(sourceHandle) || targetHandle !== RUN_GROUND_INPUT) return;
     } else if (independentGround(edge)) {
       const expectedTargetHandle = connection.target.startsWith('run:') ? RUN_GROUND_INPUT : 'gnd';
       if (sourceHandle !== 'gnd' || targetHandle !== expectedTargetHandle) return undefined;
@@ -134,6 +133,11 @@ function outputMove(input: Omit<CableReconnectInput, 'unitSystem'>, prepared: Pr
   if (!limit) return;
   const output = Number(input.connection.sourceHandle?.match(/^power:(\d+)$/)?.[1]);
   if (!Number.isInteger(output) || output < 1 || output > limit || edge.data.output > autoOutputLimit(source)) return false;
+  // There is no unique swap partner at a split. Move only the selected strip feed.
+  if (source.kind === 'group' && !source.splitSupply && edge.source === input.connection.source) {
+    const shared = (pin: number) => input.edges.filter(e => e.source === edge.source && e.data.kind === 'power' && e.data.output === pin).length > 1;
+    if (shared(edge.data.output) || shared(output)) return;
+  }
   if (input.connection.source !== edge.source) {
     if (edge.target.startsWith('controller:')) return;
     if (source.kind !== dest.kind || source.autoSplitFrom || dest.autoSplitFrom || !source.voltage || source.voltage !== dest.voltage) return false;
@@ -182,6 +186,8 @@ export function cableGrabAtSocket(edges: CableEdge[], nodeId: string | null, han
   const matches = edges.filter(edge => handleType === 'source'
     ? edge.source === nodeId && handle(edge.sourceHandle) === handle(handleId)
     : edge.target === nodeId && handle(edge.targetHandle) === handle(handleId));
+  // A shared dot starts another branch. Moving a cable requires picking that cable.
+  if (handleType === 'source' && matches.filter(edge => edge.data.kind === 'power' || edge.data.kind === 'data' || edge.data.pixelSignalGround).length > 1) return;
   // A supply or board can feed several bars from one shared negative socket.
   if (handleType === 'source' && handleId === 'gnd' && matches.some(edge => edge.data.barReturn || edge.data.controllerGroundPort || edge.data.groundLink)) return;
   const edge = [...matches].sort((a, b) => (
@@ -204,6 +210,7 @@ export function connectionForCableSocketGrab(edges: CableEdge[], grab: CableSock
     };
   }
   if (!sameEndpoint(connection.source, connection.sourceHandle, grab.nodeId, grab.handleId)) return undefined;
+  if ((edge.data.kind === 'data' || edge.data.kind === 'power') && !connection.targetHandle?.startsWith(`${edge.data.kind}:`)) return;
   if ((edge.data.controllerGroundPort || edge.data.groundLink) && grab.nodeId === edge.target) {
     return { source: edge.source, sourceHandle: edge.sourceHandle ?? null, target: connection.target, targetHandle: connection.targetHandle };
   }
@@ -279,8 +286,8 @@ function destinationInputOccupied(edges: CableEdge[], edge: CableEdge, connectio
 }
 
 /**
- * Clones only the unchanged source node's occupancy metadata so the cable being moved
- * does not occupy its own existing output. Every other cable remains protected.
+ * Release only the moving cable. The remaining branches still occupy the source,
+ * and the old input must not be pinned again when adding its replacement.
  */
 export function reconnectValidationNodes(nodes: HardwareNode[], edges: CableEdge[], edge: CableEdge, connection: Connection): HardwareNode[] {
   const sourceUnchanged = sameEndpoint(edge.source, edge.sourceHandle, connection.source, connection.sourceHandle);
@@ -291,9 +298,12 @@ export function reconnectValidationNodes(nodes: HardwareNode[], edges: CableEdge
     && candidate.data.kind === edge.data.kind
     && candidate.source === edge.source
     && handle(candidate.sourceHandle) === handle(edge.sourceHandle));
-  if (!exclusive) return nodes;
   return nodes.map(node => {
-    if (node.id !== edge.source) return node;
+    if (node.id === edge.target && node.data.kind === 'run') {
+      if (edge.data.kind === 'data') return { ...node, data: { ...node.data, pixelInput: undefined } };
+      if (edge.data.kind === 'power' && edge.data.injectionKey === undefined) return { ...node, data: { ...node.data, primaryFeed: undefined } };
+    }
+    if (!exclusive || node.id !== edge.source) return node;
     const data = { ...node.data };
     if (edge.data.kind === 'ac') {
       if (data.acOutputTargets?.[pin] === edge.target) {

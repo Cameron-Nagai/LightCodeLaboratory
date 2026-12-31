@@ -5,7 +5,7 @@ import { parseWireGauge, PIXEL_WATTAGE_PRESETS } from '../../engine/constants';
 import { RunGaugeOptions } from '../diagram/CableFields';
 import { calculateRunLoad, changeWattageMode, resolveEffectiveLedProduct, type RunLoad } from '../../engine/load';
 import type { PatchEntry } from '../../engine/dataPlan';
-import { controllerOutputs } from '../../engine/receivers';
+import { DataPortOptions, dataPortOptions } from '../controllers/DataPortOptions';
 import { stepDownDescription } from '../../engine/stepDown';
 import { RunControllerPreference } from '../controllers/AutoControllerPreferences';
 import { feetToMeters, formatWireGauge, metersToFeet } from '../../engine/units';
@@ -406,9 +406,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
                 {run.controllerInstanceId && !run.controllerPort && (
                   <option value={`manual:${run.controllerInstanceId}`}>{assignedController?.label ?? 'Controller'} — manual instance (no port chosen)</option>
                 )}
-                {project.controllers.flatMap((controller) => controllerOutputs(controller, libraries).map((output) => (
-                  <option key={`${controller.id}:${output.port}`} value={`${controller.id}:${output.port}`}>{controller.label} — Port {output.port}{output.receiver ? ` · ${output.label}` : ''}</option>
-                )))}
+                <DataPortOptions options={dataPortOptions(project.controllers, libraries, led?.protocol === 'spi')} />
               </select>
             </Field>
             {project.controllers.length === 0 && onQuickAddController && (

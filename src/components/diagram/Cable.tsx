@@ -86,7 +86,7 @@ export function CablePath(props: EdgeProps<CableEdge>) {
   const x = targetX + (top ? 0 : right ? tail : -tail) + tgtOff.x;
   const y = targetY - (top ? tail : 0) + tgtOff.y;
   const color = data.kind === 'power' && (data.injectionKey !== undefined || data.primaryInjection) ? injectionColor : wireColors[data.kind];
-  const lines = negative ? [] : [label, data.lengthLabel, data.currentLabel].filter(Boolean);
+  const lines = negative ? [] : [label, data.lengthLabel, data.kind === 'data' && data.feedWarning ? 'Noise risk' : data.currentLabel].filter(Boolean);
   const warning = data.openReturn ? 'Open return' : data.feedWarning ?? data.inputWire?.warning;
   const compact = lines.length === 3;
   const width = 46;
@@ -168,7 +168,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
   const description = negative
     ? cable.groundLink ? `Ground jumper · ${groundLabel(cable.groundLink.sourceHandle)} to ${groundLabel(cable.groundLink.targetHandle)}`
     : cable.controllerGroundPort ? `Ground only · ${cable.output ? `Negative ${cable.output}` : 'Common GND'} to GND ${cable.controllerGroundPort}`
-    : cable.pixelSignalGround ? 'Pixel signal ground'
+    : cable.pixelSignalGround ? `Pixel signal ground · GND ${cable.output}`
     : cable.dcGroundBond ? (cable.dcGroundBond.automatic ? 'Automatic DC ground bridge' : 'Manual DC ground bond')
     : cable.groundControllerId ? 'Controller signal ground' : cable.injectionKey !== undefined ? `Negative return · injection at ${injectionLocation}` : cable.primaryInjection ? 'Negative return · primary end injection' : 'Negative return'
     : cable.injectionKey !== undefined ? `Injection at ${injectionLocation}`
@@ -203,6 +203,7 @@ export function CableInspector({ project, unitSystem, edge, source, target, node
     <div className="min-w-0">
       <div className="font-semibold" style={{ color: cable.kind === 'power' && (cable.injectionKey !== undefined || cable.primaryInjection) ? injectionColor : wireColors[cable.kind] }}>{description}</div>
       <div className="max-w-72 truncate">{source.label} {cable.dcGroundBond ? '↔' : '→'} {target.label}</div>
+      {cable.kind === 'data' && cable.feedWarning && <p className="mt-1 max-w-72 text-amber-700 dark:text-amber-300">{cable.feedWarning}</p>}
       {run && !negative && cable.injectionKey === undefined && target.injectionTaps?.some((tap) => tap.connected) && !run.powerFromRunId &&
         <div className="text-[10px] text-amber-600">Removing the main feed disconnects its injections too.</div>}
       {cable.pairedStepDown && <div className="max-w-52 text-[10px] text-slate-500">+ and − are wired as a pair. Disconnect the positive lead to remove both.</div>}

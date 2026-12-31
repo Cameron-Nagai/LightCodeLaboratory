@@ -285,6 +285,24 @@ describe('RunCard', () => {
 });
 
 describe('RunInlineEditor', () => {
+  it('keeps clocked strips off the data-only R1F-S on a T8-S with mixed receivers', () => {
+    const { project, libraries } = fixture();
+    project.controllers = [{
+      id: 't8', controllerLibraryId: 'ctrl-advatek-pixlite-t8-s-mk3', label: 'T8', protocol: 'Art-Net', ipAddress: '', startUniverse: 0,
+      receivers: [
+        { id: 'slim', label: 'Slim', receiverProductId: 'rcvr-advatek-pixlite-r1f-s', senderPort: 1 },
+        { id: 'dual', label: 'Dual', receiverProductId: 'rcvr-advatek-pixlite-r2f-s', senderPort: 2 },
+      ],
+    }];
+    const disabledPorts = (protocol: 'spi' | 'single_wire') => {
+      const run = { ...project.runs[0], ledProductId: libraries.leds.find(led => led.protocol === protocol)!.id };
+      const html = renderToStaticMarkup(<RunInlineEditor project={project} run={run} libraries={libraries} unitSystem="metric" defaultOpenSections={['assignment']} />);
+      return [...html.matchAll(/<option value="t8:(\d+)"[^>]*disabled/g)].map(match => match[1]);
+    };
+    expect(disabledPorts('spi')).toEqual(['1', '2']);
+    expect(disabledPorts('single_wire')).toEqual([]);
+  });
+
   it('renders all parameter inputs when every section is opened by default', () => {
     const { project, libraries } = fixture();
     const run = project.runs[0];

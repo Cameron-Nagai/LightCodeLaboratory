@@ -1,7 +1,7 @@
 import type { DistroProduct, Project, ProjectDistro, Voltage } from '../types/models';
 import type { PowerPlan } from './index';
 import { decoderLoads } from './lighting';
-import { linkedGroundPins } from './groundLinks';
+import { linkedGroundPins, pixelGroundBoards } from './groundLinks';
 
 export const positiveBar = 'bus-bar-positive';
 export const negativeBar = 'bus-bar-negative';
@@ -39,22 +39,23 @@ export function barSourceFields(source?: string) {
     : { returnPsuId: undefined, returnSource: source };
 }
 
-// A numbered controller GND is a reference, not the controller's DC input return.
-export const controllerGroundKey = (controllerId: string, port: number) => `controller-gnd:${port}:${controllerId}`;
-export const isControllerGround = (key: string) => key.startsWith('controller-gnd:');
+// Preserve the original controller keys and keep a receiver's local GND distinct from its DC input return.
+export const pixelGroundKey = (kind: 'controller' | 'receiver', id: string, port: number) => `${kind}-gnd:${port}:${id}`;
+const pixelGroundPattern = /^(controller|receiver)-gnd:(\d+):(.+)$/;
+export const isPixelGround = (key: string) => pixelGroundPattern.test(key);
 
 export function groundOnlyReturns(bar: NonNullable<ProjectDistro['busBar']>) {
-  const grounds = Object.entries(bar.returns ?? {}).filter(([, key]) => isControllerGround(key));
+  const grounds = Object.entries(bar.returns ?? {}).filter(([, key]) => isPixelGround(key));
   return grounds.length ? Object.fromEntries(grounds) : undefined;
 }
 
-export function trimControllerGrounds(distro: ProjectDistro, controllerId: string, outputs: number) {
+export function trimPixelGrounds(distro: ProjectDistro, valid: (node: string, handle: string) => boolean) {
   const bar = distro.busBar;
   if (!bar?.returns) return distro;
   const entries = Object.entries(bar.returns);
   const kept = entries.filter(([, key]) => {
-    const match = /^controller-gnd:(\d+):(.+)$/.exec(key);
-    return !match || match[2] !== controllerId || Number(match[1]) <= outputs;
+    const match = pixelGroundPattern.exec(key);
+    return !match || valid(`${match[1]}:${match[3]}`, `gnd:${match[2]}`);
   });
   return kept.length === entries.length ? distro : { ...distro, busBar: { ...bar, returns: Object.fromEntries(kept) } };
 }
@@ -104,12 +105,13 @@ export function barFeeds(power: PowerPlan) {
 
 export function barBranches(project: Project, power: PowerPlan, bar: ProjectDistro) {
   const branches = new Map<string, { target: string; label: string; amps: number; unverified?: boolean; groundPort?: number }>();
-  for (const controller of project.controllers) {
-    const linked = linkedGroundPins(project, `controller:${controller.id}`);
-    for (let port = 1; port <= power.controllerGroundPorts[controller.id]; port++) {
-      if (controller.distroGrounds?.[port] || linked.has(port)) continue;
-      branches.set(controllerGroundKey(controller.id, port), {
-        target: `controller:${controller.id}`, label: `${controller.label} GND ${port}`, groundPort: port, amps: 0,
+  for (const { kind, board, ports } of pixelGroundBoards(project, power)) {
+    const target = `${kind}:${board.id}`;
+    const linked = linkedGroundPins(project, target);
+    for (let port = 1; port <= ports; port++) {
+      if (board.distroGrounds?.[port] || linked.has(port)) continue;
+      branches.set(pixelGroundKey(kind, board.id, port), {
+        target, label: `${board.label} GND ${port}`, groundPort: port, amps: 0,
       });
     }
   }
@@ -131,7 +133,7 @@ export function barBranches(project: Project, power: PowerPlan, bar: ProjectDist
   }
   for (const id of feed.receivers ?? []) {
     const load = power.receiverPlans.find(p => p.receiver.id === id);
-    if (load) add(`receiver:${id}`, load.receiver.label, load.totalAmps, undefined, load.mixedVoltage);
+    if (load) add(`receiver:${id}`, load.receiver.label, load.input.amps, undefined, load.mixedVoltage);
   }
   if (source.startsWith('psu:')) {
     const psuId = source.slice(4);

@@ -223,6 +223,25 @@ describe('automatic controller instance creation', () => {
     expect(plan().dataPlan.unassignedRunIds).toHaveLength(0);
   });
 
+  it.each([
+    ['ctrl-advatek-pixlite-t8-s-mk3', true, 'rcvr-advatek-pixlite-r1f-s', 'rcvr-advatek-pixlite-r4d-s'],
+    ['ctrl-advatek-pixlite-t16x-s-mk3', false, 'rcvr-advatek-pixlite-r2f-s', 'rcvr-advatek-pixlite-r1f-s'],
+    ['ctrl-sheet-advatek-pixlite-16-long-range-mk2', true, 'rcvr-advatek-pixlite-r4d-s', 'rcvr-advatek-pixlite-mk2-long-range-receiver'],
+  ] as const)('ignores unsupported automatic preferences on %s (expanded: %s) on both new and existing jacks', (sender, expanded, savedReceiver, expected) => {
+    const seeds = createSeedLibraries();
+    const product = seeds.controllers.find(p => p.id === sender)!;
+    product.longRange!.receiverProductIds = product.longRange!.expandedReceiverProductIds = [savedReceiver];
+    const assumptions = { ...autoAssumptions, preferredControllerId: sender, autoControllerPortMode: 'onePerOutput' as const,
+      autoControllerExpandedMode: expanded, preferredReceiverBySender: { [sender]: savedReceiver } };
+    const { project, add, plan } = setup({ assumptions }, seeds);
+    for (let i = 0; i < 5; i++) add();
+    expect(project().controllers).toHaveLength(1);
+    const boards = project().controllers[0].receivers!;
+    expect(boards.length).toBeGreaterThan(1);
+    expect(boards.every(board => board.receiverProductId === expected)).toBe(true);
+    expect(plan().dataPlan.unassignedRunIds).toEqual([]);
+  });
+
   it.each([false, true])('fills all eight T8-S jacks before adding another sender (expanded: %s)', expanded => {
     const sender = 'ctrl-advatek-pixlite-t8-s-mk3';
     const receiver = expanded ? 'rcvr-advatek-pixlite-r2f-s' : 'rcvr-advatek-pixlite-r1f-s';

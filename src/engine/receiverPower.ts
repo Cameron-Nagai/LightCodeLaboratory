@@ -2,6 +2,7 @@ import type { Libraries, Project, ProjectReceiver, Run, Voltage } from '../types
 import { explicitPowerNodes, POWER_CAPACITY_EPSILON } from './autoPowerAllocation';
 import { autoPsuScope } from './autoPsu';
 import type { DataPlan } from './dataPlan';
+import { pixLiteReceivers } from './pixLite';
 import { controllerOutputs } from './receivers';
 import type { RunPowerPlan } from './powerPlan';
 import type { sizeStepDownWire } from './stepDown';
@@ -14,27 +15,39 @@ export interface ReceiverPowerSpec {
   /** Safe continuous total current across the whole board (amps). */
   maxAmps: number;
   voltages: Voltage[];
+  /** Logic draw at the specified input voltage, not a per-connector load. */
+  operatingCurrent?: { amps: number; voltage: Voltage };
+  coolingAboveVolts?: number;
+  /** Factory protection for the documented board revision, never a load allowance. */
+  outputFuse?: { amps: number; type: string; hardwareRevision?: string; manualUrl: string };
 }
 
 /**
- * Continuous DC power ratings for built-in long-range receivers. The 7.5 A fuse fitted on
- * R2F-S/R4D-S outputs is NOT a safe continuous rating — use 6 A continuous (2026 guidance).
- * References: R2F-S manual §§5.7/7.1
- * (https://cdn.sanity.io/files/3y31615s/production/998c559b45c755ce42ab64e039e82d319334248e.pdf),
- * R4D-S manual §7.1 (…/3535517b933116f3f9cdde8e9f8a84cd9dc3e66c.pdf),
- * Mk2 receiver manual §§4,7 (…/b5aa5a891c6f9aa1e4aeb76c233354ae96385dd6.pdf).
- * The Mk2 Isolated receiver is distinct hardware with unpublished ratings — intentionally unsupported.
+ * The R2F-S and R4D-S manuals (V20260226, §§5.2 and 7.1) explicitly prohibit loads
+ * above 6 A per output. This is a hardware limit, not a derating of the 7.5 A fuse.
+ * Both Mk2 boards have the same power limits (Mk2 manual sections 4 and 7):
+ * https://www.advateklighting.com/en-us/products/pixlite-long-range-isolated-receiver
  */
 export function receiverPowerSpec(id: string): ReceiverPowerSpec | undefined {
   switch (id) {
-    case 'rcvr-advatek-pixlite-r4d-s':
-      return { outputs: 4, maxAmpsPerOutput: 6, maxAmps: 24, voltages: [5, 12, 24] };
-    case 'rcvr-advatek-pixlite-r2f-s':
-      return { outputs: 2, maxAmpsPerOutput: 6, maxAmps: 12, voltages: [5, 12, 24] };
-    case 'rcvr-advatek-pixlite-mk2-long-range-receiver':
-      // Mk2 manual §§4,7: 7.5 A per output, 15 A total; caution required above 12 V (cooling).
-      return { outputs: 2, maxAmpsPerOutput: 7.5, maxAmps: 15, voltages: [5, 12, 24] };
-    case 'rcvr-advatek-pixlite-r1f-s':
+    case pixLiteReceivers.r4d.id:
+      return {
+        outputs: 4, maxAmpsPerOutput: 6, maxAmps: 24, voltages: [5, 12, 24],
+        outputFuse: { amps: 7.5, type: 'mini-blade', hardwareRevision: '1.3', manualUrl: 'https://cdn.sanity.io/files/3y31615s/production/3535517b933116f3f9cdde8e9f8a84cd9dc3e66c.pdf' },
+      };
+    case pixLiteReceivers.r2f.id:
+      return {
+        outputs: 2, maxAmpsPerOutput: 6, maxAmps: 12, voltages: [5, 12, 24],
+        outputFuse: { amps: 7.5, type: 'mini-blade', hardwareRevision: '1.0', manualUrl: 'https://cdn.sanity.io/files/3y31615s/production/998c559b45c755ce42ab64e039e82d319334248e.pdf' },
+      };
+    case pixLiteReceivers.mk2.id:
+    case pixLiteReceivers.isolated.id:
+      return {
+        outputs: 2, maxAmpsPerOutput: 7.5, maxAmps: 15, voltages: [5, 12, 24],
+        operatingCurrent: { amps: 0.1, voltage: 5 }, coolingAboveVolts: 12,
+        outputFuse: { amps: 7.5, type: 'mini-blade', manualUrl: 'https://cdn.sanity.io/files/3y31615s/production/b5aa5a891c6f9aa1e4aeb76c233354ae96385dd6.pdf' },
+      };
+    case pixLiteReceivers.r1f.id:
       return { outputs: 1, maxAmpsPerOutput: 10, maxAmps: 10, voltages: [5, 12, 24, 48] };
     // Falcon smart receivers power every string output (1 power output per data output).
     // Per-output continuous ratings are unconfirmed — 5 A is a conservative estimate;
@@ -70,6 +83,7 @@ export interface ReceiverPowerPlan {
   /** Every run powered from this board exactly once, including inherited chain children. */
   runIds: string[];
   outputs: ReceiverPowerOutputPlan[];
+  /** Pixel loads only. Upstream supply sizing also includes known board logic. */
   totalAmps: number;
   totalWatts: number;
   /** Board has an effective local DC input (existing source that is itself fed). Finalized by the project plan once supply groups are sized. */
@@ -80,6 +94,13 @@ export interface ReceiverPowerPlan {
   inputVoltage?: Voltage;
   outputOverloaded: boolean;
   overloaded: boolean;
+}
+
+/** Count the board once at its supply, without extrapolating a 5 V rating to 12 or 24 V. */
+export function receiverInputLoad(plan: ReceiverPowerPlan, voltage = plan.inputVoltage) {
+  const rating = plan.spec.operatingCurrent;
+  const logicAmps = rating && rating.voltage === voltage ? rating.amps : 0;
+  return { amps: plan.totalAmps + logicAmps, watts: plan.totalWatts + logicAmps * (voltage ?? 0), logicAmps };
 }
 
 /** Expose planned feeds to diagram views without pinning them in the saved project. */
@@ -139,12 +160,13 @@ export function withReceiverFeeds(project: Project, libraries: Libraries, data: 
         || run.controllerPowerOutput !== undefined || run.powerInputAtInjection || voltage.get(id) !== step.outputVoltage) continue;
       const chain = chains.get(id) ?? [];
       const demand = chain.reduce((sum, load) => sum + load.amps, 0);
+      const inputAmps = receiverInputLoad(plan, step.outputVoltage).amps + demand;
       if (chain.some(load => pinned.has(`run:${load.runId}`) || Object.keys(runs.get(load.runId)?.injectionOutputs ?? {}).length)) continue;
       // A receiver's fuse is not a distribution bus. Keep the entire chain on
       // the converter side when it needs a separate branch or explicit taps.
       if (connector.amps + demand > plan.spec.maxAmpsPerOutput + POWER_CAPACITY_EPSILON
-        || plan.totalAmps + demand > plan.spec.maxAmps + POWER_CAPACITY_EPSILON
-        || (plan.totalAmps + demand) * step.outputVoltage > step.ratedOutputWatts + POWER_CAPACITY_EPSILON
+        || inputAmps > plan.spec.maxAmps + POWER_CAPACITY_EPSILON
+        || inputAmps * step.outputVoltage > step.ratedOutputWatts + POWER_CAPACITY_EPSILON
         || chain.some(load => runs.get(load.runId)?.manualInjectionPositionsMeters?.length)) {
         const direct = branches.get(board.id) ?? [];
         direct.push(chain);
@@ -168,7 +190,7 @@ export function withReceiverFeeds(project: Project, libraries: Libraries, data: 
  * Physical power-output usage of receiver boards. Runs are grouped by physical connector
  * and summed at full plan current — injection suggestions do not reduce connector load
  * because all current passes through the board unless an external supply is explicitly
- * modeled. Receiver logic current draw is not estimated; verify extra headroom.
+ * modeled. Receiver logic draws from the input, not a pixel connector.
  */
 export function calculateReceiverPowerPlans(project: Project, libraries: Libraries, runPowerPlans: RunPowerPlan[]): ReceiverPowerPlan[] {
   void libraries;
@@ -214,8 +236,8 @@ export function calculateReceiverPowerPlans(project: Project, libraries: Librari
         totalAmps,
         totalWatts,
         powered: Boolean(receiver.powerPsuInstanceId || receiver.powerDistroInstanceId),
-        outputOverloaded: outputs.some((output) => output.amps > spec.maxAmpsPerOutput),
-        overloaded: totalAmps > spec.maxAmps,
+        outputOverloaded: outputs.some((output) => output.amps > spec.maxAmpsPerOutput + POWER_CAPACITY_EPSILON),
+        overloaded: totalAmps > spec.maxAmps + POWER_CAPACITY_EPSILON,
       });
     }
   }

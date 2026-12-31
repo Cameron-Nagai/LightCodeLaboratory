@@ -101,6 +101,24 @@ describe('export notices', () => {
 });
 
 describe('controller exports', () => {
+  it('labels mirrored wiring and emits non-overlapping WLED segments for shared pixels', () => {
+    const libraries = testLibraries();
+    const project = testProject({ runs: [40, 60].map((pixelCount, i) => testRun({
+      id: `r${i}`, name: `Strip ${i + 1}`, inputMode: 'pixels', pixelCount, brightnessCapPercent: i ? 100 : 40,
+      dataDirect: true, controllerPort: 1, controllerInstanceId: 'controller-instance-1',
+    })) });
+    const plan = calculateProjectPlan(project, libraries);
+    for (const text of [generatePatchTableCsv(project, plan), generatePlainTextPatchList(project, plan)]) {
+      expect(text).toMatch(/Controller A DATA 1.*noise/);
+    }
+    const config = JSON.parse(generateWledJsonConfig(project, plan, libraries));
+    expect(config.hw.led.ins[0]).toMatchObject({ len: 60, _note: expect.stringContaining('same pixel data') });
+    expect(config.seg).toMatchObject([
+      { n: 'Strip 1 + Strip 2', start: 0, stop: 40, bri: 102 },
+      { n: 'Strip 2', start: 40, stop: 60, bri: 255 },
+    ]);
+  });
+
   it('generates valid WLED JSON with output instances and segments matching runs', () => {
     const { project, libraries, plan } = fixture();
     const parsed = JSON.parse(generateWledJsonConfig(project, plan, libraries));

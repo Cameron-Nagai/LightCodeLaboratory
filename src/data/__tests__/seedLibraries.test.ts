@@ -100,6 +100,20 @@ describe('seed libraries', () => {
     expect(mk3.find((ctrl) => ctrl.id === 'ctrl-advatek-pixlite-a4-s-mk3')).toMatchObject({ ports: 4, maxPixelsTotal: 4080 });
   });
 
+  it('retains the distinct controller and receiver RGBW ratings when loading the catalog', () => {
+    const saved = librariesSchema.parse(createSeedLibraries());
+    const controllers = saved.controllers.filter(item => item.manufacturer === 'Advatek');
+    const receivers = saved.receivers.filter(item => item.id.startsWith('rcvr-advatek-'));
+    expect(controllers).toHaveLength(10);
+    expect(receivers).toHaveLength(5);
+    for (const controller of controllers) {
+      expect(controller.maxRgbwPixelsPerPort, controller.name).toBe(controller.id === 'ctrl-advatek-pixlite-4-rugged' ? 512 : 768);
+    }
+    for (const receiver of receivers) {
+      expect(receiver.maxRgbwPixelsPerOutput, receiver.name).toBe(receiver.id === 'rcvr-advatek-pixlite-r4d-s' ? 384 : 768);
+    }
+  });
+
   it('links long-range transmitters to compatible seeded receivers', () => {
     const receiverIds = new Set(SEED_RECEIVERS.map((receiver) => receiver.id));
     const transmitters = SEED_CONTROLLERS.filter((ctrl) => ctrl.longRange);

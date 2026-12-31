@@ -18,7 +18,7 @@ export interface RunCardProps {
   unitSystem: UnitSystem;
   load?: RunLoad;
   patch?: PatchEntry;
-  chain?: { port: number; chainIndex: number; chainLength: number };
+  chain?: { port: number; chainIndex: number; chainLength: number; branched?: boolean };
   selected: boolean;
   expanded: boolean;
   dragging: boolean;
@@ -84,7 +84,7 @@ export function RunCard({
       {run.group && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] dark:bg-slate-700">{run.group}</span>}
       {chain && (
         <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${chain.chainLength > 1 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300'}`}>
-          {chain.chainLength > 1 ? `P${chain.port} · #${chain.chainIndex + 1}/${chain.chainLength}` : `P${chain.port}`}
+          {chain.branched ? `P${chain.port} · Split data` : chain.chainLength > 1 ? `P${chain.port} · #${chain.chainIndex + 1}/${chain.chainLength}` : `P${chain.port}`}
         </span>
       )}
     </>}>

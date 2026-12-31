@@ -1,4 +1,17 @@
-import type { GroundLink, Project } from '../types/models';
+import type { GroundLink, Project, Run } from '../types/models';
+import type { PowerPlan } from './index';
+
+export function pixelSignalSource(binding: NonNullable<Run['pixelSignalGround']>) {
+  return binding.receiverId ? `receiver:${binding.receiverId}` : `controller:${binding.controllerId}`;
+}
+
+/** Only local connectors have a ground pin; a remote board is not its sender. */
+export function pixelGroundBoards(project: Project, power: PowerPlan) {
+  return project.controllers.flatMap(controller => [
+    { kind: 'controller' as const, board: controller, ports: power.controllerGroundPorts[controller.id] },
+    ...(controller.receivers ?? []).map(board => ({ kind: 'receiver' as const, board, ports: power.receiverGroundPorts[board.id] })),
+  ]);
+}
 
 export const groundLinkId = (link: GroundLink) =>
   JSON.stringify([link.source, link.target, 'negative', link.sourceHandle, link.targetHandle]);

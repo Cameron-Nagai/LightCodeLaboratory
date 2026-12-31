@@ -5,6 +5,13 @@ import { runFeedEstimate } from './powerNetwork';
 
 export const POWER_CAPACITY_EPSILON = 1e-8;
 
+/** Cable currents stay separate for wire sizing, but the fuse sees their sum. */
+export function distroOutputLoads(feeds: DistroOutputAssignment[]) {
+  const loads = new Map<number, number>();
+  for (const feed of feeds) loads.set(feed.output, (loads.get(feed.output) ?? 0) + feed.amps);
+  return loads;
+}
+
 export function usesAutomaticDistros(assumptions: CalculationAssumptions): boolean {
   return assumptions.autoDistroEnabled === true && assumptions.autoPsuEnabled !== false;
 }
@@ -112,8 +119,6 @@ function splitBoard(plan: DistroPlan, { limitWatts, powerByRun, runById, rootOf,
     ...emptyFeed(),
     watts: Math.max(0, plan.totalWatts - runPlans.reduce((sum, power) => sum + power.watts, 0)),
     amps: Math.max(0, plan.totalAmps - runPlans.reduce((sum, power) => sum + power.amps, 0)),
-    feeds: fixedOutputs.length,
-    peakAmps: fixedOutputs.reduce((max, feed) => Math.max(max, feed.amps), 0),
   };
   const movable: FeedLoad[] = [];
   for (const members of runBundles(runPlans, rootOf)) {
@@ -131,9 +136,15 @@ function splitBoard(plan: DistroPlan, { limitWatts, powerByRun, runById, rootOf,
       const run = runById.get(id);
       return run?.distroOutput !== undefined || Boolean(run?.powerDisconnected || run?.psuInstanceId || run?.powerReceiverId || run?.powerControllerId);
     });
-    if (locked) fixed = addFeeds(fixed, load);
+    if (locked) {
+      fixed = addFeeds(fixed, load);
+      fixedOutputs.push(...outputs);
+    }
     else movable.push(load);
   }
+  const pinnedLoads = distroOutputLoads(fixedOutputs);
+  fixed.feeds = pinnedLoads.size;
+  fixed.peakAmps = Math.max(0, ...pinnedLoads.values());
   // Don't propose a partial split that leaves an unsplittable board or chain overloaded.
   if (!fits(fixed) || movable.some((load) => !fits(load))) return original;
 

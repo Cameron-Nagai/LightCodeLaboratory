@@ -239,6 +239,43 @@ describe('long-range receivers in the store', () => {
     expect(controllerOf(store, projectId, controllerId)?.receivers?.[0].senderPort).toBeUndefined();
   });
 
+  it('does not retain two chained receivers on one PixLite jack after changing sender models', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: 'ctrl-falcon-f16v5' });
+    const first = store.getState().addReceiver(projectId, controllerId);
+    const second = store.getState().addReceiver(projectId, controllerId);
+    store.getState().updateProjectController(projectId, controllerId, { controllerLibraryId: T8 });
+    const boards = controllerOf(store, projectId, controllerId)!.receivers!;
+    expect(boards.map(board => [board.id, board.receiverProductId, board.senderPort])).toEqual([
+      [first, R2F, 1], [second, R2F, undefined],
+    ]);
+  });
+
+  it('does not silently replace a newly requested wrong-mode model during a mode change', () => {
+    const { store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const before = controllerOf(store, projectId, controllerId)!;
+    store.getState().updateProjectController(projectId, controllerId, {
+      expandedMode: true, receivers: [{ ...before.receivers![0], receiverProductId: R1F }],
+    });
+    expect(controllerOf(store, projectId, controllerId)).toEqual(before);
+  });
+
+  it('rejects explicit moves onto occupied or nonexistent jacks without choosing a different jack', () => {
+    const { store, projectId } = setup();
+    const source = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const target = store.getState().addProjectController(projectId, { controllerLibraryId: T8, expandedMode: true });
+    const before = store.getState().projects[0].controllers;
+    const board = before[0].receivers![0];
+    for (const senderPort of [1, 9]) {
+      store.getState().updateReceiver(projectId, source, board.id, { senderPort }, target);
+      expect(store.getState().projects[0].controllers).toEqual(before);
+      const receivers = [...before[1].receivers!, { ...board, id: 'extra', senderPort }];
+      store.getState().updateProjectController(projectId, target, { receivers });
+      expect(store.getState().projects[0].controllers).toEqual(before);
+    }
+  });
+
   it('cross-sender moves are rejected when the target sender is full', () => {
     const { store, projectId } = setup();
     const sourceId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
@@ -302,16 +339,58 @@ describe('long-range receivers in the store', () => {
     expect(controllerOf(store, projectId, controllerId)?.receivers).toHaveLength(8);
   });
 
-  it('addReceiver with an explicit model uses it even when incompatible in the current mode', () => {
+  it.each([
+    [T8, false, R4D],
+    [T8, true, R1F],
+    [T16X, false, R2F],
+    [T16X, false, R4D],
+    [T16X, true, R4D],
+    [T8, false, 'rcvr-advatek-pixlite-mk2-long-range-receiver'],
+    ['ctrl-sheet-advatek-pixlite-16-long-range-mk2', true, R2F],
+  ] as const)('refuses unsupported additions and swaps on %s (expanded: %s, receiver: %s)', (controllerLibraryId, expandedMode, receiverProductId) => {
     const { store, projectId } = setup();
-    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
-    // T8 normal mode officially pairs with R2F-S; an explicitly picked R4D-S must not be substituted.
-    const receiverId = store.getState().addReceiver(projectId, controllerId, { receiverProductId: R4D });
-    expect(receiverId).toBeTruthy();
-    const boards = controllerOf(store, projectId, controllerId)?.receivers;
-    const added = boards?.find((board) => board.id === receiverId);
-    expect(added?.receiverProductId).toBe(R4D);
-    expect(added?.senderPort).toBe(2);
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId, expandedMode });
+    const before = controllerOf(store, projectId, controllerId)!;
+    const board = before.receivers![0];
+    expect(store.getState().addReceiver(projectId, controllerId, { receiverProductId })).toBeUndefined();
+    expect(store.getState().addReceiver(projectId, controllerId, { receiverProductId, disconnected: true })).toBeUndefined();
+    store.getState().updateReceiver(projectId, controllerId, board.id, { receiverProductId, senderPort: 2 });
+    expect(controllerOf(store, projectId, controllerId)).toEqual(before);
+    const receivers = [{ ...board, receiverProductId }];
+    store.getState().updateProjectController(projectId, controllerId, { receivers });
+    expect(controllerOf(store, projectId, controllerId)).toEqual(before);
+    store.getState().updateProject(projectId, { controllers: [{ ...before, receivers }] });
+    expect(controllerOf(store, projectId, controllerId)).toEqual(before);
+  });
+
+  it('allows a wrong-mode legacy board to be unplugged and repaired, but not reconnected while incompatible', () => {
+    const { repository, store, projectId } = setup();
+    const controllerId = store.getState().addProjectController(projectId, { controllerLibraryId: T16X });
+    const saved = repository.projects[0].controllers[0].receivers![0];
+    saved.receiverProductId = R2F;
+    const restored = createAppStore(repository);
+    const board = () => controllerOf(restored, projectId, controllerId)!.receivers![0];
+    expect(board()).toEqual(saved);
+    const edit = (senderPort?: number) => restored.getState().updateReceiver(projectId, controllerId, saved.id, { senderPort });
+    edit();
+    edit(2);
+    expect(board().senderPort).toBeUndefined();
+    restored.getState().updateProjectController(projectId, controllerId, { expandedMode: true });
+    edit(2);
+    expect(board()).toMatchObject({ receiverProductId: R2F, senderPort: 2 });
+  });
+
+  it('cannot move an R2F-S to a normal T16X-S until the target is switched to expanded', () => {
+    const { store, projectId } = setup();
+    const source = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const target = store.getState().addProjectController(projectId, { controllerLibraryId: T16X });
+    const board = controllerOf(store, projectId, source)!.receivers![0];
+    const move = () => store.getState().updateReceiver(projectId, source, board.id, { senderPort: 2 }, target);
+    move();
+    expect(controllerOf(store, projectId, source)?.receivers).toEqual([board]);
+    store.getState().updateProjectController(projectId, target, { expandedMode: true });
+    move();
+    expect(controllerOf(store, projectId, target)?.receivers?.[1]).toMatchObject({ id: board.id, receiverProductId: R2F, senderPort: 2 });
   });
 
   it('addReceiver with an explicit compatible model picks the first free RJ45 port', () => {
@@ -379,7 +458,7 @@ describe('convertControllerToReceiver', () => {
 
   it('converts a direct controller into a receiver board on the host sender', () => {
     const { store, projectId } = setup();
-    store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    store.getState().addProjectController(projectId, { controllerLibraryId: T8, expandedMode: true });
     const digQuadId = store.getState().addProjectController(projectId, { controllerLibraryId: DIGQUAD });
 
     const receiverId = store.getState().convertControllerToReceiver(projectId, digQuadId, R4D);
@@ -461,9 +540,13 @@ describe('convertControllerToReceiver', () => {
     const { store, projectId } = setup();
     // T16X added first, but it never supports the R4D-S — the board must land on the T8
     store.getState().addProjectController(projectId, { controllerLibraryId: T16X });
-    store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
+    const t8 = store.getState().addProjectController(projectId, { controllerLibraryId: T8 });
     const digQuadId = store.getState().addProjectController(projectId, { controllerLibraryId: DIGQUAD });
 
+    const before = store.getState().projects[0];
+    expect(store.getState().convertControllerToReceiver(projectId, digQuadId, R4D)).toBeUndefined();
+    expect(store.getState().projects[0]).toEqual(before);
+    store.getState().updateProjectController(projectId, t8, { expandedMode: true });
     const receiverId = store.getState().convertControllerToReceiver(projectId, digQuadId, R4D)!;
     const project = store.getState().projects.find((p) => p.id === projectId)!;
     const host = project.controllers.find((c) => (c.receivers ?? []).some((r) => r.id === receiverId))!;

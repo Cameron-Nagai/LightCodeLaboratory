@@ -1,7 +1,7 @@
 import type { LedProduct, Run, WireGauge } from '../types/models';
 import type { RunLoad } from './load';
 import type { FuseRecommendation, RunPowerPlan } from './powerPlan';
-import { validDownstreamRun, validUpstreamId } from './runChains';
+import { linkedRunGroups } from './runChains';
 
 export interface PowerChainMember {
   run: Run;
@@ -27,6 +27,7 @@ export interface PowerChainSummary {
   exceedsLimit: boolean;
   tapCount: number;
   multiFeed: boolean;
+  branched: boolean;
   worstRunName: string;
   worstPositionMeters?: number;
 }
@@ -44,32 +45,11 @@ export function powerChainMembers(runs: Run[], runPowerPlans: RunPowerPlan[]): P
   const runById = new Map(runs.map((run) => [run.id, run]));
   const planByRun = new Map(runPowerPlans.map((power) => [power.runId, power]));
 
-  const linkable = (runId: string | undefined): runId is string => runId !== undefined && planByRun.has(runId);
-  const upstreamFor = (run: Run): string | undefined => {
-    const upstreamId = validUpstreamId(runs, run, 'powerFromRunId');
-    if (!linkable(upstreamId) || !planByRun.has(run.id)) return undefined;
-    return planByRun.get(upstreamId)!.voltage === planByRun.get(run.id)!.voltage ? upstreamId : undefined;
-  };
-  const downstreamFor = (run: Run): Run | undefined => {
-    const downstream = validDownstreamRun(runs, run.id, 'powerFromRunId');
-    if (!downstream || !linkable(downstream.id) || !planByRun.has(run.id)) return undefined;
-    return planByRun.get(downstream.id)!.voltage === planByRun.get(run.id)!.voltage ? downstream : undefined;
-  };
-
   const chainByRun = new Map<string, Run[]>();
-  for (const run of runs) {
-    if (chainByRun.has(run.id) || upstreamFor(run)) continue;
-    const members: Run[] = [];
-    const seen = new Set<string>();
-    let current: Run | undefined = run;
-    while (current && !seen.has(current.id)) {
-      seen.add(current.id);
-      members.push(current);
-      current = downstreamFor(current);
-    }
-    if (members.length > 1 && members.every((member) => planByRun.has(member.id))) {
-      for (const member of members) chainByRun.set(member.id, members);
-    }
+  const sameVoltage = (source: string, target: string) =>
+    planByRun.has(source) && planByRun.get(source)!.voltage === planByRun.get(target)?.voltage;
+  for (const members of linkedRunGroups(runs, 'powerFromRunId', sameVoltage)) {
+    for (const member of members) chainByRun.set(member.id, members);
   }
 
   const groups: PowerChainMember[][] = [];
@@ -109,9 +89,16 @@ function summarize(members: PowerChainMember[]): PowerChainSummary {
   const lowest = members.reduce((a, b) => b.power.voltageDrop.totalDropVolts > a.power.voltageDrop.totalDropVolts ? b : a);
   const totalDropVolts = lowest.power.voltageDrop.totalDropVolts;
   const multiFeed = members.some(({ power }) => power.circuit && Object.keys(power.circuit.injections).length > 0);
-  const feedDropVolts = members.reduce((sum, { power }) => multiFeed
-    ? Object.values(power.circuit?.injections ?? {}).reduce((max, feed) => Math.max(max, feed.wire.feedDropVolts), Math.max(sum, power.voltageDrop.feedDropVolts))
-    : sum + power.voltageDrop.feedDropVolts, 0);
+  // A sibling's jumper is not in series with the worst-voltage strip.
+  const pathDrops = new Map<string, number>();
+  const parents = new Set<string>();
+  for (const { run, power } of members) {
+    if (run.powerFromRunId && run !== root.run) parents.add(run.powerFromRunId);
+    pathDrops.set(run.id, (pathDrops.get(run.powerFromRunId ?? '') ?? 0) + power.voltageDrop.feedDropVolts);
+  }
+  const feedDropVolts = multiFeed ? members.reduce((max, { power }) =>
+    Object.values(power.circuit?.injections ?? {}).reduce((peak, feed) => Math.max(peak, feed.wire.feedDropVolts),
+      Math.max(max, power.voltageDrop.feedDropVolts)), 0) : pathDrops.get(lowest.run.id)!;
   const seriesStripDropVolts = multiFeed
     ? members.reduce((max, { power }) => Math.max(max, power.voltageDrop.stripDropVolts), 0)
     : Math.max(0, totalDropVolts - feedDropVolts);
@@ -134,6 +121,7 @@ function summarize(members: PowerChainMember[]): PowerChainSummary {
     exceedsLimit: totalDropVolts > limitVolts,
     tapCount,
     multiFeed,
+    branched: parents.size < members.length - 1,
     worstRunName: lowest.run.name,
     worstPositionMeters: lowest.power.circuit?.worstPositionMeters,
   };

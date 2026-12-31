@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, type Connection } from '@xyflow/react';
 import { ArrowDownUp, Cable, ChevronLeft, List, X } from 'lucide-react';
+import { SPLIT_DATA_WARNING } from '../../engine/dataPlan';
 import { cableChoices, type CableChoice } from './cableChoices';
 import { titles, type CableEdge, type DiagramProps, type HardwareNode } from './editorGraph';
 
@@ -98,14 +99,15 @@ function CableDialog({ first, second, diagram, nodes, edges, cancel, back, conne
           {outputs.map(item => <option key={item.sourceHandle} value={item.sourceHandle}>{item.output}{item.inUse ? ' (in use)' : ''}</option>)}
         </select>
       </label>
-      <label>{choice.type !== 'Ground only' ? 'Input' : to.data.kind === 'controller' ? 'Controller ground' : 'To ground'}
+      <label>{choice.type !== 'Ground only' ? 'Input' : to.data.kind === 'controller' ? 'Controller ground' : to.data.kind === 'receiver' ? 'Receiver ground' : 'To ground'}
         <select disabled={inputs.length === 1} value={choice.targetHandle} onChange={event => setSelection(inputs.find(item => item.targetHandle === event.target.value))}>
           {inputs.map(item => <option key={item.targetHandle} value={item.targetHandle}>{item.input}</option>)}
         </select>
       </label>
+      {choice.inUse && choice.type === 'Data' && <p role="status" className="text-amber-700 dark:text-amber-300">{SPLIT_DATA_WARNING}</p>}
       {choice.replaces && <p role="status" className="text-amber-700 dark:text-amber-300">Replaces: {choice.replaces}</p>}
     </> : <p role="status">{[first, second].some(n => n.data.barPolarity === 'negative') && [first, second].some(n => n.data.pixelGroundPortCount)
-      ? 'Use a free numbered negative terminal and a controller output GND that is not already on a bus bar.'
+      ? 'Use a free numbered negative terminal and a pixel output GND that is not already on a bus bar.'
       : [first, second].some(n => n.data.barPolarity === 'negative')
       ? 'Use a free negative terminal for a ground jumper. For a load return, connect the load and bar to the same supply.'
       : 'No new cable available between these modules. Check for an existing cable, matching voltage and a free port, or choose another module.'}</p>}

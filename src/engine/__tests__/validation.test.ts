@@ -392,6 +392,7 @@ describe('data line length validation', () => {
       ],
     });
     const issueList = issuesFor(chainedProject);
+    expect(issueList.some(issue => issue.code === 'split-data-output')).toBe(false);
     expect(issueList.some((issue) => issue.code === 'data-line-length-exceeded' && issue.runId === 'run-secondary')).toBe(false);
     expect(issueList.some((issue) => issue.code === 'data-line-length-exceeded' && issue.runId === 'run-primary')).toBe(false);
 
@@ -400,6 +401,12 @@ describe('data line length validation', () => {
       runs: chainedProject.runs.map((run) => run.id === 'run-secondary' ? { ...run, dataWireLengthMeters: 20 / 3.280839895 } : run),
     };
     expect(issuesFor(explicitProject).some((issue) => issue.code === 'data-line-length-exceeded' && issue.runId === 'run-secondary')).toBe(true);
+
+    const split = { ...chainedProject, runs: chainedProject.runs.map(run => ({ ...run, dataDirect: true })) };
+    const issues = issuesFor(split);
+    expect(issues.find(i => i.code === 'split-data-output')).toMatchObject({ severity: 'warning', controllerId, port: 1 });
+    expect(issues.some(i => i.code === 'data-line-length-exceeded' && i.runId === 'run-secondary')).toBe(true);
+    expect(issues.some(i => i.code === 'port-overload')).toBe(false);
   });
 
   it('skips implicit length checks for long-range controller runs but validates explicit overrides', () => {
@@ -469,7 +476,24 @@ describe('explicit run chain validation', () => {
     expect(issues.some((issue) => issue.code === 'power-chain-pass-through-unrated')).toBe(false);
   });
 
-  it('rejects cyclic, output-conflicting, and direct-conflicting links with actionable messages', () => {
+  it('warns once per shared data output, including when the upstream strip is disconnected', () => {
+    const project = testProject({
+      runs: [
+        testRun({ id: 'run-a', name: 'A', lengthMeters: 1 }),
+        ...['b', 'c', 'd'].map(id => testRun({ id, lengthMeters: 1, dataFromRunId: 'run-a' })),
+      ],
+    });
+    for (const dataDisconnected of [false, true]) {
+      project.runs[0].dataDisconnected = dataDisconnected;
+      const issues = issuesFor(project);
+      expect(issues.filter(i => i.code === 'split-data-output')).toEqual([expect.objectContaining({
+        severity: 'warning', runId: 'run-a', message: expect.stringMatching(/A DOUT feeds 3 cables.*noise.*same pixel data/i),
+      })]);
+      expect(issues.some(i => i.code === 'invalid-data-chain')).toBe(false);
+    }
+  });
+
+  it('rejects cyclic and direct-conflicting links with actionable messages', () => {
     const cyclic = testProject({
       runs: [
         testRun({ id: 'run-a', name: 'A', powerFromRunId: 'run-b' }),
@@ -479,15 +503,6 @@ describe('explicit run chain validation', () => {
     const cyclicIssue = issuesFor(cyclic).find((issue) => issue.code === 'invalid-power-chain');
     expect(cyclicIssue?.suggestedFix).toContain('each power chain');
     expect(cyclicIssue?.suggestedFix).not.toContain('${kind}');
-
-    const conflictingOutput = testProject({
-      runs: [
-        testRun({ id: 'run-a', name: 'A' }),
-        testRun({ id: 'run-b', name: 'B', dataFromRunId: 'run-a' }),
-        testRun({ id: 'run-c', name: 'C', dataFromRunId: 'run-a' }),
-      ],
-    });
-    expect(issuesFor(conflictingOutput).filter((issue) => issue.code === 'invalid-data-chain')).toHaveLength(2);
 
     const directConflict = testProject({
       runs: [

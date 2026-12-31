@@ -428,8 +428,11 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                     <h4 className="col-span-full text-sm font-semibold text-slate-200">Controller capabilities</h4>
                     <TextInput label="Manufacturer / brand" value={draft.manufacturer ?? ''} onChange={(value) => update('manufacturer', value || undefined)} />
                     <NumberInput label="Normal data ports" value={draft.ports} onChange={(value) => update('ports', Math.round(value))} />
-                    <NumberInput label="Max pixels/port" value={draft.maxPixelsPerPort} onChange={(value) => update('maxPixelsPerPort', Math.round(value))} />
-                    <NumberInput label="Max total pixels" value={draft.maxPixelsTotal} onChange={(value) => update('maxPixelsTotal', Math.round(value))} />
+                    <NumberInput label={draft.maxRgbwPixelsPerPort ? 'Max RGB pixels/port' : 'Max pixels/port'} value={draft.maxPixelsPerPort} onChange={(value) => update('maxPixelsPerPort', Math.round(value))} />
+                    {draft.maxRgbwPixelsPerPort !== undefined && (
+                      <NumberInput label="Max RGBW pixels/port" value={draft.maxRgbwPixelsPerPort} onChange={(value) => update('maxRgbwPixelsPerPort', Math.max(1, Math.round(value)))} />
+                    )}
+                    <NumberInput label={draft.maxRgbwPixelsPerPort ? 'Max total RGB pixels' : 'Max total pixels'} value={draft.maxPixelsTotal} onChange={(value) => update('maxPixelsTotal', Math.round(value))} />
                     <Choices label="Protocols" values={draft.protocolsSupported} options={['Art-Net', 'sACN', 'DDP', 'E1.31', 'WLED']} change={values => update('protocolsSupported', values)} />
                     <Choices label="DC input / built-in output voltages" values={draft.outputVoltages} options={[5, 12, 24, 48]} change={values => update('outputVoltages', values)} />
                     <label className="flex items-center gap-2 self-end pb-1 text-sm text-slate-300">
@@ -437,6 +440,9 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                       <span className="text-xs font-normal text-slate-500">Doubles data outputs at half pixels each; physical power outputs do not increase.</span>
                     </label>
                     <p className="col-span-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-400">
+                      {draft.supportsExpandedMode && draft.maxRgbwPixelsPerPort && (
+                        <span className="block">Expanded mode: {Math.floor(draft.maxPixelsPerPort / 2)} RGB or {Math.floor(draft.maxRgbwPixelsPerPort / 2)} RGBW pixels per data output.</span>
+                      )}
                       {draft.pixelPower?.outputs
                         ? `${draft.pixelPower.outputs} physical powered pixel output${draft.pixelPower.outputs === 1 ? '' : 's'}${draft.supportsExpandedMode ? `; expanded mode provides ${draft.ports * 2} data outputs without adding power connectors` : ''}${draft.pixelPower.maxAmpsPerOutput ? `; planning limit ${draft.pixelPower.maxAmpsPerOutput}A/output` : ''}${draft.pixelPower.maxAmps ? `, ${draft.pixelPower.maxAmps}A total` : ''}${draft.pixelPower.builtInSupply ? '; internal factory supply version' : ''}.`
                         : draft.longRange
@@ -476,8 +482,16 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
                 {'maxPixelsPerOutput' in draft && (
                   <section className="grid grid-cols-1 gap-4 rounded-lg border border-slate-800 p-4 md:grid-cols-3">
                     <h4 className="col-span-full text-sm font-semibold text-slate-200">Receiver capabilities</h4>
-                    <NumberInput label="Pixel outputs" value={draft.outputs} onChange={(value) => update('outputs', Math.round(value))} />
-                    <NumberInput label="Max pixels/output" value={draft.maxPixelsPerOutput} onChange={(value) => update('maxPixelsPerOutput', Math.round(value))} />
+                    <NumberInput label={draft.maxRgbwPixelsPerOutput ? 'Base pixel outputs' : 'Pixel outputs'} value={draft.outputs} onChange={(value) => update('outputs', Math.round(value))} />
+                    <NumberInput label={draft.maxRgbwPixelsPerOutput ? 'Max RGB pixels/output' : 'Max pixels/output'} value={draft.maxPixelsPerOutput} onChange={(value) => update('maxPixelsPerOutput', Math.round(value))} />
+                    {draft.maxRgbwPixelsPerOutput !== undefined && (
+                      <NumberInput label="Max RGBW pixels/output" value={draft.maxRgbwPixelsPerOutput} onChange={(value) => update('maxRgbwPixelsPerOutput', Math.max(1, Math.round(value)))} />
+                    )}
+                    {draft.pixelGroundPorts !== undefined && (
+                      <p className="col-span-full text-xs text-slate-400">
+                        Local pixel ground ports: <strong>{draft.pixelGroundPorts}</strong>. Expanded Mode does not add ground pins.
+                      </p>
+                    )}
                   </section>
                 )}
 
