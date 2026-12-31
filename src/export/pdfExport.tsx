@@ -3,7 +3,7 @@ import type { DiagramProps } from '../components/diagram/editorGraph';
 import { WiringDiagramSvg } from '../components/diagram/WiringDiagramSvg';
 import { buildCableSchedule } from '../components/power/buildCableSchedule';
 import { estimateProfit, type BomLine } from '../engine/bom';
-import { calculateDecoderDmxPlan, pwmLoad } from '../engine/lighting';
+import { calculateDecoderDmxPlan, pwmLoad, pwmStripPlan } from '../engine/lighting';
 import { formatCurrency, formatLength, formatWireGauge } from '../engine/units';
 import type { Project } from '../types/models';
 import { drawDiagram } from './diagramExport';
@@ -168,20 +168,24 @@ function powerTables(report: Report, { project, plan, unitSystem }: DiagramProps
     report.table(['Run', 'Feed / position', 'Wire / length', 'Current', 'Fuse', 'Wire drop', 'At terminal', 'Check'],
       ledFeedRows(project, plan, unitSystem), [18, 15, 14, 10, 8, 11, 11, 13], { small: true });
   }
+  const stages = pwmStripPlan(project.lightingModules);
   const pwm = (project.lightingModules ?? []).flatMap(module => {
     if (module.kind !== 'pwmLed') return [];
-    const { meters, count, watts } = pwmLoad(module);
-    return [[module.label, formatLength(meters, unitSystem), String(count), `${module.brightness}%`, `${watts.toFixed(1)} W`]];
+    const stage = stages.get(module.id);
+    const { meters, count, watts } = stage?.load ?? pwmLoad(module);
+    const source = stage?.source;
+    const feed = source?.kind === 'decoder' ? `${source.label} PWM ${stage?.input?.output}` : source?.label ?? '-';
+    return [[module.label, feed, formatLength(meters, unitSystem), String(count), `${stage?.head.brightness ?? module.brightness}%`, `${watts.toFixed(1)} W`]];
   });
   if (pwm.length) {
     report.heading('PWM lighting');
-    report.table(['Run', 'Length', 'LEDs', 'Brightness', 'Load'], pwm, [38, 18, 12, 16, 16], { small: true });
+    report.table(['Run', 'PWM input', 'Length', 'LEDs', 'Brightness', 'Load'], pwm, [22, 24, 14, 10, 16, 14], { small: true });
   }
   report.heading('Mains & supplies');
-  report.table(['Circuit', 'Voltage', 'Breaker', 'Load', 'Current / limit', 'Powered equipment'],
+  report.table(['Circuit', 'Voltage', 'Breaker', 'Load', 'Est. current / limit', 'Powered equipment'],
     mains.circuits.map(main => [
       main.name, `${main.voltage} V`, `${main.breakerRatingAmps} A`,
-      `${main.acWatts.toFixed(1)}${main.hasRatedVa ? ' VA est.' : ' W AC'}`,
+      `${main.acWatts.toFixed(1)} W AC`,
       `${main.mainsAmps.toFixed(2)} A / ${main.breakerLimitAmps.toFixed(2)} A`,
       mains.feeds.filter(feed => feed.mainId === main.id).map(feed => [feed.label, feed.model].filter(Boolean).join(' / ')).join('\n') || '-',
     ]), [18, 10, 10, 14, 18, 30], { small: true });
@@ -243,7 +247,7 @@ function checklist(report: Report) {
 
 async function installationPackage(report: Report, props: DiagramProps) {
   const { project, plan } = props;
-  const pwm = (project.lightingModules ?? []).flatMap(m => m.kind === 'pwmLed' ? [pwmLoad(m)] : []);
+  const pwm = Array.from(pwmStripPlan(project.lightingModules).values(), stage => stage.load);
   const watts = [...plan.runLoads, ...pwm].reduce((sum, load) => sum + load.watts, 0);
   report.identity(project.client, 'Customer');
   report.stats([

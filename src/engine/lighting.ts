@@ -1,13 +1,12 @@
 import { isNetworkDevice, type LightingInput, type LightingModule, type LightingSignal } from '../types/lighting';
-import type { ArtNetIndexing } from '../types/models';
+import type { ArtNetIndexing, Libraries, Project } from '../types/models';
 import { toArtNetAddress, type ArtNetAddress } from './dataPlan';
 
 export const lightingTitles = { showPc: 'Show PC', networkSwitch: 'Network switch', gateway: 'Art-Net / DMX', decoder: 'PWM decoder', pwmLed: 'PWM LED' };
 export const signalNames = { artnet: 'Art-Net', dmx: 'DMX', pwm: 'PWM' };
 
-export function networkPowerLabel(module: { acWatts?: number; acVa?: number }) {
-  if (module.acWatts) return `${module.acWatts} W`;
-  return module.acVa ? `${module.acVa} VA` : 'Power: — W';
+export function networkPowerLabel(module: { acWatts?: number }) {
+  return module.acWatts ? `${module.acWatts} W` : 'Power: — W';
 }
 
 export function newLightingModule(kind: LightingModule['kind'], modules: LightingModule[]): LightingModule {
@@ -22,7 +21,7 @@ export function newLightingModule(kind: LightingModule['kind'], modules: Lightin
     ...base, kind, sizing: 'length', lengthMeters: 5, ledCount: 300, ledsPerMeter: 60, wattsPerLed: 0.24, brightness: 100,
   };
   if (kind === 'decoder') return {
-    ...base, kind, voltage: 12, dmxIn: 1, dmxOut: 1, artnetIn: 0, artnetOut: 0, pwmOut: 4, dmxChannels: 3,
+    ...base, kind, voltage: 12, autoInputVoltage: true, dmxIn: 1, dmxOut: 1, artnetIn: 0, artnetOut: 0, pwmOut: 4, dmxChannels: 3,
   };
   return { ...base, kind, artnetIn: 1, artnetOut: 1, dmxIn: 1, dmxOut: 2 };
 }
@@ -33,7 +32,7 @@ export function lightingPorts(module: LightingModule, side: 'In' | 'Out') {
     for (let port = 1; port <= count; port++) sockets.push({ signal, port });
   };
   if (module.kind === 'pwmLed') {
-    if (side === 'In') add('pwm', 1);
+    add('pwm', 1);
   } else {
     add('artnet', module[`artnet${side}`]);
     if ('dmxIn' in module) add('dmx', module[`dmx${side}`]);
@@ -66,7 +65,7 @@ export function wireLighting(modules: LightingModule[], targetId: string, link: 
     || !hasPort(target, 'In', link.signal, link.input)) return;
   if (modules.some(m => m.inputs.some(i =>
     i.source === link.source && i.signal === link.signal && i.output === link.output))) return;
-  // A DMX thru or network pass-through must not close a loop.
+  // A pass-through must not close a loop.
   const upstream = new Set([source.id]);
   for (const id of upstream) {
     if (id === target.id) return;
@@ -76,20 +75,84 @@ export function wireLighting(modules: LightingModule[], targetId: string, link: 
   return modules.map(m => m === target ? { ...m, inputs: [...inputs, link] } : m);
 }
 
-export function pwmLoad(strip: Extract<LightingModule, { kind: 'pwmLed' }>) {
+type PwmStrip = Extract<LightingModule, { kind: 'pwmLed' }>;
+type Decoder = Extract<LightingModule, { kind: 'decoder' }>;
+
+export function followsPsuVoltage(decoder: Decoder) {
+  // Older projects always started at 12 V. Other values were selected manually.
+  return decoder.autoInputVoltage ?? (decoder.voltage === 12);
+}
+
+export function withDecoderVoltages(project: Project, libraries: Libraries): Project {
+  if (!project.lightingModules?.some(m => m.kind === 'decoder' && m.psuInstanceId && followsPsuVoltage(m))) return project;
+  const products = new Map(libraries.powerSupplies.map(p => [p.id, p.voltage]));
+  const supplies = new Map(project.psus.map(p => [p.id, products.get(p.psuProductId)]));
+  let changed = false;
+  const lightingModules = project.lightingModules.map(module => {
+    if (module.kind !== 'decoder' || !module.psuInstanceId || !followsPsuVoltage(module)) return module;
+    const voltage = supplies.get(module.psuInstanceId);
+    if (!voltage || voltage === module.voltage) return module;
+    changed = true;
+    return { ...module, voltage, autoInputVoltage: true };
+  });
+  return changed ? { ...project, lightingModules } : project;
+}
+
+export function pwmLoad(strip: PwmStrip, brightness = strip.brightness) {
   const raw = strip.lengthMeters * strip.ledsPerMeter;
   const count = strip.sizing === 'count' ? strip.ledCount : Math.max(1, Math.ceil(raw - Number.EPSILON * raw));
   const meters = strip.sizing === 'length' ? strip.lengthMeters : count / strip.ledsPerMeter;
   const fullWatts = count * strip.wattsPerLed;
-  return { count, meters, fullWatts, watts: fullWatts * strip.brightness / 100 };
+  return { count, meters, fullWatts, watts: fullWatts * brightness / 100 };
 }
 
-export function decoderLoads(modules: LightingModule[] = []) {
-  const watts = new Map<string, number>();
+interface PwmStage {
+  head: PwmStrip;
+  decoder?: Decoder;
+  source?: Decoder | PwmStrip;
+  input?: LightingInput;
+  load: ReturnType<typeof pwmLoad>;
+  throughFullWatts: number;
+}
+
+/** One PWM output drives one duty cycle. Keep individual caps intact for when a chain is split. */
+export function pwmStripPlan(modules: LightingModule[] = []) {
+  const byId = new Map(modules.map(m => [m.id, m]));
+  const next = new Map<string, PwmStrip>();
+  const heads: PwmStrip[] = [];
   for (const strip of modules) {
     if (strip.kind !== 'pwmLed') continue;
     const input = strip.inputs.find(i => i.signal === 'pwm');
-    if (input) watts.set(input.source, (watts.get(input.source) ?? 0) + pwmLoad(strip).watts);
+    if (input && byId.get(input.source)?.kind === 'pwmLed') next.set(input.source, strip);
+    else heads.push(strip);
+  }
+  const stages = new Map<string, PwmStage>();
+  for (const head of heads) {
+    const feed = head.inputs.find(i => i.signal === 'pwm');
+    const board = feed && byId.get(feed.source);
+    const decoder = board?.kind === 'decoder' && feed && feed.output <= board.pwmOut ? board : undefined;
+    let source: PwmStage['source'] = decoder;
+    const chain: PwmStage[] = [];
+    for (let strip: PwmStrip | undefined = head; strip && !stages.has(strip.id); strip = next.get(strip.id)) {
+      const input = strip.inputs.find(i => i.signal === 'pwm');
+      const stage = { head, decoder, source, input, load: pwmLoad(strip, head.brightness), throughFullWatts: 0 };
+      stages.set(strip.id, stage);
+      chain.push(stage);
+      source = strip;
+    }
+    let watts = 0;
+    for (const stage of chain.reverse()) {
+      watts += stage.load.fullWatts;
+      stage.throughFullWatts = watts;
+    }
+  }
+  return stages;
+}
+
+export function decoderLoads(modules: LightingModule[] = [], stages = pwmStripPlan(modules)) {
+  const watts = new Map<string, number>();
+  for (const { decoder, load } of stages.values()) {
+    if (decoder) watts.set(decoder.id, (watts.get(decoder.id) ?? 0) + load.watts);
   }
   return modules.flatMap(module => {
     if (module.kind !== 'decoder') return [];

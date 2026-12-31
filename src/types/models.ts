@@ -202,7 +202,7 @@ export interface ControllerProduct {
   /** Physical powered pixel-output capabilities, independent of expanded data-output count. */
   pixelPower?: ControllerPixelPowerSpec;
   /** AC mains input (supported project 120/240 V); not a DC load. */
-  acInput?: { maxVa?: number };
+  acInput?: { estimatedWatts?: number };
   /** Hardware outputs clockless/3-wire data only; clocked SPI pixels are not supported. */
   clocklessOnly?: boolean;
   verified: boolean;

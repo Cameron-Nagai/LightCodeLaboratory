@@ -1,4 +1,4 @@
-import { pruneLightingInputs } from '../../engine/lighting';
+import { pruneLightingInputs, pwmStripPlan } from '../../engine/lighting';
 import { lostEthernetInputs } from '../../engine/controllerEthernet';
 import { editMains, projectMains, setMainSource } from '../../engine/mains';
 import { pwmLeadId } from '../../engine/powerPlan';
@@ -117,16 +117,17 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
   }
   if (kind === 'showPc' || kind === 'networkSwitch' || kind === 'gateway' || kind === 'decoder' || kind === 'pwmLed') {
     if (value('length') && value('count')) throw new Error('Enter a length or an LED count, not both.');
+    const pwm = pwmStripPlan(project.lightingModules);
     const modules = (project.lightingModules ?? []).map(module => {
       if (module.kind !== kind || !ids.has(module.id)) return module;
       const next = { ...module, label: rename(module) };
       if (next.kind === 'pwmLed') {
-        const lead = next.inputs.find(input => input.signal === 'pwm');
-        if (lead && value('feedLength')) {
+        const stage = pwm.get(next.id);
+        if (stage?.source && stage.input && value('feedLength')) {
           const lengths = patch.cableLengthsMeters ??= { ...project.cableLengthsMeters };
-          lengths[pwmLeadId(lead.source, next.id, lead.input)] = meters('feedLength');
+          lengths[pwmLeadId(stage.source, next.id, stage.input.input)] = meters('feedLength');
         }
-        if (value('brightness')) next.brightness = number('brightness');
+        if (value('brightness') && stage?.head.id === next.id) next.brightness = number('brightness');
         if (value('wattsPerLed')) next.wattsPerLed = number('wattsPerLed');
         if (value('density')) next.ledsPerMeter = number('density');
         if (value('length')) {
@@ -144,11 +145,13 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
           if (value('dmxIn')) next.dmxIn = number('dmxIn');
           if (value('dmxOut')) next.dmxOut = number('dmxOut');
         }
-        if (next.kind !== 'decoder' && value('acVa')) next.acVa = number('acVa');
         if (next.kind !== 'decoder' && value('acWatts')) next.acWatts = number('acWatts');
         if (next.kind === 'decoder') {
           if (value('pwmOut')) next.pwmOut = number('pwmOut');
-          if (value('voltage')) next.voltage = number('voltage') as Voltage;
+          if (value('voltage')) {
+            next.autoInputVoltage = value('voltage') === 'auto';
+            if (!next.autoInputVoltage) next.voltage = number('voltage') as Voltage;
+          }
           if (value('outputVoltage')) next.outputVoltage = number('outputVoltage');
         }
       }
@@ -156,7 +159,7 @@ export function bulkModulePatch({ project, plan, unitSystem }: DiagramProps, nod
     });
     patch.lightingModules = modules;
     if (kind === 'pwmLed' && value('feedLength') && !patch.cableLengthsMeters) {
-      throw new Error('Connect a PWM LED to a decoder before setting its feed run length.');
+      throw new Error('Connect a PWM input before setting its feed run length.');
     }
   }
   if (!projectSchema.safeParse({ ...project, ...patch }).success) throw new Error('Check the selected values. No modules were changed.');

@@ -477,10 +477,10 @@ A group is overloaded when its load exceeds the configured continuous-load facto
 
 ### Mains circuit calculation
 
-DC load is converted to approximate AC input power using the configurable PSU efficiency:
+DC load is converted to approximate AC input power using the configurable PSU efficiency. Direct AC loads (such as show PCs, network switches and gateways) are added in watts without another efficiency adjustment:
 
 ```text
-acWatts = totalDcWatts / psuEfficiency
+acWatts = totalDcWatts / psuEfficiency + directAcWatts
 default psuEfficiency = 0.88 (88%; typical editable range is about 85–90%)
 ```
 
@@ -489,7 +489,7 @@ Mains current and breaker utilization are:
 ```text
 mainsAmps        = acWatts / mainsVoltage
 breakerLimitAmps = breakerRatingAmps × breakerMaxLoadFactor
-loadPercent      = mainsAmps / breakerLimitAmps × 100
+loadPercent      = mainsAmps / breakerRatingAmps × 100
 circuitsNeeded   = ceil(mainsAmps / breakerLimitAmps)
 ```
 
@@ -499,7 +499,7 @@ Defaults:
 - breaker: 15 A or 20 A, project-configurable
 - continuous breaker factor: **80%**
 
-The calculation estimates total circuit demand only. It does not perform circuit balancing, inrush analysis, power-factor correction, harmonic analysis, conductor sizing, or code compliance review.
+Breaker estimates assume a power factor of 1. Actual current may be higher. Verify device input ratings and inrush current before installation.
 
 ### BOM quantity and cost calculations
 

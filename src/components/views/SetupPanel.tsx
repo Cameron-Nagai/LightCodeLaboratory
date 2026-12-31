@@ -65,8 +65,9 @@ function ScrollingPanel({ counts, children }: PanelProps) {
     let wasAtEnd = false;
     function measure() {
       frame = 0;
+      if (!rail.current) return;
       const { top, bottom } = viewport(panel);
-      updateRail(panel, rail.current!);
+      updateRail(panel, rail.current);
       const rect = body.getBoundingClientRect();
       const start = top + (nav.current?.offsetHeight ?? 0);
       const atEnd = rect.bottom <= bottom + 1;

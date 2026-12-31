@@ -62,7 +62,7 @@ const hardwareHelp: Record<AddKind, string> = {
   gateway: 'Connect an Art-Net network to DMX devices.',
   run: 'Add an addressable LED strip with pixel data and power connections.',
   decoder: 'Convert DMX or Art-Net control into PWM outputs for non-addressable LEDs.',
-  pwmLed: 'Add a non-addressable LED load driven by a PWM decoder.',
+  pwmLed: 'Add a PWM LED or strip. Connect it to a decoder or chain it from another PWM strip.',
 };
 const fitOptions = { padding: 0.16, maxZoom: 1.1 };
 const layoutNames: Record<DiagramLayout, string> = { classic: 'Classic', circuit: 'Circuit banks', controller: 'Controller stacks' };
@@ -216,7 +216,7 @@ function LightingSockets({ data }: { data: HardwareNode['data'] }) {
         const name = signal === 'dmx' ? `DMX ${side.toUpperCase()}` : signal === 'artnet' ? 'Eth' : signalNames[signal];
         return <Socket key={handle} id={handle} left={left(index + powerPins)}
           side={input ? Position.Top : Position.Bottom} type={input ? 'target' : 'source'}
-          label={`${name} ${port}`} title={`${signal === 'artnet' && (module.kind === 'showPc' || module.kind === 'networkSwitch') ? 'Ethernet' : signalNames[signal]} ${side} ${port}`} />;
+          label={module.kind === 'pwmLed' ? `PWM ${side.toUpperCase()}` : `${name} ${port}`} title={`${signal === 'artnet' && (module.kind === 'showPc' || module.kind === 'networkSwitch') ? 'Ethernet' : signalNames[signal]} ${side} ${port}`} />;
       })}
     </div>;
   })}</>;

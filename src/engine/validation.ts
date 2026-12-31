@@ -5,7 +5,7 @@ import { DEFAULT_ASSUMPTIONS, PIXEL_WATTAGE_PRESETS, wireSpec } from './constant
 import type { ProjectPlan } from './index';
 import { resolveEffectiveLedProduct } from './load';
 import { buildPowerChainGroups } from './powerChainSummary';
-import { calculateDecoderDmxPlan } from './lighting';
+import { calculateDecoderDmxPlan, pwmStripPlan } from './lighting';
 import { manualInjectionPixel } from './powerPlan';
 import { configuredMainSource, isNetworkAcFeed } from './mains';
 import { falconF16v4Layout } from './falconF16v4';
@@ -52,10 +52,10 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
   for (const feed of plan.powerPlan.mains.feeds) {
     if (configuredMainSource(project, feed) === 'off' || (project.powerOverride && !feed.mainId)) {
       issues.push(issue('error', 'disconnected-mains', `${feed.label} has no mains cable.`, 'Reconnect AC mains in the wiring editor.'));
-    } else if (isNetworkAcFeed(feed.key) && feed.acVa === undefined) {
-      const code = feed.key.startsWith('showPc:') ? 'missing-show-pc-va'
-        : feed.key.startsWith('networkSwitch:') ? 'missing-switch-va' : 'missing-gateway-va';
-      issues.push(issue('warning', code, `${feed.label} has no VA rating. Its load is excluded from breaker totals.`, `Enter the rated input VA in the ${feed.model} module settings.`));
+    } else if (isNetworkAcFeed(feed.key) && feed.acWatts === undefined) {
+      const code = feed.key.startsWith('showPc:') ? 'missing-show-pc-watts'
+        : feed.key.startsWith('networkSwitch:') ? 'missing-switch-watts' : 'missing-gateway-watts';
+      issues.push(issue('warning', code, `${feed.label} has no wattage set. Its load is excluded from breaker totals.`, `Enter power consumption (W) in the ${feed.model} settings.`));
     }
   }
 
@@ -707,9 +707,10 @@ export function validateProjectPlan(project: Project, libraries: Libraries, plan
     }
   }
 
+  const pwm = pwmStripPlan(project.lightingModules);
   for (const module of project.lightingModules ?? []) {
-    if (module.kind === 'pwmLed' && !module.inputs.length) {
-      issues.push(issue('warning', 'missing-pwm-feed', `"${module.label}" has no PWM lead.`, 'Connect a decoder PWM output to the strip.'));
+    if (module.kind === 'pwmLed' && !pwm.get(module.id)?.decoder) {
+      issues.push(issue('warning', 'missing-pwm-feed', `"${module.label}" has no PWM decoder feed.`, 'Connect the first strip in the chain to a decoder PWM output.'));
     }
     if (module.kind !== 'decoder') continue;
     if (!module.inputs.length) {

@@ -1,6 +1,6 @@
 import { wireSpec } from '../../engine/constants';
 import { groundLabel } from '../../engine/groundLinks';
-import { voltageDropLimitVolts } from '../../engine/powerPlan';
+import { mainsInputWatts, voltageDropLimitVolts } from '../../engine/powerPlan';
 import { editorGraph, nodeId, titles, type CableEdge, type DiagramProps } from '../diagram/editorGraph';
 
 export const cableTypes = ['Power', 'Injection', 'AC', 'Data', 'RJ45', 'Ground', 'Art-Net', 'Ethernet', 'DMX', 'PWM'] as const;
@@ -98,11 +98,12 @@ export function buildCableSchedule(props: DiagramProps) {
       voltage = wire?.voltage;
       amps = wire?.amps;
       limit = wire?.limitPercent;
-      if (amps === 0) note = 'PWM off';
+      if (!wire) warning = 'No PWM decoder feed';
+      else if (amps === 0) note = 'PWM off';
     } else if (data.kind === 'ac') {
       const feed = target?.mainsKey && mains.get(target.mainsKey);
       voltage = source && circuits.get(source.key);
-      if (feed && voltage) amps = (feed.dcWatts / project.assumptions.psuEfficiency + (feed.acVa ?? 0)) / voltage;
+      if (feed && voltage) amps = mainsInputWatts(project, feed.dcWatts, feed.acWatts) / voltage;
       if (!amps) note = 'No modeled load';
     } else if (data.kind === 'data' && target) {
       const issue = dataIssues.get(target.key);
@@ -112,7 +113,8 @@ export function buildCableSchedule(props: DiagramProps) {
     const drop = data.openReturn || separateReturn || amps === undefined ? undefined : data.kind === 'pwm' ? wire?.drop : estimate?.wire.feedDropVolts ?? wire?.drop
       ?? (amps && spec && length !== undefined ? 2 * length * spec.ohmsPerMeter * Math.abs(amps) : undefined);
     const percent = drop !== undefined && voltage ? drop / voltage * 100 : undefined;
-    const endVoltage = drop !== undefined && voltage !== undefined ? estimate?.endVoltage ?? voltage - drop : undefined;
+    const endVoltage = data.kind === 'pwm' ? wire?.endVoltage
+      : drop !== undefined && voltage !== undefined ? estimate?.endVoltage ?? voltage - drop : undefined;
     const endLimit = estimate && load ? 100 * load.voltageDrop.limitVolts / load.voltage : limit;
     const endPercent = endVoltage !== undefined && voltage ? (voltage - endVoltage) / voltage * 100 : undefined;
     if (voltage && gauge && !spec) warning ??= 'Gauge outside wire table';

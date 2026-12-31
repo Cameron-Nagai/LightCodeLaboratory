@@ -89,7 +89,7 @@ export function calculateBom(project: Project, libraries: Libraries, plan: BomPl
         ? `Network switch, Eth ${module.artnetIn} in / ${module.artnetOut} out`
         : `${lightingTitles[module.kind]}, DMX ${module.dmxIn} in / ${module.dmxOut} out, Art-Net ${module.artnetIn} in / ${module.artnetOut} out`;
       const power = module.kind === 'decoder' ? `, ${module.pwmOut} PWM, ${module.voltage} V`
-        : module.acWatts || module.acVa ? `, ${networkPowerLabel(module)}` : '';
+        : module.acWatts ? `, ${networkPowerLabel(module)}` : '';
       lines.push(line(id, 'controller', module.label, spec + power, 1, 'each', 0));
     }
   }

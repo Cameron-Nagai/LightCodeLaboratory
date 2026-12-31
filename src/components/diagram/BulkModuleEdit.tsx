@@ -31,6 +31,7 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
   const generated = selection.every(node => node.data.generatedLabel !== undefined);
   const ids = new Set(selection.map(node => node.data.key));
   const feedCount = kind === 'pwmLed' ? selection.filter(node => node.data.lighting?.inputs.some(i => i.signal === 'pwm')).length : 0;
+  const pwmHeads = kind === 'pwmLed' ? selection.filter(node => node.data.pwmHead?.id === node.data.key).length : 0;
   const outputs = selection.reduce((max, node) => Math.max(max, ...(node.data.usedOutputs ?? [])), 1);
   const protocols = project.controllers.filter(c => kind === 'controller' && ids.has(c.id))
     .map(c => libraries.controllers.find(p => p.id === c.controllerLibraryId)?.protocolsSupported ?? []);
@@ -97,7 +98,6 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
     </Choice>}
     {(kind === 'showPc' || kind === 'gateway' || kind === 'networkSwitch') && <>
       <Numeric name="acWatts" label="Power consumption (W)" min={0.001} />
-      <Numeric name="acVa" label="Rated AC input (VA)" min={0.001} />
     </>}
     {kind === 'showPc' && <Numeric name="artnetOut" label="Eth ports" min={1} max={maxLightingPorts} integer />}
     {kind === 'networkSwitch' && <>
@@ -109,15 +109,19 @@ function ModuleFields({ project, libraries, plan, unitSystem, selection }: Props
         .map(([name, label]) => <Numeric key={name} name={name} label={label} max={maxLightingPorts} integer />)}
       {kind === 'decoder' && <>
         <Numeric name="pwmOut" label="PWM outputs" max={maxLightingPorts} integer />
-        <Choice name="voltage" label="Input voltage">{[5, 12, 24, 48].map(v => <option key={v} value={v}>{v} V</option>)}</Choice>
+        <Choice name="voltage" label="Input voltage">
+          <option value="auto">Auto · Follow PSU</option>
+          {[5, 12, 24, 48].map(v => <option key={v} value={v}>{v} V</option>)}
+        </Choice>
         <Numeric name="outputVoltage" label="PWM output voltage (V)" min={0.001} />
       </>}
     </>}
     {kind === 'pwmLed' && <>
-      <Numeric name="brightness" label="Brightness cap (%)" max={100} />
+      {pwmHeads > 0 && <Numeric name="brightness" label="Brightness cap (%)" max={100} />}
+      {pwmHeads < selection.length && <p className="text-xs text-slate-500">Brightness is set on the first strip of each chain.</p>}
       <div>
         <Numeric name="feedLength" label={`Feed run length (${unitSystem === 'imperial' ? 'ft' : 'm'})`} />
-        <p className="mt-1 font-normal text-slate-500">One-way cable length from the decoder to each PWM LED.
+        <p className="mt-1 font-normal text-slate-500">One-way cable length from the decoder or previous strip to each PWM LED.
           {feedCount < selection.length && ` Only connected LEDs will be updated (${feedCount} of ${selection.length}).`}</p>
       </div>
       <Numeric name="length" label={`Size by length (${unitSystem === 'imperial' ? 'ft' : 'm'})`} min={0.000001} />

@@ -2,7 +2,8 @@ import { barProduct, isBusBar, negativeBar } from './busBar';
 import type { CalculationAssumptions, DcGroundNodeId, DcGroundTopology, DistroProduct, InjectionMode, LedProduct, Libraries, PowerSupplyProduct, Project, ProjectController, ProjectDistro, ProjectPsu, Run, Voltage, AutoSupplyBinding } from '../types/models';
 import { planDcGroundBonds, type DcGroundBond } from './dcGround';
 import { applyFeedSources } from './autoOutputPins';
-import { decoderLoads, pwmLoad } from './lighting';
+import { decoderLoads, pwmStripPlan } from './lighting';
+import type { LightingModule } from '../types/lighting';
 import type { DataPlan } from './dataPlan';
 import { STANDARD_FUSE_RATINGS, wireSpec, wireTable, type WireSpec } from './constants';
 import type { WireGauge, WireStandard } from '../types/models';
@@ -156,7 +157,6 @@ export interface PsuInstancePlan {
 
 export interface MainsSummary {
   acWatts: number;
-  hasRatedVa: boolean;
   mainsAmps: number;
   breakerRatingAmps: number;
   breakerLimitAmps: number;
@@ -253,26 +253,27 @@ function sizeDcCable(project: Project, cableId: string, voltage: number, amps: n
   return { awg, autoAwg, amps, voltage, limitPercent, drop, dropPercent: drop === undefined ? undefined : drop * 100 / voltage, warning };
 }
 
-export function pwmLeadId(decoderId: string, stripId: string, input: number) {
-  return JSON.stringify([`decoder:${decoderId}`, `pwmLed:${stripId}`, 'pwm', input]);
+export function pwmLeadId(source: LightingModule, stripId: string, input: number) {
+  return JSON.stringify([`${source.kind}:${source.id}`, `pwmLed:${stripId}`, 'pwm', input]);
 }
 
-export function pwmLeadEstimates(project: Project) {
-  const modules = project.lightingModules ?? [];
-  const byId = new Map(modules.map(m => [m.id, m]));
-  const leads = new Map<string, ReturnType<typeof sizeDcCable>>();
-  for (const strip of modules) {
-    if (strip.kind !== 'pwmLed') continue;
-    const input = strip.inputs.find(i => i.signal === 'pwm');
-    if (!input) continue;
-    const decoder = byId.get(input.source);
-    if (decoder?.kind !== 'decoder') continue;
+export function pwmLeadEstimates(project: Project, stages = pwmStripPlan(project.lightingModules)) {
+  const leads = new Map<string, ReturnType<typeof sizeDcCable> & { endVoltage?: number }>();
+  for (const [id, { decoder, head, input, source, throughFullWatts }] of stages) {
+    if (!decoder || !input || !source) continue;
     const voltage = decoder.outputVoltage ?? decoder.voltage;
     // Dimming changes duty cycle, not the current while the PWM output is on.
-    const amps = strip.brightness === 0 ? 0 : pwmLoad(strip).fullWatts / voltage;
-    const cableId = pwmLeadId(decoder.id, strip.id, input.input);
-    const limit = voltageDropLimitVolts(voltage, project.assumptions) * 100 / voltage;
-    leads.set(strip.id, sizeDcCable(project, cableId, voltage, amps, limit));
+    const amps = head.brightness === 0 ? 0 : throughFullWatts / voltage;
+    const cableId = pwmLeadId(source, id, input.input);
+    const budget = voltageDropLimitVolts(voltage, project.assumptions);
+    const wire = sizeDcCable(project, cableId, voltage, amps, budget * 100 / voltage);
+    // Stages are in feed order. A missing upstream length makes the terminal voltage unknown.
+    const start = source.kind === 'decoder' ? voltage : leads.get(source.id)?.endVoltage;
+    const endVoltage = start !== undefined && wire.drop !== undefined ? start - wire.drop : undefined;
+    if (!wire.warning && endVoltage !== undefined && voltage - endVoltage > budget + 1e-9) {
+      wire.warning = 'Combined PWM cable drop exceeds the project limit.';
+    }
+    leads.set(id, { ...wire, endVoltage });
   }
   return leads;
 }
@@ -1485,15 +1486,18 @@ export function calculateCommonGroundPlan(project: Project, powerPlan: PowerPlan
   };
 }
 
-/** Converts DC load to AC input using psuEfficiency, then applies the configured breaker continuous-load factor. */
-export function calculateMainsSummary(totalDcWatts: number, project: Project, directAcVa = 0): MainsSummary {
-  const acWatts = totalDcWatts / project.assumptions.psuEfficiency + directAcVa; // legacy display field, estimated apparent load when direct VA is known
+/** Direct AC loads already include their own conversion losses. */
+export function mainsInputWatts(project: Project, dcWatts: number, directAcWatts = 0) {
+  return dcWatts / project.assumptions.psuEfficiency + directAcWatts;
+}
+
+export function calculateMainsSummary(totalDcWatts: number, project: Project, directAcWatts = 0): MainsSummary {
+  const acWatts = mainsInputWatts(project, totalDcWatts, directAcWatts);
   const mainsAmps = acWatts / project.mainsVoltage;
   const breakerLimitAmps = project.breakerRatingAmps * project.assumptions.breakerMaxLoadFactor;
   const loadPercent = (mainsAmps / project.breakerRatingAmps) * 100;
   return {
     acWatts,
-    hasRatedVa: directAcVa > 0,
     mainsAmps,
     breakerRatingAmps: project.breakerRatingAmps,
     breakerLimitAmps,

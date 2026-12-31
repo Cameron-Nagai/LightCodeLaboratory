@@ -2,7 +2,7 @@ import type { AcMain, Project } from '../types/models';
 import { lightingTitles } from './lighting';
 import { isNetworkDevice } from '../types/lighting';
 import type { DistroPlan, PsuGroupPlan, PsuInstancePlan } from './powerPlan';
-import { calculateMainsSummary, type MainsSummary } from './powerPlan';
+import { calculateMainsSummary, mainsInputWatts, type MainsSummary } from './powerPlan';
 
 export interface MainsFeed {
   key: string;
@@ -12,16 +12,16 @@ export interface MainsFeed {
   inheritedMainsKey?: string;
   runIds: string[];
   model?: string;
-  acVa?: number;
+  acWatts?: number;
 }
 
 const psuOrder = new Intl.Collator('en', { numeric: true });
 
 function sequenceSupplies(project: Project, mains: AcMain[], allocation: Map<MainsFeed, number>,
-  packed: { capacity: number; loadVa: number }[], apparentVa: (feed: MainsFeed) => number) {
+  packed: { capacity: number; loadWatts: number }[], feedWatts: (feed: MainsFeed) => number) {
   // Keep slot counts and voltage boundaries. Never raise peak utilization
   // or move a feed with cable settings tied to its specific endpoints.
-  const peak = Math.max(...packed.map(c => c.loadVa / c.capacity));
+  const peak = Math.max(...packed.map(c => c.loadWatts / c.capacity));
   const groups = new Map<string, MainsFeed[]>();
   for (const [feed, index] of allocation) {
     if (!feed.key.startsWith('instance:')) continue;
@@ -37,14 +37,14 @@ function sequenceSupplies(project: Project, mains: AcMain[], allocation: Map<Mai
     if (group.length < 2) continue;
     group.sort((a, b) => psuOrder.compare(a.label, b.label));
     const slots = orderedSlots(group);
-    const loads = packed.map(c => c.loadVa);
+    const loads = packed.map(c => c.loadWatts);
     group.forEach((feed, i) => {
-      loads[allocation.get(feed)!] -= apparentVa(feed);
-      loads[slots[i]] += apparentVa(feed);
+      loads[allocation.get(feed)!] -= feedWatts(feed);
+      loads[slots[i]] += feedWatts(feed);
     });
-    if (peak <= 1 && loads.every((va, i) => va <= packed[i].capacity * peak + 1e-9)) {
+    if (peak <= 1 && loads.every((watts, i) => watts <= packed[i].capacity * peak + 1e-9)) {
       group.forEach((feed, i) => allocation.set(feed, slots[i]));
-      packed.forEach((c, i) => { c.loadVa = loads[i]; });
+      packed.forEach((c, i) => { c.loadWatts = loads[i]; });
       continue;
     }
     // Equal loads can always trade slots without changing any breaker load.
@@ -65,7 +65,6 @@ export interface MainsPlan {
   circuits: (AcMain & MainsSummary)[];
   feeds: MainsFeed[];
   acWatts: number;
-  hasRatedVa: boolean;
   overloaded: boolean;
   loadPercent: number;
   circuitsNeeded: number;
@@ -199,10 +198,10 @@ export function calculateMainsPlan(
     ...controllerFeeds,
     ...(project.lightingModules ?? []).flatMap(module => module.kind !== 'pwmLed' && module.kind !== 'decoder' ? [{
       key: `${module.kind}:${module.id}`, label: module.label, model: lightingTitles[module.kind],
-      dcWatts: 0, acVa: module.acVa, runIds: [],
+      dcWatts: 0, acWatts: module.acWatts, runIds: [],
     }] : []),
   ];
-  const apparentVa = (feed: MainsFeed): number => feed.dcWatts / project.assumptions.psuEfficiency + (feed.acVa ?? 0);
+  const feedWatts = (feed: MainsFeed) => mainsInputWatts(project, feed.dcWatts, feed.acWatts);
 
   const mains = projectMains(project);
   const liveMainIds = new Set(mains.map((main) => main.id));
@@ -218,30 +217,30 @@ export function calculateMainsPlan(
 
   const automatic = project.powerOverride ? [] : feeds.filter((feed) => !feed.mainId && configuredMainSource(project, feed) !== 'off');
   const balance = project.assumptions.autoMainsEnabled === true;
-  if (balance) automatic.sort((a, b) => apparentVa(b) - apparentVa(a));
+  if (balance) automatic.sort((a, b) => feedWatts(b) - feedWatts(a));
   const manualCircuitStates = mains.map((main) => {
     const manualFeeds = assigned.get(main.id) ?? [];
     return {
       capacity: main.voltage * main.breakerRatingAmps * project.assumptions.breakerMaxLoadFactor,
-      loadVa: manualFeeds.reduce((sum, feed) => sum + apparentVa(feed), 0),
+      loadWatts: manualFeeds.reduce((sum, feed) => sum + feedWatts(feed), 0),
       count: manualFeeds.length,
     };
   });
   const circuitStates = () => manualCircuitStates.map((circuit) => ({ ...circuit }));
   const packAutomatic = (
-    circuits: { capacity: number; loadVa: number; count: number }[],
+    circuits: { capacity: number; loadWatts: number; count: number }[],
     options: { assign?: (feed: MainsFeed, index: number) => void; spawnCapacity?: number; firstFit?: boolean },
   ) => {
     let cursor = 0;
     for (const feed of automatic) {
-      const va = apparentVa(feed);
+      const watts = feedWatts(feed);
       let forwardFit = -1;
       let earlierFit = -1;
       let fallbackIndex = -1;
       let fallbackProjected = Number.POSITIVE_INFINITY;
       let fallbackCount = 0;
       circuits.forEach((circuit, index) => {
-        const projected = (circuit.loadVa + va) / circuit.capacity;
+        const projected = (circuit.loadWatts + watts) / circuit.capacity;
         if (fallbackIndex < 0
           || projected < fallbackProjected - 1e-9
           || (Math.abs(projected - fallbackProjected) <= 1e-9 && circuit.count < fallbackCount)) {
@@ -263,13 +262,13 @@ export function calculateMainsPlan(
         : forwardFit >= 0 ? forwardFit : earlierFit;
       if (selected >= 0) {
         if (forwardFit >= 0) cursor = selected;
-      } else if (options.spawnCapacity !== undefined && va / options.spawnCapacity <= 1 + 1e-9) {
+      } else if (options.spawnCapacity !== undefined && watts / options.spawnCapacity <= 1 + 1e-9) {
         return true;
       } else {
         selected = fallbackIndex;
       }
       if (selected < 0) continue;
-      circuits[selected].loadVa += va;
+      circuits[selected].loadWatts += watts;
       circuits[selected].count += 1;
       options.assign?.(feed, selected);
     }
@@ -290,7 +289,7 @@ export function calculateMainsPlan(
     firstFit: needsFirstFit(manualCircuitStates),
     assign: (feed, index) => allocation.set(feed, index),
   });
-  if (balance && mains.length > 1) sequenceSupplies(project, mains, allocation, packed, apparentVa);
+  if (balance && mains.length > 1) sequenceSupplies(project, mains, allocation, packed, feedWatts);
   for (const [feed, index] of allocation) {
     feed.mainId = mains[index].id;
     assigned.get(feed.mainId)?.push(feed);
@@ -303,7 +302,7 @@ export function calculateMainsPlan(
   for (;;) {
     const candidateCircuits = [
       ...circuitStates(),
-      ...Array.from({ length: autoCircuitsNeeded }, () => ({ capacity: preferredCapacity, loadVa: 0, count: 0 })),
+      ...Array.from({ length: autoCircuitsNeeded }, () => ({ capacity: preferredCapacity, loadWatts: 0, count: 0 })),
     ];
     if (needsFirstFit(candidateCircuits) || !packAutomatic(candidateCircuits, { spawnCapacity: preferredCapacity })) break;
     autoCircuitsNeeded += 1;
@@ -312,13 +311,13 @@ export function calculateMainsPlan(
   const circuits = mains.map((main) => {
     const mainFeeds = assigned.get(main.id) ?? [];
     const dcWatts = mainFeeds.reduce((sum, feed) => sum + feed.dcWatts, 0);
-    const ratedVa = mainFeeds.reduce((sum, feed) => sum + (feed.acVa ?? 0), 0);
+    const directAcWatts = mainFeeds.reduce((sum, feed) => sum + (feed.acWatts ?? 0), 0);
     return {
       ...calculateMainsSummary(dcWatts, {
         ...project,
         mainsVoltage: main.voltage,
         breakerRatingAmps: main.breakerRatingAmps,
-      }, ratedVa),
+      }, directAcWatts),
       ...main,
     };
   });
@@ -326,7 +325,6 @@ export function calculateMainsPlan(
     circuits,
     feeds: feeds.map((feed) => ({ ...feed })),
     acWatts: circuits.reduce((sum, circuit) => sum + circuit.acWatts, 0),
-    hasRatedVa: circuits.some((circuit) => circuit.hasRatedVa),
     overloaded: circuits.some((circuit) => circuit.overloaded),
     loadPercent: circuits.reduce((max, circuit) => Math.max(max, circuit.loadPercent), 0),
     circuitsNeeded: circuits.reduce((sum, circuit) => sum + circuit.circuitsNeeded, 0),

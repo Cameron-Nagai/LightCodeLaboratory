@@ -70,7 +70,7 @@ export function HardwareInspector(props: Props) {
         <div className="break-words font-medium">{item.model}</div>
         <div className="mt-1 font-mono text-slate-500 dark:text-slate-300">{item.detail}</div>
       </div>
-      {item.lighting && <LightingSettings key={key} project={project} module={item.lighting} unitSystem={props.unitSystem} pwmLead={props.pwmLead} />}
+      {item.lighting && <LightingSettings key={key} project={project} module={item.lighting} unitSystem={props.unitSystem} pwmLead={props.pwmLead} pwmHead={item.pwmHead} />}
       {item.generatedLabel !== undefined && <Field name="Label">
         <input value={project.diagramLabels?.[labelKey] ?? ''} placeholder={item.generatedLabel} onChange={event => {
           const labels = { ...project.diagramLabels };

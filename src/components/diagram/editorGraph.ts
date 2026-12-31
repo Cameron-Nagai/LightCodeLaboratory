@@ -1,6 +1,6 @@
 import { barBranches, barSettings, barSource, barSourceFields, controllerGroundKey, groundOnlyReturns, isControllerGround, negativeBar, positiveBar, returnPatch } from '../../engine/busBar';
 import { defaultAutoDistro } from '../../engine/autoDistro';
-import { calculateDecoderDmxPlan, decoderLoads, lightingPorts, lightingTitles, networkPowerLabel, pwmLoad, signalNames, wireLighting } from '../../engine/lighting';
+import { calculateDecoderDmxPlan, decoderLoads, followsPsuVoltage, lightingPorts, lightingTitles, networkPowerLabel, pwmLoad, pwmStripPlan, signalNames, wireLighting } from '../../engine/lighting';
 import { isNetworkDevice, type LightingModule, type LightingSignal } from '../../types/lighting';
 import { ethernetSource, hasControllerEthernet } from '../../engine/controllerEthernet';
 import { assignOutputs, outputKey } from '../../engine/autoOutputPins';
@@ -44,6 +44,7 @@ export const titles = {
 export type Kind = keyof typeof titles;
 export type HardwareNode = Node<{
   lighting?: LightingModule;
+  pwmHead?: Extract<LightingModule, { kind: 'pwmLed' }>;
   ethernetEnabled?: boolean;
   lightingAmps?: number;
   kind: Kind;
@@ -144,7 +145,7 @@ export type Cable = {
   injectionPositionMeters?: number;
   primaryInjection?: boolean;
   gauge?: WireGauge;
-  inputWire?: ReturnType<typeof sizePowerWire>;
+  inputWire?: ReturnType<typeof sizePowerWire> & { endVoltage?: number };
   runFeed?: string;
   estimate?: RunFeedEstimate;
   feedWarning?: string;
@@ -279,7 +280,9 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
   const edges: CableEdge[] = [];
   const feeds = new Map(power.runPowerPlans.map(w => [w.runId, w]));
   const inputWires = new Map(power.receiverPlans.map(p => [nodeId('receiver', p.receiver.id), p.stepDownWire]));
-  const pwmLeads = pwmLeadEstimates(project);
+  const modules = power.lightingModules;
+  const pwmStages = pwmStripPlan(modules);
+  const pwmLeads = pwmLeadEstimates(project, pwmStages);
   for (const [id, wire] of pwmLeads) inputWires.set(nodeId('pwmLed', id), wire);
   for (const stage of power.stepDownPlans) inputWires.set(nodeId('stepDown', stage.stepDown.id), stage.inputWire);
   for (const board of power.distroPlans) inputWires.set(nodeId('distro', board.distro.id), board.inputWire);
@@ -376,8 +379,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     return Boolean(run && voltage !== undefined && voltageByRun.get(runId) === voltage && !powerChainDisconnected(run));
   };
   const converterSupplies = new Set(power.stepDownPlans.filter(stage => stage.automatic).map(stage => stage.stepDown.psuInstanceId));
-  const modules = project.lightingModules ?? [];
-  const decoders = decoderLoads(modules);
+  const decoders = decoderLoads(modules, pwmStages);
   const decoderDmxById = new Map(
     calculateDecoderDmxPlan(modules, project.assumptions.defaultStartUniverse, project.assumptions.artNetUniverseIndexing)
       .map((patch) => [patch.decoderId, patch]),
@@ -431,7 +433,7 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
     const id = add(0, {
       kind: 'mains', key: circuit.id, label: circuit.name,
       model: { voltage: `${circuit.voltage} V AC`, fuse: `${circuit.breakerRatingAmps} A breaker` },
-      detail: { amps: `${circuit.mainsAmps.toFixed(2)} A`, watts: `${circuit.acWatts.toFixed(1)} ${circuit.hasRatedVa ? 'VA est.' : 'W'}` }, error: circuit.overloaded,
+      detail: { amps: `${circuit.mainsAmps.toFixed(2)} A`, watts: `${circuit.acWatts.toFixed(1)} W` }, error: circuit.overloaded,
     });
     mainsNodes.set(circuit.id, id);
   }
@@ -842,15 +844,17 @@ export function editorGraph({ project, plan, libraries, unitSystem }: DiagramPro
       if (source) link(nodeId(source.kind, source.id), target, input.signal, input.output, undefined, undefined, undefined, input.input);
     }
     if (module.kind === 'pwmLed') {
-      const load = pwmLoad(module);
+      const stage = pwmStages.get(module.id);
+      const pwmHead = stage?.head ?? module;
+      const load = stage?.load ?? pwmLoad(module);
       const lead = pwmLeads.get(module.id);
       const voltage = lead?.voltage;
       const amps = lead ? load.watts / lead.voltage : undefined;
-      const end = lead?.drop === undefined ? undefined : lead.voltage - lead.drop;
-      add(3, { ...base, lightingAmps: amps,
+      const end = lead?.endVoltage;
+      add(3, { ...base, pwmHead, lightingAmps: amps,
         model: { stripLength: length(load.meters), pixels: `${load.count} LEDs`, voltage: end !== undefined
           ? end < 0 ? 'Voltage out of range' : `${end.toFixed(2)} V at LED` : voltage ? `${voltage} V out` : undefined },
-        detail: { watts: `${load.watts.toFixed(2)} W`, amps: amps !== undefined ? `${amps.toFixed(2)} A avg` : 'No PWM lead', load: `${module.brightness}%` },
+        detail: { watts: `${load.watts.toFixed(2)} W`, amps: amps !== undefined ? `${amps.toFixed(2)} A avg` : 'No PWM feed', load: `${pwmHead.brightness}%` },
       });
     } else {
       const load = decoders.find(({ decoder }) => decoder.id === module.id);
@@ -1208,8 +1212,9 @@ export function connectionAction(project: Project, nodes: HardwareNode[], connec
       });
       if (lightingModules) return (store: AppState) => store.updateProject(project.id, { lightingModules });
     }
-    if (fromData.kind === 'psu' && toData.kind === 'decoder' && targetHandle === 'power'
-      && /^power:\d+$/.test(sourceHandle) && fromData.voltage === toData.voltage && !fromData.autoStepDownHardware) {
+    if (fromData.kind === 'psu' && toData.lighting?.kind === 'decoder' && targetHandle === 'power'
+      && /^power:\d+$/.test(sourceHandle) && fromData.voltage && !fromData.autoStepDownHardware) {
+      if (!followsPsuVoltage(toData.lighting) && fromData.voltage !== toData.voltage) return;
       const pin = Number(sourceHandle.split(':')[1]);
       if (!pin || pin > (fromData.outputCount ?? 0) || fromData.usedOutputs?.includes(pin)) return;
       return (store: AppState) => store.updateProject(project.id, {

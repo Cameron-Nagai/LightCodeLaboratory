@@ -15,14 +15,21 @@ const base = z.object({
 const board = base.extend({
   artnetIn: count, artnetOut: count, dmxIn: count, dmxOut: count,
 });
-const acRatings = { acWatts: positive.optional(), acVa: positive.optional() };
-export const lightingModuleSchema = z.discriminatedUnion('kind', [
+const acRatings = { acWatts: positive.optional() };
+export const lightingModuleSchema = z.preprocess(value => {
+  // Keep the previous breaker allowance as a unity-power-factor estimate only when watts were never set.
+  if (value && typeof value === 'object' && 'acVa' in value && !('acWatts' in value && value.acWatts !== undefined)) {
+    return { ...value, acWatts: value.acVa };
+  }
+  return value;
+}, z.discriminatedUnion('kind', [
   base.extend({ kind: z.literal('showPc'), artnetIn: z.literal(0), artnetOut: port, ...acRatings }),
   base.extend({ kind: z.literal('networkSwitch'), artnetIn: port, artnetOut: count, ...acRatings }),
   board.extend({ kind: z.literal('gateway'), ...acRatings }),
   board.extend({
     kind: z.literal('decoder'), pwmOut: count,
     voltage: z.union([z.literal(5), z.literal(12), z.literal(24), z.literal(48)]),
+    autoInputVoltage: z.boolean().optional(),
     outputVoltage: positive.optional(),
     psuInstanceId: z.string().optional(), psuOutput: positive.int().optional(),
     dmxChannels: z.union([z.literal(3), z.literal(4)]).optional(),
@@ -34,7 +41,7 @@ export const lightingModuleSchema = z.discriminatedUnion('kind', [
     lengthMeters: positive, ledCount: positive.int(), ledsPerMeter: positive,
     wattsPerLed: positive, brightness: z.number().finite().min(0).max(100),
   }),
-]);
+]));
 export type LightingModule = z.infer<typeof lightingModuleSchema>;
 export type LightingSignal = z.infer<typeof signal>;
 export type LightingInput = LightingModule['inputs'][number];

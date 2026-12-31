@@ -135,7 +135,7 @@ export function barBranches(project: Project, power: PowerPlan, bar: ProjectDist
   }
   if (source.startsWith('psu:')) {
     const psuId = source.slice(4);
-    for (const { decoder, amps } of decoderLoads(project.lightingModules)) {
+    for (const { decoder, amps } of decoderLoads(power.lightingModules)) {
       if (decoder.psuInstanceId === psuId) add(`decoder:${decoder.id}`, decoder.label, amps, undefined, decoder.voltage !== feed.voltage);
     }
     for (const stage of power.stepDownPlans) {

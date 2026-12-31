@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { lostEthernetInputs } from '../../engine/controllerEthernet';
-import { calculateDecoderDmxPlan, pruneLightingInputs, pwmLoad, signalNames } from '../../engine/lighting';
+import { calculateDecoderDmxPlan, followsPsuVoltage, pruneLightingInputs, pwmLoad, signalNames } from '../../engine/lighting';
 import { feetToMeters, formatLength, metersToFeet } from '../../engine/units';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import { maxLightingPorts, type LightingModule } from '../../types/lighting';
@@ -29,8 +29,9 @@ function Numeric({ label, value, min = 0, max, integer, ports, change }: {
   </label>;
 }
 
-export function LightingSettings({ project, module, unitSystem, pwmLead, setup = false }: {
+export function LightingSettings({ project, module, unitSystem, pwmLead, pwmHead, setup = false }: {
   project: Project; module: LightingModule; unitSystem: UnitSystem; pwmLead?: CableEdge; setup?: boolean;
+  pwmHead?: Extract<LightingModule, { kind: 'pwmLed' }>;
 }) {
   const store = useWorkspaceStore();
   const [outputDraft, setOutputDraft] = useState<string>();
@@ -51,7 +52,8 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
     if (lost && !window.confirm(`Removing these ports disconnects ${lost} cable(s). Continue?`)) return;
     store.getState().updateProject(project.id, { lightingModules });
   };
-  const load = module.kind === 'pwmLed' ? pwmLoad(module) : undefined;
+  const load = module.kind === 'pwmLed' ? pwmLoad(module, pwmHead?.brightness) : undefined;
+  const chained = pwmHead && pwmHead.id !== module.id;
   return <>
     <label className={field}>Label<input value={module.label} onChange={e => save({ ...module, label: e.target.value })} /></label>
     {module.kind !== 'decoder' && module.kind !== 'pwmLed' && <>
@@ -62,14 +64,7 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
             if (input.validity.valid) save({ ...module, acWatts: input.value === '' ? undefined : input.valueAsNumber });
           }} onBlur={() => setWattsDraft(undefined)} />
       </label>
-      <label className={field}>Rated AC input (VA)
-        <input type="number" min="0.001" step="any" placeholder="Unknown" value={outputDraft ?? module.acVa ?? ''}
-          onChange={({ currentTarget: input }) => {
-            setOutputDraft(input.value);
-            if (input.validity.valid) save({ ...module, acVa: input.value === '' ? undefined : input.valueAsNumber });
-          }} onBlur={() => setOutputDraft(undefined)} />
-      </label>
-      <p className={field}>Watts appear on the diagram and BOM. Enter the device or adapter input VA for breaker calculations. Without VA this load is excluded from breaker totals.</p>
+      <p className={field}>Enter the watts drawn at the outlet. This counts toward the connected breaker’s load.</p>
     </>}
     {module.kind === 'pwmLed' && load && <>
       <label className={field}>Size by
@@ -86,11 +81,12 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
           : <Numeric label="LED count" min={1} integer value={module.ledCount} change={ledCount => save({ ...module, ledCount })} />}
         <Numeric label="LEDs/m" min={0.000001} value={module.ledsPerMeter} change={ledsPerMeter => save({ ...module, ledsPerMeter })} />
         <Numeric label="Watts per LED" min={0.000001} value={module.wattsPerLed} change={wattsPerLed => save({ ...module, wattsPerLed })} />
-        <Numeric label="Brightness cap (%)" max={100} value={module.brightness} change={brightness => save({ ...module, brightness })} />
+        {chained ? <p className={field}>Brightness cap<br />{pwmHead.brightness}% from {pwmHead.label}</p>
+          : <Numeric label="Brightness cap (%)" max={100} value={module.brightness} change={brightness => save({ ...module, brightness })} />}
       </div>
       <p className="text-xs tabular-nums">{load.count} LEDs · {formatLength(load.meters, unitSystem)} · {load.fullWatts.toFixed(2)} W at full brightness</p>
       {pwmLead ? <>
-        <h4 className="border-t border-slate-200 pt-3 text-sm font-semibold dark:border-slate-700">Decoder to LED cable</h4>
+        <h4 className="border-t border-slate-200 pt-3 text-sm font-semibold dark:border-slate-700">{chained ? 'Strip to strip cable' : 'Decoder to LED cable'}</h4>
         <div className="grid grid-cols-2 gap-3">
           <label className={field}>{setup ? 'Feed run length' : 'Lead length'} ({imperial ? 'ft' : 'm'})
             <CableLength key={`${pwmLead.id}:${unitSystem}`} edge={pwmLead} project={project} unitSystem={unitSystem} className="w-full" />
@@ -100,8 +96,9 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
           </label>
         </div>
         <PwmLeadReading edge={pwmLead} />
-        <p className={field}>Enter the one-way cable length, not the strip length. Drop includes both conductors at full on-pulse current across all colors.</p>
-      </> : <p className={field}>{setup ? 'Assign a decoder output to set cable length and gauge.' : 'Connect a decoder PWM output to the top socket to set cable length and gauge.'}</p>}
+        <p className={field}>Enter the one-way cable length, not the strip length. Current includes all downstream strips. Voltage at the LED includes upstream cable drops, not strip trace losses.</p>
+      </> : <p className={field}>Connect PWM IN to a decoder output or another strip’s PWM OUT to set cable length and gauge.</p>}
+      <p className={field}>Connect PWM OUT to the next strip’s PWM IN. All strips in a chain share the first strip’s brightness cap.</p>
     </>}
     {module.kind === 'showPc' && <>
       <Numeric ports label="Eth ports" min={1} value={module.artnetOut} change={artnetOut => save({ ...module, artnetOut })} />
@@ -118,7 +115,10 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
         {module.kind === 'decoder' && <>
           <Numeric ports label="PWM outputs" value={module.pwmOut} change={pwmOut => save({ ...module, pwmOut })} />
           <label className={field}>DC input voltage
-            <select value={module.voltage} onChange={e => save({ ...module, voltage: Number(e.target.value) as Voltage })}>
+            <select value={followsPsuVoltage(module) ? 'auto' : module.voltage} onChange={e => save(e.target.value === 'auto'
+              ? { ...module, autoInputVoltage: true }
+              : { ...module, autoInputVoltage: false, voltage: Number(e.target.value) as Voltage })}>
+              <option value="auto">Auto · {module.voltage} V</option>
               {[5, 12, 24, 48].map(v => <option key={v} value={v}>{v} V</option>)}
             </select>
           </label>
@@ -136,7 +136,7 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
               if (input.validity.valid) save({ ...module, outputVoltage: input.value === '' ? undefined : input.valueAsNumber });
             }} onBlur={() => setOutputDraft(undefined)} />
         </label>
-        <p className={field}>Leave blank to match the DC input. Use the on-pulse voltage at the decoder, not the dimmed average. All PWM outputs share this setting.</p>
+        <p className={field}>Auto DC input follows the connected PSU. Leave PWM output blank to match it. Check the decoder and strip voltage ratings before changing supplies.</p>
         <h4 className="border-t border-slate-200 pt-3 text-sm font-semibold dark:border-slate-700">DMX addressing</h4>
         <div className="grid grid-cols-2 gap-3">
           <label className={field}>Channel mode
@@ -168,7 +168,7 @@ export function LightingSettings({ project, module, unitSystem, pwmLead, setup =
             {dmxPatch.overflow ? ' · exceeds 512!' : dmxPatch.overlap ? ' · overlaps another decoder!' : ''}
           </p>
         )}
-        <p className={field}>Connect a matching project PSU to DC. Each PWM output represents one complete strip lead. Loads exclude decoder overhead. Check channel and total ratings separately.</p>
+        <p className={field}>Connect a matching project PSU to DC. Each PWM output can drive a chain of strips. Loads exclude decoder overhead. Check channel and total ratings separately.</p>
       </>}
     </>}
     {!setup && !!module.inputs.length && <div className="space-y-1 border-t border-slate-200 pt-2 text-xs dark:border-slate-700">

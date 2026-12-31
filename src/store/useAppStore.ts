@@ -11,6 +11,7 @@ import { DEFAULT_AUTO_STEP_DOWN } from '../engine/stepDown';
 import { hasControllerEthernet, lostEthernetInputs } from '../engine/controllerEthernet';
 import { pruneGroundLinks, withoutDcGroundBonds } from '../engine/dcGround';
 import { calculateRunLoad, resolveEffectiveLedProduct } from '../engine/load';
+import { withDecoderVoltages } from '../engine/lighting';
 import { receiverPowerSpec } from '../engine/receiverPower';
 import { boardFitsOnPort, chainPortCount, compatibleReceivers, controllerOutputs, firstChainPortWithCapacity, isChainSender, localOutputCount, senderHasCapacityFor, senderPortNumbers, senderWidth } from '../engine/receivers';
 import { FALCON_F16V4_ID, falconF16v4Layout } from '../engine/falconF16v4';
@@ -869,7 +870,10 @@ export function createAppStore(repository: StorageRepository = localStorageRepos
       const before = insights && get().projects.find(project => project.id === projectId);
       mutate((state) => ({
         projects: replaceProject(state.projects, projectId, (project) => {
-          const updated = pruneGroundLinks(project, update(project), state.libraries);
+          const next = update(project);
+          const resolved = next.psus !== project.psus || next.lightingModules !== project.lightingModules
+            ? withDecoderVoltages(next, state.libraries) : next;
+          const updated = pruneGroundLinks(project, resolved, state.libraries);
           // Runs after the mutation's own materializers (auto controllers), so controller
           // AC feeds are already present when circuit needs are computed.
           return acPowerRelevant(project, updated) ? withAutoMains(updated, state.libraries) : updated;

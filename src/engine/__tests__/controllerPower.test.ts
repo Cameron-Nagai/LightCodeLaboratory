@@ -351,18 +351,15 @@ describe('AC plug-and-play controller power', () => {
     expect(plan.commonGround.groups.every((group) => group.controllerId !== 'ctrl-1')).toBe(true);
   });
 
-  it('keeps AC transmitter logic as a VA mains feed even though it has no pixel-power outputs', () => {
+  it('counts AC transmitter watts directly even though it has no pixel-power outputs', () => {
     const p = project([], [controller('ctrl-1', 'ctrl-advatek-pixlite-t8-s-mk3', { receivers: [] })]);
     const plan = calculateProjectPlan(p, libraries);
     const feed = plan.powerPlan.mains.feeds.find((candidate) => candidate.key === 'controller:ctrl-1');
-    expect(feed).toMatchObject({ dcWatts: 0, acVa: 50 });
+    expect(feed).toMatchObject({ dcWatts: 0, acWatts: 50 });
     expect(feed?.mainId).toBeDefined();
     const circuit = plan.powerPlan.mains.circuits.find((main) => main.id === feed?.mainId);
-    // The VA rating is pre-multiplied before the existing DC-to-AC efficiency conversion,
-    // so a 50VA transmitter is not double-converted to a larger phantom load.
     expect(circuit?.acWatts).toBeCloseTo(50, 5);
     expect(circuit?.mainsAmps).toBeCloseTo(50 / 120);
-    expect(circuit?.hasRatedVa).toBe(true);
     expect(plan.powerPlan.controllerPlans).toHaveLength(0);
   });
 });

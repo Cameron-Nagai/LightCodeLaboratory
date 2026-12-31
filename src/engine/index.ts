@@ -4,6 +4,7 @@ import { rateBusBars } from './busBar';
 import { calculateControllerPlan, type ControllerPlan } from './controllerPlan';
 import { calculateDataPlan, type DataPlan } from './dataPlan';
 import { calculateRunLoad, resolveEffectiveLedProduct, type RunLoad } from './load';
+import { withDecoderVoltages } from './lighting';
 import { calculateMainsPlan, type MainsPlan } from './mains';
 import { applyPowerChainSizing, calculateCommonGroundPlan, calculateDistroPlans, calculatePsuInstancePlans, calculateRunPowerPlan, distroInputSource, hasPairedReturn, planAutomaticPower, sizeDistroInputWire, type CommonGroundPlan, type DistroPlan, type InjectionPointKey, type PsuGroupPlan, type PsuInstancePlan, type RunPowerPlan } from './powerPlan';
 import { POWER_CAPACITY_EPSILON, type AutoDistroFallback } from './autoPowerAllocation';
@@ -15,6 +16,7 @@ import { validateProjectPlan } from './validation';
 import { assignOutputs, heldPowerAllocation, outputKey } from './autoOutputPins';
 
 export interface PowerPlan {
+  lightingModules: NonNullable<Project['lightingModules']>;
   runPowerPlans: RunPowerPlan[];
   receiverPlans: ReceiverPowerPlan[];
   controllerPlans: ControllerPowerPlan[];
@@ -118,6 +120,8 @@ function withInheritedPowerChains(project: Project, rootByRun: ReadonlyMap<strin
 
 /** Orchestrates the pure calculation pipeline: load → controllers/data → power → BOM → validation. */
 export function calculateProjectPlan(project: Project, libraries: Libraries): ProjectPlan {
+  // Saved designs and library edits may not have passed through the wiring editor.
+  project = withDecoderVoltages(project, libraries);
   const ledById = new Map(libraries.leds.map((led) => [led.id, led]));
   const validPairs = project.runs.flatMap((run) => {
     const led = ledById.get(run.ledProductId);
@@ -269,7 +273,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
       label: controller.label,
       model: product.name,
       dcWatts: plan?.totalWatts ?? 0,
-      acVa: product.acInput.maxVa,
+      acWatts: product.acInput.estimatedWatts,
       runIds: plan?.runIds ?? [],
     }];
   }));
@@ -394,7 +398,7 @@ export function calculateProjectPlan(project: Project, libraries: Libraries): Pr
   const controllerGroundPorts = Object.fromEntries(project.controllers.map(c => [
     c.id, pixelGroundPortCount(libraries.controllers.find(p => p.id === c.controllerLibraryId)),
   ]));
-  const powerPlan = { runPowerPlans: finalizedRuns, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, controllerGroundPorts, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks, skippedStepDownControllerIds: automatic.skipped };
+  const powerPlan = { lightingModules: project.lightingModules ?? [], runPowerPlans: finalizedRuns, receiverPlans: finalizedReceiverPlans, controllerPlans: finalizedControllerPlans, controllerGroundPorts, psuGroups, distroPlans, psuInstancePlans, stepDownPlans, mains, autoDistroFallbacks, skippedStepDownControllerIds: automatic.skipped };
   rateBusBars(project, powerPlan);
   const commonGround = calculateCommonGroundPlan(allocatedPowerProject, powerPlan, dataPlan, libraries);
   const preValidationPlan = {

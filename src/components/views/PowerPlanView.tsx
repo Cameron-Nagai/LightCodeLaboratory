@@ -129,7 +129,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
   const updateAssumptions = (updates: Partial<CalculationAssumptions>) => updateProject(project.id, { assumptions: { ...project.assumptions, ...updates } });
 
   const wattsByVoltage = new Map<number, { watts: number; amps: number }>();
-  const pwmLoads = decoderLoads(project.lightingModules);
+  const pwmLoads = decoderLoads(plan.powerPlan.lightingModules);
   for (const power of [...plan.powerPlan.runPowerPlans, ...pwmLoads]) {
     const current = wattsByVoltage.get(power.voltage) ?? { watts: 0, amps: 0 };
     current.watts += power.watts;
@@ -202,7 +202,7 @@ export function PowerPlanView({ project, plan, libraries, unitSystem }: PowerPla
         </Card>
         <Card label="Mains Circuit Summary" tone={mainsTone}>
           <div className="grid grid-cols-2 gap-2 text-sm tabular-nums">
-            <span>AC load</span><strong className="text-right">{mains.acWatts.toFixed(1)}{mains.hasRatedVa ? ' VA est.' : ' W'}</strong>
+            <span>AC load</span><strong className="text-right">{mains.acWatts.toFixed(1)} W</strong>
             <span>Configured mains</span><strong className="text-right">{mains.circuits.length}</strong>
             <span>Peak breaker load</span><strong className="text-right">{mains.loadPercent.toFixed(1)}% ({Number(breakerMax.toFixed(2))}% max)</strong>
             <span>Estimated circuits</span><strong className="text-right">{mains.circuitsNeeded}</strong>

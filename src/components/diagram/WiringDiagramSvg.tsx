@@ -3,7 +3,7 @@ import type { Ref } from 'react';
 import type { ProjectPlan } from '../../engine';
 import { resolveEffectiveLedProduct } from '../../engine/load';
 import { groundLabel } from '../../engine/groundLinks';
-import { decoderLoads, networkPowerLabel, pwmLoad, signalNames } from '../../engine/lighting';
+import { decoderLoads, networkPowerLabel, pwmLoad, pwmStripPlan, signalNames } from '../../engine/lighting';
 import { ethernetSource, hasControllerEthernet } from '../../engine/controllerEthernet';
 import { validUpstreamId } from '../../engine/runChains';
 import { controllerPortCount } from '../../engine/dataPlan';
@@ -1100,22 +1100,24 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
     feed.startY = feed.receiverId ? REC_Y : CTRL_Y;
   }
   const bottomOfContent = controllers.length > 0 ? CTRL_Y + CTRL_H + (validPoweredControllerCount + acControllerCount > 0 ? 32 + validPoweredControllerCount * 22 + acControllerCount * 32 : 0) : RUN_BOTTOM;
-  const modules = project.lightingModules ?? [];
-  const pwm = decoderLoads(modules);
-  const leads = pwmLeadEstimates(project);
+  const modules = plan.powerPlan.lightingModules;
+  const stages = pwmStripPlan(modules);
+  const pwm = decoderLoads(modules, stages);
+  const leads = pwmLeadEstimates(project, stages);
   const lightingRows = modules.flatMap(module => {
     const feeds = module.inputs.map(i => {
       const source = modules.find(m => m.id === i.source);
+      if (source?.kind === 'pwmLed') return `${truncate(source.label, 28)} PWM OUT → PWM IN`;
       return `${truncate(source?.label ?? '?', 28)} ${signalNames[i.signal]} ${i.output} → ${signalNames[i.signal]} ${i.input}`;
     });
     let spec: string;
     if (module.kind === 'pwmLed') {
-      const load = pwmLoad(module);
+      const load = stages.get(module.id)?.load ?? pwmLoad(module);
       spec = `PWM · ${load.count} LEDs · ${formatLength(load.meters, unitSystem)} · ${load.watts.toFixed(2)} W`;
       const lead = leads.get(module.id);
       if (lead?.drop !== undefined) {
-        const end = lead.voltage - lead.drop;
-        feeds.push(`${lead.awg ? formatWireGauge(lead.awg) : 'Unknown gauge'} · ${lead.drop.toFixed(3)} V drop · ${end < 0 ? 'Out of range' : `${end.toFixed(2)} V at LED`}`);
+        const end = lead.endVoltage;
+        feeds.push(`${lead.awg ? formatWireGauge(lead.awg) : 'Unknown gauge'} · ${lead.drop.toFixed(3)} V drop · ${end === undefined ? 'Unknown at LED' : end < 0 ? 'Out of range' : `${end.toFixed(2)} V at LED`}`);
       }
     } else if (module.kind === 'decoder') {
       const psu = project.psus.find(p => p.id === module.psuInstanceId);
@@ -1587,7 +1589,7 @@ export function WiringDiagramSvg({ project, plan, libraries, unitSystem, svgRef,
             <rect x={left + mainWidth - 104} y={MAINS_Y + 5} width="88" height="17" rx="8" fill="#ffffff" stroke={danger ? colors.danger : '#d97706'} strokeWidth="1" />
             <text x={left + mainWidth - 60} y={MAINS_Y + 17} fill={danger ? colors.danger : '#92400e'} fontFamily="sans-serif" fontSize="9" fontWeight="700" textAnchor="middle">{main.loadPercent.toFixed(1)}% / {Number((project.assumptions.breakerMaxLoadFactor * 100).toFixed(2))}% max</text>
             <text x={left + 16} y={MAINS_Y + 50} fill={colors.text} fontFamily="sans-serif" fontSize="11" fontWeight="600">{main.voltage}V · {main.breakerRatingAmps}A breaker</text>
-            <text x={left + 16} y={MAINS_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="10">{main.acWatts.toFixed(0)}{main.hasRatedVa ? ' VA est.' : 'W AC'} · {main.mainsAmps.toFixed(2)}A / {main.breakerRatingAmps}A</text>
+            <text x={left + 16} y={MAINS_Y + 72} fill={colors.muted} fontFamily="monospace" fontSize="10">{main.acWatts.toFixed(0)}W AC · {main.mainsAmps.toFixed(2)}A / {main.breakerRatingAmps}A</text>
             <text
               x={(routes.length > 0 ? Math.min(...routes.map((route) => route.exitX - 22)) : left + 78) - 12}
               y={MAINS_Y + 88}

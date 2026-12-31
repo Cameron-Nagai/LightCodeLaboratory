@@ -20,7 +20,7 @@ import { DataPlanView } from '../views/DataPlanView';
 
 function setup() {
   const supply = psuProduct({ voltage: 12 });
-  const libraries = testLibraries({ powerSupplies: [supply] });
+  const libraries = testLibraries({ powerSupplies: [supply, psuProduct({ id: 'supply-24', voltage: 24 })] });
   const project = testProject({
     runs: [], controllers: [], psus: [{ id: 'dc', label: 'Supply', psuProductId: supply.id, outputCount: 2 }],
   });
@@ -87,13 +87,12 @@ describe('generic lighting hardware', () => {
     expect(connect(pc, 'artnet:2', gateway, 'artnet:in:1')).toBe(false);
     expect(connect('psu:dc', 'power:1', pc, 'ac')).toBe(false);
     expect(connect('mains:ac', 'ac:2', pc, 'ac')).toBe(true);
-    expect(props().plan.validationIssues.some(i => i.code === 'missing-show-pc-va')).toBe(true);
+    expect(props().plan.validationIssues.some(i => i.code === 'missing-show-pc-watts')).toBe(true);
     expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('120 V AC · Power: — W');
     add('showPc');
     const computers = () => editorGraph(props()).nodes.filter(n => n.data.kind === 'showPc');
     const fields = new FormData();
     fields.set('artnetOut', '2');
-    fields.set('acVa', '360');
     fields.set('acWatts', '275');
     store.getState().updateProject(current().id, bulkModulePatch(props(), computers(), fields));
     expect(connect(pc, 'artnet:2', gateway, 'dmx:in:1')).toBe(false);
@@ -102,11 +101,12 @@ describe('generic lighting hardware', () => {
     expect(() => bulkModulePatch(props(), computers(), fields)).toThrow(/disconnect/);
     const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
     expect(saved.mainsAssignments?.[pc]).toBe('ac');
-    expect(saved.lightingModules?.[0]).toMatchObject({ acWatts: 275, acVa: 360 });
+    expect(saved.lightingModules?.[0]).toMatchObject({ acWatts: 275 });
     expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('120 V AC · 275 W');
     expect(saved.lightingModules).toEqual(current().lightingModules);
     expect(props().plan.bom.lines.some(line => line.item === 'Show PC 1')).toBe(true);
-    expect(buildCableSchedule(props()).find(row => row.edge.target === pc)).toMatchObject({ amps: 3, voltage: 120 });
+    expect(buildCableSchedule(props()).find(row => row.edge.target === pc)?.amps).toBeCloseTo(275 / 120);
+    expect(props().plan.powerPlan.mains.acWatts).toBe(275);
     expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('Show PC · 2 Eth (Art-Net)');
     const ac = editorGraph(props()).edges.find(e => e.target === pc)!;
     disconnectCable(store.getState(), current(), computer().data, ac.data);
@@ -138,7 +138,7 @@ describe('generic lighting hardware', () => {
     const fields = new FormData();
     fields.set('artnetIn', '2');
     fields.set('artnetOut', '6');
-    fields.set('acVa', '36');
+    fields.set('acWatts', '36');
     fields.set('mains', 'ac');
     add('networkSwitch');
     store.getState().updateProject(current().id, bulkModulePatch(props(), switches(), fields));
@@ -153,7 +153,7 @@ describe('generic lighting hardware', () => {
     expect(props().plan.powerPlan.mains.circuits[0].acWatts).toBe(72);
     const svg = renderToStaticMarkup(<WiringDiagramSvg {...props()} />);
     expect(svg).toContain('Network switch · Eth 2 in / 6 out');
-    expect(svg).toContain('120 V AC · 36 VA');
+    expect(svg).toContain('120 V AC · 36 W');
     const ac = editorGraph(props()).edges.find(e => e.target === network && e.data.kind === 'ac')!;
     disconnectCable(store.getState(), current(), switches()[0].data, ac.data);
     expect(props().plan.powerPlan.mains.circuits[0].acWatts).toBe(36);
@@ -191,7 +191,26 @@ describe('generic lighting hardware', () => {
     expect(saved.cableGauges?.[pwm.id]).toBe(16);
   });
 
-  it('plugs a gateway into a spare AC socket, meters VA once and keeps data connected when unplugged', () => {
+  it('uses saved watts first and preserves a legacy-only breaker allowance without double counting', () => {
+    const { add, connect, current, props } = setup();
+    const pc = add('showPc');
+    const gateway = add('gateway');
+    expect(connect('mains:ac', 'ac:2', pc, 'ac')).toBe(true);
+    expect(connect('mains:ac', 'ac:3', gateway, 'ac')).toBe(true);
+    const project = projectSchema.parse({
+      ...current(),
+      lightingModules: current().lightingModules?.map(m => m.kind === 'showPc'
+        ? { ...m, acWatts: 10, acVa: 15 } : { ...m, acVa: 5 }),
+    });
+    expect(project.lightingModules).toMatchObject([{ acWatts: 10 }, { acWatts: 5 }]);
+    expect(JSON.stringify(project)).not.toContain('acVa');
+    const plan = calculateProjectPlan(project, props().libraries);
+    expect(plan.powerPlan.mains.circuits[0]).toMatchObject({ acWatts: 15, mainsAmps: 0.125 });
+    expect(plan.validationIssues.some(i => i.code.endsWith('-watts'))).toBe(false);
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} project={project} plan={plan} />)).not.toMatch(/\bVA\b/);
+  });
+
+  it('plugs a gateway into a spare AC socket, meters watts once and keeps data connected when unplugged', () => {
     const { add, connect, current, props, store } = setup();
     const gateway = add('gateway');
     const decoder = add('decoder');
@@ -202,16 +221,16 @@ describe('generic lighting hardware', () => {
     expect(connect('psu:dc', 'power:1', gateway, 'ac')).toBe(false);
     expect(connect('mains:ac', 'ac:2', decoder, 'ac')).toBe(false);
     expect(connect('mains:ac', 'ac:2', gateway, 'ac')).toBe(true);
-    expect(props().plan.validationIssues.some(i => i.code === 'missing-gateway-va')).toBe(true);
+    expect(props().plan.validationIssues.some(i => i.code === 'missing-gateway-watts')).toBe(true);
     store.getState().updateProject(current().id, {
-      lightingModules: current().lightingModules?.map(m => m.kind === 'gateway' ? { ...m, acVa: 60 } : m),
+      lightingModules: current().lightingModules?.map(m => m.kind === 'gateway' ? { ...m, acWatts: 60 } : m),
     });
     const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
     expect(saved.mainsAssignments?.[gateway]).toBe('ac');
-    expect(saved.lightingModules?.[0]).toMatchObject({ acVa: 60 });
-    expect(props().plan.powerPlan.mains.circuits[0]).toMatchObject({ acWatts: 60, mainsAmps: 0.5, hasRatedVa: true });
+    expect(saved.lightingModules?.[0]).toMatchObject({ acWatts: 60 });
+    expect(props().plan.powerPlan.mains.circuits[0]).toMatchObject({ acWatts: 60, mainsAmps: 0.5 });
     expect(buildCableSchedule(props()).find(row => row.edge.target === gateway)).toMatchObject({ amps: 0.5, voltage: 120 });
-    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('120 V AC · 60 VA');
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('120 V AC · 60 W');
     const graph = editorGraph(props());
     const target = graph.nodes.find(n => n.id === gateway)!;
     disconnectCable(store.getState(), current(), target.data, graph.edges.find(e => e.target === gateway)!.data);
@@ -230,7 +249,7 @@ describe('generic lighting hardware', () => {
     expect(props().plan.powerPlan.mains.feeds.find(f => f.key === first)?.mainId).toBe('ac');
     const fields = new FormData();
     fields.set('mains', 'ac');
-    fields.set('acVa', '1000');
+    fields.set('acWatts', '1000');
     store.getState().updateProject(current().id, bulkModulePatch(props(), gateways, fields));
     expect(props().plan.powerPlan.mains.circuits[0]).toMatchObject({ acWatts: 2000, overloaded: true });
     store.getState().updateProject(current().id, editMains(current(), [
@@ -299,6 +318,103 @@ describe('generic lighting hardware', () => {
     const board = editorGraph(props()).nodes.find(n => n.id === b)!;
     hardwareRemoval(store, current().id, [board.data])!.apply();
     expect(current().lightingModules!.flatMap(m => m.inputs)).toHaveLength(0);
+  });
+
+  it('tracks the connected supply when a 12 V PSU becomes 24 V, including older saved decoders', () => {
+    const { add, connect, current, props, store } = setup();
+    const decoder = add('decoder');
+    const strip = add('pwmLed');
+    expect(connect('psu:dc', 'power:1', decoder, 'power')).toBe(true);
+    expect(connect(decoder, 'pwm:1', strip, 'pwm:in:1')).toBe(true);
+    const project = current();
+    expect(buildCableSchedule(props()).find(r => r.type === 'PWM')).toMatchObject({ voltage: 12, amps: 6 });
+    store.getState().updateProjectPsu(project.id, 'dc', { psuProductId: 'supply-24' });
+    expect(current().lightingModules?.[0]).toMatchObject({ voltage: 24, autoInputVoltage: true });
+    expect(props().plan.powerPlan.psuInstancePlans[0]).toMatchObject({ voltageMismatch: false, totalAmps: 3, totalWatts: 72 });
+    expect(buildCableSchedule(props()).find(r => r.type === 'PWM')).toMatchObject({ voltage: 24, amps: 3 });
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('24 V in · 4 PWM @ 24 V');
+    const legacy = projectSchema.parse({ ...project, psus: current().psus });
+    const board = legacy.lightingModules![0];
+    if (board.kind !== 'decoder') throw new Error('Missing decoder');
+    delete board.autoInputVoltage;
+    const plan = calculateProjectPlan(legacy, props().libraries);
+    const graph = editorGraph({ ...props(), project: legacy, plan });
+    expect(graph.nodes.find(n => n.id === decoder)?.data.voltage).toBe(24);
+    expect(graph.edges.find(e => e.target === strip)?.data.inputWire?.voltage).toBe(24);
+    expect(board.voltage).toBe(12);
+    store.getState().undo();
+    expect(buildCableSchedule(props()).find(r => r.type === 'PWM')).toMatchObject({ voltage: 12, amps: 6 });
+  });
+
+  it('follows a moved power cable without overwriting a PWM override or bypassing fixed DC ratings', () => {
+    const { add, connect, current, props, store } = setup();
+    const decoder = add('decoder');
+    const strip = add('pwmLed');
+    const state = store.getState();
+    const id = current().id;
+    const other = state.addProjectPsu(id, { psuProductId: 'supply-24', outputCount: 2 });
+    expect(connect(`psu:${other}`, 'power:1', decoder, 'power')).toBe(true);
+    expect(connect(decoder, 'pwm:1', strip, 'pwm:in:1')).toBe(true);
+    expect(current().lightingModules?.[0]).toMatchObject({ voltage: 24 });
+    state.updateProject(id, { lightingModules: current().lightingModules?.map(m => m.kind === 'decoder' ? { ...m, outputVoltage: 10 } : m) });
+    const graph = editorGraph(props());
+    const moved = reconnectCable({ ...props(), ...graph, edgeId: graph.edges.find(e => e.target === decoder && e.data.kind === 'power')!.id,
+      connection: { source: 'psu:dc', sourceHandle: 'power:2', target: decoder, targetHandle: 'power' } });
+    state.updateProject(id, moved!.patch);
+    expect(current().lightingModules?.[0]).toMatchObject({ voltage: 12, outputVoltage: 10, psuInstanceId: 'dc' });
+    expect(buildCableSchedule(props()).find(r => r.type === 'PWM')).toMatchObject({ voltage: 10, amps: 7.2 });
+    state.updateProject(id, { lightingModules: current().lightingModules?.map(m => m.kind === 'decoder' ? { ...m, autoInputVoltage: false } : m) });
+    expect(connect(`psu:${other}`, 'power:1', decoder, 'power')).toBe(false);
+    state.updateProjectPsu(id, 'dc', { psuProductId: 'supply-24' });
+    expect(props().plan.powerPlan.psuInstancePlans[0].voltageMismatch).toBe(true);
+    expect(projectSchema.parse(current()).lightingModules?.[0]).toMatchObject({ voltage: 12, autoInputVoltage: false, outputVoltage: 10 });
+  });
+
+  it('chains PWM strips in wiring order with a shared cap, downstream currents and cumulative cable drop', () => {
+    const { add, connect, current, store, props } = setup();
+    const tail = add('pwmLed');
+    const first = add('pwmLed');
+    const middle = add('pwmLed');
+    const decoder = add('decoder');
+    expect(connect(middle, 'pwm:1', tail, 'pwm:in:1')).toBe(true);
+    expect(connect(first, 'pwm:1', middle, 'pwm:in:1')).toBe(true);
+    expect(connect(tail, 'pwm:1', first, 'pwm:in:1')).toBe(false);
+    expect(connect(first, 'pwm:1', tail, 'pwm:in:1')).toBe(false);
+    expect(props().plan.validationIssues.filter(i => i.code === 'missing-pwm-feed')).toHaveLength(3);
+    expect(connect('psu:dc', 'power:1', decoder, 'power')).toBe(true);
+    expect(connect(decoder, 'pwm:2', first, 'pwm:in:1')).toBe(true);
+    const project = current();
+    const graph = editorGraph(props());
+    const cable = (target: string) => graph.edges.find(e => e.target === target)!;
+    const fields = new FormData();
+    fields.set('feedLength', '3');
+    const patch = bulkModulePatch(props(), graph.nodes.filter(n => n.data.kind === 'pwmLed'), fields);
+    store.getState().updateProject(project.id, {
+      ...patch,
+      lightingModules: project.lightingModules?.map(m => nodeId(m.kind, m.id) === first ? { ...m, brightness: 50 } : m),
+      cableGauges: Object.fromEntries([first, middle, tail].map(id => [cable(id).id, 12])),
+    });
+    const saved = projectSchema.parse(JSON.parse(JSON.stringify(current())));
+    expect(saved.lightingModules).toEqual(current().lightingModules);
+    expect(props().plan.powerPlan.psuInstancePlans[0]).toMatchObject({ totalWatts: 108, totalAmps: 9 });
+    expect(props().plan.validationIssues.some(i => i.code === 'missing-pwm-feed')).toBe(false);
+    const rows = buildCableSchedule(props());
+    const row = (id: string) => rows.find(r => r.edge.target === id)!;
+    expect([first, middle, tail].map(id => row(id).amps)).toEqual([18, 12, 6]);
+    const totalDrop = row(first).drop! + row(middle).drop! + row(tail).drop!;
+    expect(row(tail).endVoltage).toBeCloseTo(12 - totalDrop, 6);
+    expect(row(first).warning).toBeUndefined();
+    expect(row(tail).warning).toContain('Combined PWM cable drop');
+    expect(renderToStaticMarkup(<WiringDiagramSvg {...props()} />)).toContain('PWM LED 3 PWM OUT');
+    store.getState().updateProject(project.id, { cableLengthsMeters: { [cable(tail).id]: 1 } });
+    const last = buildCableSchedule(props()).find(r => r.edge.target === tail)!;
+    expect(last.drop).toBeGreaterThan(0);
+    expect(last.endVoltage).toBeUndefined();
+    disconnectCable(store.getState(), current(), graph.nodes.find(n => n.id === middle)!.data, cable(middle).data);
+    expect(props().plan.powerPlan.psuInstancePlans[0].totalWatts).toBe(36);
+    expect(props().plan.validationIssues.filter(i => i.code === 'missing-pwm-feed')).toHaveLength(2);
+    expect(connect(decoder, 'pwm:3', middle, 'pwm:in:1')).toBe(true);
+    expect(props().plan.powerPlan.psuInstancePlans[0].totalWatts).toBe(180);
   });
 
   it('sizes each PWM lead from its own on-pulse watts, output voltage and one-way cable length', () => {

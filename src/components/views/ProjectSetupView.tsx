@@ -93,13 +93,13 @@ export function ProjectSetupView({ project, plan, libraries, unitSystem }: Proje
     return lookup;
   }, [plan.dataPlan.portUsage]);
   const totals = useMemo(() => {
-    const loads = [...plan.runLoads, ...decoderLoads(project.lightingModules)];
+    const loads = [...plan.runLoads, ...decoderLoads(plan.powerPlan.lightingModules)];
     return {
       pixels: plan.runLoads.reduce((sum, load) => sum + load.pixels, 0),
       watts: loads.reduce((sum, load) => sum + load.watts, 0),
       amps: loads.reduce((sum, load) => sum + load.amps, 0),
     };
-  }, [plan.runLoads, project.lightingModules]);
+  }, [plan.runLoads, plan.powerPlan.lightingModules]);
 
   const quickAddController = (libraryId = quickControllerId || libraries.controllers[0]?.id || '') => {
     // Run-editor quick-add always needs a controller; a receiver pick falls back to the first controller.

@@ -135,8 +135,16 @@ export const controllerProductSchema = z.object({
       maxWatts: z.number().positive(),
     })).optional(),
   }).optional(),
-  acInput: z.object({ maxVa: z.number().positive().optional() }).optional(),
+  acInput: z.object({
+    estimatedWatts: z.number().positive().optional(),
+    maxVa: z.number().positive().optional(),
+  }).transform(({ estimatedWatts, maxVa }) => estimatedWatts || maxVa ? { estimatedWatts: estimatedWatts ?? maxVa } : {}).optional(),
   clocklessOnly: z.boolean().optional(),
+}).transform(controller => {
+  if (!controller.isCustom && controller.acInput?.estimatedWatts === 50 && controller.notes?.includes('transmitter logic (about 50VA)')) {
+    return { ...controller, notes: controller.notes.replace('transmitter logic (about 50VA)', 'transmitter logic (50 W planning estimate)') };
+  }
+  return controller;
 });
 
 export const receiverProductSchema = z.object({
