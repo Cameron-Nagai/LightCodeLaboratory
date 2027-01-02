@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DistroProduct } from '../../types/models';
 import { LibraryEditorModal } from '../LibraryEditorModal';
@@ -19,11 +19,12 @@ export function DistroModelSelect({ products, value, onChange, label, className,
   id?: string;
 }) {
   const [creating, setCreating] = useState(false);
+  const trigger = useRef<HTMLSelectElement>(null);
   const missing = Boolean(value && !products.some((product) => product.id === value));
   const selectValue = value === '' && automaticLabel !== undefined ? '' : productValue(value);
   return (
     <>
-      <select id={id} aria-label={label} className={className} value={selectValue} onChange={(event) => {
+      <select ref={trigger} id={id} aria-label={label} className={className} value={selectValue} onChange={(event) => {
         const next = event.target.value;
         if (next === addCustomValue) {
           setCreating(true);
@@ -42,7 +43,7 @@ export function DistroModelSelect({ products, value, onChange, label, className,
           ...(projectLabel !== undefined ? { label: projectLabel } : {}),
           onApply: (model, appliedLabel) => onChange(model.id, projectLabel !== undefined ? appliedLabel : undefined),
         }} />,
-        document.body,
+        trigger.current?.closest('dialog') ?? document.body,
       )}
     </>
   );

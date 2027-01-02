@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import {
   Background, ConnectionMode, Controls, EdgeLabelRenderer, Handle, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, ViewportPortal,
-  type Connection, type Dimensions, type NodeProps, type OnConnectEnd, type OnConnectStartParams, type Rect, type Viewport, type XYPosition,
+  type Connection, type Dimensions, type NodeProps, type OnConnectEnd, type OnConnectStartParams, type OnNodeDrag, type Rect, type Viewport, type XYPosition,
 } from '@xyflow/react';
 import {
   AlertTriangle, ArrowDownToLine, ArrowRight, Cable, ChevronDown, CircuitBoard, Cpu, Expand, GripVertical,
@@ -30,7 +30,7 @@ import { designDraft, exportNotice } from '../../export/notice';
 import { DraftWarning } from '../DraftWarning';
 import { flushSync } from 'react-dom';
 import { SchematicPreview } from '../diagram/SchematicPreview';
-import { placeDrop, revealDrop } from '../diagram/dropPlacement';
+import { focusPhoneAddition, placeDrop, revealDrop } from '../diagram/dropPlacement';
 import {
   canDisconnectCable, cardWidth, connectionAction, disconnectCable, editorGraph, injectionColor, pixelClockCheck, receiverCableWarning, receiverSocketSlots, nodeId, recordDrop, titles, wireColors,
   type ApproveNormalMode, type CableEdge, type DiagramProps, type DropSources, type HardwareNode, type Kind, type WireKind,
@@ -156,7 +156,7 @@ function AddButton({ kind, disabled, add, canvas }: {
     <button disabled={disabled} className="touch-none select-none cursor-grab active:cursor-grabbing"
       onDragStart={e => e.preventDefault()}
       data-kind={kind}
-      {...hint(titles[kind], disabled ? 'Add a product in the library first.' : `${hardwareHelp[kind]} Click to add or drag onto the canvas.`)}
+      {...hint(titles[kind], disabled ? 'Add a product in the library first.' : `${hardwareHelp[kind]} Select to add or drag onto the canvas.`)}
       aria-label={`Add ${titles[kind]}`}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary) return;
@@ -177,7 +177,7 @@ function AddButton({ kind, disabled, add, canvas }: {
       }}>
       <Icon size={15}/>{kind === 'distro' ? 'Distro' : kind === 'psu' ? 'PSU' : titles[kind]}
     </button>
-    {ghost && <div aria-hidden className={`pointer-events-none fixed z-50 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-sm font-semibold shadow-lg ${ghost.valid ? 'border-sky-400 bg-sky-950/90 text-sky-100' : 'border-slate-400 bg-slate-800/80 text-slate-200'}`}
+    {ghost && <div aria-hidden className={`hardware-drag-preview pointer-events-none fixed z-50 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-sm font-semibold shadow-lg ${ghost.valid ? 'border-sky-400 bg-sky-950/90 text-sky-100' : 'border-slate-400 bg-slate-800/80 text-slate-200'}`}
       style={{ left: ghost.x, top: ghost.y }}>
       <Icon size={18}/>{titles[kind]}{ghost.valid && <Plus size={15}/>}
     </div>}
@@ -372,7 +372,7 @@ function Card({ id, data, selected }: NodeProps<HardwareNode>) {
           {data.newInjection && <span className="min-w-0 truncate text-slate-500 dark:text-slate-400">
             {data.newInjection.firstFeed ? `Power input at ${data.newInjection.distance}` : `Suggested ${data.newInjection.distance}`}
           </span>}
-          {addInjectionHint && <span className="ml-auto shrink-0 text-slate-500">{addInjectionHint}</span>}
+          {addInjectionHint && <span className="injection-hint ml-auto shrink-0 text-slate-500">{addInjectionHint}</span>}
         </div>
       </div>
       <Socket id="power:1" side={Position.Bottom} type="source" left="26.5%" label="PWR OUT" />
@@ -479,7 +479,7 @@ function Editor(props: DiagramProps) {
   const schematic = useRef<SVGSVGElement>(null);
   const draggingNode = useRef(false);
   const [frontId, setFrontId] = useState<string>();
-  const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number; estimated: XYPosition }>());
+  const pendingDrops = useRef(new Map<string, { center: XYPosition; step: number; estimated: XYPosition; tapped: boolean }>());
   const dropSources = useRef<DropSources>({});
   const [dropNotice, setDropNotice] = useState<'placed' | 'copied' | 'copy-failed' | 'move-failed' | 'connected' | 'connect-failed' | 'bar-source-failed' | 'bar-load-failed' | 'bar-return-failed' | 'bar-ground-failed'>();
   const dropNoticeTimer = useRef<number>();
@@ -546,14 +546,16 @@ function Editor(props: DiagramProps) {
   }, [phone, graph.nodes, picked]);
   const routingMode = project.diagramRouting ?? DEFAULT_ROUTING;
   const layoutMode = project.diagramLayout ?? 'classic';
-  const routingScene = useMemo<RoutingScene>(() => simplified ? fastScene : routingMode === 'classic' ? classicScene : ({
+  // Keep cables attached under the finger; resolve crossings and labels once on release.
+  const previewDrag = phone && Object.keys(drag).length > 0 && !exporting && !printing;
+  const routingScene = useMemo<RoutingScene>(() => simplified || previewDrag ? fastScene : routingMode === 'classic' ? classicScene : ({
     mode: routingMode,
     obstacles: graph.nodes.map(node => {
       const dimensions = sizes[node.id] ?? { width: cardWidth(node.data), height: fallbackCardHeight(node.data.kind) };
       const position = drag[node.id] ?? node.position;
       return { id: node.id, x: position.x, y: position.y, width: dimensions.width, height: dimensions.height };
     }),
-  }), [simplified, routingMode, graph.nodes, sizes, drag]);
+  }), [simplified, previewDrag, routingMode, graph.nodes, sizes, drag]);
 
   useEffect(() => () => window.clearTimeout(dropNoticeTimer.current), []);
 
@@ -616,6 +618,17 @@ function Editor(props: DiagramProps) {
     });
     return () => cancelAnimationFrame(frame);
   }, [flow, preview, returnViewport, graph.nodes, sizes]);
+
+  useEffect(() => {
+    if (!phone || preview) return;
+    // Keep the same point under the center of the canvas when the phone rotates.
+    return flowState.subscribe(({ width, height, transform }, previous) => {
+      if (width === previous.width && height === previous.height) return;
+      if (initialFitPending.current || !previous.width || !previous.height || !width || !height) return;
+      const [x, y, zoom] = transform;
+      void flow.setViewport({ x: x + (width - previous.width) / 2, y: y + (height - previous.height) / 2, zoom });
+    });
+  }, [phone, preview, flowState, flow]);
 
   function showDropNotice(kind: NonNullable<typeof dropNotice> = 'placed') {
     setDropNotice(kind);
@@ -781,9 +794,11 @@ function Editor(props: DiagramProps) {
       const newestId = pendingIds[pendingIds.length - 1];
       const corrections: DiagramDropCorrections = {};
       const settled = new Map<string, XYPosition>();
-      let reveal: Rect | undefined;
+      let reveal: (Rect & { tapped: boolean }) | undefined;
       let relocated = false;
       for (const [pendingId, pending] of pendingDrops.current) {
+        // The chosen model and port count can radically change the card's size.
+        if (pending.tapped && pendingId === selected) continue;
         const node = flowNodes.find(candidate => candidate.id === pendingId);
         if (!node) continue;
         const dimensions = measuredSize(node);
@@ -797,22 +812,26 @@ function Editor(props: DiagramProps) {
           x: Math.round((pending.center.x - dimensions.width / 2) / pending.step) * pending.step,
           y: Math.round((pending.center.y - dimensions.height / 2) / pending.step) * pending.step,
         };
-        relocated ||= position.x !== ideal.x || position.y !== ideal.y;
+        relocated ||= !pending.tapped && (position.x !== ideal.x || position.y !== ideal.y);
         if (Math.abs(position.x - node.position.x) > 0.5 || Math.abs(position.y - node.position.y) > 0.5) corrections[pendingId] = { expected: pending.estimated, position };
-        if (pendingId === newestId) reveal = { x: position.x, y: position.y, width: dimensions.width, height: dimensions.height };
+        if (pendingId === newestId) reveal = { ...position, ...dimensions, tapped: pending.tapped };
         pendingDrops.current.delete(pendingId);
       }
 
       if (Object.keys(corrections).length) workspaceStore.getState().settleDiagramDrop(project.id, corrections);
       if (reveal) {
-        const next = revealDrop(reveal, { width: pane.clientWidth, height: pane.clientHeight }, flow.getViewport());
         const current = flow.getViewport();
+        const revealCard = reveal.tapped ? focusPhoneAddition : revealDrop;
+        // Keep the bottom sockets and injection action clear of the zoom controls.
+        const controls = phone && pane.clientWidth < 540 && pane.querySelector<HTMLElement>('.react-flow__controls');
+        const height = (controls && controls.offsetTop) || pane.clientHeight;
+        const next = revealCard(reveal, { width: pane.clientWidth, height }, current);
         if (next.zoom !== current.zoom || Math.abs(next.x - current.x) > 0.5 || Math.abs(next.y - current.y) > 0.5) void flow.setViewport(next);
       }
       if (relocated) showDropNotice();
     });
     return () => cancelAnimationFrame(frame);
-  }, [flow, sizes, nodePresence, project.id]);
+  }, [flow, sizes, nodePresence, project.id, selected, phone]);
 
   const add = (kind: AddKind, point?: XYPosition) => store.batchEdits(() => {
     setTray(undefined);
@@ -823,10 +842,15 @@ function Editor(props: DiagramProps) {
     store.recordUsage('diagram_hardware_added');
     if (kind === 'pwmLed') store.recordUsage('strip_added');
     const addedId = nodeId(kind, key);
+    const tapped = !point;
     if (point) dropSources.current = recordDrop(dropSources.current, kind, key);
     if (!point) {
       select(addedId);
-      return;
+      if (!phone || !canvas.current) return;
+      // A tap still opens properties, but place the module in the current view
+      // instead of adding it to a potentially off-screen row.
+      const bounds = canvas.current.getBoundingClientRect();
+      point = { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
     }
     // Keep the viewport and existing hardware fixed while placing the new card.
     const center = flow.screenToFlowPosition(point, { snapToGrid: false });
@@ -838,7 +862,7 @@ function Editor(props: DiagramProps) {
       height: sizes[node.id]?.height ?? fallbackCardHeight(node.data.kind),
     }));
     const position = placeDrop(center, dimensions, occupied, gridStep);
-    pendingDrops.current.set(addedId, { center, step: gridStep, estimated: position });
+    pendingDrops.current.set(addedId, { center, step: gridStep, estimated: position, tapped });
     setFrontId(addedId);
     savePositions({ [addedId]: position });
     if (active) select(addedId);
@@ -852,6 +876,21 @@ function Editor(props: DiagramProps) {
     store.updateProject(project.id, { diagramPositions });
     setDrag({});
   }
+
+  // On phones Flow starts tracking at touch-down. Wait for actual movement
+  // before changing selection, so a tap can still add to a multi-selection.
+  const startMoving: OnNodeDrag<HardwareNode> = (event, node, movingNodes) => {
+    if (draggingNode.current || pinching.current) return;
+    if (boxSelectionRef.current && !boxSelectionRef.current.has(node.id)) inspect();
+    for (const movingNode of movingNodes) pendingDrops.current.delete(movingNode.id);
+    draggingNode.current = true;
+    const copy = beginCopyDrag(event, node);
+    if (copy) {
+      copyDrag.current = { ...copy, sources: movingNodes };
+      setCopyGhosts(copyTargets(copyDrag.current, node.position));
+    }
+    setFrontId(node.id);
+  };
 
   function applyArrangement() {
     setTray(undefined);
@@ -1184,13 +1223,13 @@ function Editor(props: DiagramProps) {
         {expanded ? <Minimize2 size={16}/> : <Expand size={16}/>}
       </button>
       {!preview && <div role="group" aria-label="Add hardware" className="hardware-palette">
-        <h3 className="hardware-heading">
+        {phone ? <p className="phone-add-hint">Tap to configure or drag onto the diagram</p> : <h3 className="hardware-heading">
           <span className="flex flex-col">
             <span className="font-semibold uppercase tracking-wider">Add</span>
             <span className="text-slate-600 dark:text-slate-400">Click or drag</span>
           </span>
           <ArrowRight size={16} aria-hidden="true" />
-        </h3>
+        </h3>}
         {hardwareGroups.map(group => <div key={group.label} role="group" aria-label={group.label} className="hardware-category">
           <h4>{group.label}</h4>
           {group.kinds.map(kind => <AddButton key={kind} kind={kind} disabled={!available[kind]} canvas={canvas} add={add} />)}
@@ -1209,7 +1248,7 @@ function Editor(props: DiagramProps) {
             const target = e.target as HTMLElement;
             if (target.classList?.contains('react-flow__pane')) void flow.zoomIn({ duration: 200 });
           }}>
-          {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg ${dropNotice.endsWith('failed') ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
+          {dropNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-3 z-20 w-max max-w-[94%] -translate-x-1/2 rounded-full border px-3 py-1.5 text-center text-xs font-semibold shadow-lg ${dropNotice.endsWith('failed') ? 'border-amber-300 bg-amber-950/90 text-amber-100' : 'border-sky-300 bg-sky-950/90 text-sky-100'}`}>
             {dropNotice === 'connected' ? 'Cable connected'
               : dropNotice === 'bar-ground-failed' ? 'Use a ground socket and a free negative terminal. Numbered terminals accept one ground jumper each.'
               : dropNotice === 'bar-source-failed' ? 'Connect IN − to the PSU or distribution board negative first.'
@@ -1228,7 +1267,8 @@ function Editor(props: DiagramProps) {
           <CableRoutingProvider scene={routingScene}>
           <ReactFlow<HardwareNode, CableEdge> edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
-            defaultViewport={returnViewport} fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid} nodeDragThreshold={4} nodeClickDistance={4} autoPanOnNodeDrag autoPanSpeed={8}
+            defaultViewport={returnViewport} fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2.5} snapToGrid snapGrid={snapGrid}
+            nodeDragThreshold={phone ? 0 : 4} nodeClickDistance={4} autoPanOnNodeDrag autoPanSpeed={phone ? 4 : 8}
             selectionKeyCode={connecting ? null : 'Shift'} selectionMode={SelectionMode.Partial}
             multiSelectionKeyCode="Shift" deleteKeyCode={null}
             nodesDraggable={!connecting} nodesConnectable={!selectingModules && !connecting} autoPanOnNodeFocus={false} connectOnClick={!selectingModules && !connecting}
@@ -1302,18 +1342,10 @@ function Editor(props: DiagramProps) {
               if (!event.shiftKey) inspect();
               focusCanvas();
             }}
-            onNodeDragStart={(event, node, movingNodes) => {
-              if (boxSelectionRef.current && !boxSelectionRef.current.has(node.id)) inspect();
-              for (const movingNode of movingNodes) pendingDrops.current.delete(movingNode.id);
-              draggingNode.current = true;
-              const copy = beginCopyDrag(event, node);
-              if (copy) {
-                copyDrag.current = { ...copy, sources: movingNodes };
-                setCopyGhosts(copyTargets(copyDrag.current, node.position));
-              }
-              setFrontId(node.id);
-            }}
+            onNodeDragStart={phone ? undefined : startMoving}
+            onNodeDrag={phone ? startMoving : undefined}
             onNodeDragStop={(_, node) => {
+              if (!draggingNode.current) return;
               draggingNode.current = false;
               const copy = copyDrag.current;
               copyDrag.current = undefined;
@@ -1382,7 +1414,7 @@ function Editor(props: DiagramProps) {
           >
             {!simplified && <Background gap={20} size={1.2} color={theme === 'dark' ? '#33465c' : '#c0cfdf'} />}
             {guides.guide.paper !== 'none' && <PageGuides guide={guides.guide} />}
-            <Controls showInteractive={false} fitViewOptions={fitOptions} />
+            <Controls showInteractive={false} orientation={phone ? 'horizontal' : 'vertical'} fitViewOptions={fitOptions} />
             {copyGhosts.length > 0 && <ViewportPortal>
               {copyGhosts.map(copyGhost => <div key={copyGhost.node.id} aria-hidden className="pointer-events-none absolute rounded-xl border-2 border-dashed border-sky-400 bg-sky-200/40 dark:bg-sky-800/30"
                 style={{

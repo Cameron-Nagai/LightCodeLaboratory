@@ -8,6 +8,7 @@ import { Cable, Trash2, X } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useAppStore';
 import type { Project, ProjectController } from '../../types/models';
 import { useSwitchDialog } from '../common/SwitchDialog';
+import { usePhoneLayout } from '../layout/usePhoneLayout';
 import { ProductPicker } from '../runs/LedProductPicker';
 import { RunInlineEditor } from '../runs/RunInlineEditor';
 import { ControllerPowerSourceSelect } from '../controllers/ControllerPowerSourceSelect';
@@ -41,6 +42,7 @@ function Field({ name, children }: { name: string; children: ReactNode }) {
 
 export function HardwareInspector(props: Props) {
   const { item, project, plan, libraries, close, remove } = props;
+  const phone = usePhoneLayout();
   const { kind, key } = item;
   const labelKey = nodeId(kind, key);
   const workspace = useWorkspaceStore();
@@ -62,7 +64,7 @@ export function HardwareInspector(props: Props) {
   const stepDown = kind === 'stepDown' ? project.stepDowns?.find(candidate => candidate.id === key) : undefined;
   const stepDownPlan = kind === 'stepDown' ? plan.powerPlan.stepDownPlans.find(candidate => candidate.stepDown.id === key) : undefined;
   const updateCtrl = (patch: Partial<ProjectController>) => store.updateProjectController(id, key, patch);
-  return <InspectorPanel label="Component properties">
+  return <InspectorPanel label="Component properties" close={close}>
     {switchDialog}
     {boardDialog}
     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
@@ -142,7 +144,8 @@ export function HardwareInspector(props: Props) {
       </>}
       {run && <div className="diagram-run-editor min-w-0">
         {!!run.omittedInjectionPixels?.length && <button className="text-xs font-medium text-sky-500" onClick={() => store.updateRun(id, run.id, { omittedInjectionPixels: undefined })}>Restore removed automatic injections ({run.omittedInjectionPixels.length})</button>}
-        <RunInlineEditor project={project} run={run} libraries={libraries} unitSystem={props.unitSystem} load={plan.runLoads.find(l => l.runId === run.id)} patch={plan.dataPlan.patchTable.find(p => p.runId === run.id)} defaultOpenSections={['wiring']}
+        <RunInlineEditor project={project} run={run} libraries={libraries} unitSystem={props.unitSystem} load={plan.runLoads.find(l => l.runId === run.id)} patch={plan.dataPlan.patchTable.find(p => p.runId === run.id)}
+          quickEdit={phone} defaultOpenSections={phone && !props.injectionFocusRequest ? [] : ['wiring']}
           injectionFocusRequest={props.injectionFocusRequest} onInjectionFocusHandled={props.onInjectionFocusHandled} />
       </div>}
       {psu && <>

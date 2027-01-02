@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Dimensions, Rect } from '@xyflow/react';
-import { placeDrop, revealDrop } from '../diagram/dropPlacement';
+import { focusPhoneAddition, placeDrop, revealDrop } from '../diagram/dropPlacement';
 
 function rect(x: number, y: number, width: number, height: number): Rect {
   return { x, y, width, height };
@@ -70,6 +70,27 @@ describe('placeDrop', () => {
     expect(Number.isInteger(placed.x / 10)).toBe(true);
     expect(Number.isInteger(placed.y / 10)).toBe(true);
     expectClear({ ...placed, ...size }, obstacles);
+  });
+});
+
+describe('focusPhoneAddition', () => {
+  it('centers the configured module without changing a usable zoom', () => {
+    const card = rect(-450, 700, 244, 142);
+    const pane = { width: 320, height: 300 };
+    const view = focusPhoneAddition(card, pane, { x: 110, y: -65, zoom: 0.9 });
+    expect(view.zoom).toBe(0.9);
+    expect(view.x + (card.x + card.width / 2) * view.zoom).toBeCloseTo(pane.width / 2);
+    expect(view.y + (card.y + card.height / 2) * view.zoom).toBeCloseTo(pane.height / 2);
+  });
+
+  it('leaves a draggable header visible for a controller with more sockets than fit on a phone', () => {
+    const card = rect(700, -100, 2624, 159);
+    const pane = { width: 320, height: 300 };
+    const view = focusPhoneAddition(card, pane, { x: 0, y: 0, zoom: 1 });
+    const left = view.x + card.x * view.zoom;
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(left + 244 * view.zoom).toBeLessThanOrEqual(pane.width);
+    expect(card.height * view.zoom).toBeGreaterThanOrEqual(44);
   });
 });
 

@@ -209,7 +209,7 @@ export function RunInlineEditor({ project, run, libraries, unitSystem, load, pat
     <div className={quickEdit ? 'relative mt-3 space-y-2 [container-type:inline-size] focus-within:z-10' : 'mt-3 space-y-2'} onClick={(event) => event.stopPropagation()}>
       {clockDialog}
       {quickEdit && (
-        <div role="group" aria-label={`Quick settings for ${run.name}`} className="relative grid grid-cols-2 gap-2 tabular-nums [@container(min-width:22rem)]:grid-cols-3 [@container(min-width:32rem)]:grid-cols-[1.1fr_0.9fr_0.9fr_1fr_1.25fr_2.25fr]">
+        <div role="group" aria-label={`Quick settings for ${run.name}`} className="run-quick-settings relative grid grid-cols-2 gap-2 tabular-nums [@container(min-width:22rem)]:grid-cols-3 [@container(min-width:32rem)]:grid-cols-[1.1fr_0.9fr_0.9fr_1fr_1.25fr_2.25fr]">
           {lengthField}
           {densityField}
           {ledsField}

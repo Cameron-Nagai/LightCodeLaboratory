@@ -1,9 +1,11 @@
-.phone-workspace {
+.phone-workspace, .phone-sheet {
   --panel: #fff;
   --edge: #d9e3ed;
   --muted: #475569;
   --accent: #0369a1;
   --selected: #e0f2fe;
+}
+.phone-workspace {
   height: 100dvh;
   min-height: 0;
   overflow: clip;
@@ -16,7 +18,7 @@
   padding: 12px;
 }
 .phone-workspace > main > section { padding: 16px; }
-.dark .phone-workspace {
+.dark .phone-workspace, .dark .phone-sheet {
   --panel: #0f172a;
   --edge: #27364d;
   --muted: #b1bfd2;
@@ -254,8 +256,19 @@
 .phone-workspace [data-view=bom] h2 { grid-column: 1 / -1; }
 
 .phone-workspace [data-view=diagram] { overflow: hidden; }
-.phone-workspace .wiring-editor { min-height: 0; height: 100%; }
+.phone-workspace .wiring-editor { min-height: 0; height: 100%; container-type: size; }
 .phone-workspace .wiring-canvas .react-flow { touch-action: none; }
+.phone-workspace .wiring-editor :is(.hardware-card, .hardware-palette button) {
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.phone-workspace .react-flow__node.dragging .hardware-card {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 4px #38bdf84d, 0 12px 24px #02061740;
+}
+.phone-workspace .hardware-run button.nodrag { min-height: 40px; }
+.phone-workspace .hardware-run .injection-hint { max-width: 6rem; text-align: right; }
 .phone-workspace .wiring-editor:not(.fixed) { position: relative; }
 .phone-workspace .diagram-tools {
   flex-shrink: 0;
@@ -279,7 +292,7 @@
 }
 .phone-diagram-actions > button { flex: 1; }
 .phone-diagram-actions button[aria-expanded=true] { outline: 2px solid var(--accent); outline-offset: -2px; }
-.phone-workspace .wiring-editor aside > header button.phone-connect,
+.phone-inspector > header button.phone-connect,
 .phone-cable-picker > label,
 .phone-workspace .phone-cable-dialog button[aria-pressed=true] {
   display: flex;
@@ -294,7 +307,6 @@
   font-size: 13px;
   font-weight: 600;
 }
-.phone-workspace .wiring-editor aside > header button.phone-connect { margin-inline: 6px; }
 .phone-cable-picker { display: flex; align-items: stretch; gap: 4px; min-width: 0; flex: 1; }
 .phone-cable-picker > [role=status] { padding-inline: 4px; align-self: center; }
 .phone-cable-picker > button { min-width: 40px; }
@@ -339,7 +351,7 @@
   display: none;
   position: absolute;
   inset: 100% 0 auto;
-  max-height: calc(100dvh - 240px);
+  max-height: calc(100cqh - 100%);
   overflow-y: auto;
   overscroll-behavior: contain;
   margin: 0;
@@ -349,14 +361,23 @@
   border-radius: 0 0 14px 14px;
   box-shadow: 0 16px 22px #02061735;
 }
+.phone-diagram-settings { max-height: calc(100dvh - 240px); }
 .phone-workspace [data-tray=add] .hardware-palette,
 [data-tray=tools] .phone-diagram-settings { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.phone-add-hint {
+  grid-column: 1 / -1;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
 .phone-workspace .diagram-tools .hardware-category {
   display: grid;
-  grid-template-columns: repeat(2,minmax(0,1fr));
-  gap: 4px;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  align-items: stretch;
+  gap: 6px;
   padding: 0;
 }
+.phone-workspace .diagram-tools .hardware-category:last-child { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .phone-workspace .diagram-tools .hardware-category > h4,
 .phone-workspace .diagram-tools .tool-heading {
   position: static;
@@ -365,17 +386,25 @@
   text-align: left;
   font-size: 11px;
   color: var(--muted);
-  padding: 4px;
+  padding: 0 2px;
 }
 .phone-workspace .diagram-tools .hardware-category > button {
-  justify-content: flex-start;
-  padding-inline: 10px;
-  gap: 8px;
-  background: var(--selected);
-  font-size: 13px;
+  flex-direction: column;
+  min-height: 60px;
+  padding: 8px 3px;
+  gap: 5px;
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 15px;
+  border: 1px solid var(--edge);
+  background: color-mix(in srgb, var(--selected) 55%, var(--panel));
 }
-.phone-workspace .diagram-tools .hardware-heading,
+.phone-workspace .hardware-category > button svg { width: 20px; height: 20px; flex-shrink: 0; }
+.phone-workspace .diagram-tools .hardware-category > button:active { border-color: var(--accent); }
 .phone-workspace .diagram-tools .hardware-category::before { display: none; }
+/* Keep the pressed button mounted for pointer capture, but expose the whole drop area. */
+.phone-workspace .hardware-palette:has(.hardware-drag-preview) { visibility: hidden; }
+.phone-workspace .hardware-drag-preview { visibility: visible; margin-top: -48px; white-space: nowrap; }
 .phone-workspace .phone-diagram-settings .diagram-group { position: static; padding: 0; flex-wrap: wrap; gap: 6px; }
 .phone-workspace .phone-diagram-settings .diagram-group::before { display: none; }
 .phone-workspace .diagram-details > section {
@@ -385,7 +414,16 @@
   max-width: none;
   max-height: 72dvh;
 }
-.phone-workspace .wiring-editor .react-flow__controls-button { width: 40px; height: 40px; }
+.phone-workspace .wiring-editor .react-flow__controls {
+  --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color-hover: var(--selected);
+  --xy-controls-button-color: var(--muted);
+  --xy-controls-button-border-color: var(--edge);
+  margin: 10px;
+  border-color: var(--edge);
+  border-radius: 12px;
+}
+.phone-workspace .wiring-editor .react-flow__controls-button { width: 42px; height: 42px; }
 .phone-workspace .wiring-editor .react-flow__controls-button svg { max-width: 16px; max-height: 16px; }
 .phone-workspace .wiring-editor > footer { display: none; }
 .phone-workspace .wiring-editor:has([data-tray=tools]) > footer {
@@ -396,37 +434,148 @@
   overflow-y: auto;
   z-index: 20;
 }
-.phone-workspace .wiring-editor aside {
-  position: absolute;
-  inset: auto 0 0;
-  z-index: 25;
-  width: 100% !important;
-  max-height: 80%;
-  border-radius: 18px 18px 0 0;
-  box-shadow: 0 -12px 40px #0206174d;
+.phone-sheet {
+  position: fixed;
+  inset: auto 0 var(--sheet-bottom, 0px);
+  margin: 0 auto;
+  width: min(100%, 36rem);
+  max-width: 100%;
+  max-height: min(94dvh, calc(var(--sheet-height, 100dvh) - max(8px, env(safe-area-inset-top))));
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  border: 1px solid var(--edge);
+  border-bottom: 0;
+  border-radius: 22px 22px 0 0;
+  background: var(--panel);
+  color: inherit;
+  box-shadow: 0 -12px 42px #02061738;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
 }
-.phone-workspace .wiring-editor aside:has(.auto-settings) { inset: 0; max-height: 100%; height: auto; }
-.phone-workspace .wiring-editor aside > header { padding-block: 6px; flex-shrink: 0; }
-.phone-workspace .wiring-editor aside > header button { height: 40px; width: 40px; display: grid; place-items: center; }
-.phone-workspace .wiring-editor aside > [role=separator] { display: none; }
+.phone-sheet[open] { display: flex; flex-direction: column; }
+.phone-sheet::backdrop { background: #02061799; }
+@media (prefers-reduced-motion: no-preference) {
+  .phone-sheet[open] { animation: phone-sheet-in 160ms ease-out; }
+  @keyframes phone-sheet-in {
+    from { opacity: 0; transform: translateY(24px); }
+  }
+}
+.phone-inspector > header {
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 10px 12px 10px 18px;
+  border-bottom: 1px solid var(--edge);
+}
+.phone-inspector > header h3 { font-size: 17px; line-height: 1.25; letter-spacing: -0.02em; }
+.phone-workspace .wiring-editor .phone-inspector > header button { flex-shrink: 0; min-height: 44px; }
+.phone-inspector > header button:last-child {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--edge) 60%, var(--panel));
+}
+.phone-inspector > header button:last-child svg { width: 20px; height: 20px; }
+.phone-inspector:has(.auto-settings) { height: 94dvh; overflow-y: auto; container-type: size; }
+.phone-inspector > nav { display: flex; gap: 6px; padding: 8px 12px; overflow-x: auto; }
+.phone-inspector > nav button { flex: none; white-space: nowrap; }
+.phone-inspector > :is(.hardware-fields, .auto-settings) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  scroll-padding-block: 32px 16px;
+  padding-bottom: calc(20px + env(safe-area-inset-bottom));
+}
+.phone-inspector .hardware-fields > * { flex-shrink: 0; min-width: 0; }
+.phone-workspace .wiring-editor .phone-inspector .hardware-fields button { min-width: 40px; }
+.phone-inspector .hardware-fields summary { padding-block: 12px; }
+.phone-inspector .hardware-fields > label:not(.grid),
+.phone-inspector .hardware-fields > .grid > label { font-size: 13px; line-height: 18px; }
+.phone-inspector .hardware-fields :is(select, textarea, input:not([type=checkbox],[type=radio],[type=range])) {
+  min-height: 44px;
+  border-radius: 9px;
+}
+.phone-inspector .hardware-fields button[aria-haspopup=dialog] { margin-top: 4px; height: auto; min-height: 44px; }
+.phone-inspector .hardware-fields button[aria-haspopup=dialog] .truncate { white-space: normal; }
+.phone-inspector .diagram-run-editor > div { margin-top: 0; }
+.phone-inspector .run-quick-settings { grid-template-columns: repeat(6,minmax(0,1fr)); }
+.phone-inspector .run-quick-settings > div { grid-column: span 3; }
+.phone-inspector .run-quick-settings > div:nth-child(-n+3) { grid-column: span 2; }
+.phone-inspector .run-quick-settings > div:last-child { grid-column: 1 / -1; }
+.phone-inspector .run-quick-settings > div label { font-size: 12px; }
+.phone-inspector .diagram-run-editor section > div > button[aria-controls] { min-height: 46px; }
+.phone-inspector .diagram-run-editor button[aria-controls] > span { font-size: 12px; }
+.phone-inspector > [role=presentation] {
+  container-type: size;
+  top: auto;
+  bottom: var(--sheet-bottom, 0px);
+  height: var(--sheet-height, 100dvh);
+  padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+}
+.phone-inspector [aria-labelledby=library-editor-title] { max-height: 100%; }
+.phone-workspace .phone-inspector [aria-labelledby=library-editor-title] > header { flex-wrap: nowrap; }
+.phone-inspector [aria-labelledby=library-editor-title] > header > div:last-child { flex-shrink: 0; }
+/* With a landscape keyboard, scroll the header and actions with the fields. */
+@container (max-height: 16rem) {
+  .phone-inspector [aria-labelledby=library-editor-title] { display: block; overflow-y: auto; }
+  .phone-inspector > .auto-settings { flex: none; overflow: visible; }
+}
+.phone-product-sheet { height: min(86dvh, 46rem); }
+.phone-product-picker { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.phone-product-picker > div:first-child { display: flex; align-items: center; gap: 6px; padding: 12px; }
+.phone-product-picker > div:first-child label { flex: 1; min-width: 0; }
+.phone-product-picker input { min-height: 44px; border-radius: 10px; }
+.phone-product-picker > div:first-child button { min-height: 44px; }
+.phone-product-picker > div:last-child {
+  flex: 1;
+  max-height: none;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+.phone-product-picker > div:last-child button { min-height: 48px; margin: 0; padding-inline: 16px; }
+.phone-product-picker button[aria-expanded=true] { color: var(--accent); }
+.phone-product-picker button[role=option] { padding-block: 12px; }
 .phone-workspace .wiring-editor [aria-label="Cable properties"] { max-height: 90%; overflow-y: auto; }
-.phone-workspace .wiring-editor .hardware-palette button { touch-action: pan-y; }
 .phone-workspace .schematic-actions { justify-content: space-between; gap: 2px; padding: 4px 6px; }
 .phone-workspace .schematic-actions button { height: 40px; }
 @media (max-width: 359px) {
   .phone-workspace .diagram-tools .diagram-share span { display: none; }
   .phone-workspace .diagram-tools > .diagram-switch > button { padding-inline: 6px; }
+  .phone-inspector .hardware-fields > .grid-cols-2:has(select) { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-height: 599px) {
+  .phone-workspace [data-tray=add] .hardware-palette { gap: 6px; padding-block: 6px; }
+  .phone-workspace .diagram-tools .hardware-category { gap: 4px; }
+  .phone-workspace .diagram-tools .hardware-category > button { min-height: 48px; padding-block: 4px; gap: 3px; line-height: 14px; }
+  .phone-workspace .hardware-category > button svg { width: 18px; height: 18px; }
 }
 @media (max-height: 500px) {
-  .phone-tabs button { display: flex; align-items: center; min-height: 40px; }
+  .phone-tabs button { align-items: center; min-height: 40px; }
   .phone-tabs { padding-block: 0; }
-  .phone-workspace .diagram-tools .hardware-palette, .phone-diagram-settings { max-height: calc(100dvh - 198px); }
-  .phone-workspace .wiring-editor aside { max-height: 100%; }
-  .phone-workspace .diagram-tools .hardware-palette { grid-template-columns: repeat(auto-fit,minmax(250px,1fr)); }
-  .phone-workspace .diagram-tools .hardware-category button { padding-inline: 2px; font-size: 11px; gap: 3px; }
+  .phone-diagram-settings { max-height: calc(100dvh - 198px); }
+  .phone-inspector > header, .phone-product-picker > div:first-child { padding-block: 6px; }
+  .phone-sheet { max-height: var(--sheet-height, 100dvh); border-radius: 14px 14px 0 0; }
   .phone-workspace .wiring-editor:has([data-tray=tools]) > footer { max-height: 44px; }
   .phone-workspace .wiring-editor [data-tray=tools] .phone-diagram-settings { max-height: calc(100dvh - 238px); }
   .phone-workspace .phone-check-sheet > aside { max-height: 85dvh; }
   .phone-workspace [aria-labelledby=library-editor-title] aside { height: 280px; }
   .phone-workspace [aria-labelledby=library-editor-title] > header p { display: none; }
+}
+@media (min-width: 540px) and (max-height: 500px) {
+  .phone-diagram-actions { order: -1; flex: 1; }
+  .phone-workspace .diagram-tools .diagram-share span { display: none; }
+}
+@media (min-width: 440px) and (max-height: 500px) {
+  .phone-tabs button { display: flex; }
+  .phone-workspace .diagram-tools .hardware-palette {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    align-items: start;
+    gap: 6px;
+    padding: 6px;
+  }
+  .phone-workspace .diagram-tools .hardware-palette .hardware-category { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; }
+  .phone-workspace .diagram-tools .hardware-category > button { flex-direction: row; min-height: 44px; padding: 4px; font-size: 11px; gap: 3px; }
+  .phone-workspace .hardware-category > button svg { width: 16px; height: 16px; }
+}
+@media (max-height: 360px) and (max-width: 539px) {
+  .phone-add-hint, .phone-workspace .hardware-category > button svg { display: none; }
 }

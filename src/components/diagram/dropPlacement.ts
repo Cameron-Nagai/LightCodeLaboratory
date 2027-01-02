@@ -65,13 +65,27 @@ export function placeDrop(center: XYPosition, size: Dimensions, occupied: Rect[]
   return best ? { x: best.x, y: best.y } : ideal;
 }
 
-/** Pans and, only when necessary, zooms out enough to reveal a flow-space rectangle. */
-export function revealDrop(rect: Rect, pane: Dimensions, view: Viewport): Viewport {
-  const fitZoom = Math.min(
+function fitZoom(rect: Rect, pane: Dimensions): number {
+  return Math.min(
     rect.width > 0 ? (pane.width - INSET * 2) / rect.width : Number.POSITIVE_INFINITY,
     rect.height > 0 ? (pane.height - INSET * 2) / rect.height : Number.POSITIVE_INFINITY,
   );
-  const zoom = Math.min(view.zoom, Math.max(MIN_ZOOM, fitZoom));
+}
+
+/** A tap has no drop point to preserve. Center the configured card, or show its
+ * header if fitting every socket would shrink it below a finger-sized target. */
+export function focusPhoneAddition(rect: Rect, pane: Dimensions, view: Viewport): Viewport {
+  const zoom = Math.max(0.4, Math.min(view.zoom, fitZoom(rect, pane)));
+  return {
+    x: Math.max(INSET, (pane.width - rect.width * zoom) / 2) - rect.x * zoom,
+    y: Math.max(INSET, (pane.height - rect.height * zoom) / 2) - rect.y * zoom,
+    zoom,
+  };
+}
+
+/** Pans and, only when necessary, zooms out enough to reveal a flow-space rectangle. */
+export function revealDrop(rect: Rect, pane: Dimensions, view: Viewport): Viewport {
+  const zoom = Math.min(view.zoom, Math.max(MIN_ZOOM, fitZoom(rect, pane)));
   const axis = (start: number, size: number, offset: number, available: number) => {
     const center = offset + (start + size / 2) * view.zoom;
     const half = size * zoom / 2;

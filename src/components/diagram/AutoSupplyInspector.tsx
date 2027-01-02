@@ -167,7 +167,7 @@ export function AutoSettingsInspector({ project, plan, libraries, unitSystem, cl
   const thresholds = (...keys: WarningThresholdKey[]) => THRESHOLD_FIELDS.filter(field => keys.includes(field.key))
     .map(field => numeric(field.key, field.label, field.percent));
 
-  return <InspectorPanel label="Auto settings">
+  return <InspectorPanel label="Auto settings" close={close}>
     <header className="flex shrink-0 items-center justify-between px-4 pt-3">
       <h3 className="font-semibold">Auto settings</h3>
       <button type="button" aria-label="Close auto settings" className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close}><X size={16}/></button>

@@ -1,5 +1,7 @@
 import { GripVertical } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { PhoneSheet } from '../layout/PhoneSheet';
+import { usePhoneLayout } from '../layout/usePhoneLayout';
 
 const widthKey = 'led-install-planner:diagram-inspector-width';
 const minWidth = 288;
@@ -13,7 +15,18 @@ function savedWidth() {
   return defaultWidth;
 }
 
-export function InspectorPanel({ label, children }: { label: string; children: ReactNode }) {
+interface PanelProps {
+  label: string;
+  children: ReactNode;
+}
+
+export function InspectorPanel({ close, ...props }: PanelProps & { close: () => void }) {
+  return usePhoneLayout()
+    ? <PhoneSheet {...props} className="phone-inspector" close={close} />
+    : <ResizablePanel {...props} />;
+}
+
+function ResizablePanel({ label, children }: PanelProps) {
   const panel = useRef<HTMLElement>(null);
   const drag = useRef<{ id: number; x: number; width: number }>();
   const [preferred, setPreferred] = useState(savedWidth);

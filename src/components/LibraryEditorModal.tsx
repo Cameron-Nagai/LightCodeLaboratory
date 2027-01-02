@@ -191,6 +191,7 @@ export function LibraryEditorModal({ open, onClose, createModel }: LibraryEditor
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      event.preventDefault();
       event.stopPropagation();
       onClose();
     };
